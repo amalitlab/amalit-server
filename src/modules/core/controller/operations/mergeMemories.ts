@@ -13,7 +13,7 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
-import { atOrUnder, inAny, refuseChannelInto, refuseMergeChannelCollisions, type MergeEnds } from '../../lib/memoryChannels.js';
+import { atOrUnder, inAny, refuseChannelAddress, refuseChannelMembers, refuseMergeChannelCollisions, type MergeEnds } from '../../lib/memoryChannels.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
 import { lockMemoryStructures, lockMemoryStructure } from '../../lib/memoryStructureLock.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
@@ -1050,12 +1050,23 @@ async function runMerge(
       await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
       const ch = (await channelsOfMemory.live(tx, sourceMemoryId)).find((c) => c.id === listed.id);
       if (!ch) return 0;
-      await refuseChannelInto(tx, ch, mergeEnds);
+      // The target as it is now, under the structure keys: its class or owner may have changed since the preflight
+      // (a transfer into the private class), and the members rule follows the target as it is when the Channel lands.
+      const ends: MergeEnds = {
+        sourceMemoryId,
+        target: await tx.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { id: true, class: true, userId: true } }),
+      };
+      await refuseChannelAddress(tx, ch, targetMemoryId);
+      await refuseChannelMembers(tx, ends, ch.id);
       const subtree = await tx.node.findMany({
         where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, ...atOrUnder(ch.loc) },
         select: { id: true, loc: true },
         orderBy: { id: 'asc' },
       });
+      // A live Channel has a live root at its address; a row that says otherwise is not moved half.
+      if (!subtree.some((n) => n.loc === ch.loc)) {
+        throw new Error(`merge: Channel ${ch.id} has no live chat root at "${ch.loc}"; nothing of it was moved`);
+      }
       const count = subtree.length > 0
         ? await relocateInTx(tx, subtree.map((n) => n.id), new Map(subtree.map((n) => [n.id, n.loc])), ch.id)
         : 0;

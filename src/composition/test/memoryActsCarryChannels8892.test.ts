@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -6,6 +6,8 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { appendChatMessage } from '../../modules/platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../modules/core/lib/nodeCrypto.js';
+import { deriveEdgeLoc } from '../../modules/core/lib/edgeLoc.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 
 // #8892 (#6382 slice C7a; QAFQ = a; D-2026-12-11-002 and -004): a memory's Channels go with the memory's own acts.
 // Delete soft-deletes them; merge moves them with their nodes (same Channel id, members kept) after refusing what the
@@ -45,6 +47,15 @@ async function channelIn(memoryId: string, loc = 'chats:team') {
   await post(memoryId, channel.chatRootNodeId, loc);
   await db.channelMember.create({ data: { channelId: channel.id, userId: admin.id } });
   return channel;
+}
+
+/** A Worker of an Agent installed in an App of the org, added as a member of the Channel (a member that is not a person). */
+async function workerMember(channelId: string) {
+  const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'w', urn: `${org.urn}:w${generateId().slice(-6)}` } });
+  const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'a', urn: `${org.urn}:a${generateId().slice(-6)}`, visibility: 'ORGANIZATION' } });
+  const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Wren', slug: 'wren' } });
+  await db.channelMember.create({ data: { channelId, workerId: worker.id } });
+  return worker;
 }
 
 const knowledge = (organizationId: string, slug: string) =>
@@ -154,6 +165,49 @@ describe('merge', () => {
     expect(await db.node.count({ where: { memoryId: src.id, loc: 'aaa-first' } })).toBe(1);
   });
 
+  it('carries an edge from a Channel message to an ordinary node: both ends and the edge land in the target (F2)', async () => {
+    const ch = await channelIn(src.id);
+    const plain = await mkNode(src.id, 'plain');
+    const msg = await db.node.findFirstOrThrow({ where: { memoryId: src.id, nodeType: 'chat-message' } });
+    const edge = await db.edge.create({ data: {
+      id: generateId(), memoryId: src.id, sourceId: msg.id, targetId: plain.id, loc: deriveEdgeLoc(msg.loc, 'cites', plain.loc), name: 'cites',
+    } });
+    expect(await codeOf(merge(src.id, tgt.id))).toBe('OK');
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).memoryId).toBe(tgt.id);
+    expect(await db.edge.findUniqueOrThrow({ where: { id: edge.id } })).toMatchObject({ memoryId: tgt.id, deletedAt: null });
+    expect((await db.node.findUniqueOrThrow({ where: { id: plain.id } })).memoryId).toBe(tgt.id);
+  });
+
+  it('judges the target as it is when the Channel moves: a target made private after the preflight refuses, and the report names what moved (F1, F3)', async () => {
+    const ch = await channelIn(src.id);
+    await db.channelMember.create({ data: { channelId: ch.id, userId: other.id } });
+    await mkNode(src.id, 'plain');
+    // The node pages run first (`plain` and the Channel's `chats` parent: 2 relocated), each in a transaction; the
+    // target turns private (owner: admin) once they have run, just before the Channel phase opens its own.
+    const transaction = db.$transaction.bind(db);
+    let flipped = false;
+    const spy = vi.spyOn(db, '$transaction').mockImplementation((async (...a: unknown[]) => {
+      if (!flipped && (await db.node.count({ where: { memoryId: src.id, loc: 'plain' } })) === 0) {
+        flipped = true;
+        await db.memory.update({ where: { id: tgt.id }, data: { class: 'private', userId: admin.id, visibility: null } });
+      }
+      return (transaction as (...x: unknown[]) => unknown)(...a);
+    }) as never);
+    let error: { extensions?: Record<string, unknown> } | undefined;
+    try { await merge(src.id, tgt.id); } catch (e) { error = e as typeof error; } finally { spy.mockRestore(); }
+    expect(flipped).toBe(true);
+    expect(error?.extensions).toMatchObject({
+      code: 'CHANNEL_MEMBERS_NOT_ADMITTED', channelId: ch.id, partialMerge: { applied: true, relocated: 2 },
+    });
+    // The Channel did not move, nor any of its subtree; a re-run after the members are settled finishes the merge.
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).memoryId).toBe(src.id);
+    expect((await db.node.findUniqueOrThrow({ where: { id: ch.chatRootNodeId } })).memoryId).toBe(src.id);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: src.id } })).deletedAt).toBeNull();
+    await db.channelMember.updateMany({ where: { channelId: ch.id, userId: other.id }, data: { removedAt: new Date() } });
+    expect(await codeOf(merge(src.id, tgt.id))).toBe('OK');
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).memoryId).toBe(tgt.id);
+  });
+
   describe('into a private memory (D-004)', () => {
     let priv: { id: string };
     beforeEach(async () => {
@@ -169,6 +223,14 @@ describe('merge', () => {
       expect(await db.node.count({ where: { memoryId: src.id, loc: 'plain' } })).toBe(1);
     });
 
+    it('takes a Channel whose members are the owner and a Worker (a participant of an Agent, D-004)', async () => {
+      const ch = await channelIn(src.id);
+      const w = await workerMember(ch.id);
+      expect(await codeOf(merge(src.id, priv.id))).toBe('OK');
+      expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).memoryId).toBe(priv.id);
+      expect(await db.channelMember.count({ where: { channelId: ch.id, workerId: w.id, removedAt: null } })).toBe(1);
+    });
+
     it('takes a Channel whose only live person member is the owner (a removed member does not count)', async () => {
       const ch = await channelIn(src.id);
       await db.channelMember.create({ data: { channelId: ch.id, userId: other.id, removedAt: new Date() } });
@@ -181,6 +243,13 @@ describe('merge', () => {
     await channelIn(src.id);
     await db.memory.update({ where: { id: src.id }, data: { isEncrypted: true } });
     expect(await codeOf(merge(src.id, tgt.id))).toBe('ENCRYPTED_MEMORY_MERGE_UNSUPPORTED');
+  });
+
+  it('still refuses an encrypted target, and moves no source Channel (FIT 3)', async () => {
+    const ch = await channelIn(src.id);
+    await db.memory.update({ where: { id: tgt.id }, data: { isEncrypted: true } });
+    expect(await codeOf(merge(src.id, tgt.id))).toBe('ENCRYPTED_MEMORY_MERGE_UNSUPPORTED');
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).memoryId).toBe(src.id);
   });
 });
 
@@ -205,8 +274,9 @@ describe('transfer', () => {
     expect((await db.memory.findUniqueOrThrow({ where: { id: src.id } })).organizationId).toBe(org.id);
   });
 
-  it('into a private class takes a Channel whose only person member is the new owner', async () => {
-    await channelIn(src.id);
+  it('into a private class takes a Channel whose only person member is the new owner, a Worker beside it', async () => {
+    const ch = await channelIn(src.id);
+    await workerMember(ch.id);
     expect(await transfer({ userRef: admin.id, targetClass: 'private' })).toMatchObject({ applied: true });
   });
 });

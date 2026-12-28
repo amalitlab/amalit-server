@@ -52,25 +52,31 @@ export interface MergeEnds {
 }
 
 /**
- * The refusals for moving ONE source Channel into the target: its address (a target Channel or node there) and, into a
- * private target, the source's members (one answer for the whole source: every live source Channel goes to the same
- * target). Asked by the merge's preflight for every live source Channel, and again inside the transaction that moves it,
- * under both memories' structure keys.
+ * The address refusal for moving ONE source Channel into the target: a target Channel (live or deleted) at, above or
+ * under its address, or a target node (live or deleted) at or under it. Asked by the merge's preflight for every live
+ * source Channel, and again inside the transaction that moves it, under both memories' structure keys.
  */
-export async function refuseChannelInto(db: Reader, ch: MemoryChannel, ends: MergeEnds): Promise<void> {
-  for (const entry of await protectedLocsIn(db, ends.target.id)) {
+export async function refuseChannelAddress(db: Reader, ch: MemoryChannel, targetId: string): Promise<void> {
+  for (const entry of await protectedLocsIn(db, targetId)) {
     if (locsOverlap(entry.loc, ch.loc)) throw channelAddressTakenError(ch, entry.loc, 'Channel');
   }
   const node = await db.node.findFirst({
-    where: { memoryId: ends.target.id, ...atOrUnder(ch.loc) }, select: { loc: true }, orderBy: { loc: 'asc' },
+    where: { memoryId: targetId, ...atOrUnder(ch.loc) }, select: { loc: true }, orderBy: { loc: 'asc' },
   });
   if (node) throw channelAddressTakenError(ch, node.loc, 'node');
-  if (ends.target.class === 'private') {
-    const crowded = await coreNeeds.use('channelsOfMemory')().personMemberOtherThan(db, {
-      memoryId: ends.sourceMemoryId, userId: ends.target.userId,
-    });
-    if (crowded) throw channelMembersNotAdmittedError(crowded);
-  }
+}
+
+/**
+ * The members refusal (D-2026-12-11-004): into a `private` target, a source Channel with a person member other than the
+ * target's owner. `channelId` narrows the question to one Channel (inside its move); without it, any live Channel of
+ * the source (the preflight).
+ */
+export async function refuseChannelMembers(db: Reader, ends: MergeEnds, channelId?: string): Promise<void> {
+  if (ends.target.class !== 'private') return;
+  const crowded = await coreNeeds.use('channelsOfMemory')().personMemberOtherThan(db, {
+    memoryId: ends.sourceMemoryId, userId: ends.target.userId, ...(channelId ? { channelId } : {}),
+  });
+  if (crowded) throw channelMembersNotAdmittedError(crowded);
 }
 
 /**
@@ -79,17 +85,21 @@ export async function refuseChannelInto(db: Reader, ch: MemoryChannel, ends: Mer
  */
 export async function refuseMergeChannelCollisions(db: Reader, ends: MergeEnds): Promise<readonly MemoryChannel[]> {
   const channels = await coreNeeds.use('channelsOfMemory')().live(db, ends.sourceMemoryId);
-  for (const ch of channels) await refuseChannelInto(db, ch, ends);
-  // A source node outside every source Channel that would land at a target Channel's address (live or tombstoned): the
-  // page gate refuses it too, but only once earlier pages have committed.
+  for (const ch of channels) await refuseChannelAddress(db, ch, ends.target.id);
+  if (channels.length > 0) await refuseChannelMembers(db, ends);
+  // A source node outside every source Channel that would land at or under a target Channel's address (live or
+  // deleted; `protectedHoldsRow` for a merge is exactly "at or under"): the page gate refuses it too, but only once
+  // earlier pages have committed.
   for (const entry of await protectedLocsIn(db, ends.target.id)) {
-    const rows = await db.node.findMany({
-      where: { memoryId: ends.sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, ...atOrUnder(entry.loc) },
+    const hit = await db.node.findFirst({
+      where: {
+        memoryId: ends.sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE },
+        AND: [atOrUnder(entry.loc), ...channels.map((ch) => ({ NOT: atOrUnder(ch.loc) }))],
+      },
       select: { loc: true },
       orderBy: { loc: 'asc' },
     });
-    const hit = rows.find((r) => protectedHoldsRow(entry, r.loc, 'merge') && !inAny(channels, r.loc));
-    if (hit) throw new LocProtectedError(hit.loc, entry, 'merge');
+    if (hit && protectedHoldsRow(entry, hit.loc, 'merge')) throw new LocProtectedError(hit.loc, entry, 'merge');
   }
   return channels;
 }

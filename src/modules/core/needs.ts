@@ -856,7 +856,6 @@ export interface OwnedNodeFamily {
   dataNotFoldedOnto?(target: FoldTarget): readonly string[];
 }
 
-/** A node at the target of a merge's fold, as a family judges which of the source's data keys it takes. */
 /** #8892 — a live Channel of a memory, as `core` needs it: its id and its address (see "What becomes of a memory's Channels"). */
 export interface MemoryChannel {
   id: string;
@@ -870,7 +869,7 @@ export interface ChannelsOfMemory {
   live(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<readonly MemoryChannel[]>;
   personMemberOtherThan(
     db: Prisma.TransactionClient | PrismaClient,
-    ask: { memoryId: string; userId: string | null },
+    ask: { memoryId: string; userId: string | null; channelId?: string },
   ): Promise<MemoryChannel | null>;
   rehome(tx: Prisma.TransactionClient, move: { channelId: string; toMemoryId: string; actor: string | null }): Promise<void>;
   copyForClone(
@@ -879,6 +878,7 @@ export interface ChannelsOfMemory {
   ): Promise<number>;
 }
 
+/** A node at the target of a merge's fold, as a family judges which of the source's data keys it takes. */
 export interface FoldTarget {
   nodeType: string | null;
   loc: string;

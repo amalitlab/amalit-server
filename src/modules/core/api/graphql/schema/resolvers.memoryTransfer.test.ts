@@ -410,10 +410,11 @@ describe('transferMemoryOwnership', () => {
       // The transfer went first: the former owner's create, judged again under the lock, is refused.
       expect(channels).toHaveLength(0);
     } else {
-      // The create went first, while its caller still had the memory: the transfer wrote the memory after it, and
-      // carried the Channel.
+      // The create went first, while its caller still had the memory, and the transfer carried the Channel. (Which
+      // order ran is not asserted by clock: the two timestamps come from different clocks. That a create judged after
+      // the transfer is refused is the branch above.)
       expect(channels).toHaveLength(1);
-      expect(channels[0].createdAt.getTime()).toBeLessThanOrEqual(current.updatedAt!.getTime());
+      expect(channels[0]).toMatchObject({ memoryId: memory.id, deletedAt: null });
     }
   });
 

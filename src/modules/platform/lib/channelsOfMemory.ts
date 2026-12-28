@@ -51,11 +51,12 @@ async function live(db: Reader, memoryId: string): Promise<readonly MemoryChanne
  */
 async function personMemberOtherThan(
   db: Reader,
-  { memoryId, userId }: { memoryId: string; userId: string | null },
+  { memoryId, userId, channelId }: { memoryId: string; userId: string | null; channelId?: string },
 ): Promise<MemoryChannel | null> {
   return db.channel.findFirst({
     where: {
       memoryId,
+      ...(channelId ? { id: channelId } : {}),
       deletedAt: null,
       members: { some: { removedAt: null, userId: userId === null ? { not: null } : { not: userId } } },
     },
