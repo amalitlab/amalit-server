@@ -179,8 +179,9 @@ describe('#7701 item 7: the routes that resolve a credential', () => {
       // GET /graphql/schema and /graphql: moved, unchanged, from server.ts to the frame (#6899 PR 2, #7992).
       'composition/frame/graphqlEndpoint.ts get `${path}/schema`',
       'composition/frame/graphqlEndpoint.ts use path', // /graphql
+      // The credential step of sessionless serving, one function for the full server and the memory-only server (#6899 PR 5).
+      'composition/mcp/sessionlessServing.ts authenticateSessionlessCredential',
       'composition/mcp/transportRegistry.ts authenticateBoundMcpSession',
-      'composition/mcp/transportRegistry.ts dispatchMcpSessionlessRequest',
       'composition/mcp/transportRegistry.ts openOrRejectMcpSession',
       'composition/server.ts post \'/reload\'',
       'composition/server.ts post \'/sessions/:id/outcome\'',
