@@ -6,6 +6,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { Client } from 'pg';
 import { Prisma } from '../../src/generated/prisma/index.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
@@ -44,6 +45,7 @@ const grantLive = async (id: string) =>
 const world = (agentId: string, workerId: string): World => ({
   orgUrn: org.urn, orgId: org.id, appId: app.id, app2Id: app.id, userId: admin.id, user2Id: admin.id, agentId, workerId, sessionId: '',
 });
+let edgeCount = 0; // agent_imports: (parent_agent_id, position) is unique
 async function importEdge(parentId: string, childId: string) {
   await db.agentOrgGrant.upsert({
     where: { orgId_agentId: { orgId: org.id, agentId: childId } },
@@ -51,7 +53,7 @@ async function importEdge(parentId: string, childId: string) {
     update: { activatedAt: new Date(), revokedAt: null },
   });
   await db.agentImport.create({
-    data: { parentAgentId: parentId, importedAgentId: childId, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: childId },
+    data: { parentAgentId: parentId, importedAgentId: childId, position: 100 + (edgeCount++), required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: childId },
   });
 }
 const run = async (argv: string[]) => {
@@ -100,9 +102,9 @@ describe('#8877 backfill of the installs that predate W3', () => {
     const before = await db.worker.findMany({ orderBy: { id: 'asc' } });
     const { code, lines } = await run([]);
     expect(code).toBe(0);
-    // Pairs: Alpha, Beta, Gamma (rows or live Workers in the live App), Delta (live Worker); Eps's App is closed.
+    // Pairs: Alpha, Beta, Gamma (rows or live Workers in the live App), Delta (live Worker); Eps's App is deleted.
     expect(lines).toEqual([`${TAG} dry_run pairs=4 make=1 revive=0 remark=0 strand=1 strand_named=1 strand_held=1 strand_host=1`
-      + ' strand_live_grants=1 derived_skipped=1 closed_app_skipped=1']);
+      + ' strand_live_grants=1 derived_skipped=1 deleted_app_skipped=1']);
     expect(await db.worker.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
   });
 
@@ -115,7 +117,7 @@ describe('#8877 backfill of the installs that predate W3', () => {
     expect(alpha).toHaveLength(1);
     expect(alpha[0]).toMatchObject({ name: null, runBy: 'PLATFORM', slug: alpha[0].id, viaImportOfAgentId: null, strandedAt: null, retiredReason: null });
     expect((await liveOf(G.id)).map((w) => w.id)).toEqual(gammaBefore);
-    const rows = await db.appAgent.findMany({ where: { app: { deletedAt: null, uninstalledAt: null } } });
+    const rows = await db.appAgent.findMany({ where: { app: { deletedAt: null } } });
     for (const r of rows) expect(await installedByWorkers(r.agentId, r.appId)).toBe(true);
   });
 
@@ -130,12 +132,14 @@ describe('#8877 backfill of the installs that predate W3', () => {
     expect(await resolveUnfilteredAppInstallation(db, app.id, B.id)).toBeNull();
   });
 
-  it('leaves alone what is not its own: an import-only pair (W5) and a closed App', async () => {
+  it('leaves alone what is not its own: an import-only pair (W5) and a deleted App', async () => {
+    await preW3Row(B.id, closed.id); // #9127 LOCAL P3: a row install in a deleted App gets no Worker
     const [delta, eli] = [await db.worker.findUniqueOrThrow({ where: { id: deltaWorker.id } }), await liveOf(E.id, closed.id)];
     const { lines } = await run(['--apply']);
     expect(lines[1]).toBe(`${TAG} applied pairs=4 made=1 revived=0 stranded=1 derived_skipped=1`);
     expect(await db.worker.findUniqueOrThrow({ where: { id: deltaWorker.id } })).toEqual(delta);
     expect(await liveOf(E.id, closed.id)).toEqual(eli);
+    expect(await workersOf(B.id, closed.id)).toHaveLength(0);
   });
 
   it('a second run changes nothing', async () => {
@@ -143,7 +147,7 @@ describe('#8877 backfill of the installs that predate W3', () => {
     const after = await db.worker.findMany({ orderBy: { id: 'asc' } });
     const again = await run(['--apply']);
     expect(again.lines).toEqual([
-      `${TAG} before pairs=3 ${zero} derived_skipped=1 closed_app_skipped=1`,
+      `${TAG} before pairs=3 ${zero} derived_skipped=1 deleted_app_skipped=1`,
       `${TAG} applied pairs=3 made=0 revived=0 stranded=0 derived_skipped=1`,
     ]);
     expect(await db.worker.findMany({ orderBy: { id: 'asc' } })).toEqual(after);
@@ -184,12 +188,65 @@ describe('#8877 backfill of the installs that predate W3', () => {
     await importEdge(p.id, c.id);
     await preW3Worker(c.id, 'Cy');
     await db.agent.update({ where: { id: c.id }, data: { deletedAt: new Date() } });
+    // #9127 BLIND F4: one hop is the definition (no recursive fold), and the witness is licence-free. Pi (row) imports Tau,
+    // Tau imports Ups: Ups has no witness. Pi imports Phi under a revoked licence: still a witness. A departed grant is not live.
+    const [tau, ups, phi] = [await agent('Tau'), await agent('Ups'), await agent('Phi')];
+    await importEdge(p.id, tau.id);
+    await importEdge(tau.id, ups.id);
+    const upsWorker = await preW3Worker(ups.id, 'Uma');
+    await insertGrantUnguarded(world(ups.id, upsWorker.id), { user_id: null, worker_id: upsWorker.id, activated_at: raw(`${DB_NOW} - interval '1 hour'`), holder_departed_at: raw(DB_NOW) } as never);
+    await importEdge(p.id, phi.id);
+    await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId: org.id, agentId: phi.id } }, data: { revokedAt: new Date() } });
+    await preW3Worker(phi.id, 'Fay');
     const { lines } = await run([]);
     const fields = Object.fromEntries(lines[0].split(' ').slice(2).map((kv) => kv.split('=')).map(([k, v]) => [k, Number(v)]));
     const sql = readFileSync(new URL('./preflight/8877-install-workers-backfill.sql', import.meta.url), 'utf8');
     const [row] = await db.$queryRawUnsafe<Array<Record<string, bigint | number>>>(sql);
     expect(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Number(v)]))).toEqual(fields);
-    expect(fields).toMatchObject({ revive: 1, remark: 1, strand: 3, strand_live_grants: 1 });
+    expect(fields).toMatchObject({ revive: 1, remark: 1, strand: 4, strand_live_grants: 1, derived_skipped: 2 });
+  });
+
+  it('an uninstalled App is in scope (#9127 BLIND F2: its reinstall reads its pairs installed again); its import-only Workers are not stranded', async () => {
+    const off = await db.app.create({ data: { organizationId: org.id, name: 'Off', urn: `${org.urn}:off` } });
+    await preW3Row(A.id, off.id);
+    const left = await preW3Worker(B.id, 'Lea', {}, off.id);
+    await preW3Row(G.id, off.id);
+    const imported = await preW3Worker(D.id, 'Dot', {}, off.id); // Gamma imports Delta: W5's, though the reader hides it now
+    await db.app.update({ where: { id: off.id }, data: { uninstalledAt: new Date() } });
+    await run(['--apply']);
+    expect((await liveOf(A.id, off.id)).map((w) => [w.name, w.runBy])).toEqual([[null, 'PLATFORM']]);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: left.id } })).strandedAt).not.toBeNull();
+    expect(await db.worker.findUniqueOrThrow({ where: { id: imported.id } })).toMatchObject({ retiredAt: null, strandedAt: null });
+  });
+
+  it('judges the import-only skip under the install lock (#9127 BLIND F3): a row replaced by an import meanwhile makes no Worker', async () => {
+    // Alpha's only row in its own App; Gamma installed there too. Hold that App row FOR UPDATE on another connection, and while
+    // the backfill waits, replace Alpha's row by an import edge from Gamma. Read without the lock, the witness would still be the
+    // row, and the reconcile would then make a derived Worker (W5's).
+    const solo = await db.app.create({ data: { organizationId: org.id, name: 'Solo', urn: `${org.urn}:solo` } });
+    await preW3Row(A.id, solo.id);
+    await M.installAgentIntoApp({}, { appRef: solo.id, agentRef: G.id }, ctx());
+    expect(A.id < G.id).toBe(true); // Alpha is the App's first pair, so the backfill reaches it while the hold is on
+    await db.agentOrgGrant.upsert({
+      where: { orgId_agentId: { orgId: org.id, agentId: A.id } },
+      create: { orgId: org.id, agentId: A.id, activatedAt: new Date() }, update: {},
+    });
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT id FROM apps WHERE id = $1 FOR UPDATE', [solo.id]);
+      const running = run(['--apply']);
+      await new Promise((r) => setTimeout(r, 1500));
+      await other.query('DELETE FROM app_agents WHERE app_id = $1 AND agent_id = $2', [solo.id, A.id]);
+      await other.query(`INSERT INTO agent_imports (parent_agent_id, imported_agent_id, position, required, agent_org_grant_org_id,
+        agent_org_grant_agent_id, created_at) VALUES ($1, $2, 900, true, $3, $2, now())`, [G.id, A.id, org.id]);
+      await other.query('COMMIT');
+      expect((await running).code).toBe(0);
+    } finally {
+      await other.end();
+    }
+    expect(await liveOf(A.id, solo.id)).toHaveLength(0);
   });
 
   it('refuses unknown arguments and a missing URL', async () => {

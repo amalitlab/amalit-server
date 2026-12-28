@@ -17,13 +17,15 @@
  * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production
  * database"). Output is counts, never an id, a name or a role.
  *
+ * Scope: Apps not deleted, uninstalled ones included (their reinstall makes their pairs read installed again).
+ *
  * Exit codes: 0 done (dry run: reported); 1 failed; 2 usage.
  */
 import '../../src/composition/hooks.js';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
 import {
-  applyInstallWorkersBackfill, planInstallWorkersBackfill, type InstallWorkersBackfillPlan,
+  applyInstallWorkersBackfill, planInstallWorkersBackfill, PLAN_TX, type InstallWorkersBackfillOutcome, type InstallWorkersBackfillPlan,
 } from '../../src/modules/platform/lib/installWorkersBackfill.js';
 
 const TAG = 'db.backfill_install_workers_8877';
@@ -36,7 +38,7 @@ export interface BackfillIo {
 const planLine = (p: InstallWorkersBackfillPlan) =>
   `pairs=${p.pairs} make=${p.make} revive=${p.revive} remark=${p.remark} strand=${p.strand} strand_named=${p.strandNamed}`
   + ` strand_held=${p.strandHeld} strand_host=${p.strandHost} strand_live_grants=${p.strandLiveGrants}`
-  + ` derived_skipped=${p.derivedSkipped} closed_app_skipped=${p.closedAppSkipped}`;
+  + ` derived_skipped=${p.derivedSkipped} deleted_app_skipped=${p.deletedAppSkipped}`;
 
 export async function main(argv: readonly string[], io: BackfillIo): Promise<number> {
   const apply = argv.length === 1 && argv[0] === '--apply';
@@ -50,22 +52,24 @@ export async function main(argv: readonly string[], io: BackfillIo): Promise<num
     return 2;
   }
   let db: PrismaClient | undefined;
+  const out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0 };
   try {
     db = new PrismaClient({ datasourceUrl: io.env.DATABASE_URL });
     const plan = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       return planInstallWorkersBackfill(tx);
-    });
+    }, PLAN_TX); // one REPEATABLE READ snapshot, so the receipt's counts are of one moment
     io.log(`${TAG} ${apply ? 'before' : 'dry_run'} ${planLine(plan)}`);
     if (!apply) return 0;
-    const out = await applyInstallWorkersBackfill(db);
+    await applyInstallWorkersBackfill(db, out);
     io.log(`${TAG} applied pairs=${out.pairs} made=${out.made} revived=${out.revived} stranded=${out.stranded} derived_skipped=${out.derivedSkipped}`);
     return 0;
   } catch (error) {
     // The class and code only, never the message: it can carry the URL.
     const name = error instanceof Error ? error.constructor.name : typeof error;
     const code = (error as { code?: unknown } | null)?.code;
-    io.log(`${TAG}.failed error=${/^\w+$/.test(name) ? name : 'unknown'}${typeof code === 'string' && /^\w+$/.test(code) ? ` code=${code}` : ''}`);
+    // Each pair commits on its own: say how many had, so a rerun (which changes nothing for them) is read right.
+    io.log(`${TAG}.failed pairs_committed=${out.pairs} error=${/^\w+$/.test(name) ? name : 'unknown'}${typeof code === 'string' && /^\w+$/.test(code) ? ` code=${code}` : ''}`);
     return 1;
   } finally {
     await db?.$disconnect().catch(() => {});

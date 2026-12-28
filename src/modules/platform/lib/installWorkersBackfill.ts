@@ -9,8 +9,13 @@
  *   they are stranded (`stranded_at` set). QAGM = b and QAHM = A: nothing is retired, no reason is written, no grant ends, the
  *   name stays; a later reinstall or a returning import clears the mark (#8876).
  *
- * Out of scope, and counted so a reader sees what was left: a pair installed only by import (W5, #8878, makes and marks derived
- * Workers), and a pair in an App that is deleted or uninstalled (read-only history; no act reconciles it).
+ * In scope: every App that is not deleted, an uninstalled one included, because reinstalling an App clears `uninstalled_at`
+ * and its pairs read installed again (`appInstallState.ts`); a deleted App is never revived (cor:dmo:050:21).
+ *
+ * Out of scope, and counted so a reader sees what was left: a pair with no row whose Agent an installed Agent of the App
+ * imports (W5, #8878, makes and marks derived Workers). The edge is judged whatever the App's or organization's state, so
+ * an uninstalled App's import-only Workers, whose witness the reader hides only while the App is uninstalled, are not
+ * stranded. Also left: a pair in a deleted App.
  *
  * `planInstallWorkersBackfill` reads only (the dry run runs it in a READ ONLY transaction); `applyInstallWorkersBackfill` runs
  * the reconcile per pair, one transaction each, under the reconcile's own locks (the install structure, then the pair lock),
@@ -25,7 +30,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 type Pair = { appId: string; agentId: string };
 
 export type InstallWorkersBackfillPlan = {
-  /** Pairs read: every row install and every pair with a non-retired, unstranded Worker, in live Apps. */
+  /** Pairs read: every row install and every pair with a non-retired, unstranded Worker, in Apps not deleted. */
   pairs: number;
   /** (a) Row installs that get a new default Worker. */
   make: number;
@@ -40,45 +45,70 @@ export type InstallWorkersBackfillPlan = {
   strandHost: number;
   /** Live grants held by the Workers stranded. They stay live: stranding ends nothing (cor:acl:140:03). */
   strandLiveGrants: number;
-  /** Pairs installed only by import: left to W5 (#8878). */
+  /** Pairs with no row and an import edge from an Agent installed by row in the App: left to W5 (#8878). */
   derivedSkipped: number;
-  /** Pairs with a non-retired Worker and no row, in an App deleted or uninstalled: left alone. */
-  closedAppSkipped: number;
+  /** Pairs with a non-retired unstranded Worker and no row, in a deleted App: left alone. */
+  deletedAppSkipped: number;
 };
 
 export type InstallWorkersBackfillOutcome = { pairs: number; made: number; revived: number; stranded: number; derivedSkipped: number };
 
-const LIVE_APP = Prisma.sql`a.deleted_at IS NULL AND a.uninstalled_at IS NULL`;
+const IN_SCOPE_APP = Prisma.sql`a.deleted_at IS NULL`;
+/** One transaction per pair, short; the plan's read-only snapshot is one transaction over every pair, so it gets room. */
+const PAIR_TX = { timeout: 60_000, maxWait: 30_000 } as const;
+export const PLAN_TX = { timeout: 30 * 60_000, maxWait: 30_000, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } as const;
 
 /** The pairs the backfill judges, in a stable order: every row install, and every pair with a non-retired unstranded Worker. */
 async function candidatePairs(db: Db): Promise<Pair[]> {
   const rows = await db.$queryRaw<Array<{ app_id: string; agent_id: string }>>`
-    SELECT aa.app_id, aa.agent_id FROM app_agents aa JOIN apps a ON a.id = aa.app_id WHERE ${LIVE_APP}
+    SELECT aa.app_id, aa.agent_id FROM app_agents aa JOIN apps a ON a.id = aa.app_id WHERE ${IN_SCOPE_APP}
     UNION
     SELECT w.app_id, w.agent_id FROM workers w JOIN apps a ON a.id = w.app_id
-      WHERE ${LIVE_APP} AND w.retired_at IS NULL AND w.stranded_at IS NULL
+      WHERE ${IN_SCOPE_APP} AND w.retired_at IS NULL AND w.stranded_at IS NULL
     ORDER BY app_id, agent_id`;
   return rows.map((r) => ({ appId: r.app_id, agentId: r.agent_id }));
 }
 
-async function closedAppPairs(db: Db): Promise<number> {
+async function deletedAppPairs(db: Db): Promise<number> {
   const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
     SELECT count(DISTINCT (w.app_id, w.agent_id))::bigint AS n FROM workers w JOIN apps a ON a.id = w.app_id
-      WHERE NOT (${LIVE_APP}) AND w.retired_at IS NULL AND w.stranded_at IS NULL
+      WHERE a.deleted_at IS NOT NULL AND w.retired_at IS NULL AND w.stranded_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM app_agents aa WHERE aa.app_id = w.app_id AND aa.agent_id = w.agent_id)`;
   return Number(n);
+}
+
+/**
+ * W5's pairs: no ROW witness, and an import edge to the Agent from a live Agent installed by row in the App, judged whatever the
+ * App's and organization's state and licence-free (the one-hop derivation of `loadUnfilteredAppInstallationPage`: no
+ * recursive fold).
+ */
+async function importedHere(db: Db, pair: Pair): Promise<boolean> {
+  const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
+    SELECT count(*)::bigint AS n FROM app_agents aa JOIN agents pa ON pa.id = aa.agent_id AND pa.deleted_at IS NULL
+      JOIN agent_imports ai ON ai.parent_agent_id = aa.agent_id AND ai.imported_agent_id = ${pair.agentId}
+      JOIN agents ia ON ia.id = ai.imported_agent_id AND ia.deleted_at IS NULL
+      WHERE aa.app_id = ${pair.appId}`;
+  return Number(n) > 0;
+}
+
+/** The witness the reconcile acts on, or 'skip' for a pair W5 owns. */
+async function judge(db: Db, pair: Pair) {
+  const witness = await resolveUnfilteredAppInstallation(db, pair.appId, pair.agentId);
+  if (witness?.installationKind === 'ROW') return witness;
+  if (witness || (await importedHere(db, pair))) return 'skip' as const;
+  return null;
 }
 
 /** What the backfill would do, read only. Each count mirrors the reconcile's branch for the pair (installWorkers.ts). */
 export async function planInstallWorkersBackfill(db: Db): Promise<InstallWorkersBackfillPlan> {
   const plan: InstallWorkersBackfillPlan = {
     pairs: 0, make: 0, revive: 0, remark: 0, strand: 0, strandNamed: 0, strandHeld: 0, strandHost: 0, strandLiveGrants: 0,
-    derivedSkipped: 0, closedAppSkipped: await closedAppPairs(db),
+    derivedSkipped: 0, deletedAppSkipped: await deletedAppPairs(db),
   };
   for (const pair of await candidatePairs(db)) {
     plan.pairs += 1;
-    const witness = await resolveUnfilteredAppInstallation(db, pair.appId, pair.agentId);
-    if (witness && witness.installationKind !== 'ROW') { plan.derivedSkipped += 1; continue; }
+    const witness = await judge(db, pair);
+    if (witness === 'skip') { plan.derivedSkipped += 1; continue; }
     const workers = await db.worker.findMany({
       where: { appId: pair.appId, agentId: pair.agentId },
       select: { id: true, name: true, retiredAt: true, retiredReason: true, strandedAt: true, viaImportOfAgentId: true, heldByUserId: true, runBy: true },
@@ -105,19 +135,24 @@ export async function planInstallWorkersBackfill(db: Db): Promise<InstallWorkers
   return plan;
 }
 
-/** Run the reconcile on every candidate pair that is a row install or has no witness left; one transaction per pair. */
-export async function applyInstallWorkersBackfill(db: PrismaClient): Promise<InstallWorkersBackfillOutcome> {
-  const out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0 };
+/**
+ * Run the reconcile on every candidate pair that is a row install or has no witness left; one transaction per pair. `out` is
+ * filled as pairs commit, so a caller that sees a throw can say how far it got.
+ */
+export async function applyInstallWorkersBackfill(
+  db: PrismaClient,
+  out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0 },
+): Promise<InstallWorkersBackfillOutcome> {
   for (const pair of await candidatePairs(db)) {
-    out.pairs += 1;
     const done = await db.$transaction(async (tx) => {
-      // Judged under the install structure's locks (the reconcile takes them again, a no-op wait) and by the reconcile's own
-      // witness read, so a row an install or uninstall adds or removes meanwhile is seen as committed.
+      // Judged under the install structure's locks (the reconcile takes them again, a no-op wait), so a row or edge an act
+      // adds or removes meanwhile is seen as committed: the skip and `make` are never decided on a witness that is gone.
       await lockAppInstallation(tx, pair.appId, pair.agentId);
-      const witness = await resolveUnfilteredAppInstallation(tx, pair.appId, pair.agentId);
-      if (witness && witness.installationKind !== 'ROW') return null;
+      const witness = await judge(tx, pair);
+      if (witness === 'skip') return null;
       return reconcileInstallWorkers(tx, { ...pair, byUserId: null, make: witness !== null, onNoWitness: 'strand' });
-    });
+    }, PAIR_TX);
+    out.pairs += 1;
     if (!done) { out.derivedSkipped += 1; continue; }
     if (done.created) out.made += 1;
     out.revived += done.revived.length;

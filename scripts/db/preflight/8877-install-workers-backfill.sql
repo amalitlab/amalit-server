@@ -1,17 +1,19 @@
 -- amalit-server#8877 (#6382 W4): read-only production preflight for scripts/db/backfill-install-workers-8877.ts.
 -- The same counts as the script's dry run, one row, counts only (no id, name or content); the test
 -- scripts/db/backfill-install-workers-8877.test.ts pins that this file and the dry run agree on a fixture of every case.
---   pairs               : pairs judged (every row install, and every pair with a non-retired unstranded Worker, in live Apps)
+--   pairs               : pairs judged (every row install, and every pair with a non-retired unstranded Worker, in Apps
+--                         not deleted; an uninstalled App is in scope, its reinstall makes its pairs read installed again)
 --   make                : (a) row installs that get a default Worker
 --   revive              : (a) UNINSTALL Workers of row installs that the reconcile revives
 --   remark              : non-retired Workers of row installs whose import marker or stranded mark is rewritten
 --   strand ... strand_host, strand_live_grants : (b) Workers stranded (QAGM = b receipt), and the live grants they hold (kept)
---   derived_skipped     : pairs installed only by import (W5, #8878)
---   closed_app_skipped  : pairs with a live Worker and no row in a deleted or uninstalled App
--- Witnesses as resolveUnfilteredAppInstallation reads them: a row whose Agent is live; else an import edge to a live Agent
--- from a live Agent with a row in the App, the App in a live organization.
+--   derived_skipped     : pairs with no row and an import edge into the App (W5, #8878)
+--   deleted_app_skipped : pairs with a live Worker and no row in a deleted App
+-- Witnesses as the backfill judges them: a row whose Agent is live; else an import edge to the live Agent from a live Agent
+-- with a row in the App, one hop and licence-free (loadUnfilteredAppInstallationPage: no recursive fold), whatever the App's
+-- or organization's state. Run it read-only (the standing preflight row: default_transaction_read_only=on).
 WITH live_app AS (
-  SELECT a.id, a.organization_id FROM apps a WHERE a.deleted_at IS NULL AND a.uninstalled_at IS NULL
+  SELECT a.id FROM apps a WHERE a.deleted_at IS NULL
 ), pairs AS (
   SELECT aa.app_id, aa.agent_id FROM app_agents aa JOIN live_app la ON la.id = aa.app_id
   UNION
@@ -21,11 +23,10 @@ WITH live_app AS (
   SELECT p.app_id, p.agent_id,
     EXISTS (SELECT 1 FROM app_agents aa JOIN agents ag ON ag.id = aa.agent_id AND ag.deleted_at IS NULL
       WHERE aa.app_id = p.app_id AND aa.agent_id = p.agent_id) AS row_witness,
-    EXISTS (SELECT 1 FROM live_app la JOIN organizations o ON o.id = la.organization_id AND o.deleted_at IS NULL
-      JOIN app_agents aa ON aa.app_id = la.id JOIN agents pa ON pa.id = aa.agent_id AND pa.deleted_at IS NULL
+    EXISTS (SELECT 1 FROM app_agents aa JOIN agents pa ON pa.id = aa.agent_id AND pa.deleted_at IS NULL
       JOIN agent_imports ai ON ai.parent_agent_id = aa.agent_id AND ai.imported_agent_id = p.agent_id
       JOIN agents ia ON ia.id = ai.imported_agent_id AND ia.deleted_at IS NULL
-      WHERE la.id = p.app_id) AS import_witness
+      WHERE aa.app_id = p.app_id) AS import_witness
   FROM pairs p
 ), strand AS (
   SELECT w.* FROM judged j JOIN workers w ON w.app_id = j.app_id AND w.agent_id = j.agent_id
@@ -60,5 +61,5 @@ SELECT
                AND g.activated_at + make_interval(secs => x.lifetime_seconds) <= (clock_timestamp() AT TIME ZONE 'UTC'))))) AS strand_live_grants,
   (SELECT count(*) FROM judged WHERE NOT row_witness AND import_witness)                     AS derived_skipped,
   (SELECT count(DISTINCT (w.app_id, w.agent_id)) FROM workers w JOIN apps a ON a.id = w.app_id
-     WHERE NOT (a.deleted_at IS NULL AND a.uninstalled_at IS NULL) AND w.retired_at IS NULL AND w.stranded_at IS NULL
-       AND NOT EXISTS (SELECT 1 FROM app_agents aa WHERE aa.app_id = w.app_id AND aa.agent_id = w.agent_id)) AS closed_app_skipped;
+     WHERE a.deleted_at IS NOT NULL AND w.retired_at IS NULL AND w.stranded_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM app_agents aa WHERE aa.app_id = w.app_id AND aa.agent_id = w.agent_id)) AS deleted_app_skipped;
