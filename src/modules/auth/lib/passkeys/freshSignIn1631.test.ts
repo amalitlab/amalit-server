@@ -21,8 +21,8 @@ beforeEach(async () => {
   bob = (await db.user.create({ data: { handle: 'fresh-bob', roles: [] } })).id;
 });
 
-const consume = (browserNonceHash: string, actingUserId: string, purpose: FreshSignInPurpose = 'register') =>
-  db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash, actingUserId, purpose }));
+const consume = (browserNonceHash: string, actingUserId: string, purpose: FreshSignInPurpose = 'register', strong?: Parameters<typeof consumeFreshSignIn>[1]['strong']) =>
+  db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash, actingUserId, purpose, ...(strong ? { strong } : {}) }));
 
 /** Move a row's times back, past the guard, to simulate age. */
 async function age(id: string, seconds: number) {
@@ -121,7 +121,7 @@ describe('IdP leg', () => {
   it('revoke accepts an IdP sign-in', async () => {
     const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
-    expect(await consume(BROWSER_A, alice, 'revoke')).toMatchObject({ method: 'google' });
+    expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toMatchObject({ method: 'google' }); // #9067: the caller names the strong ones
   });
 });
 
@@ -148,7 +148,10 @@ describe('email leg', () => {
 describe('guard', () => {
   it('the migration and both schema-push paths carry the same guard', () => {
     const guard = readFileSync('prisma/fresh-sign-in-invariants.sql', 'utf8');
-    expect(readFileSync('prisma/migrations/20261021080000_fresh_sign_ins/migration.sql', 'utf8').endsWith(guard)).toBe(true);
+    // amalit-server#9061 widened consumed_for: its migration carries the file's shape check verbatim (not the trigger
+    // function, whose later search_path pin a re-create would drop).
+    const shape = /ALTER TABLE "fresh_sign_ins" DROP CONSTRAINT IF EXISTS "chk_fresh_sign_in_shape";[\s\S]*?\n\);\n/.exec(guard)![0];
+    expect(readFileSync('prisma/migrations/20261227140000_provider_sign_in_records/migration.sql', 'utf8')).toContain(shape);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir fresh-sign-in-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
     expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('fresh-sign-in-invariants.sql');

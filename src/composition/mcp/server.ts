@@ -1,27 +1,22 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from '../../shared/mcp/disabledTools.js';
+import { offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
-import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
-import { unrelatedPublicWhere } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
+import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { GraphQLError } from 'graphql';
-import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
+import { type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
 import { registerAgentDefinitionTools } from '../../modules/platform/mcp/agentDefinitionTools.js';
 import { chatByline } from '../../modules/platform/mcp/chatByline.js';
-import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
 import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { log } from '../../shared/lib/log/index.js';
-import { currentToolName, listedAnswer } from '../../shared/mcp/renamedToolNames.js';
-import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { collectNodeWriteWarnings, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
 import { mcpDoorCtx, mcpRecoveryCtx, mcpScopeCtx } from '../../modules/core/mcp/callContext.js';
@@ -33,10 +28,17 @@ import {
   composeUrnV2,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
-import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
-import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, observeTransportSends, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
-import { runInFlightCall } from './sessionlessInFlight.js';
+import { installToolServing } from './toolServing.js';
+import {
+  ACTOR_NEUTRAL_TOOLS,
+  namedSessionRefusalResult,
+  SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS,
+  unboundSessionWriteRefusal,
+  withReadSessionField,
+  withSessionField,
+} from './sessionArgument.js';
+export { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS };
 import {
   emitNodeUrnV2,
   nodeUrnRoundTrips,
@@ -51,6 +53,8 @@ import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.
 import { registerChannelTools } from './channelTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
 import { registerRunTools } from './runTools.js';
+import { registerStartSessionTool, registerEndSessionTool } from './sessionTools.js';
+import { registerSearchTool, registerCreateAppMemoryTool } from './searchAndAppMemoryTools.js';
 import { registerActiveMemoryTool, registerServerAppOrgTools, registerActiveScopeTool, registerWhoamiTool, oneLineText, workerPortalUrl } from './selectionTools.js';
 import { registerSyncGraphTool } from './syncGraphTool.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
@@ -66,6 +70,8 @@ import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
+import { bindCallSessionApp, withCallSessionApp } from '../../shared/lib/callSessionApp.js';
+import { attachSessionApp } from './sessionApp.js';
 import {
   type AppResolution,
 } from '../../modules/auth/auth/user-app-resolution.js';
@@ -76,14 +82,11 @@ import {
 } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
 import {
-  createMemoryRefusalText,
   refusalResult,
   toolErrorResult,
   withToolErrorBoundary,
 } from '../../modules/core/mcp/toolError.js';
 import { EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE } from '../../modules/core/mcp/eventCodeRef.js';
-import { scopeNoteLine } from '../../modules/core/mcp/searchScopeNote.js';
-import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { moduleManifests } from '../modules.js';
@@ -98,13 +101,9 @@ import {
 } from '../../modules/core/mcp/coreToolShapes.js';
 import {
   TEAM_CHAT_MONITOR_MAX_TARGETS,
-  SHAPE_HADRON_SEARCH,
-  SHAPE_HADRON_CREATE_APP_MEMORY,
   SHAPE_HADRON_LIST_CHANNELS,
-  SHAPE_HADRON_START_SESSION,
   SHAPE_HADRON_CREATE_RESUME_CLAIM,
   SHAPE_HADRON_RESUME_SESSION,
-  SHAPE_HADRON_END_SESSION,
   SHAPE_HADRON_CAST_WORKER,
   SHAPE_HADRON_CHANNEL_POST,
   SHAPE_HADRON_CHANNEL_READ,
@@ -123,11 +122,7 @@ import {
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 
-/**
- * #6070: `amalit_start_session`'s refusal when its `app` argument and the session the request names (X-Amalit-Session,
- * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
- */
-export const SESSION_APP_CONFLICT = 'session_app_conflict';
+export { SESSION_APP_CONFLICT } from './sessionTools.js';
 
 /**
  * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
@@ -140,16 +135,7 @@ function multipleAppsWayOut(): string {
 import {
   canReadMemory,
   EXPLICIT_REF,
-  getAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
-import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
-import { searchCredentialOwner } from '../../modules/platform/lib/global-search/credentialOwner.js';
-import {
-  normalizeEntityTypes,
-  normalizeFields,
-  type SearchPrincipal,
-} from '../../modules/platform/lib/global-search/index.js';
-import { getMemberOrgIds } from '../../modules/auth/lib/auth/memberOrgIds.js';
 import {
   isSessionLive,
   loadLastEventBySession,
@@ -166,18 +152,12 @@ import { resolveAgentRef } from '../../modules/platform/lib/entityRef/agentRef.j
 import { readAgentBindBriefing } from '../../modules/platform/lib/bootPrompt/agentBind.js';
 import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef.js';
 import {
-  AgentNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
 } from '../../modules/team/lib/workerHandoff.js';
-import {
-  writeSessionHandoff,
-  endSessionFirstWins,
-  resolveStartSessionAppRef,
-} from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
@@ -567,73 +547,13 @@ export function createMcpServerInstance(
     }
   };
 
-  // ── #1701: the caller-session gate on every writing tool ─────────────────
-  //
-  // The connection binding (DAC) credits writes to the worker a connection is
-  // bound to. A host that multiplexes several chat sessions over ONE
-  // connection breaks that silently: every chat session's writes went to
-  // whichever worker bound last. So every tool that can write takes an
-  // optional `session` — the caller saying who it is, validated by the same
-  // shared gate as the X-Amalit-Session header — and, on a connection bound
-  // to more than one actor, a writing call that does not say is REFUSED
-  // instead of guessed at.
-  //
-  // FAIL-CLOSED by construction: a tool is gated unless it is listed below as
-  // one that writes nothing on the caller's behalf. A new tool therefore gets
-  // the gate without anyone remembering to add it; forgetting the other way
-  // only costs an ambiguous caller one `session` argument.
-  const ACTOR_NEUTRAL_TOOLS = new Set([
-    // Reads and searches.
-    'amalit_search', 'amalit_list_memories', 'amalit_server_info', 'amalit_list_apps', 'amalit_list_scopes',
-    'amalit_scope_explain', 'amalit_list_channels', 'amalit_register_list', 'amalit_find_nodes', 'amalit_get_node',
-    'amalit_get_nodes', 'amalit_get_next_node', 'amalit_match_paths', 'amalit_agent_boot_prompt', 'amalit_list_nodes', 'amalit_get_object', 'amalit_find_objects',
-    'amalit_get_run', 'amalit_whoami', 'amalit_channel_read', 'amalit_team_chat_read', 'amalit_team_chat_search',
-    'amalit_list_workers', 'amalit_get_worker', 'amalit_team_work_items',
-    'amalit_list_comments', 'amalit_get_comment', 'amalit_team_chat_mark_read',
-    'amalit_list_recovery_nodes', 'amalit_list_recovery_edges', 'amalit_get_recovery_node',
-    // #1705 — agent-task reads (each takes its own optional session).
-    'amalit_task_get', 'amalit_task_list', 'amalit_team_events',
-    // #1706 — availability read (its own optional session).
-    'amalit_team_availability',
-    // #1707 — the team roster read (its own optional session).
-    'amalit_team_roster',
-    // #1926 — the stall schedule read (its own optional session).
-    'amalit_stall_schedule_get',
-    // #1747 — ticker reads (each takes its own optional session; wake settings enforces the write rule itself).
-    'amalit_ticker_list', 'amalit_worker_wake_settings', 'amalit_due_wakes', 'amalit_delivery_settings_get',
-    // #2024 — the Agent ticker-template list (a read through the Agent's own gate).
-    'amalit_agent_ticker_template_list', 'amalit_agent_ticker_subscription_list',
-    // #2022 — the stop-signal list (its own optional session).
-    'amalit_stop_signal_list',
-    // #1562 — the page-monitor watch list (acts as the connection's user; writes nothing).
-    'amalit_web_poll_list',
-    // #3711 — amalit_create_grant acts as the person and clears any worker binding itself (src/mcp/grantTools.ts); no session argument.
-    'amalit_create_grant',
-    'amalit_list_secrets', 'amalit_get_secret', // #3998: metadata reads, never a reveal or write.
-    // Per-connection selections and key handling: nothing authored.
-    'amalit_set_active_memory', 'amalit_set_active_app', 'amalit_set_active_org', 'amalit_set_active_scope',
-    'amalit_unlock_memory', 'amalit_lock_memory',
-    // Binding itself: it is how a caller SAYS who it is.
-    'amalit_start_session',
-    // #1956 — recovering a binding is binding: it is how a fresh context says who it is.
-    'amalit_resume_session',
-  ]);
   /**
    * #5857 (H2): the actor-neutral tools that do NOT take `session` on the sessionless path, and why. Everything else in
    * the neutral list takes it; a test walks the registered tools, so a tool added without the argument and not listed
    * here fails (the rule is fail-closed, like the writer gate above).
    */
   const SESSIONLESS_NO_SESSION_ARGUMENT = SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS;
-  /** The answer to every tool call of a request that named a session that is not one of the caller's open sessions. */
-  const namedSessionRefusal = (toolName: string) => ({
-    isError: true as const,
-    content: [{
-      type: 'text' as const,
-      text:
-        `[session_not_bound] ${toolName}: the named session is not one of your open sessions (it may have ended, gone dormant, ` +
-        'or belong to someone else). Nothing was read or written. amalit_whoami lists your open sessions and their handles.',
-    }],
-  });
+  const namedSessionRefusal = namedSessionRefusalResult;
   /**
    * #7757: a session NAMED in a tool's own argument (`session`, or `amalit_end_session`'s `id`) by handle is turned into its
    * id here, through the one resolver ({@link resolveNamedSessionOutcome}: id first), before the gate or the tool judges
@@ -683,6 +603,29 @@ export function createMcpServerInstance(
    * never writes as the connection's worker. With no session named, an
    * ambiguous connection refuses. Returns a refusal, or null to proceed.
    */
+  /**
+   * amalit-server#9074 (QGV = A; cor:aut:020:02): before each tool call, a user's call inside a session of an App is marked
+   * with that App (held per call in the dispatch-boundary holder, `shared/lib/callSessionApp.ts`; never a field of the shared
+   * `auth`), which the MCP memory gates read to refuse the person's own personal and private memory of
+   * another App. The session is the one the request is in (named on it, or stored on the connection); a request that names none
+   * is credited to the one session the connection started and still holds. A connection that holds several is not credited
+   * (the #1701 gate already refuses its unnamed writes) and the call stays as it was. MCP only: nothing sets this for GraphQL.
+   */
+  const attachCallSessionApp = async (named?: string | null): Promise<void> => {
+    if (!auth.userId) { bindCallSessionApp(undefined); return; }
+    let credited: string | null = null;
+    if (!named && !mcpRequestSessionContext(auth).sessionId) {
+      const mcpSessionId = getSessionId();
+      if (mcpSessionId) {
+        // #9126 (choice: a note, no cache): one indexed read of the connection's live bindings per call that names no session.
+        // Cache it per request only if it is ever measured as a cost.
+        const live = await liveConnectionBindings(mcpSessionId, auth);
+        if (live.length === 1 && !connectionIsAmbiguous(mcpSessionId, live)) credited = live[0].sessionId;
+      }
+    }
+    await attachSessionApp(db, auth, { named, credited });
+  };
+
   const settleCallerSession = async (
     toolName: string,
     named: unknown,
@@ -707,17 +650,7 @@ export function createMcpServerInstance(
       }
       publishActor({ workerId: null, agentId: null });
       if (toolOwnsArgument) return null;
-      return {
-        isError: true as const,
-        content: [{
-          type: 'text' as const,
-          text:
-            `[session_not_bound] ${toolName}: session "${named}" is not one of your open sessions that can ` +
-            'attribute a write (it may have ended, gone dormant, or belong to someone else). Nothing was ' +
-            'written. Check amalit_whoami for your open sessions, or omit session to write as yourself on a ' +
-            'connection that is not shared.',
-        }],
-      };
+      return unboundSessionWriteRefusal(toolName, named);
     }
     const ambiguous = currentActorAmbiguity();
     if (!ambiguous) return null;
@@ -751,6 +684,8 @@ export function createMcpServerInstance(
       // session is its own by either spelling and any other session's handle still resolves to another id and is refused.
       // Only a credential's call pays the read; the handler still gets the input as sent.
       const guarded = withToolErrorBoundary(toolName, async (input, extra) => {
+        // #9074: inside the error boundary, so a fault reading the session answers the generic internal error, never its raw text.
+        await attachCallSessionApp();
         let judged = input;
         if (auth.workerCredential) {
           judged = await canonicalSessionArgument(judged, 'session');
@@ -763,9 +698,14 @@ export function createMcpServerInstance(
       // Read per call: `auth` is the connection's, refreshed per request.
       // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
       // never outlives the call that built it.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
-        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs));
+      // #9074: and its own session-App holder, so a call in a batch never reads a sibling's.
+      // The request's own session App is bound here, for EVERY tool, before any wrapper runs (a fail-safe default: a tool that
+      // reaches the gates by some other path still sees the session the request is in); the wrappers refine it for a session the call names.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withCallSessionApp(async () => {
+        return withMemoryAccessMemo(() => auth.appKeyId && auth.appId
+          ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
+          : guarded(...callArgs));
+      });
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -787,6 +727,9 @@ export function createMcpServerInstance(
         args[index] = async (input: unknown, extra: unknown) => {
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
+          // #9074: a session this read names in its own `session` argument decides for the call, when the caller holds it.
+          const namedRead = !addsSession && shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
+          await attachCallSessionApp(typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null);
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -851,6 +794,9 @@ export function createMcpServerInstance(
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
           if (asHuman && !(typeof named === 'string' && named.length > 0)) {
+            // #9126: this early return skips this wrapper's own attachCallSessionApp below. The call is still bound: the dispatch
+            // boundary attaches the request's session App before any wrapper runs (pinned in sessionAlone9126.test.ts). Both tools
+            // are registered off today; an issue that re-enables them must keep a case for an asMe post in a session of another App.
             publishActor({ workerId: null, agentId: null });
             return await callWarned(input, extra);
           }
@@ -864,6 +810,8 @@ export function createMcpServerInstance(
           // `amalit_start_session` and `amalit_resume_session` are neutral tools: they take the other wrapper and never
           // reach this gate, so a stale header cannot lock a caller out of them.
           if (!boundByArgument && name !== 'amalit_end_session' && auth.requestSession?.headerRefused === true) return namedSessionRefusal(name);
+          // #9074: the session the call is in, bound for this call only: the one it named (accepted just above), else the request's.
+          await attachCallSessionApp(boundByArgument ? footerSession ?? null : null);
           // #1769: the gate's own argument is spent once the actor is settled.
           // A tool that spreads its args into a write (the governed doors) would
           // otherwise carry it into the node row. Only when the gate added it:
@@ -889,128 +837,16 @@ export function createMcpServerInstance(
   // (the client reads an `Input validation error` result). (2) It throws a JSON-RPC invalid-params error from `tools/call` itself
   // for an unknown or disabled tool. Both record `mcp` / `INVALID_PARAMS` (the JSON-RPC code the client reads) and rethrow, so the
   // client's answer is unchanged. The SDK methods are patched through casts and checked here, so a rename fails at once, loudly.
-  {
-    const INVALID_PARAMS_CODE = -32602; // JSON-RPC invalid params (the SDK's ProtocolErrorCode.InvalidParams)
-    const refusedBeforeAnyHandler = async () => {
-      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
-    };
-    const sdk = server as unknown as { validateToolInput?: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
-    if (typeof sdk.validateToolInput !== 'function') throw new Error('#5814: the MCP SDK no longer has validateToolInput; the invalid-arguments use record must be re-pointed');
-    const validate = sdk.validateToolInput.bind(sdk);
-    sdk.validateToolInput = async (tool, args, name) => {
-      try {
-        return await validate(tool, args, name);
-      } catch (e) {
-        await refusedBeforeAnyHandler();
-        throw e;
-      }
-    };
-    // The SDK installed its `tools/call` handler when the server was built (capabilities.tools), before any patch could see it:
-    // wrap setRequestHandler, then ask the SDK to install its handlers again so the wrapped one is the one that serves.
-    const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
-    if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
-    const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
-    // #6858 F1: the SDK checks a `tools/call` envelope (a missing `params` or `name`, a `name` that is no string, `arguments`
-    // that are no object) in the wrapper it puts around every registered handler, before `serveCallByName` runs. A host key's
-    // malformed call must still get the typed refusal and its one use row (cor:agt:070:07: calls the platform refuses), so the
-    // guard below sits in front of that wrapper. A call that reaches `serveCallByName` is refused there, once; the guard acts
-    // only when the SDK threw before that (an envelope it would not take). Plain App keys and user keys keep the SDK's `-32602`.
-    const callIdOf = (ctx: unknown) => (ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id;
-    const reachedCallIds = new Set<unknown>();
-    const sdkServer = mcp.server as unknown as { _wrapHandler?: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => (request: unknown, ctx: unknown) => Promise<unknown> };
-    if (typeof sdkServer._wrapHandler !== 'function') throw new Error('#6858: the MCP SDK no longer has _wrapHandler; the host-key refusal of a malformed tools/call must be re-pointed');
-    const sdkWrap = sdkServer._wrapHandler.bind(sdkServer);
-    sdkServer._wrapHandler = (method, handler) => {
-      const wrapped = sdkWrap(method, handler);
-      if (method !== 'tools/call') return wrapped;
-      return async (request, ctx) => {
-        const id = callIdOf(ctx);
-        try {
-          return await wrapped(request, ctx);
-        } catch (e) {
-          if (!reachedCallIds.has(id) && auth.appKeyId && auth.appId) {
-            await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
-          }
-          throw e;
-        } finally {
-          reachedCallIds.delete(id);
-        }
-      };
-    };
-    const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
-      // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
-      // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
-      // refusal and one use row. The check is fresh because `refuseHostKeyOnMcp` reads the key's scopes from the database on
-      // every call (not from `auth`), so a scope granted on an open connection refuses its next call. tools/list is not wrapped.
+  installToolServing(server, {
+    inFlight: opts.inFlight,
+    refuseHostKey: async () => {
       if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
-      try {
-        return await handler(request, ctx);
-      } catch (e) {
-        // Only a thrown protocol error reaches here (the SDK answers handler faults as results): an unknown or disabled tool.
-        // A URL-elicitation request is no refusal.
-        if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
-        throw e;
-      }
-    };
-    // #6356: on the sessionless path each call runs under its own in-flight slot and the call deadline, outside every
-    // other wrapper, so the deadline bounds the whole call and its typed refusal reaches the caller as a JSON-RPC error
-    // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
-    // place of the SDK's own.
-    const inFlight = opts.inFlight;
-    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
-    // when it is registered, with the call's outcome; the request line is written when the response closes.
-    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
-    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
-    // #4534 step 4: the one place a call's tool name is translated. A former name becomes the current one here, in front
-    // of the in-flight slot, the host-key refusal, the SDK's lookup and every gate a tool was registered with, so none of
-    // them can answer the two names differently.
-    const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
-      const params = (sent as { params?: { name?: unknown } } | null)?.params;
-      const translated = currentToolName(params?.name);
-      // #7861 item 2: a tool this deployment does not serve (signing off) stays under the name the caller sent, so its
-      // refusal names that name, as a switched-off tool's does; the code is the SDK's -32602 for both spellings.
-      const name = typeof translated === 'string' && Object.hasOwn(registeredTools, translated) ? translated : params?.name;
-      const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
-      // #7861 item 1: one line per call made by a former name (evidence for the alias-removal PR, which the client repos
-      // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
-      // #8355 (QZO = app, Holger 2026-12-24): the App id too, so the count says which App still calls a former name; null for a
-      // principal with no App selected. Never a user id, a key id or a client name (a string the caller chose).
-      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name, appId: auth.appId ?? null });
-      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
-      reachedCallIds.add(callIdOf(ctx));
-      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
-      try {
-        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
-          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-        })();
-        setWorkOutcome(toolResultOutcome(result));
-        return result;
-      } catch (e) {
-        setWorkOutcome(jsonRpcErrorOutcome(e));
-        throw e;
-      }
-    });
-    const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
-      return listedAnswer(await handler(request, ctx));
-    };
-    mcp.server.setRequestHandler = (method, handler) =>
-      setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);
-    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
-    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
-    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
-    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
-    const connectProtocol = protocol.connect.bind(protocol);
-    protocol.connect = async (transport) => {
-      observeTransportSends(transport, noteJsonRpcSent);
-      return connectProtocol(transport);
-    };
-    mcp.server.removeRequestHandler('tools/list');
-    mcp.server.removeRequestHandler('tools/call');
-    mcp._toolHandlersInitialized = false;
-    mcp.setToolRequestHandlers();
-  }
+    },
+    recordInvalidParams: async () => {
+      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+    },
+    appId: () => auth.appId ?? null,
+  });
 
   /** #3082: the 25 disabled team tools of this file register through `off` (see src/shared/mcp/disabledTools.ts). */
   const off = offTeamTool(server);
@@ -1583,77 +1419,7 @@ export function createMcpServerInstance(
     pinActiveApp(app.id, app.organizationId, 'session');
   }
 
-  // ── amalit_search ─────────────────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_search',
-    "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use amalit_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds. A search leaves out the PUBLIC memories you have no tie to (your organization owns or subscribes to them, or an App you take part in reaches them); a platform role is not a tie. Reading one by URN is unchanged.",
-    SHAPE_HADRON_SEARCH,
-    async ({ query, entityTypes, fields, limit, scope }) => {
-      if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
-
-      // createTestableMcpServer bypasses zod — normalize args defensively.
-      const q = typeof query === 'string' ? query : '';
-      const types = normalizeEntityTypes(entityTypes);
-      const flds = normalizeFields(fields);
-      const lim = typeof limit === 'number' ? limit : undefined;
-
-      // Same access gates as the GraphQL globalSearch resolver — see the
-      // rationale there. App-Key callers (no userId) get no org-read → [].
-      const isPlatformAdmin = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
-      const accessibleMemoryIds = await getAccessibleMemoryIds(db, auth);
-      // The caller's own member orgs (admin or not) — the org allow-list for
-      // non-admins, and the #609 hidden-org carve-out for admins.
-      const memberOrgIds = auth.userId ? await getMemberOrgIds(db, auth.userId, auth.impersonation?.orgId) : [];
-      const orgIds = isPlatformAdmin ? null : memberOrgIds;
-      // Spec 049 Phase 3 — the ladder narrows the memory + node slices; a
-      // scope's list is already ∩ access (S2), so handing it over narrows only.
-      let scopeRes: SearchScopeResolution | null = null;
-      try {
-        scopeRes = await mcpSearchScope(scope, false);
-      } catch (e) {
-        if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
-        throw e;
-      }
-      const principal: SearchPrincipal = {
-        viewerUserId: auth.userId ?? null,
-        isPlatformAdmin,
-        accessibleMemoryIds: scopeRes?.memoryIds ?? accessibleMemoryIds,
-        orgIds: scopeRes?.kind === 'global' && scopeRes.orgScopeId ? [scopeRes.orgScopeId] : orgIds,
-        viewerOrgIds: memberOrgIds,
-        orgScopeId: scopeRes?.kind === 'global' ? scopeRes.orgScopeId : null,
-        // #470: the same leave-out as the GraphQL surface; with no scope the set above is the whole accessible list (an admin's
-        // too, since #6715 it is never `null`), so the engine applies it.
-        leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
-        // Same bound as the GraphQL surface: an impersonated session reads only its one org.
-        impersonationOrgId: auth.impersonation?.orgId ?? null,
-        // hadron-internal#207: the same owner bound as the GraphQL surface for a worker session's credential.
-        credentialOwner: await searchCredentialOwner(db, auth),
-      };
-
-      const { hits, degraded } = await globalSearch(
-        db,
-        { query: q, entityTypes: types, fields: flds, limit: lim },
-        principal,
-      );
-
-      const scopeNote = scopeRes ? `${scopeNoteLine(scopeRes)}\n\n` : '';
-      const note = degraded.length
-        ? `\n\n${degraded.map((d) => `[degraded] ${d}`).join('\n')}`
-        : '';
-      if (hits.length === 0) {
-        return textResult(`${scopeNote}No results for "${q}".${note}`);
-      }
-      const lines = hits.map((h) => {
-        const label = h.urn ?? h.id;
-        const name = h.name ? ` — ${h.name}` : '';
-        return `- [${h.entityType}] **${label}**${name} (matched ${h.matchedField}, score ${h.score.toFixed(2)})`;
-      });
-      return textResult(
-        `${scopeNote}${hits.length} result${hits.length === 1 ? '' : 's'} for "${q}":\n\n${lines.join('\n')}${note}`,
-      );
-    },
-  );
+  registerSearchTool(server, { auth, searchScope: mcpSearchScope }); // #46 slice 3
 
   // core's tools register through its manifest, each group where the pinned tool list has it (#7499).
   const coreTools = moduleManifests.core.mcpTools;
@@ -1684,30 +1450,7 @@ export function createMcpServerInstance(
 
   coreTools.createMemory(coreMcpHost); // amalit_create_memory (#7499)
 
-  // #2661: one creation policy, delegated to the GraphQL resolver.
-  server.tool(
-    'amalit_create_app_memory',
-    'Create a NEW app-class memory in an App with an installed Agent. Requires the owning org ADMIN/OWNER or the actual owner of a user-owned App acting as themselves, outside a worker session. App keys, runs and impersonation are refused. No existing-memory attachment. App participants read and write it; the Agent owner gains no access. Does not select the new memory.',
-    SHAPE_HADRON_CREATE_APP_MEMORY,
-    async ({ app, name, shortDescription, description, tags }) => {
-      const ctx: Context = {
-        db, userId: auth.userId,
-        workerCredential: auth.workerCredential,
-        clientId: auth.clientId,
-        appId: auth.appId, appKeyId: auth.appKeyId,
-        ...mcpRequestSessionContext(auth),
-        apiKeyId: auth.apiKeyId, signInId: auth.signInId,
-        roles: auth.roles, organizationId: auth.organizationId,
-        impersonation: auth.impersonation,
-      };
-      try {
-        const created = await resolvers.Mutation.createAppMemory({}, { appRef: app, name, shortDescription, description, tags }, ctx);
-        return textResult(`Memory created: ${safeEmitEntityUrnV2('memory', created.urn)} (class: app, id: ${created.id}).`);
-      } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'amalit_create_app_memory:resolver');
-      }
-    },
-  );
+  registerCreateAppMemoryTool(server, { auth }); // #46 slice 3
 
   coreTools.contentValidation(coreMcpHost); // amalit_record_content_validation (#7499)
 
@@ -2088,146 +1831,7 @@ export function createMcpServerInstance(
     return `${sharedConnectionNote}\n${sessionLabel}: ${session.id} (pass as \`session\` on a write to attribute it)${workerLine}`;
   }
 
-  /** #7430: the refusal of a bind to an Agent, the same for one that does not exist, one hidden and one not installed. */
-  const AGENT_NOT_BINDABLE_TEXT =
-    '[AGENT_NOT_FOUND] No Agent you may bind to matches. You may bind to an Agent installed in the session\'s App or one ' +
-    'you manage. The session\'s App is the one `app` names (an App id or URN), else the selected one. Nothing was changed.';
-
-  // ── amalit_start_session ──────────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_start_session',
-    'Start a session: a record of this stint that later tool calls can name for attribution. Pass `agent` to work as an Agent in this chat (#7430, cor:agt:020:03): the answer carries the Agent\'s boot prompt, which you adopt for the rest of the session, and names its tasks and processes; every write that names the session is credited to you and the Agent. Any number of chats may be bound to one Agent. You may bind to an Agent installed in the session\'s App or one you manage; any other answers AGENT_NOT_FOUND, exactly like one that does not exist. Pass `workerRef` instead to work as a named worker, a WORKER SESSION, as the CLI\'s bind does: a worker has one live session, so a taken one refuses WORKER_TAKEN. With neither it is a plain session, credited to nobody but you. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with amalit_end_session. Starting a session PINS its App as the active App for this session, so no amalit_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A host\'s launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written.',
-    SHAPE_HADRON_START_SESSION,
-    async ({ description, app: givenApp, agent: givenAgent, type, repo, branch, prNumber, customerId, language, llmModel, family, accountLabel, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
-      // #3082 (V7 R2), narrowed by #7430: a launch grant is the host's, and MCP does not redeem one. The FIRST statement, so
-      // the answer is the same whether the grant exists and nothing is read or consumed. It counts even when empty, because
-      // the resolver keys on `!= null`.
-      if (launchGrant != null) {
-        return {
-          ...refusalResult(
-            `[${MCP_WORKER_BINDING_UNSUPPORTED}] MCP does not redeem a launch grant. The host redeems it with the CLI: ` +
-              '`amalit team session start --as <worker> --tool <tool>`. Nothing was changed.',
-          ),
-          structuredContent: { error: { code: MCP_WORKER_BINDING_UNSUPPORTED, message: 'MCP does not redeem a launch grant.' } },
-        };
-      }
-      // A blank reference reads as absent, as the resolver reads it.
-      const agentArg = givenAgent?.trim() || undefined;
-      const workerArg = givenWorkerRef?.trim() || undefined;
-      restoreSelectedApp();
-      // #6070 (cor:acl:020:01 step 0): an App named in the call needs no selection, and outranks one. It is judged by the
-      // resolver's appRef gate below (the participation gate as the caller stands now; an App key only its own App), so
-      // skipping the selection check here admits nothing the GraphQL door does not. A blank argument reads as absent.
-      const appArg = givenApp != null && givenApp.trim() !== '' ? givenApp.trim() : undefined;
-      // Spec 026 / D-2026-05-21-003 strict tool: a PLAIN session needs its App named or selected. A bind does not: a worker
-      // belongs to one App (#1005, #1597), and an Agent the caller manages binds in no App (#7430). An Agent that only an
-      // install would admit is refused by the bind gate, with the hint below.
-      if (!appArg && !agentArg && !workerArg) {
-        const appScopeError = requireAppScope();
-        // #6070: the ambiguity refusal says the in-call argument exists, so a caller whose selection cannot outlive its
-        // request (sessionless, no stored selection) is not left with only the route that cannot work for it.
-        if (appScopeError) {
-          return {
-            ...appScopeError,
-            content: appScopeError.content.map((c, i) => (i === 0
-              ? { ...c, text: `${c.text} amalit_start_session also takes \`app\` (an App id or URN) to name the App in this call.` }
-              : c)),
-          };
-        }
-      }
-
-      // #940: delegate to the GraphQL resolver (findings:node-write-surface-
-      // invariants — MCP tools delegate, never re-implement), so the worker
-      // binding runs the ONE gated path: App-membership checks, WORKER_RETIRED,
-      // SESSION_WORKER_NOT_IN_APP, and the WORKER_TAKEN informed-takeover
-      // refusal (cor:agt:020:03) are all the server's, and this surface can
-      // never drift from the GraphQL one. The direct db.session.create this
-      // replaces predated the worker model; the resolver stamps the same
-      // appId/userId attribution (#931) from the same ctx fields.
-      // Hoisted so the briefing lookup below resolves Worker.prompt under the
-      // SAME principal that started the session — the prompt is gated, and
-      // re-deriving a context risks the two diverging.
-      const mcpCtx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        ...mcpContextSessionFields(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        // #7430: the bind gate judges these. Dropped, an App key would read as nobody and a support view as its target.
-        appKeyId: auth.appKeyId ?? undefined,
-        impersonation: auth.impersonation ?? undefined,
-      };
-      try {
-        // #6070 (cor:acl:020:01: two references that disagree are refused with both named, never silently picked): a
-        // session this sessionless request NAMES (X-Amalit-Session) is a reference that carries its App. An `app`
-        // naming another App is refused before anything is written. Judged AFTER the argument's own gate, so an App the
-        // caller cannot reach answers the one unknown-App refusal and is never named back.
-        if (appArg && namedSessionId) {
-          const argAppId = await resolveStartSessionAppRef(mcpCtx, appArg);
-          const named = await db.session.findUnique({ where: { id: namedSessionId }, select: { id: true, handle: true, appId: true } });
-          if (named?.appId && named.appId !== argAppId) {
-            const apps = await db.app.findMany({ where: { id: { in: [argAppId, named.appId] } }, select: { id: true, urn: true } });
-            const urnOf = (id: string) => apps.find((a) => a.id === id)?.urn ?? id;
-            const namedLabel = named.handle ? `${named.id} (${named.handle})` : named.id;
-            return {
-              ...refusalResult(
-                `[${SESSION_APP_CONFLICT}] The app argument names ${urnOf(argAppId)}, but this request also names session ` +
-                  `${namedLabel}, which is in ${urnOf(named.appId)}. Name one App: drop \`app\` to start in the named session's App, ` +
-                  'or send this call without the session name to start in the App you named. Nothing was written.',
-              ),
-              structuredContent: { error: { code: SESSION_APP_CONFLICT, message: 'The app argument and the named session name different Apps.' } },
-            };
-          }
-        }
-        const session = await resolvers.Mutation.startSession(
-          {},
-          {
-            input: {
-              id: generateId(),
-              appRef: appArg,
-              agentRef: agentArg,
-              workerRef: workerArg,
-              type: type ?? undefined,
-              plan: description,
-              repo: repo ?? undefined,
-              branch: branch ?? undefined,
-              prNumber: prNumber ?? undefined,
-              customerId: customerId ?? undefined,
-              language: language ?? undefined,
-              llmModel: llmModel ?? undefined,
-              family: family ?? undefined,
-              accountLabel: accountLabel ?? undefined,
-              parentSessionId: parentSessionId ?? undefined,
-              prevSessionId: prevSessionId ?? undefined,
-              reportsTo: reportsTo ?? undefined,
-              force: force ?? undefined,
-            },
-            agentBindGate: true,
-          },
-          mcpCtx,
-        );
-
-        const receipt = await bindReceipt(session, mcpCtx);
-        // #5857: the friendly handle the server minted, so a chat on a sessionless connection can name this session
-        // (`session`, or the X-Amalit-Session header) without carrying the id.
-        const handleLine = (session as { handle?: string | null }).handle
-          ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
-          : '';
-        return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
-      } catch (e) {
-        // #7430: ONE answer for every Agent the caller may not bind to, whatever the reason or the form of the reference.
-        // The hint is part of the constant, so it says nothing about the Agent named.
-        if (e instanceof AgentNotFoundError) return refusalResult(AGENT_NOT_BINDABLE_TEXT);
-        const code = (agentArg || workerArg) && e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'session start failed'}`, 'amalit_start_session');
-      }
-    },
-  );
+  registerStartSessionTool(server, { auth, requireAppScope, adoptAppFromSession, namedSessionId, restoreSelectedApp, bindReceipt }); // #46 slice 2
 
   // ── #1956: resume claims ──────────────────────────────────────────────────────
 
@@ -2240,13 +1844,14 @@ export function createMcpServerInstance(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       } satisfies Context;
       try {
         const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
@@ -2270,13 +1875,14 @@ export function createMcpServerInstance(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       } satisfies Context;
       let r: Awaited<ReturnType<typeof resolvers.Mutation.resumeSession>>;
       try {
@@ -2310,174 +1916,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── amalit_end_session ────────────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_end_session',
-    'End a session, and for a worker-bound one write its closing HANDOFF (#1029) — the record the next stint of this worker inherits automatically at bind. This is the CLIENT operation that ends a WORKER SESSION. The reaper can also end a session whose non-null hard expiry passes, but amalit_start_session does not set one: its worker sessions remain OPEN until this tool is called. Ending your CHAT SESSION does not end a worker session (#1034). It ends the SESSION, not any HOLD: if a person bound the worker, the name stays theirs until released (#1050) and only they can bind it again. An App-key BIND takes no hold — a fact about the bind, not a promise about the worker afterwards, since an eligible user may have forced a binding meanwhile and taken the name. Archiving the Desktop window, closing the Claude Code session, or losing the conversation any other way leaves this binding open server-side until you call this tool. While open and recently active inside its idle window, it reads LIVE and adds the WORKER_TAKEN bind block. After the idle window, that session block falls away; any human HOLD remains independent until explicit release. Call this tool deliberately when you stop working, not when the window closes — by then it is too late to write a handoff, because the context that would compose one has gone. Pass `handoff` whenever you are stopping deliberately: what landed, what is open, what is blocked, what the next driver should not repeat. Route rather than restate — point at the live artifacts instead of summarizing them, since a restatement drifts while a pointer does not. The server owns where it goes; you supply the prose. A failed handoff write REFUSES the end and leaves the session open, so retrying is safe; ending with no handoff is a deliberate choice, and the next driver is told the stint ended without one.',
-    SHAPE_HADRON_END_SESSION,
-    async ({ id, summary, handoff, resumeClaim, inputTokens, outputTokens, turnCount, errorCount }) => {
-      // Spec 026 / D-2026-05-21-003 strict tool: paired with amalit_start_session.
-      //
-      // #1009: `id` IS the session, so scope is recoverable here with no new
-      // argument at all. This is the tool the gap stranded most sharply — after
-      // a reconnect a multi-App caller could neither continue the session nor
-      // END it, leaving the worker session open and blocking another bind while
-      // it still read live.
-      await adoptAppFromSession(id);
-      const appScopeError = requireAppScope();
-      if (appScopeError) return appScopeError;
-
-      const session = await db.session.findUnique({ where: { id } });
-      if (!session) return refusalResult('Session not found.');
-      // #931: same write gate as the GraphQL endSession — previously this raw
-      // update was ungated, so any App-scoped caller holding a session id
-      // could end another App's (or user's) session. Allowed: a PURE App-key
-      // principal for its own App's sessions, or the authenticated user the
-      // session is attributed to. The App branch requires the ABSENCE of a
-      // userId (#932 Codex P1): for OAuth/user callers requireAppScope()
-      // fills auth.appId from the user's active-App SELECTION, and that must
-      // not let co-members of an App end each other's sessions.
-      // #1934 (cor:agt:070:04): the App branch is the SHARED predicate the
-      // GraphQL gate uses — an App key ends only user-less sessions (#11860),
-      // never a host-launched one, and a key that ever held host:operate ends
-      // none — so the two cannot drift again.
-      const mayEnd = auth.userId
-        ? session.userId === auth.userId
-        : await appPrincipalSessionWriteAllowed(db, auth, session); // #1969: a host key's refusal is recorded
-      if (!mayEnd) {
-        return refusalResult(`Forbidden: session "${id}" belongs to a different App or user.`);
-      }
-
-      // #1956: a resume claim needs the caller's own open worker session. Judged BEFORE the handoff is written, so a
-      // refused claim leaves the session open with no handoff behind it; the claim is written after the handoff.
-      const claimRefused =
-        !!resumeClaim &&
-        (!auth.userId || !!auth.impersonation || session.userId !== auth.userId || !session.workerId || !session.appId || !!session.endedAt || !!session.deletedAt);
-      if (claimRefused) {
-        return textResult(
-          `No resume claim was written, so the session is STILL OPEN and was not ended: a claim needs your own open worker session. ` +
-            'End it without resumeClaim, or start the next stint by naming the worker.',
-        );
-      }
-
-      // #1029: the handoff goes through the SAME writer the GraphQL endSession
-      // uses, so the loc convention, the parent bootstrap and the session
-      // stamping cannot drift between the two surfaces. This tool does its own
-      // raw update rather than delegating to that resolver, which is exactly
-      // how two surfaces come apart — sharing the writer is what stops it here.
-      //
-      // Ordering is the safety property: written BEFORE the end, so a failure
-      // leaves the session open and retryable. Ending first and losing the
-      // prose is unrecoverable — the context that composed it ends with the
-      // stint.
-      const handoffBody = handoff?.trim();
-      if (handoffBody) {
-        if (!session.workerId) {
-          return textResult(
-            `Session "${id}" is not bound to a worker, so there is no continuity sequence to write a handoff to. ` +
-              'End it without one, or bind a worker next time.',
-          );
-        }
-        const mcpCtx: Context = {
-          db,
-          clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined,
-          workerCredential: auth.workerCredential,
-          apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-          appId: auth.appId ?? undefined,
-          ...mcpContextSessionFields(auth),
-          roles: auth.roles as Context['roles'],
-          organizationId: auth.organizationId ?? undefined,
-        };
-        try {
-          await writeSessionHandoff(mcpCtx, session.id, session.workerId, handoffBody);
-        } catch (e) {
-          // The session-still-open guidance stays; the Cause is shown only for a typed refusal, never a fault's detail (#1789).
-          const failure = toolErrorResult(e, () => e instanceof Error ? e.message : 'unknown', 'amalit_end_session:handoff');
-          return {
-            ...failure,
-            content: [{ type: 'text' as const, text:
-              `The handoff could not be written, so the session is STILL OPEN and was not ended — retry, or end without a handoff. ` +
-              `Cause: ${failure.content[0].text}` }],
-          };
-        }
-      }
-
-      // #1956: the resume claim, after the handoff and before the end, through the same writer as the GraphQL
-      // endSession. Eligibility was judged above, before the handoff.
-      let claimNote = '';
-      if (resumeClaim && auth.userId && session.workerId && session.appId) {
-        const { expiresAt } = await writeResumeClaim(db, { sessionId: id, appId: session.appId, workerId: session.workerId, holderUserId: auth.userId });
-        claimNote = `\nResume claim written: the next context recovers this worker with the CLI (\`amalit team session start\`, no --as) until ${expiresAt.toISOString()} (60 seconds, once).`;
-      }
-
-      // FIRST END WINS, through the SHARED writer the GraphQL resolver uses
-      // (#1050, hardened by PR #1055 review). Two reasons it is shared rather
-      // than reimplemented here: this tool having its own raw update is exactly
-      // how the guard ended up on one surface last time, and the decision
-      // cannot be made from the row read above — the reaper claims sessions
-      // with its own atomic update, so between that read and this write a
-      // session can go from live to reaped. Deciding from the stale read would
-      // report a clean end for a session the server had already expired AND
-      // overwrite the reaper's endedAt while leaving autoExpiredAt set.
-      const closed = await endSessionFirstWins(db as unknown as Context['db'], id, {
-        summary: summary ?? null,
-        inputTokens: inputTokens ?? null,
-        outputTokens: outputTokens ?? null,
-        turnCount: turnCount ?? null,
-        errorCount: errorCount ?? null,
-      });
-
-      // #1053: an ALREADY-ended session must not read as a fresh close —
-      // otherwise the receipt is a second false liveness signal, in the tool
-      // the guidance names as the loud one.
-      return textResult(
-        (!closed.endedByThisCall
-          ? `Session ${id} had ALREADY ended${closed.endedAt ? ` at ${closed.endedAt.toISOString()}` : ''}` +
-            ` (end reason: ${closed.endReason}).` +
-            ' Metrics were updated; the original end time stands. You were not bound when you' +
-            ' made this call — amalit_whoami lists what you are actually driving.'
-          : // #1034: name the KIND of session that just ended. This receipt is
-            // the last thing a driver reads before closing the window, and the
-            // failure it is placed against is the reverse order — closing the
-            // window and assuming this happened.
-            `${session.workerId ? 'Worker session' : 'Session'} ended: ${id} (end reason: ${closed.endReason})`) +
-          (handoffBody
-            ? '\nHandoff written — the next worker session bound to this worker receives it automatically.'
-            : session.workerId && closed.endedByThisCall
-              ? // #1100: a worker-bound end with `summary` set and `handoff`
-                // absent is almost certainly the mistake this receipt exists to
-                // catch — the caller wrote a closing note into a field no
-                // continuity path reads.
-                //
-                // Said HERE because it is the last moment the prose still
-                // EXISTS. This stint can no longer take a handoff (the sequence
-                // is append-only and the session has ended, so re-ending is
-                // refused — pinned by a test), but the caller can still bind
-                // again and end THAT session with it. Once the context goes,
-                // nothing can reconstruct it.
-                //
-                // My first draft of this told the caller to re-end the same
-                // session; the test written to pin that advice is what proved
-                // it refused (PR #1135). A remedy in a message is a promise —
-                // it needs a test like any other.
-                //
-                // Distinguished from an ordinary no-handoff end, which is a
-                // legitimate choice and keeps its quieter wording.
-                summary?.trim()
-                ? '\n⚠ No handoff written, but a `summary` was supplied — and `summary` is display-only.' +
-                  '\n  The next driver of this worker will receive NOTHING.' +
-                  '\n  This stint can no longer take one: the handoff sequence is append-only and this' +
-                  '\n  session has ended, so re-ending it is refused. If that prose was meant for whoever' +
-                  '\n  comes next, bind the worker again and end THAT session with `handoff` — while you' +
-                  '\n  still have the prose. See #1100.'
-                : '\n(No handoff written. The next driver will be told this stint ended without one.)'
-              : '') +
-          claimNote,
-      );
-    },
-  );
+  registerEndSessionTool(server, { auth, requireAppScope, adoptAppFromSession }); // #46 slice 2
 
   registerWhoamiTool(server, { ...selectionBase, getActiveMemoryUrn: () => activeMemoryUrn, scopeCtx }); // #46 slice 1
 
@@ -4196,51 +3635,3 @@ function ageOf(at: Date, now: Date = new Date()): string {
 // with this module's createMcpServerInstance, handed over here at load.
 registerMcpServerFactory(createMcpServerInstance);
 
-// ── #2260: the caller-session gate's `session` field, also built once ─────────
-// The #1701 gate adds an optional `session` field to every writing tool's shape. Rebuilding that spread per
-// instance would allocate a fresh object and a fresh field schema for every tool in every session and defeat the
-// sharing below, so the widened shape is memoised on the (shared) source shape's identity. A shape that is not
-// shared (one that captures per-session state and stays inline) gets its own entry that dies with it.
-const SESSION_PARAM_DESCRIPTION =
-  'Your worker session id (from amalit_start_session or amalit_whoami). Attributes this write to that ' +
-  'session\'s worker. Optional on a connection bound to one worker; REQUIRED when the connection carries ' +
-  'more than one worker\'s session (several chat sessions on one host), where a write without it is ' +
-  'refused SESSION_AMBIGUOUS (#1701).';
-/**
- * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
- *   - starting and resuming bind a session, they do not run inside one;
- *   - `amalit_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
- * Lock and unlock left this list in #6233: on the sessionless path they hold the key under the session the call names.
- */
-export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
-  'amalit_start_session', 'amalit_resume_session', 'amalit_create_grant',
-]);
-const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
-const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
-/**
- * #5857 (H2): the `session` argument of a READ tool on the sessionless path. The request layer resolves it (an id, or the
- * handle the server minted when the session opened) before the tool runs; a name that is not one of the caller's open
- * sessions answers `[session_not_bound]` and reads nothing.
- */
-const READ_SESSION_FIELD_SCHEMA = z.string().optional().describe(
-  'Your session, by id or by the handle amalit_start_session returned (amalit_whoami lists both). This call then runs in that ' +
-  'session\'s App, memory, organization and scope instead of the ones this connection last stored, which another chat on the ' +
-  'same client may have changed. A name that is not one of your open sessions is refused [session_not_bound] and nothing is read.',
-);
-const shapeWithReadSession = new WeakMap<object, Record<string, unknown>>();
-function withReadSessionField(shape: Record<string, unknown>): Record<string, unknown> {
-  let widened = shapeWithReadSession.get(shape);
-  if (!widened) {
-    widened = { ...shape, session: READ_SESSION_FIELD_SCHEMA };
-    shapeWithReadSession.set(shape, widened);
-  }
-  return widened;
-}
-function withSessionField(shape: Record<string, unknown>): Record<string, unknown> {
-  let widened = shapeWithSession.get(shape);
-  if (!widened) {
-    widened = { ...shape, session: SESSION_FIELD_SCHEMA };
-    shapeWithSession.set(shape, widened);
-  }
-  return widened;
-}

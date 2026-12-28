@@ -70,11 +70,11 @@ describe('#8827 a Worker with no name', () => {
     expect((await db.workerName.findMany({ where: { workerId: w.id } })).map((r) => r.name)).toEqual(['Iris']);
   });
 
-  it('displayName and name answer its URN; a named Worker answers its name', async () => {
+  it('displayName answers its URN and name is null (#8876: nullable from W3); a named Worker answers its name', async () => {
     const nameless = await namelessWorker();
     const urn = `hrn:worker:${org.urn}:w1-team:${nameless.slug}`;
     expect(await W.displayName(nameless, {}, ctx(admin.id))).toBe(urn);
-    expect(await W.name(nameless, {}, ctx(admin.id))).toBe(urn);
+    expect(await W.name(nameless, {}, ctx(admin.id))).toBeNull(); // #8876 (W3): Worker.name is nullable; displayName shows it
     const named = await db.worker.create({
       data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada' },
     });

@@ -102,7 +102,9 @@ describe('hadron-internal#246: one set of login methods', () => {
 
   it.each(ACCEPTED)('the merge-consent approval accepts %s and refuses a method outside the set', async (method) => {
     const admin = await db.user.create({ data: { handle: 'lm246-admin', roles: ['ADMIN'] } });
-    const source = await db.user.create({ data: { handle: 'lm246-source' } });
+    // #9068: an approving provider sign-in must be one the account holds. This source holds all three and none is strong
+    // (no identity_provider), so every method in the set is enough for it.
+    const source = await db.user.create({ data: { handle: 'lm246-source', githubId: 246_001, googleId: 'g-lm246', appleId: 'a-lm246' } });
     const target = await db.user.create({ data: { handle: 'lm246-target' } });
     const { proof } = await beginUserMergeConsent(db, source.id, target.id, admin.id, transportRateIdentity({ workerCredential: null, userId: admin.id }));
     const row = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: createHash('sha256').update(proof).digest('hex') } });

@@ -13,6 +13,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, staff: any, member: any, outsider: any, jonas: any;
@@ -38,6 +39,8 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   agent = await M.createAgent({}, { orgRef: org.id, name: 'Backend', personaRole: 'backend-engineer' }, ctx());
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, agent.id);
   await serveAgentBootPrompt(db, agent.id, 'You are {{worker.name}}.');
   jonas = await cast('Jonas');
 });

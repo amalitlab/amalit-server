@@ -3,8 +3,8 @@
  * amalit_create_node / amalit_update_node — the first tools a flow's LLM
  * can call to ACT on the graph, under the run principal. Names follow the
  * MCP convention (locked); the write tools carry FULL MCP arg parity
- * (Holger review 2026-07-07 — e.g. `seq` so an appended chat message gets
- * explicit ordering).
+ * (Holger review 2026-07-07 — e.g. `seq`, the sort order among siblings; a
+ * chat message is not appended with these tools, #9035).
  *
  * Every handler inherits the flow guards via resolveFlowMemory: same-org
  * only, encrypted memories denied. Writes go through writeNodeCore under
@@ -45,7 +45,7 @@ const WRITE_ARG_PROPERTIES = {
   data: { type: 'object', description: 'Structured key-value data.' },
   seq: {
     type: 'number',
-    description: 'Sort order among siblings (lower first) — set this when appending ordered items like chat messages.',
+    description: 'Sort order among siblings (lower first). Set it when appending ordered items of an ordinary node type; refused for a record or chat-message.',
   },
   tags: { type: 'array', items: { type: 'string' } },
   description: { type: 'string', description: 'Short description.' },
@@ -156,7 +156,7 @@ export const amalitCreateNode: RunToolDef = {
   description:
     'Create a new Amalit node at the given fully-qualified URN (hrn:node:<root>:<memory>:<loc>). ' +
     'Fails if a node already exists there — use amalit_update_node to change one. ' +
-    'Set seq when appending ordered items of an ordinary node type. The default nodeType is info: a node a run creates is its work product, and its text is kept as written (include-shaped text in it is never expanded). To append a chat message to a Channel pass nodeType record; a record (or chat-message) outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
+    'Set seq when appending ordered items of an ordinary node type. The default nodeType is info: a node a run creates is its work product, and its text is kept as written (include-shaped text in it is never expanded). This tool cannot post to a Channel: a create at a Channel\'s address is refused (LOC_PROTECTED), whatever the nodeType. A record or chat-message outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
     'When the memory\'s owner has reached its node limit, nothing is written and the result is created: false with an error whose code is OWNER_LIMIT_REACHED.',
   inputSchema: {
     type: 'object',
@@ -207,7 +207,10 @@ export const amalitUpdateNode: RunToolDef = {
   name: 'amalit_update_node',
   description:
     'Update an existing Amalit node by fully-qualified URN. Only the fields you pass ' +
-    'change; `data` merges shallowly into the existing data (your keys win, others stay).',
+    'change; `data` merges shallowly into the existing data (your keys win, others stay). ' +
+    'You cannot add an include tag ({{> …}}) to a page you did not create, and you cannot change a page\'s literal-ness. ' +
+    'When you rewrite such a page, keep the page\'s own include tags as they are (amalit_read_node shows them) and leave out ' +
+    'only the ones you added; a write that adds one returns updated: false with the reason.',
   inputSchema: {
     type: 'object',
     properties: WRITE_ARG_PROPERTIES,
@@ -234,6 +237,9 @@ export const amalitUpdateNode: RunToolDef = {
       // #8314: a node a run wrote stays literal through a later patch: the run's stamp is never patched away.
       if (typeof existing[RUN_WRITTEN_DATA_KEY] === 'string' && existing[RUN_WRITTEN_DATA_KEY] !== '') {
         (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY] = existing[RUN_WRITTEN_DATA_KEY];
+      } else {
+        // #9012: the model cannot stamp a page it did not write: whether a node is literal is the STORED node's, never the call's.
+        delete (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY];
       }
     }
     try {
@@ -246,7 +252,9 @@ export const amalitUpdateNode: RunToolDef = {
         } as never,
         ctx.principal,
         'update',
-        { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id },
+        { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id,
+          // #9012/#9104 (QAJF = yes): a run's replace keeps the page's own tags; one it adds is refused unless the node is literal.
+          includeTagPolicy: 'no-more' },
       );
       return { updated: true, urn, id: written.id };
     } catch (err) {

@@ -4076,11 +4076,10 @@ const restTypeDefs = `#graphql
     ownerName: String
     agentId: ID!
     """
-    The worker's name ('Iris') — the identity every surface renders. #8827 (#6382 W1): a Worker may come to have no
-    name (from W3, an installed Agent's nameless Worker); until W3 makes this field nullable, a nameless Worker answers
-    its displayName here. Clients should read displayName to show a Worker.
+    The worker's name ('Iris'). #8876 (#6382 W3): null for a nameless Worker, the capacity an install makes for an
+    installed Agent (runBy PLATFORM). Clients show a Worker by displayName, which is never null.
     """
-    name: String!
+    name: String
     """
     #8827 (#6382 W1): what to show for this Worker. Its name, or for a Worker with no name its URN
     (hrn:worker:<root>:<app-slug>:<slug>), or its slug when the App's URN cannot carry one. Never null. Ungated, as urn is.
@@ -4167,8 +4166,20 @@ const restTypeDefs = `#graphql
     gate as bootPromptRef, WORKING-STATE), which is judged before anything is resolved.
     """
     bootPromptServe: BootPromptServeOutcome
-    "The worker-scoped working memory in the App's container (null until provisioned)."
+    """
+    The worker-scoped working memory in the App's container (null until provisioned). #8882 (#6382 W8): for a Worker of
+    the App's main Agent that has no memory of its own, the App's shared memory, where its notes sit under
+    workers:<worker-id>: (hrn:node:hadronmemory.com:specs:cor:dmo:050:11). Behind the worker read gate, masked to null on
+    deny.
+    """
     memoryId: ID
+    """
+    #8882 (#6382 W8): the node URN of this Worker's state note, whether or not the note exists yet: state in its own
+    working memory, or workers:<worker-id>:state in the App's shared memory for a Worker of the App's main Agent that has
+    no memory of its own (hrn:node:hadronmemory.com:specs:cor:dmo:050:11). Read the note here, not at state in memoryId.
+    Null until the Worker has a working memory, and on deny: the same gate as memoryId.
+    """
+    stateNoteUrn: String
     """
     #1050 — the human HOLDING this name, or null when nobody does.
 
@@ -6997,6 +7008,36 @@ const restTypeDefs = `#graphql
     column: Int!
   }
 
+  "Whether a compile run now would take another revision for a part than the last compile recorded."
+  enum CompiledPartChange {
+    CHANGED
+    UNCHANGED
+    "The caller cannot read the part, or what its address names now cannot be checked. Never to be read as unchanged."
+    UNKNOWN
+  }
+
+  "#9117: one recorded part of a compiled prompt: its source (order 0), an include or a replacing node."
+  type CompiledPromptPartState {
+    order: Int!
+    parent: Int
+    "source, include or replacement."
+    kind: String!
+    nodeId: ID!
+    "The revision the last compile recorded."
+    revNo: Int!
+    change: CompiledPartChange!
+  }
+
+  "#9117: one compiled prompt's answer."
+  type CompiledPromptPartChanges {
+    nodeId: ID!
+    "The compiled revision compared; null when the node has no compile record."
+    revNo: Int
+    "CHANGED if any part is; else UNKNOWN if any part is, or there is no usable compile record; else UNCHANGED."
+    change: CompiledPartChange!
+    parts: [CompiledPromptPartState!]!
+  }
+
   "A page of one compiled revision's immutable provenance (hrn:node:hadronmemory.com:specs:cor:agt:040:12)."
   type CompiledPromptProvenancePage {
     nodeId: ID!
@@ -7218,6 +7259,14 @@ const restTypeDefs = `#graphql
     A missing or malformed provenance record is an integrity error, never an empty page.
     """
     compiledPromptProvenance(nodeRef: ID!, revNo: Int!, limit: Int, offset: Int): CompiledPromptProvenancePage
+
+    """
+    #9117 (hrn:node:hadronmemory.com:specs:cor:agt:040:12): for each compiled boot prompt, which parts of its last compile a
+    compile run now would change. nodeRefs name compiled prompts by node id or node URN; a ref the caller cannot read, or that
+    names no compiled prompt, gets no entry. Answers in the order asked, repeats once. At most 50 refs holding at most 5000 recorded
+    parts; more is refused with BOOT_PROMPT_CHANGES_LIST_TOO_LARGE and nothing is computed. Writes nothing and returns no text.
+    """
+    compiledPromptPartChanges(nodeRefs: [ID!]!): [CompiledPromptPartChanges!]!
     "#1719: review exact automation graph bytes and digest. triggerRef is the trigger row ID; MANUAL uses the origin AppRun ID. Only its run-as user or the manager of an App-only trigger may preview."
     previewAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): JSON!
     "#3457: what a schedule would do before it exists (org ADMIN of the App, checked first; writes nothing). Admin, App, Agent and timing refusals are createAgentSchedule's errors; an entry create would store UNADOPTED is the typed outcome CANNOT_BE_ADOPTED."
@@ -9699,6 +9748,14 @@ const restTypeDefs = `#graphql
     aiSpend(orgRef: String, userRef: ID, from: String!, to: String!, groupBy: AiSpendGroup!): AiSpendSummary!
   }
 
+  "The server pages that connect and remove one provider sign-in."
+  type SignInPages {
+    provider: SignInProvider!
+    "Null when this provider cannot be connected now."
+    connectUrl: String
+    disconnectUrl: String!
+  }
+
   """
   Identity of the running hadron-server (see Query.serverInfo).
   """
@@ -9711,6 +9768,10 @@ const restTypeDefs = `#graphql
     #4051: the fixed, parameterless URL of the passkey revoke page (the deployment's baseUrl in this same response plus /passkeys/revoke), for a client that hands the owner off to it (hrn:node:hadronmemory.com:specs:cor:aut:040:08). Present only while passkey registration is enabled, exactly like passkeyRegistration: while it is off the field is removed from the schema, never null (hrn:node:hadronmemory.com:specs:cor:api:020:01), so check the passkey-registration token on GET /capabilities before selecting it. It names no passkey, credential, user or session, and is the same for every caller. Revoking happens interactively on that page; the URL grants nothing.
     """
     passkeyRevokeUrl: String!
+    """
+    amalit-server#9061 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): the server pages that connect and remove a provider sign-in: one entry for each provider a sign-in can be removed of (GitHub included), with a connect address only for one that can be connected now; empty while these pages are not served. A client links to them, adding \`account=<the id of the account it shows>\` and \`return=account\`. The person is sent back to the portal's account page with \`signIn=<result>\` and \`provider=<apple|google>\`, where result is one of connected, disconnected, account_mismatch, fresh_sign_in_required, not_connected, last_way_in, already_connected, provider_account_taken or failed. The addresses grant nothing.
+    """
+    signInPages: [SignInPages!]!
     """
     HADRON_SERVER_VERSION — the MCP/API-surface contract version.
     """
@@ -13177,13 +13238,16 @@ const restTypeDefs = `#graphql
     they persist as orphans and become reachable again if the same Agent
     is later reinstalled.
 
-    Idempotent — succeeds whether or not the AppAgent row exists.
+    Idempotent: succeeds whether or not the AppAgent row exists, except for the App's
+    main Agent.
+
     #9011: the App's main Agent (\`App.mainAgent\`) is refused with
     MAIN_AGENT_UNINSTALL_REFUSED and nothing changes, also when it is the App's only
-    Agent. Name another Agent installed by its own row the main Agent with
-    setAppMainAgent (install one first if there is none), then uninstall it; an Agent
-    present only through another Agent's import cannot be named. To drop an App's last
-    Agent, uninstall or delete the App. The refusal carries only its code.
+    Agent. To uninstall it, name another Agent the main Agent with setAppMainAgent
+    (install one first if there is none), then uninstall the former main Agent. Only an
+    Agent installed by its own row can be named: one present only through another
+    Agent's import cannot. To drop an App's last Agent, uninstall or delete the App.
+    The refusal carries only its code.
 
     Accepts the entity's ID or URN.
     """
@@ -13335,6 +13399,12 @@ const restTypeDefs = `#graphql
     (#7667; built as, not ruled: the licence model is organization-to-organization):
     refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
     definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
+
+    Publishing an import that already exists (#9156), after every check above:
+    the same position and required answers the existing import unchanged and
+    requests no grants; another position or required is refused with
+    AGENT_IMPORT_ALREADY_EXISTS, and nothing is written. required left out
+    means true.
 
     Accepts the entity's ID or URN for both Agent ids.
     """
@@ -15814,6 +15884,13 @@ const restTypeDefs = `#graphql
     worker: Worker
     family: String!
     worktrees: [String!]!
+    """
+    #9059: the ref the host listed this worker by, exactly as the host wrote it (an id, a URN or a name). Set only on
+    registerHost's own answer, for a worker the registration accepted, so it holds only text the host itself sent.
+    Null on every read of a registration (hostRegistrations, hostRegistrationsPage), which has no sent ref.
+    A refused ref stays in refusedWorkers.
+    """
+    ref: String
   }
 
   "#1709 — a host operation's status (hrn:node:hadronmemory.com:specs:cor:agt:070:02; COLLECTED is #1709's, Proposed)."

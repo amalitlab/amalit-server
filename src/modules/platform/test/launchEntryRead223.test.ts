@@ -6,10 +6,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+// Calls through: it records what the launch preflight asks, and answers as the real predicate does.
+vi.mock('../lib/runner/loadFlowNode.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/runner/loadFlowNode.js')>();
+  return { ...actual, canLoadFlowNode: vi.fn(actual.canLoadFlowNode) };
+});
 
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { canLoadFlowNode } from '../lib/runner/loadFlowNode.js';
 import { serveAgentBootPrompt } from './servedBootPrompt.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
@@ -42,8 +48,8 @@ async function fixture() {
   const own = await db.memory.create({ data: { name: 'own', urn: 'sub223:own', class: 'personal', ownerUserId: subscriber.id, userId: subscriber.id } as never });
   const outsiderOwn = await db.memory.create({ data: { name: 'own', urn: 'out223:own', class: 'personal', ownerUserId: outsider.id, userId: outsider.id } as never });
   return {
-    app, appEntry, loose, plain, foreign,
-    subscriber: { ctx: ctx({ userId: subscriber.id, clientId: `user:${subscriber.id}` }), own: own.id },
+    org, app, appEntry, loose, plain, foreign,
+    subscriber: { id: subscriber.id, ctx: ctx({ userId: subscriber.id, clientId: `user:${subscriber.id}` }), own: own.id },
     outsider: { ctx: ctx({ userId: outsider.id, clientId: `user:${outsider.id}` }), own: outsiderOwn.id },
     admin: ctx({ userId: admin.id, clientId: `user:${admin.id}` }),
     key: ctx({ appId: app.id, clientId: `app:${app.id}` }),
@@ -52,8 +58,8 @@ async function fixture() {
 
 type F = Awaited<ReturnType<typeof fixture>>;
 type Ref = { urn: string; node?: { id: string } };
-const runTask = (f: F, c: Context, e: Ref) => M.runTask!({}, { nodeRef: e.urn, appRef: f.app.id }, { ...c });
-const trigger = (f: F, c: Context, e: Ref) => M.triggerAppRun!({}, { input: { appRef: f.app.id, entryNodeUrn: e.urn } }, { ...c });
+const runTask = (f: F, c: Context, e: Ref, extra: Record<string, unknown> = {}) => M.runTask!({}, { nodeRef: e.urn, appRef: f.app.id, ...extra }, { ...c });
+const trigger = (f: F, c: Context, e: Ref, extra: Record<string, unknown> = {}) => M.triggerAppRun!({}, { input: { appRef: f.app.id, entryNodeUrn: e.urn, ...extra } }, { ...c });
 const importTask = (f: F, c: Context, e: Ref, memoryRef: string) => M.importNode!({}, { input: {
   memoryRef, loc: `clips:c${generateId().slice(-6)}`, content: '# x', contentType: 'text/markdown', taskRef: e.urn, appRef: f.app.id,
 } }, { ...c });
@@ -64,7 +70,10 @@ const answer = (p: Promise<unknown>) => p.then(
 
 const missing = [{ urn: 'hrn:node:o223:loose:nope' }, { urn: 'hrn:node:o223:nomemory:entry' }];
 
-beforeEach(() => cleanDb(db));
+beforeEach(async () => {
+  vi.mocked(canLoadFlowNode).mockClear();
+  await cleanDb(db);
+});
 
 describe('#223: an entry neither the caller nor the run can read answers as a missing one', () => {
   it('runTask(appRef:), for the App key, a subscriber and a caller the launch door refuses', async () => {
@@ -129,5 +138,99 @@ describe('#223: what stays as it was', () => {
     expect(await answer(runTask(f, f.outsider.ctx, f.loose))).toMatchObject({ code: 'FORBIDDEN' });
     expect(await answer(trigger(f, f.admin, f.foreign))).toMatchObject({ code: 'BAD_USER_INPUT' });
     expect(await answer(importTask(f, f.admin, f.plain, f.loose.memory.id))).toMatchObject({ code: 'BAD_USER_INPUT' });
+  });
+});
+
+describe('launch entry: who the preflight asks as', () => {
+  /** What the preflight handed the predicate: the entry, the run's tenant and the run principal's user, organization and App. */
+  const asked = () => vi.mocked(canLoadFlowNode).mock.calls.map(([, urn, tenant, principal]) => ({
+    urn, tenant, userId: principal.userId, organizationId: principal.organizationId, appId: principal.appId,
+  }));
+
+  it('an App key and a subscriber ask as the App in its organization, with no user unless the launch is as the caller', async () => {
+    const f = await fixture();
+    const want = (userId: string | undefined) => [{ urn: f.loose.urn, tenant: { organizationId: f.org.id }, userId, organizationId: f.org.id, appId: f.app.id }];
+    for (const [label, launch, userId] of [
+      ['runTask, the App key', () => runTask(f, f.key, f.loose), undefined],
+      ['triggerAppRun, the App key', () => trigger(f, f.key, f.loose), undefined],
+      ['runTask, a subscriber', () => runTask(f, f.subscriber.ctx, f.loose), undefined],
+      ['triggerAppRun, a subscriber', () => trigger(f, f.subscriber.ctx, f.loose), undefined],
+      ['runTask, a subscriber with runAsSelf: false', () => runTask(f, f.subscriber.ctx, f.loose, { runAsSelf: false }), undefined],
+      ['runTask, a subscriber with runAsSelf: true', () => runTask(f, f.subscriber.ctx, f.loose, { runAsSelf: true }), f.subscriber.id],
+      ['triggerAppRun, a subscriber with runAsSelf: true', () => trigger(f, f.subscriber.ctx, f.loose, { runAsSelf: true }), f.subscriber.id],
+    ] as Array<[string, () => Promise<unknown>, string | undefined]>) {
+      vi.mocked(canLoadFlowNode).mockClear();
+      expect(await answer(launch()), label).toMatchObject({ code: 'NOT_FOUND' });
+      expect(asked(), label).toEqual(want(userId));
+    }
+  });
+
+  it('importNode(taskRef:) asks as the caller when it imports into the caller\'s own memory', async () => {
+    const f = await fixture();
+    expect(await answer(importTask(f, f.subscriber.ctx, f.loose, f.subscriber.own))).toMatchObject({ name: 'NodeNotFoundError' });
+    expect(asked()).toEqual([{ urn: f.loose.urn, tenant: { organizationId: f.org.id }, userId: f.subscriber.id, organizationId: f.org.id, appId: f.app.id }]);
+  });
+
+  it('a caller the launch door refuses is not asked about at all: only their own read counts', async () => {
+    const f = await fixture();
+    for (const launch of [() => runTask(f, f.outsider.ctx, f.loose), () => trigger(f, f.outsider.ctx, f.loose), () => importTask(f, f.outsider.ctx, f.loose, f.outsider.own)]) {
+      await answer(launch());
+    }
+    expect(asked()).toEqual([]);
+  });
+});
+
+describe('launch entry: what is not an answer of "not found"', () => {
+  it('a database fault in the preflight read reaches the caller as the fault, at all three doors, and nothing is written', async () => {
+    const f = await fixture();
+    const read = db.memory.findFirst.bind(db.memory);
+    // Only the run's own lookup of the entry's memory (the one that filters by URN) fails; the caller's own read is untouched.
+    const spy = vi.spyOn(db.memory, 'findFirst').mockImplementation(((args: { where?: { OR?: unknown } }) =>
+      args?.where?.OR ? Promise.reject(new Error('connection lost')) : read(args as never)) as never);
+    try {
+      for (const launch of [() => runTask(f, f.subscriber.ctx, f.loose), () => trigger(f, f.subscriber.ctx, f.loose), () => importTask(f, f.subscriber.ctx, f.loose, f.subscriber.own)]) {
+        expect(await answer(launch())).toMatchObject({ message: 'connection lost' });
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.appRun.count()).toBe(0);
+  });
+
+  it('a soft-deleted entry node in a memory the run can read answers as a missing one, at all three doors', async () => {
+    const f = await fixture();
+    await db.node.update({ where: { id: f.appEntry.node.id }, data: { deletedAt: new Date() } });
+    const doors: Array<[string, (e: Ref) => Promise<unknown>]> = [
+      ['runTask', (e) => runTask(f, f.subscriber.ctx, e)],
+      ['triggerAppRun', (e) => trigger(f, f.subscriber.ctx, e)],
+      ['importNode', (e) => importTask(f, f.subscriber.ctx, e, f.subscriber.own)],
+    ];
+    for (const [door, launch] of doors) {
+      const want = await answer(launch(missing[0]!));
+      expect(want, door).not.toEqual({ launched: true });
+      expect(await answer(launch(f.appEntry)), door).toEqual(want);
+    }
+    expect(await db.appRun.count()).toBe(0);
+  });
+
+  it('an encrypted memory answers as a missing one at runTask and importNode as at triggerAppRun', async () => {
+    const f = await fixture();
+    await db.memory.update({ where: { id: f.appEntry.memory.id }, data: { isEncrypted: true } });
+    for (const [door, launch] of [
+      ['runTask', (e: Ref) => runTask(f, f.subscriber.ctx, e)],
+      ['importNode', (e: Ref) => importTask(f, f.subscriber.ctx, e, f.subscriber.own)],
+    ] as Array<[string, (e: Ref) => Promise<unknown>]>) {
+      const want = await answer(launch(missing[0]!));
+      expect(want, door).not.toEqual({ launched: true });
+      expect(await answer(launch(f.appEntry)), door).toEqual(want);
+    }
+    expect(await db.appRun.count()).toBe(0);
+  });
+
+  it('importNode(taskRef:) with an entry in a memory that does not exist answers as a missing node', async () => {
+    const f = await fixture();
+    const want = await answer(importTask(f, f.subscriber.ctx, missing[0]!, f.subscriber.own));
+    expect(want).toMatchObject({ name: 'NodeNotFoundError' });
+    expect(await answer(importTask(f, f.subscriber.ctx, missing[1]!, f.subscriber.own))).toEqual(want);
   });
 });

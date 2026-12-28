@@ -9,6 +9,7 @@ import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
 import { ROLE_ORDER, orgRoleAtLeast } from './auth/orgRole.js';
 import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
 import { isLoginMethod } from '../auth/jwt.js';
+import { signInIsEnough, type SignInColumns } from './signIns/strongSignIns.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
@@ -20,6 +21,28 @@ const SCOPE = 'FULL_CONSOLIDATION';
 const digest = (proof: string) => createHash('sha256').update(proof).digest('hex');
 const denied = () => new GraphQLError('Both accounts must approve this merge after a fresh login. Request new consent.',
   { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+
+/**
+ * amalit-server#9068 (hrn:node:hadronmemory.com:specs:cor:api:010:02; cor:aut:030:01 "Strong sign-ins"; QAJS): the one
+ * refusal for an approval that isn't enough for its account, at approval and when the merge runs. Its text is fixed and
+ * names no provider and no account, so it does not tell anyone which side failed or what that account holds.
+ */
+export const MERGE_STRONG_SIGN_IN_REQUIRED = 'MERGE_STRONG_SIGN_IN_REQUIRED';
+export const strongSignInRequired = () => new GraphQLError(
+  'This sign-in is not enough to approve this merge. Sign in with a provider that confirms the account and approve again, or contact support.',
+  { extensions: { code: MERGE_STRONG_SIGN_IN_REQUIRED } });
+
+/**
+ * amalit-server#9068: whether both stored approvals are still enough for their accounts as they are now (each judged by
+ * {@link signInIsEnough}): an account that gained a strong sign-in since it approved, or whose approving sign-in is gone
+ * or no longer strong, is not. A method that is not a login method is not enough.
+ */
+export async function mergeApprovalsStillEnough(db: PrismaClient | Prisma.TransactionClient,
+  source: SignInColumns, target: SignInColumns,
+  methods: { sourceLoginMethod: string | null; targetLoginMethod: string | null }): Promise<boolean> {
+  const enough = async (user: SignInColumns, method: string | null) => isLoginMethod(method) && signInIsEnough(db, user, method);
+  return (await enough(source, methods.sourceLoginMethod)) && (await enough(target, methods.targetLoginMethod));
+}
 
 /** The org roles {@link orgRoleAtLeast} ranks at ADMIN or above, read from {@link ROLE_ORDER} so the two never drift. */
 const ORG_SUPPORT_ROLES = (Object.keys(ROLE_ORDER) as Role[]).filter(r => orgRoleAtLeast(r, 'ADMIN'));
@@ -214,8 +237,19 @@ export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, s
     if (!consent || consent.sourceUserId !== sourceId || consent.targetUserId !== targetId || accounts.length !== 2 || consent.consumedAt || consent.scope !== SCOPE ||
       consent.expiresAt <= now || login.at < consent.createdAt.getTime() || login.at > now.getTime()) throw denied();
     const source = userId === consent.sourceUserId;
-    // First approval is sealed; a later call cannot replace its identity/time.
-    if (source ? consent.sourceLoginAt : consent.targetLoginAt) return true;
+    const approver = accounts.find(a => a.id === userId);
+    if (!approver) throw denied();
+    // First approval is sealed: while it is still enough, a later call changes nothing. #9068 (BLIND F1): once the sealed
+    // approval is no longer enough for the account as it is now (it gained a strong sign-in, or the approving one is gone
+    // or no longer strong, or its stored method is no login method), the merge refuses and that account approves again,
+    // and a new approval that is enough replaces it. The approval's identity (which account) never changes; its method
+    // and time may be renewed by that replacement (BLIND F3).
+    const sealedMethod = source ? consent.sourceLoginMethod : consent.targetLoginMethod;
+    if (source ? consent.sourceLoginAt : consent.targetLoginAt) {
+      if (isLoginMethod(sealedMethod) && await signInIsEnough(tx, approver, sealedMethod)) return true;
+    }
+    // #9068: an account with a strong sign-in approves with a strong one; judged on the row held above, before any write.
+    if (!(await signInIsEnough(tx, approver, login.method))) throw strongSignInRequired();
     await tx.userMergeConsent.update({ where: { id: consent.id }, data: source
       ? { sourceLoginAt: new Date(login.at), sourceLoginMethod: login.method }
       : { targetLoginAt: new Date(login.at), targetLoginMethod: login.method } });
@@ -295,8 +329,9 @@ export async function requestedMergePair(db: PrismaClient, proof: string, reques
 export async function readApprovedUserMergeConsent(db: PrismaClient, proof: string | null | undefined, requestedBy: string) {
   if (!proof) throw denied();
   const proofHash = digest(proof);
-  const rows = await db.$queryRaw<{ sourceUserId: string; targetUserId: string }[]>`
-    SELECT source_user_id AS "sourceUserId", target_user_id AS "targetUserId"
+  const rows = await db.$queryRaw<{ sourceUserId: string; targetUserId: string; sourceLoginMethod: string; targetLoginMethod: string }[]>`
+    SELECT source_user_id AS "sourceUserId", target_user_id AS "targetUserId",
+           source_login_method AS "sourceLoginMethod", target_login_method AS "targetLoginMethod"
     FROM user_merge_consents
     WHERE proof_hash = ${proofHash} AND requested_by = ${requestedBy} AND scope = ${SCOPE}
       AND consumed_at IS NULL AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')

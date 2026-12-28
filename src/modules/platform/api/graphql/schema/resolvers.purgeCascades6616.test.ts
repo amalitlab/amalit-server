@@ -232,6 +232,20 @@ const CASES: Case[] = [
     },
   },
   {
+    // #8885: a person's and a Worker's membership of a channel that goes; the same two on a channel that stays are not counted.
+    kind: 'CHANNEL_MEMBER', table: 'channel_members', key: 'id',
+    plant: async (t, other) => {
+      const app = await appInOrg();
+      const ch = await chatIn(t.systemMemoryId);
+      const kept = await chatIn(other.memoryId);
+      const person = await db.user.create({ data: { handle: `member-${++n}` } });
+      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: other.agentId, name: 'Member', slug: `member-${++n}` } });
+      await db.channelMember.create({ data: { channelId: ch.id, userId: person.id } });
+      await db.channelMember.create({ data: { channelId: ch.id, workerId: worker.id } });
+      await db.channelMember.create({ data: { channelId: kept.id, userId: person.id } });
+    },
+  },
+  {
     kind: 'NODE_ROLE_RULE', table: 'node_role_rules', key: 'id',
     plant: async (t) => {
       const cfg = await configOf(t.systemMemoryId);

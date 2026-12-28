@@ -101,7 +101,7 @@ import {
   type AppGrantName,
 } from '../../../lib/tickers/bounds.js';
 import { decideSubscribe, mayChangeWakeSettings, mayEditTicker, type PolicyActor } from '../../../lib/tickers/policy.js';
-import { defaultWakeBudget } from '../../../lib/tickers/dueWakes.js';
+import { defaultWakeBudget, wakeBudgetRosterWhere } from '../../../lib/tickers/dueWakes.js';
 import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscriptions.js';
 import { validateQuietHours } from '../../../lib/tickers/quietHours.js';
 import { currentTick, nextTickAfter, tickTime } from '../../../lib/tickers/ticks.js';
@@ -927,9 +927,9 @@ async function settingsOut(db: Pick<Context['db'], 'app' | 'worker'>, appId: str
   let budget = s.wakeDailyBudget;
   const derived = budget === null;
   if (derived) {
-    // cor:agt:080:05 (Decided, Q11): the roster (workers not retired) x (86,400 / self-subscribe cadence) x 2.
-    // The same number the wake enforcement uses (src/lib/tickers/dueWakes.ts), so the settings never disagree with it.
-    const roster = await db.worker.count({ where: { appId, retiredAt: null } });
+    // cor:agt:080:05 (Decided, Q11): the roster (staffed workers: not retired, run by a HOST, #8876) x (86,400 / self-subscribe
+    // cadence) x 2. The same number the wake enforcement uses (src/lib/tickers/dueWakes.ts), so the settings never disagree with it.
+    const roster = await db.worker.count({ where: wakeBudgetRosterWhere(appId) });
     budget = defaultWakeBudget(roster, s.tickerSelfSubscribeCadenceSeconds);
   }
   return {

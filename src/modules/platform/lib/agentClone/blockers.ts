@@ -14,6 +14,7 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';
 import { requireAgentDefinitionAccess } from '../auth/agentDefinitionAccess.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../core/lib/agentLinkMemoryLive.js';
 
 /** Raw blocker -> the public code S1 throws and S2 shows. */
 export const CLONE_BLOCKER_CODES = {
@@ -94,7 +95,7 @@ export async function cloneBlockers(db: Db, sourceAgentId: string, audience: Clo
   }
 
   const links = await db.agentMemoryItem.findMany({
-    where: { agentId: sourceAgentId, deletedAt: null, memory: { deletedAt: null } },
+    where: { agentId: sourceAgentId, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     include: { memory: true },
   });

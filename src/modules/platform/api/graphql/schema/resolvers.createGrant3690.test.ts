@@ -227,7 +227,7 @@ describe('typed refusals, each judged before any write: no refused call leaves a
   it('a retired worker, and a worker whose App is deleted, create nothing', async () => {
     await db.worker.update({ where: { id: w.workerId }, data: { retiredAt: new Date() } });
     expect(code(await asWorker(selfInput()))).toBe('GRANT_REQUESTER_NOT_WORKER');
-    await db.worker.update({ where: { id: w.workerId }, data: { retiredAt: null } });
+    await db.worker.update({ where: { id: w.workerId }, data: { retiredAt: null, retiredReason: null } });
     await db.app.update({ where: { id: w.appId }, data: { deletedAt: new Date() } });
     expect(code(await asWorker(selfInput()))).toBe('GRANT_REQUESTER_NOT_WORKER');
     expect(await rowCount()).toBe(0);

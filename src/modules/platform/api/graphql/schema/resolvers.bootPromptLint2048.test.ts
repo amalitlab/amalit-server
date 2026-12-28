@@ -281,9 +281,14 @@ async function callMountedTool(name: string, args: Record<string, unknown>) {
     expect(await decode(initialized)).toMatchObject({ id: 1, result: { protocolVersion: '2025-03-26' } });
     const ready = await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
     expect(ready.status).toBe(202); await ready.text();
+    const started = Date.now();
     const called = await decode(await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }));
+    const tookMs = Date.now() - started;
     expect(called.error).toBeUndefined();
-    expect(called.result.isError).not.toBe(true); // parser/refusal cannot satisfy warning assertions
+    // parser/refusal cannot satisfy warning assertions. A refusal under load carries only a request id (an expired transaction is
+    // an INTERNAL_SERVER_ERROR), so the message gives the tool's text and how long the call ran: whether it ran past a 5 s budget
+    // (amalit-server#7235) shows here, and the request id finds the server's own line.
+    expect(called.result.isError, `${name} answered ${JSON.stringify(called.result.content)} after ${tookMs} ms`).not.toBe(true);
     return called.result.content.filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n') as string;
   } finally {
     if (session) {

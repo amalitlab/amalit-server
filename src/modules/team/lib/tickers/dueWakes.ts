@@ -210,6 +210,12 @@ export function workerStanding(s: { stopped: boolean; dormant: boolean; ownPause
  */
 export const readsMessages = (s: WorkerStanding): boolean => s === 'dormant' || s === 'due';
 
+/**
+ * #8876 (#6382 W3, plan 5.5; cor:agt:080:05): the roster the default budget counts: the App's staffed Workers (not retired, run
+ * by a HOST). A nameless PLATFORM Worker an install makes adds nothing, so installing Agents does not raise the budget.
+ */
+export const wakeBudgetRosterWhere = (appId: string) => ({ appId, retiredAt: null, runBy: 'HOST' as const });
+
 /** The default daily wake budget: roster × (86,400 ÷ default self-subscribe cadence) × 2 (Q11). */
 export function defaultWakeBudget(roster: number, selfSubscribeCadenceSeconds: number): number {
   return Math.floor(roster * (86_400 / selfSubscribeCadenceSeconds) * 2);
@@ -960,7 +966,7 @@ export async function computeDueWakes(args: {
     return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null, ceilingHolds: null };
   }
   const budget = settings.wakeDailyBudget ?? defaultWakeBudget(
-    await db.worker.count({ where: { appId: app.id, retiredAt: null } }),
+    await db.worker.count({ where: wakeBudgetRosterWhere(app.id) }),
     settings.tickerSelfSubscribeCadenceSeconds,
   );
   if (issued.length > 0) {
