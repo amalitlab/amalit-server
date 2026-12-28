@@ -961,6 +961,33 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   };
 }
 
+/**
+ * #8888 (#6382 C4): the gate every membership door goes through. The Channel resolves under the team-chat READ gate, the
+ * one `resolveChannelTarget` applies, so a caller who cannot read the host memory gets that gate's no-match answer
+ * (`cor:api:140:03`) and never a membership code. `canPost` says whether the same caller would pass the POST gate
+ * (`requireChannelPostAccess`); only that gate's refusal reads as false, and anything else propagates.
+ */
+export async function resolveMembershipChannel(
+  ctx: ContextBase,
+  channelRef: string,
+): Promise<{ channelId: string; memoryId: string; incarnation: number; lastSeq: number; canPost: boolean }> {
+  const target = await resolveChannelTarget(ctx, channelRef, 'read');
+  let canPost = true;
+  try {
+    await requireChannelPostAccess(ctx, target.app, target.root.memoryId);
+  } catch (e) {
+    if (!isAppGateRefusal(e)) throw e;
+    canPost = false;
+  }
+  return {
+    channelId: target.channelId,
+    memoryId: target.root.memoryId,
+    incarnation: target.incarnation.value,
+    lastSeq: target.lastSeq,
+    canPost,
+  };
+}
+
 function assertBody(body: unknown): asserts body is string {
   if (typeof body !== 'string' || body.trim() === '') {
     throw new GraphQLError('body must be a non-empty string.', {

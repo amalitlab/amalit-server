@@ -1,0 +1,305 @@
+/**
+ * #8888 (#6382 piece 2, slice C4): the membership API's gates, red first. Plan:
+ * hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge sections 5.3 and 5.4, with the join
+ * gate as QAGQ = A set it (read access; Vera, team chat #213338 and #213345). The reader-only member is Proposed, for
+ * Holger to confirm (Vera writes it in the membership rule); a No re-gates item 2 only.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { parse, Kind, type ObjectTypeDefinitionNode } from 'graphql';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { generateDataKey } from '../../../../../shared/lib/crypto.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
+
+const Q = resolvers.Query as any;
+const M = resolvers.Mutation as any;
+const ChannelF = resolvers.Channel as any;
+const MemberF = resolvers.ChannelMember as any;
+
+type Row = { id: string };
+let org: { id: string; urn: string };
+let owner: Row, reader: Row, writer: Row, stranger: Row, foreigner: Row;
+let app: Row, agentA: Row, agentB: Row, workerA: Row, workerB: Row;
+let personal: Row, privateMem: Row, orgMem: Row;
+let pc: Row, vc: Row, oc: Row;
+
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context =>
+  ({ db, userId, roles: ['READER'], workerCredential: null, ...extra }) as Context;
+const code = (p: Promise<unknown>, c: string) => expect(p).rejects.toMatchObject({ extensions: { code: c } });
+const join = (who: Row, ch: Row = pc) => M.joinChannel({}, { channelRef: ch.id }, ctx(who.id));
+const members = async (who: Row, ch: Row = pc) => {
+  const row = await db.channel.findUniqueOrThrow({ where: { id: ch.id } });
+  return ChannelF.members(row, { first: 50 }, ctx(who.id));
+};
+
+beforeEach(async () => {
+  await cleanDb(db);
+  sessionKeyCache.clear();
+  const t = generateId().toLowerCase();
+  org = await db.organization.create({ data: { name: 'cm', urn: `cm-${t}.example` } });
+  const user = (tag: string, name?: string) => db.user.create({ data: { handle: `cm-${tag}-${t}`, ...(name ? { name } : {}) } });
+  [owner, reader, writer, stranger] = [await user('owner'), await user('reader'), await user('writer'), await user('stranger')];
+  foreigner = await user('foreigner', 'Fran Foreign');
+  for (const u of [owner, stranger]) await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: 'CONTRIBUTOR' } });
+  // A share on a memory that carries the org counts only for a live member of that org (granteeShareAccess).
+  for (const u of [reader, writer]) await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: 'READER' } });
+
+  agentA = await db.agent.create({ data: { organizationId: org.id, name: 'Alpha', urn: `${org.urn}:alpha`, visibility: 'ORGANIZATION' } });
+  agentB = await db.agent.create({ data: { organizationId: org.id, name: 'Beta', urn: `${org.urn}:beta`, visibility: 'ORGANIZATION' } });
+  app = await db.app.create({ data: { organizationId: org.id, name: 'cm-app', urn: `${org.urn}:cm-app` } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: agentA.id } });
+  await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'admin' } });
+  // Beta reaches the App only through Alpha's import, and its licence (the grant) is revoked: an unlicensed derived install.
+  await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agentB.id, activatedAt: new Date(), revokedAt: new Date() } });
+  await db.agentImport.create({
+    data: { parentAgentId: agentA.id, importedAgentId: agentB.id, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: agentB.id },
+  });
+  const worker = (agentId: string, name: string) =>
+    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: name.toLowerCase() } });
+  workerA = await worker(agentA.id, 'Ada');
+  workerB = await worker(agentB.id, 'Bea');
+
+  const memory = (name: string, cls: string, extra: Record<string, unknown> = {}) =>
+    db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:${name}`, name, class: cls as never, ...extra } });
+  personal = await memory('notes', 'personal', { userId: owner.id, visibility: null });
+  privateMem = await memory('secret', 'private', { userId: owner.id, visibility: null });
+  orgMem = await memory('handbook', 'knowledge', { visibility: 'ORGANIZATION' });
+  await db.memoryShare.create({ data: { memoryId: personal.id, granteeId: reader.id, grantorId: owner.id, role: 'reader' } });
+  await db.memoryShare.create({ data: { memoryId: personal.id, granteeId: writer.id, grantorId: owner.id, role: 'writer' } });
+  const channel = async (memoryId: string, loc: string) =>
+    (await ensureChannelWithRoot(db, { memoryId, loc, name: loc, createdBy: owner.id })).channel;
+  pc = await channel(personal.id, 'chats:journal');
+  vc = await channel(privateMem.id, 'chats:vault');
+  oc = await channel(orgMem.id, 'chats:hall');
+});
+
+describe('#8888 joining is read access (QAGQ = A)', () => {
+  it('a reader of the host memory joins: a listed member with a read position and canPost false', async () => {
+    await db.channel.update({ where: { id: pc.id }, data: { lastSeq: 7 } });
+    const row = await join(reader);
+    expect(row).toMatchObject({ channelId: pc.id, userId: reader.id, canPost: false, active: true, removedAt: null, lastSeenSeq: 7 });
+    expect((await members(owner)).items.map((m: { userId: string }) => m.userId)).toEqual([reader.id]);
+  });
+
+  it('a joined reader still cannot post: the host memory write gate refuses', async () => {
+    await join(reader);
+    await code(M.createChannelMessage({}, { channelRef: pc.id, body: 'hi' }, ctx(reader.id)), 'FORBIDDEN');
+  });
+
+  it('a writer of the host memory joins with canPost true', async () => {
+    expect(await join(writer)).toMatchObject({ userId: writer.id, canPost: true });
+  });
+
+  it('a person who cannot read the host memory gets the Channel no-match answer, never a membership code', async () => {
+    await code(join(stranger), 'CHANNEL_NOT_FOUND');
+  });
+
+  it('a second join is a no-op that returns the same row', async () => {
+    const first = await join(reader);
+    expect((await join(reader)).id).toBe(first.id);
+    expect(await db.channelMember.count({ where: { channelId: pc.id } })).toBe(1);
+  });
+
+  it('two joins at once leave one row', async () => {
+    const [a, b] = await Promise.all([join(reader), join(reader)]);
+    expect(a.id).toBe(b.id);
+  });
+
+  it('leaving keeps the row and its mark; joining again brings it back', async () => {
+    const row = await join(reader);
+    await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 3 } });
+    expect(await M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id))).toBe(true);
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    expect((await members(owner)).items).toEqual([]);
+    const back = await join(reader);
+    expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 3 });
+  });
+
+  it('leaving a Channel you are not a member of → NOT_CHANNEL_MEMBER', async () => {
+    await code(M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id)), 'NOT_CHANNEL_MEMBER');
+  });
+
+  it('a Worker never joins by itself → CHANNEL_MEMBER_WORKER_CANNOT_JOIN', async () => {
+    const wctx = ctx(owner.id, { workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as Partial<Context>);
+    await code(M.joinChannel({}, { channelRef: pc.id }, wctx), 'CHANNEL_MEMBER_WORKER_CANNOT_JOIN');
+    expect(await db.channelMember.count()).toBe(0);
+  });
+
+  it('a caller whose organization membership is deleted cannot join an organization memory\'s Channel', async () => {
+    expect(await M.joinChannel({}, { channelRef: oc.id }, ctx(stranger.id))).toMatchObject({ userId: stranger.id });
+    await M.leaveChannel({}, { channelRef: oc.id }, ctx(stranger.id));
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: stranger.id }, data: { deletedAt: new Date() } });
+    await code(M.joinChannel({}, { channelRef: oc.id }, ctx(stranger.id)), 'CHANNEL_NOT_FOUND');
+  });
+
+  it('impersonation never joins', async () => {
+    await code(M.joinChannel({}, { channelRef: pc.id }, ctx(owner.id, { impersonation: { orgId: org.id } } as Partial<Context>)), 'FORBIDDEN');
+  });
+});
+
+describe('#8888 a private memory (D-004)', () => {
+  it('a person who does not own it cannot join (they cannot see it)', async () => {
+    await code(join(stranger, vc), 'CHANNEL_NOT_FOUND');
+  });
+
+  it('its owner joins and adds a Worker', async () => {
+    expect(await join(owner, vc)).toMatchObject({ userId: owner.id });
+    expect(await M.addChannelMember({}, { channelRef: vc.id, workerRef: workerA.id }, ctx(owner.id))).toMatchObject({ workerId: workerA.id });
+  });
+
+  it('its owner cannot add another person → CHANNEL_MEMBER_PRIVATE_MEMORY', async () => {
+    await code(M.addChannelMember({}, { channelRef: vc.id, userRef: reader.id }, ctx(owner.id)), 'CHANNEL_MEMBER_PRIVATE_MEMORY');
+  });
+});
+
+describe('#8888 adding someone else needs the host memory\'s write gate', () => {
+  it('a reader who may not write adds a Worker → refused', async () => {
+    await code(M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(reader.id)), 'FORBIDDEN');
+  });
+
+  it('the owner adds a Worker, whose mark starts at the head', async () => {
+    await db.channel.update({ where: { id: pc.id }, data: { lastSeq: 4 } });
+    const row = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id, notify: 'MENTIONS' }, ctx(owner.id));
+    expect(row).toMatchObject({ workerId: workerA.id, notify: 'MENTIONS', lastSeenSeq: 4, addedBy: owner.id });
+  });
+
+  it('a person added who can only read the memory is added with canPost false', async () => {
+    expect(await M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(owner.id))).toMatchObject({ userId: reader.id, canPost: false });
+    expect(await M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, ctx(owner.id))).toMatchObject({ userId: writer.id, canPost: true });
+  });
+
+  it('a person who cannot read the memory is not added', async () => {
+    await code(M.addChannelMember({}, { channelRef: pc.id, userRef: stranger.id }, ctx(owner.id)), 'FORBIDDEN');
+  });
+
+  it('a person whose organization membership is deleted is not added', async () => {
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: stranger.id }, data: { deletedAt: new Date() } });
+    await code(M.addChannelMember({}, { channelRef: oc.id, userRef: stranger.id }, ctx(owner.id)), 'FORBIDDEN');
+  });
+
+  it('exactly one of userRef and workerRef', async () => {
+    await code(M.addChannelMember({}, { channelRef: pc.id }, ctx(owner.id)), 'BAD_USER_INPUT');
+    await code(M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id, workerRef: workerA.id }, ctx(owner.id)), 'BAD_USER_INPUT');
+  });
+
+  it('an unlicensed derived Worker cannot be named', async () => {
+    await code(M.addChannelMember({}, { channelRef: pc.id, workerRef: workerB.id }, ctx(owner.id)), 'WORKER_NOT_FOUND');
+  });
+});
+
+describe('#8888 updating and removing: the member themself, or a writer of the host memory', () => {
+  it('a person removes another person\'s row by passing its id → refused', async () => {
+    const theirs = await join(writer);
+    await join(reader);
+    await code(M.removeChannelMember({}, { memberId: theirs.id }, ctx(reader.id)), 'FORBIDDEN');
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: theirs.id } })).removedAt).toBeNull();
+  });
+
+  it('a member removes their own row; a writer removes anyone\'s', async () => {
+    const mine = await join(reader);
+    expect(await M.removeChannelMember({}, { memberId: mine.id }, ctx(reader.id))).toBe(true);
+    const again = await join(reader);
+    expect(await M.removeChannelMember({}, { memberId: again.id }, ctx(owner.id))).toBe(true);
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: again.id } })).removedBy).toBe(owner.id);
+  });
+
+  it('a reader changes their own notify but cannot give themself posting', async () => {
+    const mine = await join(reader);
+    expect(await M.updateChannelMember({}, { memberId: mine.id, notify: 'NONE' }, ctx(reader.id))).toMatchObject({ notify: 'NONE' });
+    await code(M.updateChannelMember({}, { memberId: mine.id, canPost: true }, ctx(reader.id)), 'FORBIDDEN');
+  });
+
+  it('a writer pauses another member', async () => {
+    const theirs = await join(reader);
+    expect(await M.updateChannelMember({}, { memberId: theirs.id, active: false }, ctx(owner.id))).toMatchObject({ active: false });
+  });
+});
+
+describe('#8888 item 3: every door conceals a Channel the caller cannot read', () => {
+  it('the five writes and three reads answer as a missing Channel (or member)', async () => {
+    const row = await join(reader);
+    await code(join(stranger), 'CHANNEL_NOT_FOUND');
+    await code(M.leaveChannel({}, { channelRef: pc.id }, ctx(stranger.id)), 'CHANNEL_NOT_FOUND');
+    await code(M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(stranger.id)), 'CHANNEL_NOT_FOUND');
+    await code(M.updateChannelMember({}, { memberId: row.id, notify: 'NONE' }, ctx(stranger.id)), 'NOT_FOUND');
+    await code(M.removeChannelMember({}, { memberId: row.id }, ctx(stranger.id)), 'NOT_FOUND');
+    await code(members(stranger), 'CHANNEL_NOT_FOUND');
+    await code(Q.myChannelMembership({}, { channelRef: pc.id }, ctx(stranger.id)), 'CHANNEL_NOT_FOUND');
+    // myChannels lists only the caller's own rows, in Channels they can read.
+    expect((await Q.myChannels({}, {}, ctx(stranger.id))).items).toEqual([]);
+  });
+
+  it('a member the memory no longer admits keeps the row and no longer sees the Channel', async () => {
+    await join(reader);
+    await db.memoryShare.deleteMany({ where: { granteeId: reader.id } });
+    expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toEqual([]);
+    await code(Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id)), 'CHANNEL_NOT_FOUND');
+    expect(await db.channelMember.count({ where: { userId: reader.id, removedAt: null } })).toBe(1);
+  });
+});
+
+describe('#8888 the reads', () => {
+  it('myChannelMembership answers your row, or null', async () => {
+    expect(await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id))).toBeNull();
+    const row = await join(reader);
+    expect((await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id))).id).toBe(row.id);
+  });
+
+  it('myChannels pages oldest first', async () => {
+    const a = await join(stranger, oc);
+    const b = await join(reader, oc);
+    const c = await join(reader, pc);
+    const p1 = await Q.myChannels({}, { first: 1 }, ctx(reader.id));
+    expect(p1.items.map((m: Row) => m.id)).toEqual([b.id]);
+    expect(p1.hasNextPage).toBe(true);
+    const p2 = await Q.myChannels({}, { first: 1, after: p1.endCursor }, ctx(reader.id));
+    expect(p2.items.map((m: Row) => m.id)).toEqual([c.id]);
+    expect(p2.hasNextPage).toBe(false);
+    expect(a.userId).toBe(stranger.id);
+  });
+
+  it('an unlicensed derived Worker is absent from Channel.members for an ordinary reader', async () => {
+    await db.channelMember.create({ data: { channelId: pc.id, workerId: workerB.id } });
+    const licensed = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
+    const ids = (await members(reader)).items.map((m: Row) => m.id);
+    expect(ids).toEqual([licensed.id]);
+    const hidden = await db.channelMember.findFirstOrThrow({ where: { workerId: workerB.id } });
+    expect(await MemberF.worker(hidden, {}, ctx(reader.id))).toBeNull();
+  });
+
+  it('ChannelMember.user of another tenant\'s person is handle and display name only', async () => {
+    const row = await db.channelMember.create({ data: { channelId: pc.id, userId: foreigner.id } });
+    const u = await MemberF.user(row, {}, ctx(reader.id));
+    expect(Object.keys(u).sort()).toEqual(['displayName', 'handle']);
+    expect(u.displayName).toBe('Fran Foreign');
+  });
+
+  it('the projection types carry exactly their fields', () => {
+    const fields = (name: string) => {
+      const def = parse(typeDefs).definitions.find(
+        (d): d is ObjectTypeDefinitionNode => d.kind === Kind.OBJECT_TYPE_DEFINITION && d.name.value === name,
+      );
+      return def?.fields?.map((f) => f.name.value).sort();
+    };
+    expect(fields('ChannelMemberUser')).toEqual(['displayName', 'handle']);
+    expect(fields('ChannelMemberWorker')).toEqual(['agent', 'displayName', 'id', 'name', 'runBy']);
+  });
+});
+
+describe('#8888 item 4: a closed encrypted host memory refuses membership reads and writes', () => {
+  it('Channel.members refuses SESSION_EXPIRED while closed and answers once opened', async () => {
+    await join(reader);
+    await db.memory.update({ where: { id: personal.id }, data: { isEncrypted: true } });
+    await code(members(reader), 'SESSION_EXPIRED');
+    await code(Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id)), 'SESSION_EXPIRED');
+    await code(join(writer), 'SESSION_EXPIRED');
+    expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toEqual([]);
+    sessionKeyCache.set(generateId(), personal.id, generateDataKey());
+    expect((await members(reader)).items).toHaveLength(1);
+  });
+});
