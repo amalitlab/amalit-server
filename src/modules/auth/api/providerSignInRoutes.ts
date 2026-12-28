@@ -215,6 +215,11 @@ export function mountProviderSignInRoutes(app: Express): void {
       // #1631 PR1b: a passkey ceremony's sign-in leg. Look up by the GitHub id only: a username can be renamed
       // and re-registered by someone else, and the leg must never link or create (Ruth §10 condition 3).
       if (pending.ceremonyNonceHash) {
+        // amalit-server#9061: the same browser binding may belong to a connection; its callback is never a fresh sign-in.
+        if (await completeConnectCallback(req, res, {
+          provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash, subject: `${ghUser.id}:${ghUser.login}`,
+          label: ghUser.login,
+        })) return;
         await completeCeremonyLeg(req, res, {
           provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash,
           lookup: () => db.user.findFirst({ where: { githubId: ghUser.id, deletedAt: null }, select: { id: true } }),

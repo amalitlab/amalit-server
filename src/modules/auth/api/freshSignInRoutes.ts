@@ -65,6 +65,7 @@ export const CEREMONY_NEXT_PAGES = {
   'register-account': '/passkeys/register?return=account', 'register-action': '/passkeys/register?return=action',
   // amalit-server#9061: the pages that connect and remove a provider sign-in (signInLinkRoutes.ts).
   'connect-apple': '/passkeys/sign-ins/connect/apple?return=account',
+  'connect-github': '/passkeys/sign-ins/connect/github?return=account',
   'connect-google': '/passkeys/sign-ins/connect/google?return=account',
   'disconnect-apple': '/passkeys/sign-ins/disconnect/apple?return=account',
   'disconnect-google': '/passkeys/sign-ins/disconnect/google?return=account',

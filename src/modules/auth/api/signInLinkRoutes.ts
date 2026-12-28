@@ -23,6 +23,7 @@ import { brandNameHtml } from '../../../shared/lib/brandName.js';
 import { getPortalBaseUrl } from '../../../shared/lib/portalUrl.js';
 import { readRenamedCookie, setRenamedCookie, clearRenamedCookie, type RenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 import { buildAppleAuthUrl } from '../auth/apple.js';
+import { buildAuthUrl } from '../auth/github.js';
 import { buildGoogleAuthUrl } from '../auth/google.js';
 import { createPendingLoginState } from '../auth/pendingLoginState.js';
 import { mintProviderNonce } from '../auth/providerNonce.js';
@@ -258,12 +259,14 @@ ${backLink()}
     const begun = await beginConnect(db, { userId: who.userId, provider, browserNonceHash: who.hash, legBrowserNonceHash });
     if ('refused' in begun) return void resultPage(res, RESULT_OF[begun.refused], provider);
     const state = randomBytes(16).toString('hex');
+    // Google and Apple carry an OIDC nonce; GitHub has no ID token.
     const oidc = mintProviderNonce();
-    await createPendingLoginState(state, {
-      provider, data: { redirect: '/', ceremonyNonceHash: legBrowserNonceHash, providerNonceHash: oidc.nonceHash },
-    });
+    await createPendingLoginState(state, provider === 'github'
+      ? { provider, data: { redirect: '/', ceremonyNonceHash: legBrowserNonceHash } }
+      : { provider, data: { redirect: '/', ceremonyNonceHash: legBrowserNonceHash, providerNonceHash: oidc.nonceHash } });
     setRenamedCookie(res, CEREMONY_BROWSER_COOKIE, nonce, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
-    const url = provider === 'google' ? buildGoogleAuthUrl(state, oidc.nonce, { selectAccount: true }) : buildAppleAuthUrl(state, oidc.nonce);
+    const url = provider === 'google' ? buildGoogleAuthUrl(state, oidc.nonce, { selectAccount: true })
+      : provider === 'apple' ? buildAppleAuthUrl(state, oidc.nonce) : buildAuthUrl(state, { selectAccount: true });
     res.status(303).set('Cache-Control', 'no-store').location(url).end();
   }));
 

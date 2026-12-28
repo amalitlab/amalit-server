@@ -35,12 +35,33 @@ const HEX64 = /^[0-9a-f]{64}$/;
 export const LINK_LEG_TTL_SECONDS = 15 * 60;
 const LINK_LEG_RETENTION_HOURS = 24;
 
-export type ConnectProvider = Exclude<LinkProvider, 'github'>;
+export type ConnectProvider = LinkProvider;
 const COLUMN = { apple: 'appleId', google: 'googleId' } as const;
 
 /**
+ * The columns that attach a provider account. GitHub's subject is `<numeric id>:<login>`: the id identifies the account
+ * (amalit-server#9058) and the login is a label another row may still hold. As a sign-in does, take it over from a row
+ * that no longer needs it; a live row with no id yet is claimed by that login, so the GitHub account is that row's.
+ * Null: the provider account is taken.
+ */
+async function providerColumns(
+  tx: Prisma.TransactionClient, userId: string, provider: ConnectProvider, subject: string,
+): Promise<Prisma.UserUpdateInput | null> {
+  if (provider !== 'github') return { [COLUMN[provider]]: subject };
+  const githubId = Number(subject.slice(0, subject.indexOf(':')));
+  const githubUsername = subject.slice(subject.indexOf(':') + 1);
+  const [holder] = await tx.$queryRaw<Array<{ id: string; github_id: number | null; deleted_at: Date | null }>>`
+    SELECT id, github_id, deleted_at FROM users WHERE github_username = ${githubUsername} AND id <> ${userId} FOR UPDATE`;
+  if (holder) {
+    if (holder.github_id === null && holder.deleted_at === null) return null;
+    await tx.user.update({ where: { id: holder.id }, data: { githubUsername: null } });
+  }
+  return { githubId, githubUsername };
+}
+
+/**
  * Start connecting: spend the fresh sign-in of `userId` made in `browserNonceHash`, and open a leg bound to
- * `legBrowserNonceHash`, the cookie issued for the provider round trip. GitHub waits for amalit-server#9058.
+ * `legBrowserNonceHash`, the cookie issued for the provider round trip.
  */
 export async function beginConnect(
   db: PrismaClient,
@@ -52,7 +73,7 @@ export async function beginConnect(
   return db.$transaction(async (tx) => {
     const user = await lockedUser(tx, input.userId);
     if (!user) return refused('FRESH_SIGN_IN_REQUIRED');
-    if (user[COLUMN[input.provider]] !== null) return refused('ALREADY_CONNECTED');
+    if (connectedSignIns(user).includes(input.provider)) return refused('ALREADY_CONNECTED');
     const fresh = await consumeFreshSignIn(tx, {
       browserNonceHash: input.browserNonceHash, actingUserId: user.id, purpose: `connect:${input.provider}`,
       strong: await strongSignIns(tx, user),
@@ -104,10 +125,11 @@ export async function finishConnect(
          WHERE id = ${found.id} AND attached_at IS NULL AND expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
          FOR UPDATE`;
       if (!user || !leg) return refused('FRESH_SIGN_IN_REQUIRED');
-      const column = COLUMN[input.provider];
-      if (user[column] !== null) return refused('ALREADY_CONNECTED');
+      if (connectedSignIns(user).includes(input.provider)) return refused('ALREADY_CONNECTED');
+      const data = await providerColumns(tx, user.id, input.provider, leg.subject);
+      if (!data) return refused('PROVIDER_ACCOUNT_TAKEN');
       // The email address and identityProvider (which provider created the account) are never touched.
-      await tx.user.update({ where: { id: user.id }, data: { [column]: leg.subject } });
+      await tx.user.update({ where: { id: user.id }, data });
       await recordSignIn(tx, {
         userId: user.id, provider: input.provider, via: await connectedVia(tx, { userId: user.id, method: leg.method }),
       });

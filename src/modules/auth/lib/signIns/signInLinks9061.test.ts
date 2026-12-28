@@ -358,10 +358,17 @@ describe('the read', () => {
     expect(JSON.stringify(read)).not.toContain('merge');
   });
 
-  it('says why the last way cannot be removed, and never lists GitHub as connectable', async () => {
+  it('says why the last way cannot be removed, and lists as connectable only what is configured', async () => {
+    // The connect pages are served only with the fresh sign-in (the passkey-registration switch).
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+    vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
+    vi.stubEnv('PASSKEY_RP_ID', 'example.test');
+    vi.stubEnv('SIGNING_CEREMONY_ORIGINS', 'https://sign.example.test');
     const id = await user({ appleId: 'a-1' });
     const read = await readMySignIns(db, id);
     expect(read.signIns[0]).toMatchObject({ canDisconnect: false, disconnectBlockedReason: expect.any(String) });
-    expect(read.connectable).not.toContain('GITHUB');
+    expect(read.connectable).toContain('GITHUB');
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', '');
+    expect((await readMySignIns(db, id)).connectable).not.toContain('GITHUB');
   });
 });

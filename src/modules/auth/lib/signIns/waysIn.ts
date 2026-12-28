@@ -25,14 +25,14 @@ export function anotherWayIn(user: ProviderColumns, removing: LinkProvider): boo
     || connectedSignIns(user).some((p) => p !== removing && isSignInProviderConfigured(p));
 }
 
-/** The providers that have a link leg. GitHub joins after amalit-server#9058. */
-export const CONNECT_PROVIDERS = ['apple', 'google'] as const;
+/** The providers that have a link leg. */
+export const CONNECT_PROVIDERS: readonly LinkProvider[] = ['apple', 'google', 'github'];
 
 /**
  * The providers this server can connect now: configured, and with the fresh sign-in served (the passkey-registration
  * switch until amalit-server#9063 changes that). The one list behind `mySignIns.connectable` and `serverInfo`.
  */
-export function connectableProviders(): Array<(typeof CONNECT_PROVIDERS)[number]> {
+export function connectableProviders(): LinkProvider[] {
   if (!signingSurfacePolicy().registration) return [];
   return CONNECT_PROVIDERS.filter((p) => isSignInProviderConfigured(p));
 }

@@ -5700,7 +5700,7 @@ model ProviderLinkLeg {
   id               String    @id
   userId           String    @map("user_id")
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// 'apple' | 'google'
+  /// 'apple' | 'google' | 'github'
   provider         String
   /// How the fresh sign-in this start spent was made: 'github' | 'google' | 'apple' | 'email'
   method           String
