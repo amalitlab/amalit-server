@@ -181,7 +181,7 @@ import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
-import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -1265,6 +1265,11 @@ async function writeNodeCoreRaw(
           includeWarningContentSaved = true;
           includeWarningStoredContent = storedPlaintext;
           return result;
+        }
+        // #9105 (BLIND F4): a page retyped to a literal, or stamped by a run, with no new text. A literal node makes no
+        // derived include edge, so the ones it had as a page go. Only a write that can flip the literal status looks.
+        if (input.nodeType !== undefined || input.data !== undefined) {
+          await dropIncludeEdgesIfLiteral(tx, writtenNode);
         }
         return replaceInlineEdges(tx, writtenNode);
       }

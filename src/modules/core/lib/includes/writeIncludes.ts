@@ -100,18 +100,26 @@ export interface IncludeWriteOptions {
   rowIsWritten?: true;
 }
 
-/** True when the node's stored row is literal (#9105). Opened with the key when the memory is encrypted: `data` holds the run stamp. */
-async function storedRowIsLiteral(tx: Tx, id: string): Promise<boolean> {
+/**
+ * True when the node's stored row is literal (#9105). Read from the row again, though a caller often holds it: the write has
+ * just changed it, and the judgment must be the STORED one. A literal TYPE needs no key; only the run stamp lives in `data`,
+ * which an encrypted memory keeps sealed. No key, or a `data` that will not open, means the strict reading: not literal.
+ */
+export async function storedRowIsLiteral(tx: Tx, id: string): Promise<boolean> {
   const row = await tx.node.findUnique({
     where: { id },
     select: { nodeType: true, data: true, content: true, memory: { select: { id: true, isEncrypted: true } } },
   });
   if (!row) return false;
+  if (isIncludeLiteralNode({ nodeType: row.nodeType })) return true;
   let data = row.data;
   if (row.memory.isEncrypted) {
-    // No key, no judgment: the stricter reading, every check runs (the writer has a key whenever it wrote the plaintext).
     if (!sessionKeyCache.getByMemoryId(row.memory.id)) return false;
-    ({ data = null } = decryptNodeFields({ content: row.content, data: data as never }, row.memory));
+    try {
+      ({ data = null } = decryptNodeFields({ content: row.content, data: data as never }, row.memory));
+    } catch {
+      return false;
+    }
   }
   return isIncludeLiteralNode({ nodeType: row.nodeType, data });
 }
@@ -179,11 +187,13 @@ async function targetIdOf(
  * nodes the principal can read; an unreadable or missing target ends its
  * branch silently, so a cycle through one cannot be learned from the error. A
  * node already walked is not re-walked (diamonds are fine): everything it
- * reaches was walked with it, and did not reach the writer. A write whose STORED result is a literal node skips all three
- * checks and returns no tags (`opts.rowIsWritten`, #9105). A literal node
+ * reaches was walked with it, and did not reach the writer. A literal node
  * (`isIncludeLiteralNode`, judged on its live row, #9015) ends its branch: its
  * tags are text on every read, so no chain continues through it. Reaching the
  * writer itself is still a cycle, whatever the writer's type.
+ *
+ * A write whose STORED result is a literal node skips all three checks and returns no tags, so no derived edge follows
+ * (`opts.rowIsWritten`, #9105; the judgment is `storedRowIsLiteral`).
  */
 export async function assertIncludesWritable(
   tx: Tx, node: IncludeWriteNode, plaintextContent: string | null | undefined, readable: ReadableMemoryIds,
@@ -244,6 +254,11 @@ export async function assertIncludesWritable(
     }
   }
   return tags;
+}
+
+/** #9105 (BLIND F4): a write that can flip the literal status without new text. A literal node makes no derived edge, so the ones it had as a page go. */
+export async function dropIncludeEdgesIfLiteral(tx: Tx, node: { id: string; memoryId: string; loc: string }): Promise<void> {
+  if (await storedRowIsLiteral(tx, node.id)) await syncDerivedIncludesEdges(tx, node, [], null);
 }
 
 /**
@@ -340,7 +355,8 @@ export async function assertCopiedIncludesWritable(
     select: { id: true, memoryId: true, loc: true, content: true },
     orderBy: { loc: 'asc' },
   });
-  for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination);
+  // #9105: the rows are already inserted, so a literal copy (a record, a run page) keeps its tags as text, as it did at its source.
+  for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination, undefined, { rowIsWritten: true });
 }
 
 export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[]): Promise<void> {

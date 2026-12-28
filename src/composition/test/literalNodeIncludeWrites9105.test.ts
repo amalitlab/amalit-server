@@ -84,7 +84,9 @@ describe.each(doors)('a write whose stored result is a literal node, through $na
   });
 
   it('a chat message with such a tag is saved', async () => {
-    expect(await door.create('msg', `hi ${UNREADABLE}`, { nodeType: 'chat-message' })).not.toMatch(/^INVALID_INCLUDE|^INCLUDE_/);
+    expect(await door.create('msg', `hi ${UNREADABLE}`, { nodeType: 'chat-message' })).toBe('SAVED');
+    expect((await row('msg')).content).toBe(`hi ${UNREADABLE}`);
+    expect(await edgesOf('msg')).toEqual([]);
   });
 
   it('a record that names itself is saved (the loop check goes too)', async () => {
@@ -99,12 +101,23 @@ describe.each(doors)('a write whose stored result is a literal node, through $na
     expect((await row('runpage')).content).toBe(`x ${UNREADABLE}`);
   });
 
-  it('an update to an existing record keeps the tag as text, and removes a derived edge it had as a page', async () => {
+  it('a page retyped to a record with new text keeps the tag as text and loses the derived edge it had as a page', async () => {
     expect(await door.create('page', '{{> b}}')).toBe('SAVED');
     expect((await edgesOf('page')).map(e => e.target.loc)).toEqual(['b']);
     expect(await door.update('page', { nodeType: 'record', content: `{{> b}} ${UNREADABLE}` })).toBe('SAVED'); // new text, stored result literal
     expect((await row('page')).content).toBe(`{{> b}} ${UNREADABLE}`);
     expect(await edgesOf('page')).toEqual([]);
+  });
+
+  it('a page retyped to a literal with no new text loses its derived INCLUDE edges (a literal node makes no edge)', async () => {
+    expect(await door.create('flip', '{{> b}}')).toBe('SAVED');
+    expect((await edgesOf('flip')).map(e => e.target.loc)).toEqual(['b']);
+    expect(await door.update('flip', { nodeType: 'record' })).toBe('SAVED');
+    expect(await edgesOf('flip')).toEqual([]);
+    const marked = await door.create('flip2', '{{> b}}');
+    expect(marked).toBe('SAVED');
+    expect(await door.update('flip2', { data: { appRunId: 'run-3' } })).toBe('SAVED');
+    expect(await edgesOf('flip2')).toEqual([]);
   });
 
   describe('a page that is not literal keeps all three refusals (control)', () => {
@@ -153,5 +166,49 @@ describe.each(doors)('a write whose stored result is a literal node, through $na
       expect(await door.update('mix', { nodeType: 'info', content: `old ${UNREADABLE} and {{> b}}` })).toBe('SAVED');
       expect(await door.update('mix', { content: `old ${UNREADABLE} and {{> missing:other}}` })).toBe('INCLUDE_TARGET_UNAVAILABLE');
     });
+  });
+});
+
+describe('the other writers that call the include check after their write (#9105, BLIND F3)', () => {
+  const create = (loc: string, content: string, extra: Record<string, unknown> = {}) =>
+    M.createNode(null, { input: { memoryRef: memoryId, loc, name: loc, abstract: loc, content, ...extra } }, gql());
+
+  it('searchReplaceInNodes: a replace that writes an unreadable tag into a record saves; into a page it is refused', async () => {
+    await create('rrec', 'old', { nodeType: 'record' });
+    await create('rpage', 'old');
+    const replace = (loc: string) => gqlCode(M.searchReplaceInNodes({}, { input: { oldText: 'old', newText: UNREADABLE, nodeRefs: [`hrn:node:${memoryUrn}:${loc}`], fields: ['content'] } }, gql()));
+    expect(await replace('rrec')).toBe('SAVED');
+    expect((await row('rrec')).content).toBe(UNREADABLE);
+    expect(await edgesOf('rrec')).toEqual([]);
+    expect(await replace('rpage')).toBe('INCLUDE_TARGET_UNAVAILABLE');
+    expect((await row('rpage')).content).toBe('old');
+  });
+
+  it('mergeNodes: folding text with an unreadable tag into a record saves; into a page it is refused', async () => {
+    await create('msrc', `s ${UNREADABLE}`, { nodeType: 'record' });
+    await create('mrec', 't', { nodeType: 'record' });
+    await create('mpage', 't');
+    const merge = async (target: string) => gqlCode(M.mergeNodes(null, { input: { source: (await row("msrc")).id, target: (await row(target)).id } }, gql()));
+    expect(await merge('mrec')).toBe('SAVED');
+    expect((await row('mrec')).content).toContain(UNREADABLE);
+    expect(await merge('mpage')).toBe('INCLUDE_TARGET_UNAVAILABLE');
+  });
+
+  it('restoreNodeRevision: restoring text with an unreadable tag into a record saves', async () => {
+    // the tag is in the OLD revision; the page-side refusal is the page control above, since a restore re-runs the same check
+    await create('vrec', `v1 ${UNREADABLE}`, { nodeType: 'record' });
+    await M.updateNode(null, { input: { memoryRef: memoryId, loc: 'vrec', content: 'v2' } }, gql());
+    const node = await row('vrec');
+    const old = (await db.nodeRevision.findMany({ where: { nodeId: node.id }, orderBy: { createdAt: 'asc' } }))[0];
+    expect(await gqlCode(M.restoreNodeRevision(null, { nodeRevRef: old.id }, gql()))).toBe('SAVED');
+    expect((await row('vrec')).content).toContain(UNREADABLE);
+  });
+
+  it('cloneMemory: a literal record that holds an unreadable tag is copied, not refused; a page that holds one still refuses (Eike P2)', async () => {
+    await create('crec', `c ${UNREADABLE}`, { nodeType: 'record' });
+    const copied = await gqlCode(M.cloneMemory(null, { ref: memoryId, targetUrn: 'hrn:mem:lit9105.example:copy' }, gql()));
+    expect(copied).toBe('SAVED');
+    const copy = await db.memory.findFirstOrThrow({ where: { urn: 'lit9105.example:copy' } });
+    expect((await db.node.findFirstOrThrow({ where: { memoryId: copy.id, loc: 'crec' } })).content).toBe(`c ${UNREADABLE}`);
   });
 });

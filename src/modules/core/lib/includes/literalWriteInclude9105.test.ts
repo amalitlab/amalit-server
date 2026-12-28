@@ -58,6 +58,9 @@ describe('assertIncludesWritable and the stored row (#9105)', () => {
       expect(await check('stamped', { rowIsWritten: true }, sealed)).toEqual({ tags: [], code: null });
       sessionKeyCache.clear();
       expect((await check('stamped', { rowIsWritten: true }, sealed)).code).toBe('INCLUDE_TARGET_UNAVAILABLE');
+      // a literal TYPE needs no key (BLIND F5): a record in an encrypted memory is literal with the key gone
+      await put('sealedrec', { nodeType: 'record' }, sealed);
+      expect(await check('sealedrec', { rowIsWritten: true }, sealed)).toEqual({ tags: [], code: null });
     } finally { sessionKeyCache.clear(); }
   });
 });
