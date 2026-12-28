@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { chatNodeByLocOrThrow, cleanDb, chatNodeByLoc } from '../../../../../shared/test/helpers.js';
+import { cleanDb, chatNodeByLoc } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -318,10 +318,7 @@ describe('#4039 refusals judged before any write', () => {
     expect((await db.memory.findUniqueOrThrow({ where: { id: keyed.id } })).sharedMemoryOfAgentId).toBe(agentId);
   });
 
-  it('4e (B2): a live memory of another user that the starter created is never the home: the start uses her own holding and touches nothing of the other\'s', async () => {
-    // internal#5: the home is the starter's canonical holding in the App (one per App and user), so a memory the
-    // starter cannot read is never selected and MEMORY_UNREADABLE cannot arise for it. (The entry check for an unreadable
-    // located home stays, for a named home.)
+  it('4e (B2): a live home memory the starter cannot read refuses MEMORY_UNREADABLE; nothing is read or written', async () => {
     await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
     // A home the pick can reach and its starter cannot read: a session row (class app, no owner) that the starter created.
     // A personal row owned by someone else is not picked at all (resolvers.chatHomeOwner.test.ts).
@@ -329,12 +326,10 @@ describe('#4039 refusals judged before any write', () => {
       id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'alice home', class: 'app',
       userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
     } });
-    const before = await db.node.count({ where: { memoryId: memory.id } });
-    const started = await M.startChat({}, { agentRef: agentId, appRef: appId }, ctxFor(alice.id));
-    const mine = await db.memory.findFirstOrThrow({ where: { appId, userId: alice.id, appMemberHolding: true, deletedAt: null } });
-    expect(mine.id).not.toBe(memory.id);
-    expect((await chatNodeByLocOrThrow(db, started.chatId)).memoryId).toBe(mine.id);
-    expect(await db.node.count({ where: { memoryId: memory.id } })).toBe(before);
+    const before = await footprint();
+    const err = await M.startChat({}, { agentRef: agentId, appRef: appId }, ctxFor(alice.id)).then(() => null, (e: any) => e);
+    expect(err?.extensions).toMatchObject({ code: 'ENTRY_CONDITION_FAILED', reason: 'MEMORY_UNREADABLE', messageId: 'chat-start.error.memory_unreadable', detail: {} });
+    expect(await footprint()).toEqual(before);
     expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).deletedAt).toBeNull();
   });
 });

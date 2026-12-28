@@ -654,9 +654,21 @@ export const chatMutations = {
         // retired manager route wrote (app_id null), are never picked.
         // internal#5: the home is the member's canonical holding in the identified App (one per App and user); a
         // retained per-Agent home is never adopted (below), the offline split makes it one.
-        const existing = await ctx.db.memory.findFirst({
-          where: { appId: chatAppId, userId: ctx.userId, appMemberHolding: true, deletedAt: null }, select: { id: true },
-        });
+        const existing =
+          await ctx.db.memory.findFirst({
+            where: { appId: chatAppId, userId: ctx.userId, appMemberHolding: true, deletedAt: null }, select: { id: true },
+          }) ??
+          // Held unchanged (QAIR, main's pick): the session memory the caller created for this Agent in the identified App.
+          // It takes no `personal`, `private`, `knowledge` or `group` row (a group is read through its members; a personal
+          // or private one is the holding's or another's), so what is left is that session memory and an Agent's system
+          // memory, which the #3301 check below still refuses. Only when the caller has no holding yet.
+          await ctx.db.memory.findFirst({
+            where: {
+              userMemoryOfAgentId: resolvedAgentId, appId: chatAppId, deletedAt: null, createdBy: ctx.userId,
+              class: { notIn: ['personal', 'private', 'knowledge', 'group'] }, appMemberHolding: false,
+            },
+            select: { id: true }, orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+          });
         if (existing) {
           targetMemoryId = existing.id;
         } else {
