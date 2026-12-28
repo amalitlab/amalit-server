@@ -1,0 +1,272 @@
+/**
+ * hadron-internal#267: the triggers a Memory transfer left on the SOURCE organization, and their repair.
+ *
+ * Before amalit-server#8725 the transfer did not count a trigger whose entry node URN was stored under the legacy `urn:`
+ * scheme, so a Schedule, Webhook or active web-fetch poll could stay on the organization the Memory had left. At fire time
+ * it still resolves (by id, or by the URN's alias) and runs under the source organization against a node the new owner holds
+ * (the state `Remove or detach <kind> (n) before transfer.` exists to prevent).
+ *
+ * (a) {@link listLeftBehindTriggers}: read-only. A live trigger is left behind when its entry node is in a Memory that
+ *     completed a transfer away from the trigger's organization (the transfer's log entry names `fromOwner`) and that
+ *     organization no longer owns it. The entry node's Memory is found by `entryNodeId` (a trigger resolves by id; the URN
+ *     is the display address); the URN prefix decides only where there is no id (a poll has none).
+ * (b) {@link detachLeftBehindTriggers}: switches each off (Schedule/Webhook `enabled` false; a poll's `cancelledAt`, with
+ *     no call to the poll sidecar, so the job itself stays) and records in `trigger_detachments` what a re-attach needs.
+ *     Idempotent. The source organization's owners are told, in the App log and through `notifyOwners`.
+ *     {@link reattachDetachedTriggers} puts the prior state back.
+ *
+ * Nothing here is reachable from an API: it is operator tooling (scripts/detach-transferred-triggers.ts), and the record
+ * and the notice name the source organization's own triggers and its own address for the entry only, never the new owner.
+ */
+import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { memoryEntryNodePrefixes } from '../../../core/lib/memory/entryNodePrefixes.js';
+import { MEMORY_TRANSFER_LOG_PREFIX } from '../../../core/lib/memory/transferLog.js';
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+export type TriggerKind = 'schedule' | 'webhook' | 'poll';
+
+export interface LeftBehindTrigger {
+  kind: TriggerKind;
+  /** The Schedule's or Webhook's id; a poll's `jobId`. */
+  id: string;
+  organizationId: string;
+  appId: string;
+  memoryId: string;
+  /** A Schedule's or Webhook's name; a poll's URL (stored query-free). */
+  label: string;
+  entryNodeUrn: string;
+  /** How the entry node's Memory was found: by the stored node id (authoritative), or by the URN where there is no id. */
+  matchedBy: 'entryNodeId' | 'urn';
+  /** A Schedule's or Webhook's `enabled`; null for a poll. */
+  enabled: boolean | null;
+  /** When the Memory left the organization. */
+  transferredAt: Date;
+  /** Already switched off by a detach that has not been re-attached. */
+  detached: boolean;
+}
+
+const byKindThenId = (a: LeftBehindTrigger, b: LeftBehindTrigger) => (a.kind + a.id).localeCompare(b.kind + b.id);
+
+/** (a) The live triggers left on an organization their entry node's Memory has left. Reads only. */
+export async function listLeftBehindTriggers(db: Db): Promise<LeftBehindTrigger[]> {
+  // Who each transferred Memory left, and when (the latest time it left that owner).
+  const logs = await db.memoryLogEntry.findMany({
+    where: { message: { startsWith: MEMORY_TRANSFER_LOG_PREFIX } },
+    orderBy: { createdAt: 'asc' },
+    select: { memoryId: true, createdAt: true, detail: true },
+  });
+  const formerOwners = new Map<string, Map<string, Date>>();
+  for (const log of logs) {
+    const from = (log.detail as { fromOwner?: unknown } | null)?.fromOwner;
+    if (typeof from !== 'string') continue;
+    const owners = formerOwners.get(log.memoryId) ?? new Map<string, Date>();
+    owners.set(from, log.createdAt);
+    formerOwners.set(log.memoryId, owners);
+  }
+  if (formerOwners.size === 0) return [];
+  const memoryIds = [...formerOwners.keys()];
+  const memories = await db.memory.findMany({
+    where: { id: { in: memoryIds }, deletedAt: null },
+    select: { id: true, urn: true, legacyUrn: true, organizationId: true },
+  });
+  const aliases = await db.urnAlias.findMany({
+    where: { entityType: 'MEMORY', entityId: { in: memoryIds } }, select: { entityId: true, urn: true },
+  });
+  const open = new Set((await db.triggerDetachment.findMany({
+    where: { reattachedAt: null }, select: { kind: true, triggerId: true },
+  })).map((d) => `${d.kind}:${d.triggerId}`));
+
+  const found = new Map<string, LeftBehindTrigger>();
+  const put = (row: Omit<LeftBehindTrigger, 'detached'>) => {
+    const key = `${row.kind}:${row.id}`;
+    if (!found.has(key)) found.set(key, { ...row, detached: open.has(key) });
+  };
+  for (const memory of memories) {
+    const owners = formerOwners.get(memory.id)!;
+    const sources = [...owners.keys()].filter((org) => org !== memory.organizationId);
+    if (sources.length === 0) continue;
+    const urns = [memory.urn, memory.legacyUrn, ...aliases.filter((a) => a.entityId === memory.id).map((a) => a.urn)]
+      .filter((u): u is string => !!u);
+    const urnRef = { OR: memoryEntryNodePrefixes(urns).map((p) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(p) } })) };
+    const base = (org: string, kind: TriggerKind) => ({ kind, organizationId: org, memoryId: memory.id, transferredAt: owners.get(org)! });
+
+    type IdRow = { id: string; organizationId: string; appId: string; label: string; entryNodeUrn: string; enabled: boolean };
+    // By the stored node id: the trigger's entry node is a node of this Memory, whatever its URN says now.
+    const scheduleRows = await db.$queryRaw<IdRow[]>`
+      SELECT s.id, s.organization_id AS "organizationId", s.app_id AS "appId", s.name AS label, s.entry_node_urn AS "entryNodeUrn", s.enabled
+      FROM agent_schedules s JOIN nodes n ON n.id = s.entry_node_id
+      WHERE n.memory_id = ${memory.id} AND s.organization_id = ANY(${sources}::text[]) AND s.deleted_at IS NULL`;
+    for (const r of scheduleRows) put({ ...base(r.organizationId, 'schedule'), id: r.id, appId: r.appId, label: r.label, entryNodeUrn: r.entryNodeUrn, matchedBy: 'entryNodeId', enabled: r.enabled });
+    const webhookRows = await db.$queryRaw<IdRow[]>`
+      SELECT w.id, w.organization_id AS "organizationId", w.app_id AS "appId", w.name AS label, w.entry_node_urn AS "entryNodeUrn", w.enabled
+      FROM agent_webhooks w JOIN nodes n ON n.id = w.entry_node_id
+      WHERE n.memory_id = ${memory.id} AND w.organization_id = ANY(${sources}::text[]) AND w.deleted_at IS NULL`;
+    for (const r of webhookRows) put({ ...base(r.organizationId, 'webhook'), id: r.id, appId: r.appId, label: r.label, entryNodeUrn: r.entryNodeUrn, matchedBy: 'entryNodeId', enabled: r.enabled });
+
+    // By the URN, only where there is no stored id (an id that names another Memory decides against it).
+    for (const r of await db.agentSchedule.findMany({ where: { ...urnRef, organizationId: { in: sources }, deletedAt: null, entryNodeId: null } })) {
+      put({ ...base(r.organizationId, 'schedule'), id: r.id, appId: r.appId, label: r.name, entryNodeUrn: r.entryNodeUrn, matchedBy: 'urn', enabled: r.enabled });
+    }
+    for (const r of await db.agentWebhook.findMany({ where: { ...urnRef, organizationId: { in: sources }, deletedAt: null, entryNodeId: null } })) {
+      put({ ...base(r.organizationId, 'webhook'), id: r.id, appId: r.appId, label: r.name, entryNodeUrn: r.entryNodeUrn, matchedBy: 'urn', enabled: r.enabled });
+    }
+    // A poll binding stores no node id: its URN is all there is.
+    for (const r of await db.webFetchPollBinding.findMany({ where: { ...urnRef, organizationId: { in: sources }, cancelledAt: null } })) {
+      put({ ...base(r.organizationId, 'poll'), id: r.jobId, appId: r.appId, label: r.url, entryNodeUrn: r.entryNodeUrn, matchedBy: 'urn', enabled: null });
+    }
+  }
+  return [...found.values()].sort(byKindThenId);
+}
+
+/** What the source organization's owners are told. Its own triggers and its own address for the entry, nothing else. */
+export interface DetachNotice {
+  organizationId: string;
+  ownerUserIds: string[];
+  entries: Array<{ kind: TriggerKind; label: string; entryNodeUrn: string }>;
+}
+
+export interface DetachOptions {
+  /** Who runs it (recorded as `detachedBy`). */
+  actor: string;
+  dryRun?: boolean;
+  now?: Date;
+  /** Tells an organization's live owners; called once per organization with something newly detached. */
+  notifyOwners?: (notice: DetachNotice) => Promise<void>;
+}
+
+export interface DetachReport {
+  dryRun: boolean;
+  detached: LeftBehindTrigger[];
+  /** Listed but not detached (`gone`, `memory-is-back`, `already-detached`), each with the reason. */
+  skipped: Array<{ kind: TriggerKind; id: string; reason: string }>;
+  /** Organizations whose owner notice threw (the detach itself stands). */
+  noticeFailures: string[];
+  /** Organizations that had something detached and no live owner to tell. */
+  orgsWithoutOwners: string[];
+}
+
+const isUniqueViolation = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002';
+
+async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o: Required<Pick<DetachOptions, 'actor' | 'now'>>): Promise<string | null> {
+  // Lock the trigger row, read its state under the lock, and stop if it is gone or no longer live.
+  let prior: Prisma.InputJsonObject;
+  if (row.kind === 'poll') {
+    const r = await tx.$queryRaw<unknown[]>`SELECT job_id FROM webfetch_poll_bindings WHERE job_id = ${row.id} AND organization_id = ${row.organizationId} AND cancelled_at IS NULL FOR UPDATE`;
+    if (r.length === 0) return 'gone';
+    prior = { cancelledAt: null };
+  } else {
+    const table = row.kind === 'schedule' ? 'agent_schedules' : 'agent_webhooks';
+    const r = await tx.$queryRawUnsafe<Array<{ enabled: boolean }>>(
+      `SELECT enabled FROM ${table} WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL FOR UPDATE`, row.id, row.organizationId);
+    if (r.length === 0) return 'gone';
+    prior = { enabled: r[0].enabled };
+  }
+  const memory = await tx.memory.findUnique({ where: { id: row.memoryId }, select: { organizationId: true } });
+  if (!memory || memory.organizationId === row.organizationId) return 'memory-is-back';
+  if (await tx.triggerDetachment.findFirst({ where: { kind: row.kind, triggerId: row.id, reattachedAt: null }, select: { id: true } })) return 'already-detached';
+  const detachmentId = generateId();
+  await tx.triggerDetachment.create({ data: {
+    id: detachmentId, kind: row.kind, triggerId: row.id, organizationId: row.organizationId, appId: row.appId, memoryId: row.memoryId,
+    entryNodeUrn: row.entryNodeUrn, priorState: prior, transferredAt: row.transferredAt, detachedAt: o.now, detachedBy: o.actor,
+  } });
+  if (row.kind === 'schedule') await tx.agentSchedule.update({ where: { id: row.id }, data: { enabled: false, updatedBy: o.actor } });
+  else if (row.kind === 'webhook') await tx.agentWebhook.update({ where: { id: row.id }, data: { enabled: false, updatedBy: o.actor } });
+  else await tx.webFetchPollBinding.update({ where: { jobId: row.id }, data: { cancelledAt: o.now } });
+  await tx.appLogEntry.create({ data: {
+    appId: row.appId, level: 'WARN', createdBy: o.actor,
+    message: `trigger.detached: the ${row.kind} "${row.label}" was switched off, because the Memory of its entry node was transferred out of this organization.`,
+    detail: { detachmentId, kind: row.kind, triggerId: row.id, entryNodeUrn: row.entryNodeUrn, transferredAt: row.transferredAt.toISOString() },
+  } });
+  return null;
+}
+
+/** (b) Switch off every listed trigger not already detached; record each; tell the source organization's owners. */
+export async function detachLeftBehindTriggers(db: PrismaClient, options: DetachOptions): Promise<DetachReport> {
+  const now = options.now ?? new Date();
+  const todo = (await listLeftBehindTriggers(db)).filter((r) => !r.detached);
+  const report: DetachReport = { dryRun: options.dryRun === true, detached: [], skipped: [], noticeFailures: [], orgsWithoutOwners: [] };
+  if (options.dryRun) { report.detached = todo; return report; }
+  for (const row of todo) {
+    let reason: string | null;
+    try {
+      reason = await db.$transaction((tx) => detachOne(tx, row, { actor: options.actor, now }), { timeout: 30_000 });
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      reason = 'already-detached'; // a concurrent run holds the open record (the unique index)
+    }
+    if (reason) report.skipped.push({ kind: row.kind, id: row.id, reason });
+    else report.detached.push(row);
+  }
+  const byOrg = new Map<string, LeftBehindTrigger[]>();
+  for (const r of report.detached) byOrg.set(r.organizationId, [...(byOrg.get(r.organizationId) ?? []), r]);
+  for (const [organizationId, rows] of byOrg) {
+    const owners = await db.orgMember.findMany({ where: { organizationId, role: 'OWNER', deletedAt: null }, select: { userId: true } });
+    if (owners.length === 0) { report.orgsWithoutOwners.push(organizationId); continue; }
+    if (!options.notifyOwners) continue;
+    try {
+      await options.notifyOwners({
+        organizationId, ownerUserIds: owners.map((m) => m.userId),
+        entries: rows.map((r) => ({ kind: r.kind, label: r.label, entryNodeUrn: r.entryNodeUrn })),
+      });
+    } catch {
+      report.noticeFailures.push(organizationId);
+    }
+  }
+  return report;
+}
+
+export interface ReattachResult { detachmentId: string; kind: TriggerKind; triggerId: string; note: 'restored' | 'trigger-gone' | 'changed-since-detach' }
+
+/**
+ * Put the prior state back for every open detachment (or the ones named). Only where the trigger still holds what the
+ * detach set: a trigger the source organization has since enabled, cancelled or deleted is left as it is and the record
+ * says why. A Schedule keeps its stored next run, so an overdue one runs once, as after any pause.
+ */
+export async function reattachDetachedTriggers(
+  db: PrismaClient,
+  options: { actor: string; now?: Date; detachmentIds?: string[] },
+): Promise<{ results: ReattachResult[] }> {
+  const now = options.now ?? new Date();
+  const open = await db.triggerDetachment.findMany({
+    where: { reattachedAt: null, ...(options.detachmentIds ? { id: { in: options.detachmentIds } } : {}) }, orderBy: { id: 'asc' },
+  });
+  const results: ReattachResult[] = [];
+  for (const rec of open) {
+    const note = await db.$transaction(async (tx): Promise<ReattachResult['note'] | null> => {
+      // Claim the record first: a concurrent re-attach finds it closed.
+      const claim = await tx.triggerDetachment.updateMany({
+        where: { id: rec.id, reattachedAt: null }, data: { reattachedAt: now, reattachedBy: options.actor, reattachNote: 'pending' },
+      });
+      if (claim.count === 0) return null;
+      const prior = rec.priorState as { enabled?: boolean };
+      let outcome: ReattachResult['note'];
+      if (rec.kind === 'poll') {
+        const rows = await tx.$queryRaw<Array<{ cancelled_at: Date | null }>>`SELECT cancelled_at FROM webfetch_poll_bindings WHERE job_id = ${rec.triggerId} FOR UPDATE`;
+        if (rows.length === 0) outcome = 'trigger-gone';
+        else if (rows[0].cancelled_at === null) outcome = 'restored';
+        else if (rows[0].cancelled_at.getTime() === rec.detachedAt.getTime()) {
+          await tx.webFetchPollBinding.update({ where: { jobId: rec.triggerId }, data: { cancelledAt: null } });
+          outcome = 'restored';
+        } else outcome = 'changed-since-detach';
+      } else {
+        const table = rec.kind === 'schedule' ? 'agent_schedules' : 'agent_webhooks';
+        const rows = await tx.$queryRawUnsafe<Array<{ enabled: boolean }>>(
+          `SELECT enabled FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, rec.triggerId);
+        if (rows.length === 0) outcome = 'trigger-gone';
+        else if (rows[0].enabled === prior.enabled) outcome = 'restored';
+        else if (rows[0].enabled === false) {
+          if (rec.kind === 'schedule') await tx.agentSchedule.update({ where: { id: rec.triggerId }, data: { enabled: prior.enabled, updatedBy: options.actor } });
+          else await tx.agentWebhook.update({ where: { id: rec.triggerId }, data: { enabled: prior.enabled, updatedBy: options.actor } });
+          outcome = 'restored';
+        } else outcome = 'changed-since-detach';
+      }
+      await tx.triggerDetachment.update({ where: { id: rec.id }, data: { reattachNote: outcome } });
+      return outcome;
+    }, { timeout: 30_000 });
+    if (note) results.push({ detachmentId: rec.id, kind: rec.kind as TriggerKind, triggerId: rec.triggerId, note });
+  }
+  return { results };
+}

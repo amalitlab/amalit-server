@@ -1355,5 +1355,8 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
   AND (("state" = 'open') = ("ended_at" IS NULL))
 );
 
+-- hadron-internal#267: the trigger detachment record's kind, re-attach pair and one-open-row index.
+\ir trigger-detachment-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

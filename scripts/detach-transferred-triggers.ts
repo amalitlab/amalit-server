@@ -1,0 +1,60 @@
+/**
+ * hadron-internal#267: find, switch off and re-attach the triggers a Memory transfer left on the source organization.
+ *
+ *   pnpm tsx scripts/detach-transferred-triggers.ts list
+ *   pnpm tsx scripts/detach-transferred-triggers.ts detach   --actor <who> [--apply]
+ *   pnpm tsx scripts/detach-transferred-triggers.ts reattach --actor <who> [--apply] [--id <detachmentId> ...]
+ *
+ * `list` reads and writes nothing. `detach` and `reattach` are a dry run (they print what they would do) until `--apply`.
+ * It runs against the DATABASE_URL it is given: this file authorizes no production run. A production read and a production
+ * write each need their own recorded grant (hadron-internal#267), and the detach is not run where `list` finds no rows.
+ * Output names organizations, Apps and triggers of the source organizations: keep it inside the operator's own tooling.
+ */
+import '../src/composition/hooks.js';
+import { db } from '../src/shared/integrations/db/client.js';
+import { isEmailSenderConfigured } from '../src/modules/auth/auth/email.js';
+import { tellOwnersByEmail } from '../src/modules/platform/lib/triggers/detachNotice.js';
+import {
+  detachLeftBehindTriggers, listLeftBehindTriggers, reattachDetachedTriggers,
+} from '../src/modules/platform/lib/triggers/transferredTriggers.js';
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+const all = (name: string) => process.argv.flatMap((a, i) => (a === `--${name}` && process.argv[i + 1] ? [process.argv[i + 1]] : []));
+
+async function main(): Promise<void> {
+  const mode = process.argv[2];
+  const apply = process.argv.includes('--apply');
+  if (mode === 'list') {
+    const rows = await listLeftBehindTriggers(db);
+    console.log(JSON.stringify(rows, null, 2));
+    console.error(`${rows.length} trigger(s) left on a source organization (${rows.filter((r) => r.detached).length} already detached)`);
+    return;
+  }
+  if (mode !== 'detach' && mode !== 'reattach') throw new Error('usage: list | detach --actor <who> [--apply] | reattach --actor <who> [--apply] [--id <detachmentId>]');
+  const actor = arg('actor');
+  if (!actor) throw new Error('--actor <who> is required: it is recorded with every change');
+  if (mode === 'detach') {
+    if (apply && !isEmailSenderConfigured()) console.error('No mail sender is configured: the owners are told in the App log only.');
+    const report = await detachLeftBehindTriggers(db, {
+      actor, dryRun: !apply, notifyOwners: apply && isEmailSenderConfigured() ? tellOwnersByEmail(db) : undefined,
+    });
+    console.log(JSON.stringify(report, null, 2));
+    console.error(`${apply ? 'detached' : 'would detach'} ${report.detached.length}, skipped ${report.skipped.length}`);
+    return;
+  }
+  const ids = all('id');
+  if (!apply) {
+    const open = await db.triggerDetachment.findMany({ where: { reattachedAt: null, ...(ids.length ? { id: { in: ids } } : {}) }, orderBy: { id: 'asc' } });
+    console.log(JSON.stringify(open, null, 2));
+    console.error(`would re-attach ${open.length}`);
+    return;
+  }
+  const { results } = await reattachDetachedTriggers(db, { actor, detachmentIds: ids.length ? ids : undefined });
+  console.log(JSON.stringify(results, null, 2));
+  console.error(`re-attached ${results.length}`);
+}
+
+main().then(() => db.$disconnect(), (e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; return db.$disconnect(); });
