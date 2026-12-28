@@ -154,28 +154,40 @@ export async function computeSigningPreviewRows(db: Db, orgId: string): Promise<
   const [installs, workers] = await Promise.all([
     db.appAgent.findMany({
       where: { appId: { in: appIds } },
-      select: { appId: true, agentId: true, bootPromptNodeId: true, agent: { select: { name: true, urn: true } } },
+      select: { appId: true, agentId: true, agent: { select: { name: true, urn: true } } },
       orderBy: [{ appId: 'asc' }, { agentId: 'asc' }],
     }),
     db.worker.findMany({
       where: { appId: { in: appIds }, retiredAt: null, bootPromptNodeId: { not: null } },
-      select: { id: true, appId: true, name: true, slug: true, agentId: true, bootPromptNodeId: true, agent: { select: { name: true, urn: true } } },
+      select: { id: true, appId: true, name: true, slug: true, agentId: true, bootPromptNodeId: true, bootPromptSource: true, createdAt: true, agent: { select: { name: true, urn: true } } },
       orderBy: [{ appId: 'asc' }, { id: 'asc' }],
     }),
   ]);
+  // #8881 (#6382 W7): the App's pointer lives on the pair's Workers, as the serve reads it (`appPointerOnWorkers`): the oldest
+  // non-retired Worker whose source is APP. Those Workers share the install-level row, as uncustomised workers did; only a
+  // customised (OWN) Worker is a row of its own.
+  const appPointerOf = new Map<string, { at: Date; id: string; node: string }>();
+  for (const w of workers) {
+    if (w.bootPromptSource !== 'APP') continue;
+    const key = `${w.appId}${SEP}${w.agentId}`;
+    const seen = appPointerOf.get(key);
+    if (!seen || w.createdAt < seen.at || (w.createdAt.getTime() === seen.at.getTime() && w.id < seen.id)) {
+      appPointerOf.set(key, { at: w.createdAt, id: w.id, node: w.bootPromptNodeId! });
+    }
+  }
   const appUrn = new Map(apps.map((a) => [a.id, a.urn]));
   const targets: PreviewTarget[] = [
     ...installs.map((i) => ({
       appId: i.appId, appUrn: appUrn.get(i.appId)!, agentId: i.agentId, agentName: i.agent.name, agentUrn: previewAddress(() => emitEntityUrnV2('agent', i.agent.urn)),
-      workerId: null, workerName: null, workerUrn: null, ownPointer: i.bootPromptNodeId,
+      workerId: null, workerName: null, workerUrn: null, ownPointer: appPointerOf.get(`${i.appId}${SEP}${i.agentId}`)?.node ?? null,
     })),
-    ...workers.map((w) => ({
+    ...workers.filter((w) => w.bootPromptSource !== 'APP').map((w) => ({
       appId: w.appId, appUrn: appUrn.get(w.appId)!, agentId: w.agentId, agentName: w.agent.name, agentUrn: previewAddress(() => emitEntityUrnV2('agent', w.agent.urn)),
       workerId: w.id, workerName: w.name, workerUrn: previewAddress(() => composeWorkerUrn(normalizeUrnForLookup(appUrn.get(w.appId)!), w.slug)), ownPointer: w.bootPromptNodeId,
     })),
   ];
 
-  // The deciding pointer (worker, else install, else Agent): the Agent's is read once for every install without its own.
+  // The deciding pointer (worker, else the App's, else Agent): the Agent's is read once for every install without its own.
   const needAgent = [...new Set(targets.filter((t) => !t.ownPointer).map((t) => t.agentId))];
   const agentPointer = new Map<string, string | null>();
   for (const ids of chunked(needAgent)) {

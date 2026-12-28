@@ -11,6 +11,7 @@ import { computeApprovalHash } from '../../../core/lib/approvalHash.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../bootCompile/provenance.js';
 import { resolveServedBootPrompt } from './serve.js';
+import { setAppBootPromptPointer } from '../../test/appBootPrompt.js';
 import { NEWEST_APPROVED_REVISION_SCAN_CAP, NEWEST_APPROVED_REVISION_SCAN_BATCHES } from '../../../core/lib/nodeApproval.js';
 
 let orgId: string;
@@ -72,8 +73,9 @@ async function recompile(nodeId: string, content: string) {
 }
 const point = {
   agent: (id: string) => db.agent.update({ where: { id: agentId }, data: { bootPromptNodeId: id, bootPromptUrn: `sv-org:sys:${id}` } }),
-  install: (id: string) => db.appAgent.update({ where: { appId_agentId: { appId, agentId } }, data: { bootPromptNodeId: id, bootPromptUrn: `sv-org:sys:${id}` } }),
-  worker: (id: string) => db.worker.update({ where: { id: workerId }, data: { bootPromptNodeId: id, bootPromptUrn: `sv-org:sys:${id}` } }),
+  // #8881: the App-level pointer lives on the pair's Workers (source APP); a worker's own is source OWN.
+  install: (id: string) => setAppBootPromptPointer(db, appId, agentId, id, `sv-org:sys:${id}`),
+  worker: (id: string) => db.worker.update({ where: { id: workerId }, data: { bootPromptNodeId: id, bootPromptUrn: `sv-org:sys:${id}`, bootPromptSource: 'OWN' } }),
 };
 const serve = (surface: 'bind' | 'chat' | 'run' = 'bind', withWorker = true) =>
   resolveServedBootPrompt(db, { surface, appId, agent: { id: agentId, name: 'Ada' }, workerId: withWorker ? workerId : null });

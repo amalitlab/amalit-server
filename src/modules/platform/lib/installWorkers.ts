@@ -37,6 +37,7 @@ import { lockAppReportsTo, writeReportsTo } from './workerReportsTo.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 import { findConfusableWorker } from './workerName.js';
 import { endGeneratedTickersForWorker, lockAppTickers, lockStopFence, reconcileStopCoverage } from './workerWriteNeeds.js';
+import { adoptAppPointer } from './bootPrompt/appPointer.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -178,6 +179,9 @@ export async function reconcileInstallWorkers(
       });
       out.created = id;
     }
+    // #8881 (QAHI = A): a Worker made or revived here takes the App's current pointer (source APP), or none when the App has none;
+    // a revived customised (OWN) Worker keeps its own. Under the pair lock, so an App-level write is either seen or sees them.
+    await adoptAppPointer(tx, appId, agentId, [...out.revived, ...(out.created ? [out.created] : [])]);
     return out;
   }
   if (!live.length) return out;

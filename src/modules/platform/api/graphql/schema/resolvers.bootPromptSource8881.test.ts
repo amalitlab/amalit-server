@@ -11,6 +11,7 @@
  * - A worker session's App-level compile refresh for a derived install is admitted (it read the missing `AppAgent` row before).
  * - `Worker.bootPromptSource` has the gate of `Worker.bootPromptRef`.
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -53,7 +54,7 @@ async function compiledInInstall(loc: string, content: string, memoryId = instal
     data: { id: generateId(), memoryId, loc, name: loc, content, role: BOOT_PROMPT_COMPILED_ROLE, nodeType: BOOT_PROMPT_NODE_TYPE },
   }));
   await db.compiledPromptRevision.create({
-    data: { compiledNodeId: node.id, compiledRevNo: node.revSeq, contentHash: sha256Hex(content), targetKind: 'APP_AGENT', targetAgentId: forAgent, targetAppId: appId, provenance: { version: 1, occurrences: [] } as never, occurrenceCount: 0 },
+    data: { compiledNodeId: node.id, compiledRevNo: node.revSeq, contentHash: sha256Hex(content), targetKind: 'APP_AGENT', targetAgentId: forAgent, targetAppId: appId, provenance: { version: 1, occurrences: [{ order: 0, depth: 0, parent: null, kind: 'source', nodeId: node.id, revNo: 1, hash: sha256Hex(content), selection: { rev: null, approved: true, signed: false } }] } as never, occurrenceCount: 1 },
   });
   await approve(node.id);
   return node.id;
@@ -288,5 +289,50 @@ describe('#8881 Worker.bootPromptSource has the gate of Worker.bootPromptRef', (
     expect(await W.bootPromptSource(row, {}, ctxOf(outsider.id))).toBeNull();
     expect(await W.bootPromptRef(row, {}, ctx())).not.toBeNull();
     expect(await W.bootPromptSource(row, {}, ctx())).toBe('APP');
+  });
+});
+
+describe('#8881 the schema: expand-safe, and the installation pointers copied once', () => {
+  const file = (p: string) => readFileSync(new URL(`../../../../../../prisma/${p}`, import.meta.url), 'utf8');
+  const MIGRATION = 'migrations/20261228160000_worker_boot_prompt_source_8881/migration.sql';
+
+  it('the migration applies worker-boot-prompt-source-invariants.sql verbatim, and post-push applies it', () => {
+    expect(file(MIGRATION)).toContain(file('worker-boot-prompt-source-invariants.sql'));
+    expect(file('post-push.sql')).toContain('\\ir worker-boot-prompt-source-invariants.sql');
+  });
+
+  it('the previous image writes the pointer pair alone: a set reads OWN, a clear drops the source; a source with no pointer is refused', async () => {
+    const iris = await worker('Iris', 10);
+    const node = await compiledInInstall(`boot:workers:${iris}:compiled`, 'IRIS text');
+    await db.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${node}, boot_prompt_urn = 'x' WHERE id = ${iris}`;
+    expect(await pointerOf(iris)).toEqual({ node, source: 'OWN' });
+    await db.$executeRaw`UPDATE workers SET boot_prompt_source = 'APP' WHERE id = ${iris}`;
+    await db.$executeRaw`UPDATE workers SET boot_prompt_node_id = NULL, boot_prompt_urn = NULL WHERE id = ${iris}`;
+    expect(await pointerOf(iris)).toEqual({ node: null, source: null });
+    await expect(db.$executeRaw`UPDATE workers SET boot_prompt_source = 'APP' WHERE id = ${iris}`).rejects.toThrow(/chk_workers_boot_prompt_source/);
+  });
+
+  it('the one-time copy gives every non-retired Worker with no pointer its install\'s pointer (row, else customisation), source APP', async () => {
+    const plain = await worker('Plain', 10);
+    const own = await worker('Own', 9);
+    const retired = await worker('Gone', 8);
+    const ownNode = await compiledInInstall(`boot:workers:${own}:compiled`, 'OWN text');
+    await db.worker.update({ where: { id: own }, data: { bootPromptNodeId: ownNode, bootPromptUrn: 'o', bootPromptSource: 'OWN' } });
+    await db.worker.update({ where: { id: retired }, data: { retiredAt: new Date(), retiredReason: 'MANUAL' } });
+    const rowNode = await compiledInInstall('boot:row', 'ROW text');
+    await db.appAgent.update({ where: { appId_agentId: { appId, agentId: agent.id } }, data: { bootPromptNodeId: rowNode, bootPromptUrn: 'r' } });
+    // A derived pair: no row, its pointer in the customisation.
+    const childMem = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'c-sys', urn: 'ps8881:c-sys', organizationId: orgId } });
+    const child = await db.agent.create({ data: { id: generateId(), name: 'Cy', urn: 'ps8881:cy', organizationId: orgId, systemMemoryId: childMem.id } });
+    const derived = await worker('Cyd', 7, child.id);
+    const childNode = await compiledInInstall('boot:child', 'CHILD text');
+    await db.appAgentCustomization.create({ data: { appId, agentId: child.id, bootPromptNodeId: childNode, bootPromptUrn: 'c' } });
+    const copy = file(MIGRATION).slice(file(MIGRATION).indexOf('WITH install_pointer AS'));
+    await db.$executeRawUnsafe(copy);
+    await db.$executeRawUnsafe(copy); // idempotent
+    expect(await pointerOf(plain)).toEqual({ node: rowNode, source: 'APP' });
+    expect(await pointerOf(own)).toEqual({ node: ownNode, source: 'OWN' });
+    expect(await pointerOf(retired)).toEqual({ node: null, source: null });
+    expect(await pointerOf(derived)).toEqual({ node: childNode, source: 'APP' });
   });
 });
