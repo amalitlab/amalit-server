@@ -1187,7 +1187,7 @@ const restTypeDefs = `#graphql
     """
     accountLabel: String
     """
-    #8997 (S6 of #1880; QMF: issued again only if it was lost): the session credential was lost (the answer that carried it
+    #8997 (S6 of #1880; issued again only if it was lost): the session credential was lost (the answer that carried it
     never arrived, or the process that kept it no longer has it). On a RESUMED session it is issued again, by a rotation:
     the old credential is refused from then on, and the new one is answered once on Session.credential. A session this
     redemption STARTS gets a new credential anyway. Omitted or false: a plain resume, which never touches the credential.
@@ -11166,7 +11166,7 @@ const restTypeDefs = `#graphql
     resumeSession(input: ResumeSessionInput): ResumeSessionResult!
 
     """
-    #8997 (S6 of #1880; QMF: "kept across restarts, and issued again only if it was lost"): issue the credential of your
+    #8997 (S6 of #1880; kept across restarts, and issued again only if it was lost): issue the credential of your
     own open worker session again, because it was lost (the startSession answer that carried it never arrived, or the
     process that kept it no longer has it). A rotation in one transaction: the old credential ends (rotated) and is
     refused from then on; the new one is answered once on Session.credential and descends from the login you ask with, so
@@ -11181,7 +11181,7 @@ const restTypeDefs = `#graphql
     changed hands, even back to you), session-ended, session-expired, session-rebound, worker-retired, holder-deleted,
     issued-before-switch-on; session-dormant (never woken, hrn:node:hadronmemory.com:specs:cor:agt:020:13); host-launched (its relaunch grant asks, not
     your login); no-credential (nothing to issue again). A credential that ended only because the login it descended from
-    was withdrawn is issued again to a login that is good (QMH).
+    was withdrawn is issued again to a login that is good.
     """
     reissueSessionCredential(sessionId: ID!): Session!
     """
@@ -15622,7 +15622,7 @@ const restTypeDefs = `#graphql
     refreshedAt: DateTime!
     "Refreshed within the App's lapse count of its poll intervals, now."
     live: Boolean!
-    "#2162 — the capability-gated operation types this host declared it performs (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): worker.reset-context, and (amalit-server#8997) worker.relaunch. A host is never issued one it did not declare."
+    "#2162 — the capability-gated operation types this host declared it performs (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): today the context reset and (amalit-server#8997) the relaunch. A host is never issued one it did not declare."
     capabilities: [String!]!
     workers: [HostRegistrationWorker!]!
     "#4222 — on registerHost's own answer only (empty on every read): the workers the host listed that were left out because the App's hostSetupSource is SERVER and the platform did not assign them to this host. The registration itself succeeded with the rest."
@@ -15986,7 +15986,7 @@ const restTypeDefs = `#graphql
     agent the host starts (it redeems it at startSession with its holder's own token). Short-lived; never stored in clear
     and never shown again. #1928: while it is live, a re-collection leaves the start out of the answer; once it expires,
     the next collection revokes it and delivers the start with a fresh one; once redeemed, the start is delivered with
-    null here, so a restarted host can still report it. amalit-server#8997: a worker.relaunch carries its relaunch grant
+    null here, so a restarted host can still report it. amalit-server#8997: a relaunch operation carries its relaunch grant
     here the same way, for the relaunched agent to redeem with redeemRelaunchGrant. Null everywhere else.
     """
     launchGrant: String
@@ -16015,7 +16015,7 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int!
     "The whole list: it replaces the last registration's."
     workers: [RegisterHostWorkerInput!]
-    "#2162 — the capability-gated operation types this host performs, in full at every refresh: worker.reset-context, worker.relaunch (amalit-server#8997). Omitted means none. Anything else is BAD_HOST_REGISTRATION."
+    "#2162 — the capability-gated operation types this host performs, in full at every refresh: today the context reset and (amalit-server#8997) the relaunch, by their operation type names. Omitted means none. Anything else is BAD_HOST_REGISTRATION."
     capabilities: [String!]
   }
 

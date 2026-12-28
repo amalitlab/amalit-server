@@ -82,6 +82,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.recordSessionOutcome.sessionId': 'Session: no ref resolver (#775 N/A)',
   'Mutation.endSession.id': 'Session: no ref resolver (#775 N/A)',
   'Mutation.createResumeClaim.sessionId': 'Session: no ref resolver (#775 N/A)',
+  'Mutation.reissueSessionCredential.sessionId': 'Session: no ref resolver (#775 N/A); the caller\'s own open session (#8997)',
   'Query.sessionBootPrompt.sessionId': 'Session: no ref resolver (#775 N/A); the caller\'s own open worker session (#5532)',
   'Mutation.registerSessionCheckpoint.sessionId': 'Session: no ref resolver (#775 N/A); the caller\'s own open worker session (#5532)',
   'Mutation.registerSessionCheckpoint.checkpointNodeId': 'a node id the worker\'s own session reported (#5532); judged against its own working memory',
