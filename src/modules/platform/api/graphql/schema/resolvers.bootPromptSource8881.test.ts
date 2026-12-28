@@ -23,7 +23,7 @@ import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
 import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { lockInstallWorkers, reconcileInstallWorkers } from '../../../lib/installWorkers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
@@ -222,7 +222,7 @@ describe('#8881 a Worker made later takes the App\'s current pointer (QAHI = A)'
     await worker('Iris', 10);
     const appNode = await appCompile();
     const stale = await compiledInInstall('boot:stale', 'STALE text');
-    const revived = await worker('Rex', 8);
+    const revived = await worker('Rex', 12); // older than Iris: adoption must not read its own stale pointer
     const ownRevived = await worker('Oz', 7);
     const own = await compiledInInstall(`boot:workers:${ownRevived}:compiled`, 'OZ text');
     await db.worker.update({ where: { id: revived }, data: { retiredAt: new Date(), retiredReason: 'UNINSTALL', bootPromptNodeId: stale, bootPromptUrn: 'x', bootPromptSource: 'APP' } as never });
@@ -334,5 +334,49 @@ describe('#8881 the schema: expand-safe, and the installation pointers copied on
     expect(await pointerOf(own)).toEqual({ node: ownNode, source: 'OWN' });
     expect(await pointerOf(retired)).toEqual({ node: null, source: null });
     expect(await pointerOf(derived)).toEqual({ node: childNode, source: 'APP' });
+  });
+});
+
+describe('#8881 the App-level write takes the pair\'s locks in the bind\'s order', () => {
+  /** Hold `lock` in another transaction until the returned release is called. */
+  async function holding(lock: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<unknown>) {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const lockedP = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => { await lock(tx); locked(); await held; }, { timeout: 20_000 });
+    await lockedP;
+    return async () => { release(); await holder; };
+  }
+
+  it('parked on a Worker row a bind holds, the App-level compile holds no lock on the compiled node (Worker row, then node)', async () => {
+    const iris = await worker('Iris', 10);
+    const first = await appCompile();
+    const release = await holding((tx) => tx.$queryRaw`SELECT id FROM workers WHERE id = ${iris} FOR UPDATE`);
+    let done = false;
+    const recompiling = M.compileAppAgentBootPrompt(null, { appRef: appId, agentRef: agent.id }, ctx()).then((r) => { done = true; return r; });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(done).toBe(false);
+    // A bind holding the Worker row wants the node next: it must be free to take it.
+    await expect(db.$transaction((tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${first} FOR SHARE NOWAIT`)).resolves.toBeTruthy();
+    await release();
+    expect((await recompiling).revNo).toBe(2);
+  });
+
+  it('an App-level write waits for the pair lock a cast holds, then writes the Worker the cast made', async () => {
+    await worker('Iris', 10);
+    const node = await compiledInInstall('boot:other', 'OTHER text');
+    let made!: string;
+    const release = await holding(async (tx) => {
+      await lockInstallWorkers(tx, appId, agent.id);
+      made = (await tx.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: agent.id, name: 'Late', slug: 'late' }, select: { id: true } })).id;
+    });
+    let done = false;
+    const writing = setApp(node).then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(done).toBe(false);
+    await release();
+    await writing;
+    expect(await pointerOf(made)).toEqual({ node, source: 'APP' });
   });
 });
