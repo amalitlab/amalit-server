@@ -21,6 +21,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Google ID token. */
 export interface GoogleIdentity {
@@ -209,6 +210,7 @@ async function createFreshUser(identity: GoogleIdentity) {
           },
         });
         await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'google', via: 'signup' });
         return user;
       });
     } catch (err: any) {

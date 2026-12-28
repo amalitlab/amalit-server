@@ -2,7 +2,7 @@
  * O_NOFOLLOW separately closes the final-open race. No host-writer guarantee. */
 import {
   constants, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
-  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
+  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync, ftruncateSync,
 } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve, relative, isAbsolute, sep, dirname, basename, parse, join } from 'node:path';
@@ -170,11 +170,36 @@ export function readCheckoutFile(root: string, path: string): string {
   }
 }
 
+/**
+ * The one way a checkout file is opened to be overwritten (`writeCheckoutFile`, `copyCheckoutPath`). It is opened without O_TRUNC and
+ * checked on the descriptor (a regular file with one link) before it is cut, so a destination that is hard-linked elsewhere is refused
+ * with the typed refusal and the other link is left as it was. Non-blocking: a leaf swapped for a pipe after an up-front check is
+ * refused (ENXIO with no reader, the descriptor check with one), never waited on. The caller closes the descriptor it gets back.
+ */
+function openForOverwrite(target: string, mode: number): number {
+  let fd: number;
+  try {
+    fd = openNoFollow(target, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, mode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENXIO') throw new UnsafeCheckoutPathError();
+    throw err;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink > 1) throw new UnsafeCheckoutPathError();
+    ftruncateSync(fd, 0);
+  } catch (err) {
+    closeSync(fd);
+    throw err;
+  }
+  return fd;
+}
+
 export function writeCheckoutFile(root: string, path: string, content: string): void {
   requireNoFollow();
   confinedCheckoutPath(root, path);
   ensureCheckoutDirectory(root, dirname(path));
-  const fd = openNoFollow(confinedCheckoutPath(root, path), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o666);
+  const fd = openForOverwrite(confinedCheckoutPath(root, path), 0o666);
   try {
     writeFileSync(fd, content, 'utf8');
   } finally {
@@ -222,7 +247,8 @@ export function copyCheckoutPath(root: string, source: string, destination: stri
   // Both trees are validated once, whole, before anything is created. The entries below then keep the checks that
   // guard their own use (each path, just before it is opened, listed or created) and do not re-walk their subtree.
   preflightCheckoutTree(root, source, { regularFiles: true });
-  preflightCheckoutTree(root, destination);
+  // A pipe, socket or device already at the destination is refused too: opening one for writing can block as well.
+  preflightCheckoutTree(root, destination, { regularFiles: true });
   copyValidatedEntry(root, source, destination);
 }
 
@@ -242,7 +268,7 @@ function copyValidatedEntry(root: string, source: string, destination: string): 
     if (!fstatSync(input).isFile()) throw new UnsafeCheckoutPathError();
     ensureCheckoutDirectory(root, dirname(destination));
     confinedCheckoutPath(root, destination);
-    const output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, stat.mode & 0o777);
+    const output = openForOverwrite(confinedCheckoutPath(root, destination), stat.mode & 0o777);
     try {
       writeFileSync(output, readFileSync(input));
     } finally {

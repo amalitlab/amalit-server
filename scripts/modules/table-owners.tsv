@@ -78,6 +78,8 @@ PasskeyCeremony	passkey_ceremonies	auth	listed
 PasskeyRegistrationNotice	passkey_registration_notices	auth	listed	
 PasskeyCancelToken	passkey_cancel_tokens	auth	listed	
 FreshSignIn	fresh_sign_ins	auth	listed	
+ProviderSignInRecord	provider_sign_in_records	auth	follows	
+ProviderLinkLeg	provider_link_legs	auth	follows	
 PendingEmailSignIn	pending_email_sign_ins	auth	listed	
 PasskeyCredential	passkey_credentials	auth	listed	
 ActConfirmationRequest	act_confirmation_requests	auth	follows	#6560: staged by the auth-module doors and completed on the auth ceremony page

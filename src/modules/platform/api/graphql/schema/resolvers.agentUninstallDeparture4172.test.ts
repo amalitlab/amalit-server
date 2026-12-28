@@ -62,7 +62,7 @@ afterAll(async () => { await cleanDb(db); await dropTestActions(); });
 
 describe('U1/U2: uninstall ends only that App\'s agent grants', () => {
   for (const op of ['uninstallAgentFromApp', 'removeAgentFromApp']) {
-    it(`${op}: live and pending end in this App; the agent's other App, a worker-held and a person-held grant stay`, async () => {
+    it(`${op}: live and pending end in this App; the agent's other App and a person-held grant stay; its Worker's ends (#8876)`, async () => {
       await install(w.appId, w.agentId); await install(w.app2Id, w.agentId);
       const live = await held(w.agentId, w.appId);
       const pending = await held(w.agentId, w.appId, { activated_at: null });
@@ -73,7 +73,10 @@ describe('U1/U2: uninstall ends only that App\'s agent grants', () => {
       expect((await row(live)).departed).toBe(true);
       expect((await row(pending)).departed).toBe(true);
       expect([(await row(live)).cause, (await row(pending)).cause]).toEqual(['AGENT_UNINSTALLED', 'AGENT_UNINSTALLED']); // #4180
-      for (const id of [otherApp, worker, person]) expect((await row(id)).departed, id).toBe(false);
+      for (const id of [otherApp, person]) expect((await row(id)).departed, id).toBe(false);
+      // #8876 (#6382 W3, acceptance 4; cor:acl:140:03): the uninstall retires the Agent's Worker in this App (no witness is
+      // left), so the grant that Worker held ends with it, as a retirement's does. Before W3 the Worker outlived the uninstall.
+      expect(await row(worker)).toMatchObject({ departed: true, cause: 'WORKER_RETIRED' });
     });
   }
 

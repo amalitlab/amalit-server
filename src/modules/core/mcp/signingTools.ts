@@ -10,7 +10,7 @@ import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { signingFieldResolvers, signingMutations, signingQueries } from '../api/graphql/schema/resolvers.signing.js';
 import { commentErrorText } from './commentTools.js';
@@ -49,7 +49,6 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
-    workerCredential: auth.workerCredential,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
     // Riana #1864 P2-1: the presented hdr_user_ key, so the shared authorized
@@ -59,6 +58,10 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    // #9041: the session this request names counts as the one `initialize` bound, for a user as for an App key, as on every other
+    // tool that builds a context by hand (comments, objects): without it a per-request session was dropped before the gate.
+    ...mcpDelegatedPrincipal(auth),
+    workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
   });
 
   server.tool(

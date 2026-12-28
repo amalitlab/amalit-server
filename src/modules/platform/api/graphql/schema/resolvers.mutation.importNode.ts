@@ -153,6 +153,7 @@ export const importNodeMutations = {
       importedMemoryUrn: string;
     } | null = null;
     if (input.taskRef != null && input.taskRef !== '') {
+      const taskRef: string = input.taskRef;
       const runAppRef = input.appRef ?? ctx.appId;
       if (!runAppRef) {
         throw new GraphQLError(
@@ -160,7 +161,7 @@ export const importNodeMutations = {
           { extensions: { code: 'BAD_USER_INPUT' } },
         );
       }
-      const { id: taskNodeId } = await resolveNodeRefForCaller(ctx, input.taskRef, undefined, { concealUnreadable: false });
+      const { id: taskNodeId } = await resolveNodeRefForCaller(ctx, taskRef, undefined, { concealUnreadable: false });
       const taskNode = await ctx.db.node.findUniqueOrThrow({
         where: { id: taskNodeId },
         select: { loc: true, isRunnable: true, memory: { select: { urn: true } } },
@@ -180,7 +181,7 @@ export const importNodeMutations = {
       const ownerOnly = importedMemory.class === 'personal' || importedMemory.class === 'private';
       const runAsSelf = ownerOnly && !!ctx.userId;
       // Before anything is judged on the node: its runnable flag, its memory, the write.
-      await assertLaunchEntryVisible(ctx, { appRef: runAppRef, entryNodeUrn, runAsSelf }, () => new NodeNotFoundError(input.taskRef as string));
+      await assertLaunchEntryVisible(ctx, { appRef: runAppRef, entryNodeUrn, runAsSelf }, () => new NodeNotFoundError(taskRef));
       if (!taskNode.isRunnable) {
         throw new GraphQLError('importNode: `taskRef` must be a runnable task node.', {
           extensions: { code: 'BAD_USER_INPUT' },

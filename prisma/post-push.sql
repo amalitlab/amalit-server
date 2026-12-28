@@ -938,6 +938,8 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1631 PR1b slice 2: fresh sign-ins bound to the ceremony browser. One source, shared verbatim with migration
 -- 20261021080000_fresh_sign_ins (pinned by src/lib/passkeys/freshSignIn1631.test.ts).
 \ir fresh-sign-in-invariants.sql
+-- amalit-server#9061: the provider sign-in records' closed sets.
+\ir provider-sign-in-invariants.sql
 
 -- #2204: OIDC nonce hash on pending logins. One source, shared verbatim with migration
 -- 20261023120000_pending_login_provider_nonce (pinned by src/auth/providerNonce.test.ts).
@@ -1311,6 +1313,10 @@ COMMIT;
 -- fence). One source, shared verbatim with migration 20261227010000_worker_names_history_8884. After
 -- worker-reference-invariants.sql.
 \ir worker-name-invariants.sql
+
+-- #8876 (#6382 W3): a retired Worker records why (the backfill, the expand-safety default and the CHECK). One source, shared
+-- verbatim with migration 20261227130000_worker_retired_reason_8876.
+\ir worker-retirement-invariants.sql
 
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.

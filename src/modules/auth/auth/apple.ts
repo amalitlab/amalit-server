@@ -25,6 +25,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Apple ID token. */
 export interface AppleIdentity {
@@ -244,6 +245,7 @@ async function createFreshUser(identity: AppleIdentity, name: string | null) {
           },
         });
         await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'apple', via: 'signup' });
         return user;
       });
     } catch (err: any) {

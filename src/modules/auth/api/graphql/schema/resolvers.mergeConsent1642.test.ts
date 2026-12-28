@@ -140,6 +140,8 @@ it('another platform admin cannot execute the requester’s approved proof', asy
 it('fresh login remains usable with app clock skew in either direction', async () => {
   const { verifiedLoginEvidence } = await import('../../../auth/loginEvidence.js');
   const f = await fixture();
+  // #9068: an approving provider sign-in must be one the account holds; this source has Google, and no strong sign-in.
+  await db.user.update({ where: { id: f.source.id }, data: { googleId: 'g-1642-skew' } });
   const wallTime = Date.now();
   for (const offset of [-3_600_000, 3_600_000]) {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(wallTime + offset);

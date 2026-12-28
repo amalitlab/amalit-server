@@ -10,6 +10,7 @@ import { ownSessionForClaim, sessionEndedForClaim } from '../../../../platform/a
 import { previewServedBootPrompt } from '../../../../platform/lib/bootPrompt/serve.js';
 import { workerServeTarget } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { resolveWorkerWorkspace, locInWorkspace } from '../../../../platform/lib/workerWorkspace.js';
 
 /** The caller's own OPEN worker session, with its worker's serving facts. Refuses before anything else is read. */
 async function ownOpenWorkerSession(ctx: Context, sessionId: string) {
@@ -43,6 +44,8 @@ export async function takePendingSessionCheckpoint(
   db: Db,
   sessionId: string,
   workerMemoryId: string | null,
+  /** #8882: the Worker's loc prefix in that memory (`workers:<id>:` in the App's shared memory; `''` in its own). */
+  locPrefix = '',
 ): Promise<{ nodeId: string; loc: string | null; memoryUrn: string | null } | null> {
   const rows = await db.$queryRaw<Array<{ taken: string; loc: string | null; urn: string | null }>>`
     WITH pending AS (
@@ -57,6 +60,7 @@ export async function takePendingSessionCheckpoint(
     SELECT cleared.taken AS taken, n.loc AS loc, m.urn AS urn
     FROM cleared
     LEFT JOIN nodes n ON n.id = cleared.taken AND n.deleted_at IS NULL AND n.memory_id = ${workerMemoryId}
+      AND starts_with(n.loc, ${locPrefix})
     LEFT JOIN memories m ON m.id = n.memory_id`;
   const r = rows[0];
   return r ? { nodeId: r.taken, loc: r.loc, memoryUrn: r.urn } : null;
@@ -84,8 +88,10 @@ export const sessionRecoveryMutations = {
   ) => {
     const { worker } = await ownOpenWorkerSession(ctx, sessionId);
     if (checkpointNodeId != null) {
-      const node = await ctx.db.node.findFirst({ where: { id: checkpointNodeId, deletedAt: null }, select: { memoryId: true } });
-      if (!node || !worker.memoryId || node.memoryId !== worker.memoryId) {
+      // #8882: the Worker's workspace: a main-Agent Worker's own prefix of the App's shared memory, never another's.
+      const workspace = await resolveWorkerWorkspace(ctx.db, worker);
+      const node = await ctx.db.node.findFirst({ where: { id: checkpointNodeId, deletedAt: null }, select: { memoryId: true, loc: true } });
+      if (!node || !workspace || node.memoryId !== workspace.memoryId || !locInWorkspace(workspace, node.loc)) {
         throw new GraphQLError("The checkpoint is a live node in the worker's own working memory.", { extensions: { code: 'BAD_USER_INPUT' } });
       }
     }
@@ -99,7 +105,8 @@ export const sessionRecoveryMutations = {
    */
   takeSessionCheckpoint: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context): Promise<string | null> => {
     const { worker } = await ownOpenWorkerSession(ctx, sessionId);
-    const taken = await takePendingSessionCheckpoint(ctx.db, sessionId, worker.memoryId ?? null);
+    const workspace = await resolveWorkerWorkspace(ctx.db, worker);
+    const taken = await takePendingSessionCheckpoint(ctx.db, sessionId, workspace?.memoryId ?? null, workspace?.locPrefix ?? '');
     return taken?.loc && taken.memoryUrn ? emitNodeUrnV2(taken.memoryUrn, taken.loc) : null;
   },
 };

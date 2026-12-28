@@ -5,6 +5,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { IncludeSyntaxError, parseIncludeTags, type IncludeTag } from './parseIncludeTags.js';
+import { isIncludeLiteralNode } from './spliceIncludes.js';
 
 /** The `loc` of every derived include edge: one per (source, target). */
 export const includeEdgeLoc = (sourceId: string, targetId: string) => `includes:${sourceId}:${targetId}`;
@@ -34,7 +35,8 @@ export const prospectiveNodeId = (loc: string) => `new:${loc}`;
 
 type Tx = Prisma.TransactionClient;
 
-interface Resolved { id: string; memoryId: string; loc: string; content: string | null }
+/** `literal`: the live node's body is text, never a template (#9015), so no read follows a tag through it. */
+interface Resolved { id: string; memoryId: string; loc: string; content: string | null; literal: boolean }
 
 /** A tag's target node, or null when absent / unreadable (the two are indistinguishable by design). */
 async function resolveTarget(
@@ -53,19 +55,25 @@ async function resolveTarget(
   if (readable !== null && !readable.includes(memoryId)) return null;
   const node = await tx.node.findFirst({
     where: { ...(targetId ? { id: targetId } : { loc }), memoryId, deletedAt: null, memory: { deletedAt: null } },
-    select: { id: true, memoryId: true, loc: true, content: true, memory: { select: { id: true, isEncrypted: true } } },
+    select: {
+      id: true, memoryId: true, loc: true, content: true, nodeType: true, data: true,
+      memory: { select: { id: true, isEncrypted: true } },
+    },
   });
   if (overlay && memoryId === overlay.memoryId && overlay.contents.has(loc)) {
-    return { id: node?.id ?? prospectiveNodeId(loc), memoryId, loc, content: overlay.contents.get(loc) ?? null };
+    // A batch's prospective text carries no type of its own: walked as a template, the stricter reading.
+    return { id: node?.id ?? prospectiveNodeId(loc), memoryId, loc, content: overlay.contents.get(loc) ?? null, literal: false };
   }
   if (!node) return null;
   let content = node.content;
+  let data = node.data;
   if (node.memory.isEncrypted) {
     // No key, no walk: a ciphertext node cannot be followed, and is not an error.
     if (!sessionKeyCache.getByMemoryId(node.memory.id)) return null;
-    content = decryptNodeFields({ content }, node.memory).content ?? null;
+    // #9015: `data` holds the run stamp that makes a node literal, so it is opened with the content.
+    ({ content = null, data = null } = decryptNodeFields({ content, data: data as never }, node.memory));
   }
-  return { id: node.id, memoryId: node.memoryId, loc: node.loc, content };
+  return { id: node.id, memoryId: node.memoryId, loc: node.loc, content, literal: isIncludeLiteralNode({ nodeType: node.nodeType, data }) };
 }
 
 export function includeRefusal(code: string, message: string, extra: Record<string, unknown> = {}): GraphQLError {
@@ -148,7 +156,10 @@ async function targetIdOf(
  * nodes the principal can read; an unreadable or missing target ends its
  * branch silently, so a cycle through one cannot be learned from the error. A
  * node already walked is not re-walked (diamonds are fine): everything it
- * reaches was walked with it, and did not reach the writer.
+ * reaches was walked with it, and did not reach the writer. A literal node
+ * (`isIncludeLiteralNode`, judged on its live row, #9015) ends its branch: its
+ * tags are text on every read, so no chain continues through it. Reaching the
+ * writer itself is still a cycle, whatever the writer's type.
  */
 export async function assertIncludesWritable(
   tx: Tx, node: IncludeWriteNode, plaintextContent: string | null | undefined, readable: ReadableMemoryIds,
@@ -174,6 +185,9 @@ export async function assertIncludesWritable(
       }
       if (visited.has(target.id)) continue;
       visited.add(target.id);
+      // #9015 (QAIS = A): a literal node's tags are text wherever it is read, included or not, so no chain
+      // continues through one and it cannot close a cycle. The writer itself is still refused above when reached.
+      if (target.literal) continue;
       let nested: IncludeTag[] = [];
       try {
         nested = target.content ? parseIncludeTags(target.content) : [];

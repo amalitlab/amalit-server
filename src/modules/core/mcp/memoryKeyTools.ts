@@ -10,6 +10,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
 import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
+import { refusedBySessionApp } from '../lib/auth/sessionAppRefusal.js';
 import { MemoryUnlockError, resolveSuppliedKey } from '../lib/memoryUnlock.js';
 import { SessionKeyConflictError, sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { type CoreMcpHost } from './coreTools.js';
@@ -45,12 +46,13 @@ export function registerMemoryKeyTools(
         ? await db.memory.findUnique({
             where: { id: mem.id },
             select: {
-              id: true, urn: true, userId: true, isEncrypted: true,
+              id: true, urn: true, userId: true, appId: true, isEncrypted: true,
               kdfSalt: true, kdfParams: true, keyVerifier: true,
             },
           })
         : null;
-      if (!row || row.userId !== auth.userId) {
+      // #9074: a session of another App than the memory's is refused as the memory not being found.
+      if (!row || row.userId !== auth.userId || refusedBySessionApp(auth, row)) {
         return refusalResult('Memory not found.');
       }
       if (!row.isEncrypted) {

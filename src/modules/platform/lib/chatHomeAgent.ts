@@ -4,6 +4,7 @@ import { canManageAgentSystemMemory } from './auth/managedSystemMemory.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
 import { LINK_CAP_MEMORY_SELECT, cappedLinkLevel } from './auth/agentMemoryLinkCap.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../core/lib/agentLinkMemoryLive.js';
 
 /** The principal fields reach is judged from, and nothing else (#4105): deliberately NOT the GraphQL Context, so lib code
  * does not import from the api layer and cannot read `caller.db`. Every database read goes through the handle passed beside it.
@@ -120,7 +121,9 @@ export async function legacyChatHomeAgents(
     deletedAt: null,
     // Spelled as two operands for the reader; `<> ''` alone would drop NULL too.
     AND: [{ systemMemoryId: { not: null } }, { NOT: { systemMemoryId: '' } }],
-    memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
+    // #9075: both reads of the links (this one picks the Agents, the include below picks their links) leave out a memory of a
+    // soft-deleted organization, so a link that confers nothing does not choose the Agent.
+    memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE } },
   };
   const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
   // One read serves one memory (the turn) and many (`myChats`), so the two answer alike. Only a memory with neither a
@@ -134,7 +137,7 @@ export async function legacyChatHomeAgents(
     orderBy: order,
     include: {
       memoryItems: {
-        where: { memoryId: { in: [...memoryIds] }, deletedAt: null },
+        where: { memoryId: { in: [...memoryIds] }, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
         select: { memoryId: true, role: true, memory: { select: LINK_CAP_MEMORY_SELECT } },
       },
     },

@@ -31,9 +31,18 @@
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /** Parent loc of a worker's handoff sequence, in its working memory. */
 export const HANDOFFS_PARENT_LOC = 'handoffs';
+
+/**
+ * #8882: the parent loc in a Worker's workspace (`lib/workerWorkspace.ts`): `handoffs` at the root of its own working
+ * memory, `workers:<worker-id>:handoffs` in the App's shared memory, so two main-Agent Workers never share a sequence.
+ */
+export function handoffsParentLocIn(locPrefix: string): string {
+  return `${locPrefix}${HANDOFFS_PARENT_LOC}`;
+}
 
 /**
  * Envelope key on a handoff node's `data`: the session that wrote it.
@@ -65,8 +74,13 @@ export type WorkerContinuityStatus = 'FIRST_STINT' | 'CURRENT' | 'MISSING';
  * happened rather than by where the driver was sitting.
  */
 export function handoffLocFor(at: Date): string {
+  return handoffLocUnder(HANDOFFS_PARENT_LOC, at);
+}
+
+/** #8882: {@link handoffLocFor} under another parent (a main-Agent Worker's `workers:<id>:handoffs`). */
+export function handoffLocUnder(parentLoc: string, at: Date): string {
   const iso = at.toISOString();
-  return `${HANDOFFS_PARENT_LOC}:${iso.slice(0, 10)}-${iso.slice(11, 13)}${iso.slice(14, 16)}`;
+  return `${parentLoc}:${iso.slice(0, 10)}-${iso.slice(11, 13)}${iso.slice(14, 16)}`;
 }
 
 /**
@@ -90,8 +104,9 @@ export async function nextHandoffLoc(
   db: Pick<PrismaClient, 'node'>,
   memoryId: string,
   at: Date,
+  parentLoc: string = HANDOFFS_PARENT_LOC,
 ): Promise<string> {
-  const base = handoffLocFor(at);
+  const base = handoffLocUnder(parentLoc, at);
   for (let n = 1; n <= 50; n++) {
     const loc = n === 1 ? base : `${base}-${String(n).padStart(2, '0')}`;
     // loc-scope-ok: scoped to one memory by id.
@@ -115,12 +130,13 @@ export async function nextHandoffLoc(
 export async function newestHandoff(
   db: Pick<PrismaClient, 'node'>,
   memoryId: string,
+  parentLoc: string = HANDOFFS_PARENT_LOC,
 ): Promise<{ id: string; loc: string; data: unknown; createdAt: Date } | null> {
   // loc-scope-ok: scoped to one memory by id.
   const rows = await db.node.findMany({
     where: {
       memoryId,
-      loc: { startsWith: `${HANDOFFS_PARENT_LOC}:` },
+      loc: { startsWith: escapePrismaLikePattern(`${parentLoc}:`) },
       deletedAt: null,
     },
     orderBy: { loc: 'desc' as const },

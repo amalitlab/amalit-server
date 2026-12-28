@@ -178,6 +178,53 @@ describe('a checkout filesystem failure is told by where it came from', () => {
   });
 });
 
+describe('a file system errno outside the listed codes is still native', () => {
+  it.each(['EXDEV', 'ETXTBSY', 'EAGAIN', 'EMLINK'])('%s never puts the checkout path into the text', code => {
+    const err = Object.assign(new Error(`${code}: rename '/srv/checkouts/secret/a' -> '/srv/checkouts/secret/b'`), { code, syscall: 'rename', path: '/srv/checkouts/secret/a' });
+    expect(isCheckoutFilesystemFailure(err)).toBe(true);
+    const text = checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`);
+    expect(text).toBe('Git checkout operation failed');
+    expect(text).not.toMatch(/secret/);
+  });
+});
+
+describe('an errno that names an address, a port or a syscall outside the file system is another origin, whatever its code', () => {
+  const errno = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(`${code} native text`), { code, ...extra });
+  const socketError = (code: string, extra: Record<string, unknown> = {}) =>
+    Object.assign(new Error(`connect ${code} 10.9.8.7:5432 /var/run/secret.sock`), { code, syscall: 'connect', address: '10.9.8.7', port: 5432, ...extra });
+  const CODES = ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRINUSE', 'EAFNOSUPPORT'];
+  it.each(CODES)('%s is not checkout I/O, and its text is the fixed one', code => {
+    expect(isCheckoutFilesystemFailure(socketError(code))).toBe(false);
+    expect(checkoutFailureText(socketError(code), `Git checkout lock failed: ${String(socketError(code))}`)).toBe('Git operation failed');
+  });
+  it.each(CODES)('%s with only an address, or only a port, or only a socket syscall, is still another origin', code => {
+    for (const extra of [{ syscall: undefined, port: undefined }, { syscall: undefined, address: undefined }, { address: undefined, port: undefined }]) {
+      expect(checkoutFailureText(socketError(code, extra), 'ordinary text')).toBe('Git operation failed');
+    }
+  });
+  it.each(CODES)('%s is reported once, with the caller\'s phase and class, and no address', code => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(reportCheckoutFailure(socketError(code), { phase: 'lock', failureClass: 'LOCK_FAILED' })).toBe(true);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][1]).toMatchObject({ phase: 'lock', class: 'LOCK_FAILED' });
+    expect(log.mock.calls[0].some(arg => arg instanceof Error)).toBe(false);
+    expect(inspect(log.mock.calls, { depth: 6 })).not.toMatch(/10\.9\.8\.7|secret\.sock|5432/);
+  });
+  it('a code with no origin field, and a code that is not an errno at all, keep the caller\'s text', () => {
+    expect(checkoutFailureText(errno('ECONNRESET'), 'ordinary text')).toBe('ordinary text');
+    expect(checkoutFailureText(Object.assign(new Error('x'), { code: 'P1001', address: '10.9.8.7' }), 'ordinary text')).toBe('ordinary text');
+    expect(checkoutFailureText(Object.assign(new Error('x'), { code: 'ERR_SOCKET_CLOSED', syscall: 'connect' }), 'ordinary text')).toBe('ordinary text');
+  });
+  it('an errno name whose only origin field is `path` stays non-native: the caller\'s text, no checkout classification, no diagnostic', () => {
+    const err = errno('EXDEV', { path: '/srv/checkouts/secret/a' });
+    expect(isCheckoutFilesystemFailure(err)).toBe(false);
+    expect(checkoutFailureText(err, 'ordinary text')).toBe('ordinary text');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(reportCheckoutFailure(err, { phase: 'push', failureClass: 'PUSH_FAILED' })).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
+});
+
 describe('the diagnostic of a replaced failure text', () => {
   const where = { phase: 'push', failureClass: 'PUSH_FAILED' } as const;
   it('a native errno of another origin is reported once with the caller\'s phase and class, never its text', () => {
@@ -218,6 +265,13 @@ describe('one diagnostic per failure', () => {
     expect(calls[0][1]).toMatchObject({ phase: 'lock', class: 'LOCK_FAILED' });
     expect(result.error).not.toContain('/var/run');
     expect(inspect(calls, { depth: 6 })).not.toContain('/var/run');
+  });
+  it.each(['ECONNREFUSED', 'EHOSTUNREACH'])('a %s under the push lock is reported once, as a lock failure, and neither the result nor the log carries its text', async code => {
+    const { result, calls } = await failWithLock(Object.assign(new Error(`connect ${code} 10.9.8.7:5432`), { code, syscall: 'connect', address: '10.9.8.7', port: 5432 }));
+    expect(result.error).toBe('Git operation failed');
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toMatchObject({ phase: 'lock', class: 'LOCK_FAILED' });
+    expect(inspect(calls, { depth: 6 })).not.toMatch(/10\.9\.8\.7|5432/);
   });
   it('an ordinary lock failure is still reported once', async () => {
     const { calls } = await failWithLock(new Error('synthetic'));

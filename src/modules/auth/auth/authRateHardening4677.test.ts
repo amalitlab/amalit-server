@@ -26,6 +26,8 @@ const GUARDED: Inventory = [
   ['GET', '/auth/github', 'rest', 'none', 'page'], ['GET', '/auth/github/callback', 'rest', 'none', 'page'],
   ['GET', '/auth/google', 'rest', 'none', 'page'], ['GET', '/auth/google/callback', 'rest', 'none', 'page'],
   ['GET', '/auth/apple', 'rest', 'none', 'page'], ['POST', '/auth/apple/callback', 'rest', 'none', 'page'],
+  // The App Review code page; its POST is excluded below, like the app's.
+  ['GET', '/auth/email/code', 'rest', 'none', 'page'],
   ['GET', '/auth/email/verify', 'rest', 'none', 'page'], ['POST', '/auth/session', 'rest', 'none', 'json'],
   ['GET', '/auth/me', 'rest', 'bearer', 'json'],
   ['GET', '/oauth/authorize', 'oauth', 'cookie', 'page'], ['POST', '/oauth/authorize', 'oauth', 'cookie', 'json'],
@@ -40,6 +42,7 @@ const GUARDED: Inventory = [
 /** Auth/OAuth routes deliberately WITHOUT the shared charge: own limiters (email, code, DCR), discovery, dev login, a schema read. */
 const EXCLUDED: Array<[string, string]> = [
   ['POST', '/auth/email'], ['POST', '/oauth/authorize/email'], ['POST', '/oauth/authorize/email/code'],
+  ['POST', '/auth/email/code'],
   ['POST', '/oauth/register'], ['GET', '/auth/dev/login'],
   ['GET', '/.well-known/oauth-protected-resource'], ['GET', '/.well-known/oauth-authorization-server'],
   // #6153: the schema read of auth's own GraphQL endpoint. Not a sign-in route: it stands under /auth/ because the
