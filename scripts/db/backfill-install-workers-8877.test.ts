@@ -5,6 +5,7 @@
  * clears the mark; a second run changes nothing; the dry run writes nothing; each pair is judged under the pair lock (QAFT = b).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { Prisma } from '../../src/generated/prisma/index.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
@@ -164,6 +165,31 @@ describe('#8877 backfill of the installs that predate W3', () => {
     };
     await run(['--apply']);
     expect(held).toEqual([{ appId: app.id, agentId: A.id, locked: true }]);
+  });
+
+  it('the read-only preflight SQL (the production count) agrees with the dry run, edge cases included', async () => {
+    // Beyond the seed: a row install with only an UNINSTALL Worker (revive); a row install whose Worker carries a stale mark
+    // (remark); a deleted Agent's row with a live Worker (no witness: strand); an import whose child is deleted (no witness);
+    // a stranded Worker's ended grant (not counted live).
+    const [r, s, x, p, c] = [await agent('Rho'), await agent('Sig'), await agent('Xi'), await agent('Pi'), await agent('Chi')];
+    await preW3Row(r.id);
+    await preW3Worker(r.id, 'Rhea', { retiredAt: new Date(), retiredReason: 'UNINSTALL' });
+    await preW3Row(s.id);
+    await preW3Worker(s.id, 'Sol', { strandedAt: new Date(), viaImportOfAgentId: p.id });
+    await preW3Row(x.id);
+    const xw = await preW3Worker(x.id, 'Xan', { runBy: 'PLATFORM' });
+    await db.agent.update({ where: { id: x.id }, data: { deletedAt: new Date() } });
+    await insertGrantUnguarded(world(x.id, xw.id), { user_id: null, worker_id: xw.id, activated_at: raw(`${DB_NOW} - interval '2 hour'`), expires_at: raw(`${DB_NOW} - interval '1 hour'`) } as never);
+    await preW3Row(p.id);
+    await importEdge(p.id, c.id);
+    await preW3Worker(c.id, 'Cy');
+    await db.agent.update({ where: { id: c.id }, data: { deletedAt: new Date() } });
+    const { lines } = await run([]);
+    const fields = Object.fromEntries(lines[0].split(' ').slice(2).map((kv) => kv.split('=')).map(([k, v]) => [k, Number(v)]));
+    const sql = readFileSync(new URL('./preflight/8877-install-workers-backfill.sql', import.meta.url), 'utf8');
+    const [row] = await db.$queryRawUnsafe<Array<Record<string, bigint | number>>>(sql);
+    expect(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Number(v)]))).toEqual(fields);
+    expect(fields).toMatchObject({ revive: 1, remark: 1, strand: 3, strand_live_grants: 1 });
   });
 
   it('refuses unknown arguments and a missing URL', async () => {
