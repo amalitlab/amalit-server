@@ -36,7 +36,7 @@ import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
 import { readGraphqlAdmissionConfig } from './api/graphql/admission.js';
-import { readUrnTextBudget, withUrnTextBudget } from '../shared/lib/urnTextBudget.js';
+import { readUrnTextBudget } from '../shared/lib/urnTextBudget.js';
 import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults.js';
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
@@ -50,8 +50,7 @@ import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
-import { bindRequestId } from '../shared/lib/requestContext.js';
-import { enterRequestWork, slowRequestMs } from '../shared/lib/telemetry/requestLine.js';
+import { slowRequestMs } from '../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
@@ -60,6 +59,7 @@ import { FULL_SERVER_FAULT_RESPONDERS } from './lib/internalFaultErrorHandler.js
 import { mountRequestFrame } from './frame/requestFrame.js';
 import { mountGraphqlEndpoint, sentryApolloPlugin, type GraphqlFrame, type GraphqlResolvers } from './frame/graphqlEndpoint.js';
 import { mountFaultTail } from './frame/faultTail.js';
+import { mountMcpRoutes } from './mcp/mcpRoutes.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
 import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowthReport.js';
@@ -76,7 +76,6 @@ import { stopEmbeddingWorkerOutcome } from '../modules/core/jobs/embedNodes.js';
 import { stopEmbeddingPublisherOutcome } from '../modules/core/services/embedding/enqueue.js';
 import { settleStep, type EmbeddingStopOutcomes } from '../shared/lib/shutdownSteps.js';
 import { startGitMirrorSubscriber } from '../tools/gh/integrations/github/nodeWrittenSubscriber.js';
-import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps } from '../modules/platform/jobs/appRunDeps.js';
@@ -206,6 +205,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   moduleManifests.auth.routes.passkeyCeremony(app);
   // #1632 S2b-2 (cor:dmo:130:08): the signing ceremony page; mounted only when the signing switch is on (#1895).
   moduleManifests.core.routes.signingCeremony(app);
+  // amalit-server#8912: the bounded graph route (off by default, GRAPH_VIEW_ROUTE_ENABLED).
+  moduleManifests.core.routes.graphView(app);
   // #3649 slice C: the grant signing ceremony, on the same switch.
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
@@ -767,24 +768,14 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // MCP endpoint (Streamable HTTP transport)
   // ---------------------------------------------------------------------------
 
-  // #1610: each MCP request gets its own actor holder (see requestActor.ts).
+  // The three routes are the shared part's (`./mcp/mcpRoutes.ts`), which the memory-only server mounts too (#6899 PR 5).
   // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
   // sessionless path; anything else is today's sessionful serving.
-  // #7097: POST and DELETE re-enter the work scope opened before the body parser; their request lines (one per tool
-  // call) are written when the response closes. GET opens none (see where the scopes open).
-  app.post('/mcp', bindRequestId, enterRequestWork, (_req, _res, next) => withUrnTextBudget(urnTextBudget, next), async (req, res) => {
-    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
-    await requestActorStorage.run(emptyActor(), () => handle(req, res));
-  });
-
-  app.get('/mcp', bindRequestId, async (req, res) => {
-    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
-    await requestActorStorage.run(emptyActor(), () => handle(req, res));
-  });
-
-  app.delete('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
-    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
-    await requestActorStorage.run(emptyActor(), () => handle(req, res));
+  mountMcpRoutes(app, {
+    urnTextBudget,
+    handler: (method) => mcpServingMode() === 'sessionless'
+      ? handleMcpSessionlessRequest
+      : method === 'DELETE' ? handleMcpDelete : handleMcpRequest,
   });
 
   // OAuth dynamic client registration is not supported. MCP/LLM SDKs that

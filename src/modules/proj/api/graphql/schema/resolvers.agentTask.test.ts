@@ -22,6 +22,8 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { Client } from 'pg';
 import { ownerChain } from '../../../lib/agentTasks/stall.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
@@ -102,6 +104,8 @@ beforeEach(async () => {
   otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   await db.appMember.create({ data: { appId: app.id, userId: reader.id, role: 'reader' } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: appOwnerMember.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: appOwnerMember.id, role: 'owner' } });
 
   anne = await worker(app.id, 'Anne');
@@ -933,17 +937,26 @@ describe('integrity', () => {
 // ── #1713 review round (Rook §10, Diego cross-provider) ───────────────────
 
 describe('#1731: the strict App manager of #1713 (Rook P1-1) is replaced by #7790', () => {
-  it('an owner-role AppMember outside the org manages the App: reassigns, cancels, assigns and names owners', async () => {
+  it('an owner-role AppMember who is a live org member manages the App: reassigns, cancels, assigns and names owners', async () => {
     // #1714 closed self-join, so the row stands for one a manager granted.
+    await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
+    const theirs = await anneTask({ start: true });
+    await M.reassignAgentTask({}, { taskRef: theirs.id, assignee: { worker: 'Liam' } }, ctx(appOwnerMember.id));
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: theirs.id } })).assigneeWorkerId).toBe(liam.id);
+    await M.cancelAgentTask({}, { taskRef: theirs.id }, ctx(appOwnerMember.id));
+    const queued = await create(ctx(member.id), {});
+    await M.assignAgentTask({}, { taskRef: queued.id, assignee: { worker: 'Liam' } }, ctx(appOwnerMember.id));
+    expect((await create(ctx(appOwnerMember.id), { owner: { user: member.id } })).ownerUserId).toBe(member.id);
+  });
+
+  it('hadron-internal#125: an owner-role AppMember outside the org does not manage the App', async () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
     await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
     const theirs = await anneTask({ start: true });
-    await M.reassignAgentTask({}, { taskRef: theirs.id, assignee: { worker: 'Liam' } }, ctx(outsider.id));
-    expect((await db.agentTask.findUniqueOrThrow({ where: { id: theirs.id } })).assigneeWorkerId).toBe(liam.id);
-    await M.cancelAgentTask({}, { taskRef: theirs.id }, ctx(outsider.id));
+    await expectCode(M.reassignAgentTask({}, { taskRef: theirs.id, assignee: { worker: 'Liam' } }, ctx(outsider.id)), 'TASK_NOT_OWNER');
+    await expectCode(M.cancelAgentTask({}, { taskRef: theirs.id }, ctx(outsider.id)), 'TASK_NOT_OWNER');
     const queued = await create(ctx(member.id), {});
-    await M.assignAgentTask({}, { taskRef: queued.id, assignee: { worker: 'Liam' } }, ctx(outsider.id));
-    expect((await create(ctx(outsider.id), { owner: { user: member.id } })).ownerUserId).toBe(member.id);
+    await expectCode(M.assignAgentTask({}, { taskRef: queued.id, assignee: { worker: 'Liam' } }, ctx(outsider.id)), 'TASK_NOT_OWNER');
   });
 
   it('demoted from owner, the same member manages nothing again', async () => {
@@ -972,34 +985,37 @@ describe('#1713 review: a worker session stops authorizing when its driver stops
   });
 });
 
-/** Resolve once another backend of THIS database is waiting on a lock — the request reached its wait. */
-async function untilSomeoneWaits(): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    const [{ n }] = await db.$queryRaw<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`;
-    if (n > 0) return;
-    if (Date.now() > deadline) throw new Error('no backend ever waited on a lock');
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 /**
  * A revoker that has DONE its write (locks held, uncommitted) and commits only
  * when `release` is called — so a request can be parked at its wait first.
+ * `holding` resolves WITH the revoker's backend pid (#8792), read inside its own transaction, so a test can wait for
+ * ITS write to queue behind THIS revoker ({@link untilWaitsBehind}) and not for any lock waiter at all.
  */
 function revoker(work: (tx: any) => Promise<void>) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let ready!: () => void;
-  const holding = new Promise<void>((r) => { ready = r; });
+  let ready!: (pid: number) => void;
+  let failed!: (e: unknown) => void;
+  const holding = new Promise<number>((r, j) => { ready = r; failed = j; });
   const done = db.$transaction(async (tx) => {
-    await work(tx);
-    ready();
+    try {
+      await work(tx);
+      ready(await backendPid(tx));
+    } catch (e) { failed(e); throw e; } // a revoker that never holds fails its test at the cause, not at a timeout
     await gate;
   }, { timeout: 30_000 });
+  done.catch(() => undefined); // a test that stopped at `holding` must not leave this as an unhandled rejection
   return { holding, release, done };
+}
+
+/**
+ * #8792: resolve once a backend of THIS database waits behind the revoker (the waits-for closure, #8117): the write under
+ * test reached its in-transaction wait on the revoker's lock. The probe this replaces returned when ANY backend waited on
+ * ANY lock, so an unrelated waiter let the revoker commit before the write got there, and the write then met the revoked
+ * state at its outer read and answered the other code. A deadline fails loudly, with the waiters the decision saw.
+ */
+async function untilWaitsBehind(r: { holding: Promise<number> }, timeoutMs = 10_000): Promise<void> {
+  await waitForLockWaitersBlockedBy(db, await r.holding, 1, timeoutMs);
 }
 
 describe('#1713 review: writes re-gate inside their transaction (Diego P2-A)', () => {
@@ -1014,7 +1030,7 @@ describe('#1713 review: writes re-gate inside their transaction (Diego P2-A)', (
     await r.holding;
     const write = M.cancelAgentTask({}, { taskRef: t.id }, ctx(reader.id)).then(
       () => 'NO_ERROR', (e: GraphQLError) => String(e.extensions?.code));
-    await untilSomeoneWaits();
+    await untilWaitsBehind(r);
     r.release();
     await r.done;
     expect(await write).toBe('TASK_NOT_FOUND');
@@ -1031,7 +1047,7 @@ describe('#1713 review: writes re-gate inside their transaction (Diego P2-A)', (
     await r.holding;
     const write = asWorker(anne, () => M.startAgentTask({}, { taskRef: t.id }, ctx(member.id))).then(
       () => 'NO_ERROR', (e: GraphQLError) => String(e.extensions?.code));
-    await untilSomeoneWaits();
+    await untilWaitsBehind(r);
     r.release();
     await r.done;
     expect(await write).toBe('APP_UNINSTALLED');
@@ -1049,7 +1065,7 @@ describe('#1713 review: writes re-gate inside their transaction (Diego P2-A)', (
     const write = asWorker(anne, () =>
       M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(member.id))).then(
       () => 'NO_ERROR', (e: GraphQLError) => String(e.extensions?.code));
-    await untilSomeoneWaits();
+    await untilWaitsBehind(r);
     r.release();
     await r.done;
     expect(await write).toBe('TASK_NOT_FOUND');
@@ -1067,7 +1083,7 @@ describe('#1713 review: writes re-gate inside their transaction (Diego P2-A)', (
     await r.holding;
     const write = M.cancelAgentTask({}, { taskRef: t.id }, ctx(reader.id)).then(
       () => 'NO_ERROR', (e: GraphQLError) => String(e.extensions?.code));
-    await untilSomeoneWaits();
+    await untilWaitsBehind(r);
     r.release();
     await r.done;
     expect(await write).toBe('TASK_NOT_FOUND');
@@ -1082,12 +1098,43 @@ describe('#1713 review: writes re-gate inside their transaction (Diego P2-A)', (
     });
     await r.holding;
     const write = create(ctx(reader.id), {}).then(() => 'NO_ERROR', (e: GraphQLError) => String(e.extensions?.code));
-    await untilSomeoneWaits();
+    await untilWaitsBehind(r);
     r.release();
     await r.done;
     expect(await write).toBe('APP_NOT_FOUND');
     expect(await db.agentTask.count()).toBe(0);
     expect(await db.agentTeamEvent.count()).toBe(0);
+  });
+});
+
+describe('#8792 the revoker handshake waits for ITS write, not for any lock waiter', () => {
+  it('an unrelated lock waiter does not satisfy it; a waiter queued on the revoker\'s own row does', async () => {
+    const r = revoker(async (tx) => { await tx.$executeRaw`UPDATE apps SET name = name WHERE id = ${app.id}`; });
+    await r.holding;
+    // A decoy: one backend waits on an advisory lock another backend holds. Some backend of this database waits on a lock, which
+    // is all the probe this replaces asked, and it is not waiting behind the revoker.
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    const decoy = new Client({ connectionString: process.env.DATABASE_URL });
+    let decoyWaiting: Promise<unknown> | undefined;
+    let write: Promise<unknown> | undefined;
+    try {
+      await holder.connect(); await decoy.connect();
+      await holder.query('SELECT pg_advisory_lock(87920)');
+      decoyWaiting = decoy.query('SELECT pg_advisory_lock(87920)');
+      await waitForLockWaitersBlockedBy(db, await backendPid(holder), 1);
+      await expect(untilWaitsBehind(r, 300)).rejects.toThrow(/blocked behind pid/);
+      // The positive control: a write on the revoker's own row queues behind it, and the handshake returns.
+      // A Prisma raw query runs only once it is awaited or chained, so chain it now.
+      write = db.$executeRaw`UPDATE apps SET name = name WHERE id = ${app.id}`.then(() => 'written');
+      await untilWaitsBehind(r);
+    } finally {
+      r.release();
+      await r.done;
+      await write;
+      await holder.query('SELECT pg_advisory_unlock(87920)').catch(() => undefined);
+      await decoyWaiting?.catch(() => undefined);
+      await holder.end().catch(() => undefined); await decoy.end().catch(() => undefined);
+    }
   });
 });
 

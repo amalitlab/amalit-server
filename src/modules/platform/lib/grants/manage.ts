@@ -59,6 +59,8 @@ export interface LockedGrant {
   activatedAt: Date | null;
   revokedAt: Date | null;
   holderDepartedAt: Date | null;
+  /** #8528: the grant's secret was deleted; that first end stands, like a departure. */
+  secretDeletedAt: Date | null;
 }
 
 /**
@@ -94,10 +96,10 @@ export async function endGrant(tx: Prisma.TransactionClient, id: string, ender: 
     id, appId: locked.row.appId, issuerUserId: extra.issuer_user_id, requestedByUserId: extra.requested_by_user_id,
     requestedByWorkerId: extra.requested_by_worker_id, requestedByRunId: extra.requested_by_run_id, requestedByAgentId: extra.requested_by_agent_id, agentId: extra.agent_id,
     activatedAt: locked.row.activatedAt, revokedAt: locked.row.revokedAt,
-    holderDepartedAt: locked.row.holderDepartedAt,
+    holderDepartedAt: locked.row.holderDepartedAt, secretDeletedAt: locked.row.secretDeletedAt,
   };
   await opts.authorize(row);
-  if (row.revokedAt !== null || row.holderDepartedAt !== null) return { changed: false };
+  if (row.revokedAt !== null || row.holderDepartedAt !== null || row.secretDeletedAt !== null) return { changed: false };
   if (opts.pendingOnly && row.activatedAt !== null) throw new GrantManageRefusal('GRANT_NOT_PENDING');
   // The first end stands: an expired or spent grant (a pending one past its expiry included) is left as it is, judged on the post-lock database clock.
   const [{ state }] = await tx.$queryRaw<Array<{ state: string }>>(Prisma.sql`SELECT ${grantStateSql('g')} AS state FROM grants g WHERE g.id = ${id}`);
@@ -110,12 +112,12 @@ export async function endGrant(tx: Prisma.TransactionClient, id: string, ender: 
     ? await tx.$executeRaw(Prisma.sql`
     UPDATE grants SET revoked_at = t.at, withdrawn_at = t.at, revoked_by = ${ender.userId}, updated_at = t.at
     FROM (SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS at) t
-    WHERE id = ${id} AND revoked_at IS NULL AND holder_departed_at IS NULL
+    WHERE id = ${id} AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
       AND ${grantStateSql('grants', Prisma.sql`t.at`)} NOT IN ('EXPIRED', 'SPENT')`)
     : await tx.$executeRaw(Prisma.sql`
     UPDATE grants SET revoked_at = t.at, revoked_by = ${ender.userId}, updated_at = t.at
     FROM (SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS at) t
-    WHERE id = ${id} AND revoked_at IS NULL AND holder_departed_at IS NULL
+    WHERE id = ${id} AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
       AND ${grantStateSql('grants', Prisma.sql`t.at`)} NOT IN ('EXPIRED', 'SPENT')`);
   if (ended !== 1) return { changed: false };
   await tx.grantEvent.create({ data: { grantId: id, appId: row.appId, action: opts.kind === 'withdraw' ? 'WITHDRAW' : 'REVOKE', actorUserId: ender.userId, workerId: ender.workerId, sessionId: ender.sessionId, runId: ender.runId ?? null } });

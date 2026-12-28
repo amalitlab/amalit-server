@@ -456,3 +456,16 @@ describe('#2608 register role candidates', () => {
   });
 
 });
+
+// #8878 (#6382 W5, plan 4.4): a derived Worker whose licence the App cannot use is not on the roster a candidate read serves.
+describe('#8878 the roster leaves out an unlicensed derived Worker', () => {
+  it('a Worker carrying an importer marker for an Agent the App does not install licensed is not a candidate; a stranded one and a direct one are', async () => {
+    await mapTask(); const own = await roleAgent('Own'); await node(own.memoryId, 'tasks:finish', { isRunnable: true });
+    const derived = await worker('Derived', own.id), stranded = await worker('Stranded', own.id), direct = await worker('Direct', own.id);
+    await db.worker.updateMany({ where: { id: { in: [derived.id, stranded.id, direct.id] } }, data: { role: 'qa-engineer' } });
+    await db.worker.update({ where: { id: derived.id }, data: { viaImportOfAgentId: teamAgentId } });
+    await db.worker.update({ where: { id: stranded.id }, data: { viaImportOfAgentId: teamAgentId, strandedAt: new Date() } });
+    const r = await pick();
+    expect(r.candidates.map((x: any) => x.worker.id).sort()).toEqual([stranded.id, direct.id].sort());
+  });
+});

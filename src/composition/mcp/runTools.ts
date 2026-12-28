@@ -33,6 +33,7 @@ import { edgeRunOrder } from '../../modules/core/lib/edgeOrder.js';
 import { Prisma } from '../../generated/prisma/index.js';
 import { refusalText } from '../../shared/lib/refEcho.js';
 import { memoizedMemoryUrnLookup, nodeUrn, resolveReadableMemoryByUrn } from '../../modules/core/mcp/urnResolution.js';
+import { UrnTextBudgetError } from '../../shared/lib/urnTextBudget.js';
 type RunToolsDeps = {
   auth: AuthContext;
   sessionless: boolean;
@@ -542,7 +543,9 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     let parsed: ReturnType<typeof parseUrnInput>;
     try {
       parsed = parseUrnInput(hint.trim());
-    } catch {
+    } catch (e) {
+      // Not a URN: the hint is ranked as a name. The budget's refusal is not ours to turn into "no match".
+      if (e instanceof UrnTextBudgetError) throw e;
       return null;
     }
     if (parsed.type !== 'memory') return null;

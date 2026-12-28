@@ -38,12 +38,15 @@ describe('#1246 — App and Agent descriptions publish the live install model', 
     expect(block).not.toMatch(/an app is the deployment of an agent/);
   });
 
-  it('installedAgentUrn states that it selects the first install', () => {
+  // #8875 (#6382 W2, QAFU = a): the convenience reads name the App's main Agent, no longer the first install, and are null
+  // when the App has none.
+  it('installedAgentUrn states that it names the main Agent', () => {
     const block = before('installedAgentUrn: String', 'SOFT-DEPRECATED convenience read');
 
-    expect(block).toMatch(/first installed agent/);
+    expect(block).toMatch(/main agent's canonical urn/);
+    expect(block).not.toMatch(/first installed agent/);
     expect(block).toMatch(/use appagents for the full install roster/);
-    expect(block).toMatch(/null when the app has no installed agent/);
+    expect(block).toMatch(/null when the app has no main agent/);
   });
 
   it('createApp distinguishes org-owned and personal install behavior', () => {
@@ -60,8 +63,9 @@ describe('#1246 — App and Agent descriptions publish the live install model', 
   });
 
   it('#2640 — the Agent-naming App fields say they are gated and may be partial', () => {
-    const primary = before('    agentId: ID\n    agent: Agent', 'SOFT-DEPRECATED convenience read: the FIRST installed Agent.');
-    expect(primary).toMatch(/primary install/);
+    const primary = before('    agentId: ID\n    agent: Agent', 'SOFT-DEPRECATED convenience read: the App\'s main Agent');
+    expect(primary).toMatch(/name the main agent/);
+    expect(primary).toMatch(/null when the app has no main agent|also null when the app has no main agent/);
     expect(primary).toMatch(/null when the caller may not read it/);
     expect(primary).toMatch(/null is not proof that nothing is installed/);
     expect(primary).toMatch(/entry whose `agent` is null/);
@@ -72,7 +76,7 @@ describe('#1246 — App and Agent descriptions publish the live install model', 
     expect(list).toMatch(/may read/);
     expect(list).toMatch(/may be partial/);
     expect(list).toMatch(/not the install count/);
-    const urn = before('    installedAgentUrn: String', 'SOFT-DEPRECATED convenience read: the FIRST installed Agent\'s canonical', 3000);
+    const urn = before('    installedAgentUrn: String', 'SOFT-DEPRECATED convenience read: the main Agent\'s canonical', 3000);
     expect(urn).toMatch(/may not read that agent/);
   });
 });

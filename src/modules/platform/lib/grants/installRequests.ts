@@ -16,7 +16,9 @@
  *
  * DUPLICATES (Q4). On the install path (the one this module writes), at most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
  * as already pending. An active, ended or withdrawn grant is not a duplicate, so a reinstall writes new pending grants and revives none.
- * The person, worker, MCP and run doors apply the same rule since amalit-server#8430 (they return the existing pending grant instead of reporting it).
+ * `createGrant` (a worker's ask and a manager's), MCP `amalit_create_grant` and the run tool apply the same rule since amalit-server#8430: they
+ * return the existing pending grant instead of reporting it. `issueSecretReadClient` does not: it always writes a grant of its own, because each
+ * such grant has exactly one read client. So this is a rule of these doors, not a table-wide invariant.
  *
  * NO VALID ACTION (Q5). A free-text request (no action), an action no longer registered, values the action does not accept, or a
  * missing reason gets NO grant and is REPORTED in the result; the node stays as it was. A request with blank values is, today, a
@@ -175,7 +177,7 @@ export async function writeInstallGrantRequests(
       const pending = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM grants WHERE app_id = ${args.appId} AND agent_id = ${agentId} AND action = ${p.action}
           AND action_values = ${JSON.stringify(p.values)}::jsonb
-          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
           -- a pending grant past its expiry reads EXPIRED (cor:acl:140:03), so it is not the standing twin
           AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
           ORDER BY id LIMIT 1`;

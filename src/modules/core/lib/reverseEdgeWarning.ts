@@ -1,9 +1,11 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { remedyLine, remedyOf } from './nodeAdviceRemedy.js';
 
 export const REVERSE_EDGE_CODE = 'edge.create.reverse-exists';
 export const REVERSE_EDGE_TEXT = 'A link with the same name already points in the opposite direction.';
-export type ReverseEdgeWarning = { code: typeof REVERSE_EDGE_CODE; text: string; edgeUrn: string };
+export const REVERSE_EDGE_REMEDY = remedyOf('edge.create.reverse-exists');
+export type ReverseEdgeWarning = { code: typeof REVERSE_EDGE_CODE; text: string; remedy: string; edgeUrn: string };
 
 /** Bound a post-commit read: an unavailable or timed-out gate never fails the write (cor:agt:110:02 rule 7). */
 export const REVERSE_EDGE_READ_TIMEOUT_MS = 4000;
@@ -39,7 +41,7 @@ export async function reverseEdgeWarning(
         for (const edge of page) {
           if (Date.now() >= deadline) throw new Error('advisory budget');
           if (edge.deletedAt || !await canRead(tx, edge.id, edge.memoryId)) continue;
-          return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.urn, edge.loc) };
+          return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, remedy: REVERSE_EDGE_REMEDY, edgeUrn: safeEdgeUrnV2(edge.urn, edge.loc) };
         }
         if (page.length < 64) return null;
         const last = page[page.length - 1];
@@ -71,7 +73,8 @@ export async function reverseEdgeWarning(
  */
 export const REVERSE_EDGE_MORE_CODE = 'edge.create.reverse-more';
 export const REVERSE_EDGE_MORE_TEXT = 'More links in this call have a link with the same name in the opposite direction. Only the first ones are named.';
-export type ReverseEdgeMoreWarning = { code: typeof REVERSE_EDGE_MORE_CODE; text: string };
+export const REVERSE_EDGE_MORE_REMEDY = remedyOf('edge.create.reverse-more');
+export type ReverseEdgeMoreWarning = { code: typeof REVERSE_EDGE_MORE_CODE; text: string; remedy: string };
 export type ReverseEdgeAdvice = ReverseEdgeWarning | ReverseEdgeMoreWarning;
 export const REVERSE_EDGE_ADVICE_CAP = 5;
 /**
@@ -241,7 +244,7 @@ export async function reverseEdgeWarnings(
           if (Date.now() >= deadline) throw new Error('advisory budget');
           if (created.has(at(edge.memoryId, edge.loc)) || edge.memory.deletedAt) continue;
           if (!await canRead(tx, edge.id, edge.memoryId)) continue;
-          named.push({ code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) });
+          named.push({ code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, remedy: REVERSE_EDGE_REMEDY, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) });
           if (named.length > REVERSE_EDGE_ADVICE_CAP) break;
         }
         if (named.length > REVERSE_EDGE_ADVICE_CAP || page.length < 64) break;
@@ -249,7 +252,7 @@ export async function reverseEdgeWarnings(
         after = { id: last.id, loc: last.loc };
       }
       if (named.length <= REVERSE_EDGE_ADVICE_CAP) return named;
-      return [...named.slice(0, REVERSE_EDGE_ADVICE_CAP - 1), { code: REVERSE_EDGE_MORE_CODE, text: REVERSE_EDGE_MORE_TEXT }];
+      return [...named.slice(0, REVERSE_EDGE_ADVICE_CAP - 1), { code: REVERSE_EDGE_MORE_CODE, text: REVERSE_EDGE_MORE_TEXT, remedy: REVERSE_EDGE_MORE_REMEDY }];
     }, { maxWait: REVERSE_EDGE_MAX_WAIT_MS, timeout: REVERSE_EDGE_READ_TIMEOUT_MS });
   } catch {
     // Fixed structured event only: never put errors or inaccessible addresses in logs.
@@ -260,7 +263,7 @@ export async function reverseEdgeWarnings(
 
 /** #6948: the MCP rendering, after the result's own text: one block per item, a URN only on a named link. */
 export function renderReverseEdgeAdvice(advice: readonly ReverseEdgeAdvice[]): string {
-  return advice.map(w => `\n\nWarning [${w.code}]: ${w.text}${'edgeUrn' in w ? `\n  ${w.edgeUrn}` : ''}`).join('');
+  return advice.map(w => `\n\nWarning [${w.code}]: ${w.text}${'edgeUrn' in w ? `\n  ${w.edgeUrn}` : ''}${remedyLine(w.remedy)}`).join('');
 }
 
 // Key advice by the returned object, never a reusable caller context. #6948: a list, since one write can name several.

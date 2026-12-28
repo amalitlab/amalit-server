@@ -9,8 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, rig } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, rig } from '../../modules/platform/test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 180_000 });
 

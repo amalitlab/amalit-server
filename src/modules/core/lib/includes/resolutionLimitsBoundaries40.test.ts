@@ -29,7 +29,7 @@ const mk = (loc: string, content: string | null, extra: Record<string, unknown> 
 async function readUnder(loc: string, limits: Partial<ResolutionLimits>) {
   setResolutionLimits({ limits });
   try {
-    const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+    const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
     // A fresh Context per read, so the request aggregate never carries between reads.
     const content = (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
     return { content, limit: null as string | null };

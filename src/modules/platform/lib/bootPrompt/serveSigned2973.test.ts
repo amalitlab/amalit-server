@@ -127,7 +127,7 @@ async function sign(nodeId: string, opts: { firstWindow?: boolean; as?: 'admin' 
   await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId, signerId: who, credentialId: key.credentialId,
     assertion: key.assert({
-      payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
+      payload: signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
       origin: ORIGIN, rpId: RP,
     }),
     mayWrite: async () => true,
@@ -218,7 +218,7 @@ describe('#2973 serve matrix — switch on and signing shipped (the conjunction 
     await expect(db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
       memoryId, signerId: writerId, credentialId: key.credentialId,
       assertion: key.assert({
-        payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }),
+        payload: signaturePayloadBytes(req.payloadVersion, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }),
         origin: ORIGIN, rpId: RP,
       }),
       mayWrite: realGate(tx),

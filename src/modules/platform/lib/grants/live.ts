@@ -19,6 +19,8 @@ export interface GrantLiveFields {
   revokedAt: Date | null;
   /** #3690: when the holder went (a fact, not a state label); NULL while the holder is there. */
   holderDepartedAt: Date | null;
+  /** #8528: when the App secret the grant names was deleted (a fact like the departure stamp); NULL while the secret stands. */
+  secretDeletedAt: Date | null;
   /** #3690: `apps.deleted_at` of the grant's own App; NULL while the App is not soft-deleted. */
   appDeletedAt: Date | null;
   startsAt: Date | null;
@@ -39,6 +41,7 @@ export function isGrantLive(row: GrantLiveFields, now: Date): boolean {
   if (row.activatedAt === null) return false;
   if (row.revokedAt !== null) return false;
   if (row.holderDepartedAt !== null) return false;
+  if (row.secretDeletedAt !== null) return false;
   if (row.appDeletedAt !== null) return false;
   if (row.startsAt !== null && row.startsAt.getTime() > now.getTime()) return false;
   if (row.expiresAt !== null && row.expiresAt.getTime() <= now.getTime()) return false;
@@ -57,6 +60,7 @@ export function grantLiveSql(alias = 'grants', now: Prisma.Sql = GRANT_DB_NOW): 
   return Prisma.sql`(${a}.activated_at IS NOT NULL
     AND ${a}.revoked_at IS NULL
     AND ${a}.holder_departed_at IS NULL
+    AND ${a}.secret_deleted_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM apps live_app WHERE live_app.id = ${a}.app_id AND live_app.deleted_at IS NOT NULL)
     AND (${a}.starts_at IS NULL OR ${a}.starts_at <= ${now})
     AND (${a}.expires_at IS NULL OR ${a}.expires_at > ${now})
@@ -85,9 +89,9 @@ export async function readGrantForUpdate(tx: Prisma.TransactionClient, id: strin
   const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT g.id FROM grants g WHERE g.id = ${id}${appId === undefined ? Prisma.empty : Prisma.sql` AND g.app_id = ${appId}`} FOR UPDATE`);
   if (locked.length === 0) return null;
   const rows = await tx.$queryRaw<Array<{
-    id: string; app_id: string; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; app_deleted_at: Date | null; starts_at: Date | null; expires_at: Date | null;
+    id: string; app_id: string; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; secret_deleted_at: Date | null; app_deleted_at: Date | null; starts_at: Date | null; expires_at: Date | null;
     max_uses: number | null; use_count: number; action_max_uses: number | null; action_lifetime_seconds: number | null; live: boolean;
-  }>>(Prisma.sql`SELECT g.id, g.app_id, g.activated_at, g.revoked_at, g.holder_departed_at,
+  }>>(Prisma.sql`SELECT g.id, g.app_id, g.activated_at, g.revoked_at, g.holder_departed_at, g.secret_deleted_at,
       (SELECT a.deleted_at FROM apps a WHERE a.id = g.app_id) AS app_deleted_at, g.starts_at, g.expires_at, g.max_uses, g.use_count,
       (SELECT x.max_uses FROM actions x WHERE x.name = g.action) AS action_max_uses,
       (SELECT x.lifetime_seconds FROM actions x WHERE x.name = g.action) AS action_lifetime_seconds,
@@ -96,7 +100,7 @@ export async function readGrantForUpdate(tx: Prisma.TransactionClient, id: strin
   if (!r) return null;
   return {
     live: r.live,
-    row: { id: r.id, appId: r.app_id, activatedAt: r.activated_at, revokedAt: r.revoked_at, holderDepartedAt: r.holder_departed_at, appDeletedAt: r.app_deleted_at, startsAt: r.starts_at, expiresAt: r.expires_at, maxUses: r.max_uses, useCount: r.use_count,
+    row: { id: r.id, appId: r.app_id, activatedAt: r.activated_at, revokedAt: r.revoked_at, holderDepartedAt: r.holder_departed_at, secretDeletedAt: r.secret_deleted_at, appDeletedAt: r.app_deleted_at, startsAt: r.starts_at, expiresAt: r.expires_at, maxUses: r.max_uses, useCount: r.use_count,
       actionMaxUses: r.action_max_uses, actionLifetimeSeconds: r.action_lifetime_seconds },
   };
 }

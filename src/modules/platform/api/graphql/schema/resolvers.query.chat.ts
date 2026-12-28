@@ -27,6 +27,7 @@ import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 /**
@@ -68,12 +69,20 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // enforced at the query layer (no application-side post-filter).
   const readableMemoryIds: string[] = [];
 
-  // An App member holding (internal#5) is the caller's own holding in that App; every other memory is main's rule: the
-  // caller's own memory for this Agent (a per-Agent personal home or an App session memory).
+  // An App member holding (internal#5) is the caller's own holding in that App; every other memory of this Agent is main's
+  // rule, in three arms:
+  //  - a personal or private memory the caller owns (`userId`);
+  //  - the no-App knowledge memory the caller created, as the shared read gate admits it (class knowledge, no App, the
+  //    creator, and not a run principal);
+  //  - the session memory the caller created (class app, no owner).
   const personalMemories = await ctx.db.memory.findMany({
     where: { deletedAt: null, OR: [
       { userId: ctx.userId, appMemberHolding: true, ...(ctx.appId ? { appId: ctx.appId } : {}) },
-      { appMemberHolding: false, userMemoryOfAgentId: resolvedAgentId, createdBy: ctx.userId },
+      { appMemberHolding: false, userMemoryOfAgentId: resolvedAgentId, OR: [
+        { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
+        ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, appId: null, createdBy: ctx.userId }]),
+        { class: 'app' as const, userId: null, ownerUserId: null, createdBy: ctx.userId },
+      ] },
     ] }, select: { id: true },
   });
   // Which encrypted holdings list, and which titles decrypt, depends on the process-local `sessionKeyCache` (keyed by memory,

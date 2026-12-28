@@ -21,8 +21,8 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../../core/mcp/access-control.js';
-import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw } from '../lib/grants/grantFixtures3668.js';
-import { seedTriggerWorld, triggerGrant, workerOf, type TriggerWorld } from '../lib/grants/triggerGrantFixtures3483.js';
+import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw } from '../test/grantFixtures3668.js';
+import { seedTriggerWorld, triggerGrant, workerOf, type TriggerWorld } from '../test/triggerGrantFixtures3483.js';
 import { appRunMutations } from './graphql/schema/resolvers.appRun.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -215,6 +215,9 @@ describe('acceptance 1 and 5: asked for, read, signed and used', () => {
     const cookie = (proof.headers.get('set-cookie') ?? '').split(';')[0] || pre;
     const shown = await proof.json() as any;
     expect(shown, JSON.stringify(shown)).toMatchObject({ outcome: 'open', canSign: true });
+    // #8368: every item names its holder by id, the value the signature binds, beside its changeable name
+    const workerName = (await db.worker.findUniqueOrThrow({ where: { id: w.workerId }, select: { name: true } })).name;
+    expect(shown.view.items.map((i: { holder: unknown }) => i.holder)).toEqual([0, 1].map(() => ({ kind: 'worker', id: w.workerId, name: workerName })));
     expect(shown.view.items.map((i: { summary: string }) => i.summary).sort()).toEqual([`${BEFORE()}${QUOTED}`, `${BEFORE()}"Restart the staging mail relay."`].sort());
     const s = await (await post(id, 'challenge', { grantIds: shown.offered }, cookie, PAGE)).json() as { ceremonyId: string; challenge: string };
     const done = await post(id, 'complete', { ...assertion(s.ceremonyId, s.challenge, manager.passkey, ++counter), grantIds: shown.offered }, cookie, PAGE);

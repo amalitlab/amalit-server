@@ -32,6 +32,13 @@ export interface AuthContext {
   appKeyId?: string;
   sessionId?: string;      // Session.id — set when operating inside an active session
   /**
+   * amalit-server#9074 (QGV = A; cor:aut:020:02): over MCP, the App the session this request is in belongs to (`Session.appId`),
+   * for a user principal in a session that has one. Set per tool call by the MCP server and by nothing else, so a GraphQL
+   * call in a session never carries it. The MCP memory gates read it only to REFUSE (the person's own personal or private
+   * memory of another App) and to judge an explicit selection of another App as the session's; it never gives reach.
+   */
+  sessionAppId?: string;
+  /**
    * #1705 — the request NAMED a session (X-Amalit-Session) that did not
    * validate, so `sessionId` is unset and the request proceeds unbound (the
    * silent-drop behaviour except supersession, which refuses typed (#3818)). A surface whose actor is

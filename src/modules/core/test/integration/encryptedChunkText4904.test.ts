@@ -17,7 +17,7 @@ import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { embeddingDispatcher } from '../../jobs/embedNodes.js';
 import { upsertChunkVectors } from '../../services/embedding/vectors.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { encryptWithSecret } from '../../../platform/test/encryptMemoryWithSecret.js';
 import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -197,23 +197,23 @@ describe('#5094 Acceptance 4: the flip and an embed in flight cannot leave text 
 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let flipOpen!: () => void;
-    const opened = new Promise<void>((r) => { flipOpen = r; });
+    let flipOpen!: (pid: number) => void;
+    const opened = new Promise<number>((r) => { flipOpen = r; });
     // A: the flip, held open.
     const flip = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
       await tx.memory.update({ where: { id: memoryId }, data: { isEncrypted: true, vectorIndexEncryptedAckAt: new Date() } });
-      flipOpen();
+      flipOpen(await backendPid(tx));
       await gate;
     }, { timeout: 30_000 });
-    await opened;
+    const holderPid = await opened;
     // B: an embed writing a chunk with text for the same memory; it blocks behind A.
     // An async wrapper starts the statement now: a bare Prisma raw query is lazy and only runs once awaited.
     const insert = (async () => db.$executeRaw`
       INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
       SELECT ${rowId}, node_id, memory_id, 'chunk', provider, model, dim, 98, 0, 5, 'raced text', embedding, now()
       FROM node_embeddings WHERE id = ${seed!.id}`)();
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await flip;
     await insert;
@@ -253,19 +253,19 @@ describe('#5094 fix head: the chunk rebuild and the flip, in either lock order',
 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let held!: () => void;
-    const heldP = new Promise<void>((r) => { held = r; });
+    let held!: (pid: number) => void;
+    const heldP = new Promise<number>((r) => { held = r; });
     // A: the flip's transaction, holding the memory FOR UPDATE, before its UPDATE.
     const flip = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-      held();
+      held(await backendPid(tx));
       await gate;
       await tx.memory.update({ where: { id: memoryId }, data: { isEncrypted: true, vectorIndexEncryptedAckAt: new Date() } });
     }, { timeout: 30_000 });
-    await heldP;
+    const holderPid = await heldP;
     // B: the rebuild. With the lock first it waits before deleting; without it, it deletes (locking the old rows) and then waits.
     const rebuild = (async () => upsertChunkVectors(db, nodeId, rows))();
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release(); // A's trigger now updates the memory's rows: it must not wait on rows B locked.
     await expect(Promise.all([flip, rebuild])).resolves.toBeDefined();
     const left = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM node_embeddings WHERE memory_id = ${memoryId} AND chunk_text IS NOT NULL`;
@@ -284,20 +284,20 @@ describe('#5094 fix head: the chunk rebuild and the flip, in either lock order',
 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let inserted!: () => void;
-    const insertedP = new Promise<void>((r) => { inserted = r; });
+    let inserted!: (pid: number) => void;
+    const insertedP = new Promise<number>((r) => { inserted = r; });
     const embedTx = db.$transaction(async (tx) => {
       await tx.$executeRaw`
         INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
         SELECT ${rowId}, node_id, memory_id, 'chunk', provider, model, dim, 96, 0, 5, 'in flight text', embedding, now()
         FROM node_embeddings WHERE id = ${seed!.id}`;
-      inserted();
+      inserted(await backendPid(tx));
       await gate;
     }, { timeout: 30_000 });
-    await insertedP;
+    const holderPid = await insertedP;
     const dataKey = Buffer.alloc(32, 7).toString('base64');
     const flip = (async () => encryptWithSecret({}, { memoryRef: priv.id, dataKey }, { db, userId: owner.id, roles: ['READER'] } as GqlContext))();
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await embedTx;
     await flip;

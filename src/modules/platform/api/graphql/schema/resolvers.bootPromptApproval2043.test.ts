@@ -50,6 +50,7 @@ async function fixture() {
   const writer = await user('writer');
   await db.orgMember.create({ data: { organizationId: orgId, userId: writer.id, role: 'CONTRIBUTOR' } });
   const appOwner = await user('appowner');
+  await db.orgMember.create({ data: { organizationId: orgId, userId: appOwner.id, role: 'READER' } }); // hadron-internal#125: an owner of an org App is a live member of it
   const owner = await user('owner');
   const platform = await db.user.create({ data: { id: generateId(), name: 'platform', handle: `ba-platform-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
 

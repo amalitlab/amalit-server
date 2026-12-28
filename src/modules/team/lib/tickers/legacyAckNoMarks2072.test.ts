@@ -48,8 +48,8 @@ let app: { id: string; urn: string };
 let agent: { id: string };
 let memory: { id: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
-let liam: { id: string; name: string };
-let rook: { id: string; name: string };
+let liam: { id: string; name: string | null };
+let rook: { id: string; name: string | null };
 let post: ReturnType<typeof vi.spyOn>;
 
 async function mkUser(n: number) {

@@ -1,6 +1,6 @@
 /**
  * #8287: the P3 follow-ups of the #8273 reviews of `safeDiagnostic` (scripts/merge-train-diagnostic.mjs). Synthetic sentinels only.
- * Each pin names the mutant it kills. Items 1 to 6 are the issue's own numbers.
+ * Each pin names the mutant it kills. Items 1 to 4 are the issue's own numbers; items 5 and 6 are those of its comment.
  */
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — plain .mjs module without declarations
@@ -43,6 +43,10 @@ describe('#8287 item 2: an attached -p after a long run of options', () => {
   it('does not carry the client past a command break', () => {
     const line = `mycli --version; ${'-x '.repeat(100)}gcc -pthread`;
     expect(safeDiagnostic(line)).toContain('-pthread');
+  });
+  // Kills: a reset at the start of a LINE only (#8463): each break that ends a command in the middle of one has to reset it.
+  it.each([';', ' &&', ' ||', ' |', ' &', '\n', ' `', ' (', ' )'])('does not carry the client past %j in the same line', (brk) => {
+    expect(safeDiagnostic(`mycli --version${brk} gcc -pthread -o out main.c`)).toContain('-pthread');
   });
 });
 
@@ -174,11 +178,12 @@ describe('#8287 item 5: a short Basic value that holds a digit, + or /', () => {
 });
 
 describe('#8287 item 6: the padded pin cases tell the decoding rule from the older ones', () => {
-  // The cases of the padded pin in merge-train5976c.test.ts: each must be unreachable by the older rules, which want eight characters
-  // before the padding, or sixteen letters with three capitals.
-  it.each(['u:pw', 'u:p!', 'a:b!', 'a:bc'])('Basic base64(%s) is short and letters-only', (pair) => {
+  // The cases of the padded pin in merge-train5976c.test.ts (`u:pw`, `u:p!`, `a:bc`; `a:b!` is this file's own): each must be unreachable by the older
+  // rules, which want eight characters before the padding, or sixteen letters with three capitals; and `safeDiagnostic` must still redact it.
+  it.each(['u:pw', 'u:p!', 'a:b!', 'a:bc'])('Basic base64(%s) is short and letters-only, and redacted', (pair) => {
     const encoded = Buffer.from(pair).toString('base64');
     expect(encoded.replace(/=+$/, '').length).toBeLessThan(8);
     expect(encoded).toMatch(/^[A-Za-z]+=+$/);
+    expect(safeDiagnostic(`sent Basic ${encoded} to the host`)).toBe('sent Basic [REDACTED] to the host');
   });
 });

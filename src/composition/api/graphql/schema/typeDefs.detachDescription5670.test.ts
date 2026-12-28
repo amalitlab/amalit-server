@@ -24,6 +24,10 @@ describe('#5670 detachMemoryFromApp names the memory-organization administrator,
     expect(d).toMatch(/knowledge, group and app/);
     expect(d).toMatch(/never a personal or private memory/);
   });
+  it('the description says managing the App gives no authority over a memory with no link in it', () => {
+    const d = description('detachMemoryFromApp');
+    expect(d).toMatch(/with none, managing the App gives no authority/);
+  });
   it('the code carries the same three classes', () => {
     const src = readFileSync(new URL('../../../../modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/ORG_ADMIN_DETACH_CLASSES = \['knowledge', 'group', 'app'\]/);

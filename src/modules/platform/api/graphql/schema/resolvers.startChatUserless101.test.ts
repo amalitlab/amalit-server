@@ -83,6 +83,7 @@ async function sessionKey(appId: string, agentId: string, userId: string | null)
 const writes = async () => ({
   memories: await db.memory.count(), nodes: await db.node.count(),
   subscriptions: await db.agentSubscription.count(), sessions: await db.session.count(),
+  users: await db.user.count(), appMembers: await db.appMember.count(),
 });
 
 async function refusedWithoutWrites(start: () => Promise<unknown>) {

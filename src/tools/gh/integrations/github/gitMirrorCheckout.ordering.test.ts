@@ -129,7 +129,8 @@ describe('shared Git checkout', () => {
       });
       expect(outcome).toBe('skipped');
       expect(attempts).toBe(1);
-      expect(observedOptions).toEqual([{ cwd: localPath, timeout: 10_000 }]);
+      // #31: the recorded-writer wrapper adds an onSpawn callback.
+      expect(observedOptions).toEqual([{ cwd: localPath, timeout: 10_000, onSpawn: expect.any(Function) }]);
       expect(existsSync(lockPath)).toBe(true);
       expect(readFileSync(lockPath, 'utf8')).toBe('synthetic-owner-2569');
       expect(git('remote', 'get-url', 'origin').trim()).toBe(tokenUrl);

@@ -59,6 +59,8 @@ beforeEach(async () => {
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(orgAdmin.id));
   agentId = agent.id;
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: appOwnerMember.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: appOwnerMember.id, role: 'owner' } });
   await db.appMember.create({ data: { appId: app.id, userId: plain.id, role: 'member' } });
   const w = (name: string) => db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name, slug: name.toLowerCase() }, select: { id: true } });

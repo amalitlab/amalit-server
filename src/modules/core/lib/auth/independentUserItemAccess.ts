@@ -29,7 +29,7 @@ export async function independentUserItemAccess(
   const candidates = candidateIds ? [...new Set(candidateIds)] : undefined;
   if (candidates && candidates.length === 0) return new Map();
   const [readable, writable, subscribedWrites, owned] = await Promise.all([
-    getOrgReadableMemoryIds(db, userId, candidates, undefined, memo),
+    getOrgReadableMemoryIds(db, userId, { onlyMemoryId: candidates, memo }),
     getOrgWritableMemoryIds(db, userId, candidates, memo),
     getSubscribedWritableMemoryIds(db, userId, candidates, memo),
     db.memory.findMany({

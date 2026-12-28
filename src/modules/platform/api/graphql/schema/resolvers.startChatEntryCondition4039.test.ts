@@ -323,9 +323,11 @@ describe('#4039 refusals judged before any write', () => {
     // starter cannot read is never selected and MEMORY_UNREADABLE cannot arise for it. (The entry check for an unreadable
     // located home stays, for a named home.)
     await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
+    // A home the pick can reach and its starter cannot read: a session row (class app, no owner) that the starter created.
+    // A personal row owned by someone else is not picked at all (resolvers.chatHomeOwner.test.ts).
     const memory = await db.memory.create({ data: {
-      id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'bob home', class: 'personal',
-      userId: bob.id, userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
+      id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'alice home', class: 'app',
+      userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
     } });
     const before = await db.node.count({ where: { memoryId: memory.id } });
     const started = await M.startChat({}, { agentRef: agentId, appRef: appId }, ctxFor(alice.id));

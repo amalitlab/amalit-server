@@ -400,10 +400,14 @@ export async function resolveShownEdges<N extends {
     const canRead = (memoryId: string) =>
       auth ? canReadMemory(db, auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
     const resolve = (direction: 'out' | 'in') => via
-      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults, concealFrom: { nodeMemoryId: node.memoryId } } : {}) })
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults } : {}) })
       : Promise.resolve([]);
     const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
-    node = {
+    // hadron-internal#82 (cor:dmo:050:14, Decided): whoever may read the child reads its inherited nodes, and their edges, through it. The
+    // walk has already asked `canRead` for every holder and endpoint OUTSIDE the chain, and keeps the chain's own (the child, the middle
+    // links and the base come through the child), so nothing is concealed after it: a second pass asking whether the reader may read a
+    // chain memory in their own right dropped an edge GraphQL shows. The walk's count is therefore the shown set, with no `concealFrom`.
+    return {
       ...(inheritedReadRow(node as unknown as ReadProjectionNode) as object),
       outgoingEdges: outgoing.map(({ edge, endpoint }) => ({ ...edge, target: endpoint })),
       incomingEdges: incoming.map(({ edge, endpoint }) => ({ ...edge, source: endpoint })),
@@ -427,8 +431,8 @@ export async function batchShownLinkCount(
   const { remaining } = opts;
   try {
     // An inherited node's edges cost several queries each, so the walk is bounded at what the budget still allows (as
-    // nodeBatch bounds it). `concealFrom` makes the walk judge the same concealment `concealUnreadableEdgeEnds` applies
-    // BEFORE an edge counts, so a bound hit means "more shown links than the budget", never hidden ones.
+    // nodeBatch bounds it). The walk's own gates are the whole of what an inherited node shows (see `resolveShownEdges`), so a bound
+    // hit means "more shown links than the budget", never hidden ones.
     const shown = await resolveShownEdges(auth, node, remaining === undefined ? {} : { maxResults: remaining });
     return shown.outgoingEdges.length + shown.incomingEdges.length;
   } catch (e) {

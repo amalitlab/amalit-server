@@ -10,23 +10,30 @@ import { includeUrnTarget } from './includeUrnTarget.js';
 import { includeTagKey } from './writeIncludes.js';
 import { IncludeSyntaxError, parseIncludeTags } from './parseIncludeTags.js';
 import { ResolutionBudget, utf8Bytes } from './resolutionBudget.js';
+import { remedyLine, remedyOf } from '../nodeAdviceRemedy.js';
 
-export interface IncludePinWarning { code: 'include.pin.unkept' | 'content.resolution.oversize'; text: string }
+export interface IncludePinWarning { code: 'include.pin.unkept' | 'content.resolution.oversize'; text: string; remedy: string }
 const WARNING: IncludePinWarning = {
   code: 'include.pin.unkept',
   text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.',
+  remedy: remedyOf('include.pin.unkept'),
 };
 const OVERSIZE: IncludePinWarning = {
   code: 'content.resolution.oversize',
   text: 'Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved will almost always be refused; read it with raw: true to get the stored text, or edit it down.',
+  remedy: remedyOf('content.resolution.oversize'),
 };
 
 /**
  * hadron-internal#40 (ruling 0197 (3)): a write whose stored text alone is over the resolved-read byte limit WARNS and
  * never refuses. It judges the written text only (no include is followed, nothing is resolved or read), so it needs no
- * access and cannot fail. A body with no template syntax is served as stored and gets no warning. The splice charges
- * the root's literal text against the same limit, so such a read is refused unless removed tag text brings it back
- * under (hadron-internal#42): "almost always", not "always".
+ * access and cannot fail. A body with no template syntax is served as stored and gets no warning. Two limits apply to
+ * a resolved read of such a body, and they do different things:
+ * - the output limit (`maxBytes`, 1 MiB, the limit this warning compares to): the splice charges the root's literal
+ *   text to it as it copies that text into the spliced output (`chargeSpliced`), so a body over 1 MiB is refused
+ *   unless removed tag text brings its literal text back under: "almost always", not "always";
+ * - the loaded limit (`maxLoadedBytes`, 4 MiB, hadron-internal#42): the whole root text is charged to it once, before
+ *   its tags are located (`chargeLoaded`), together with every text its includes load.
  */
 export function oversizeContentWarnings(content: string | null | undefined): IncludePinWarning[] {
   if (!content?.includes('{{')) return [];
@@ -98,9 +105,9 @@ export async function plainPinWarnings(
 
 export function renderIncludePinWarnings(warnings: readonly IncludePinWarning[] | null | undefined): string {
   // Fixed text per code, once each, in the order given; never a payload from the warning object.
-  const fixed = new Map([[WARNING.code, WARNING.text], [OVERSIZE.code, OVERSIZE.text]]);
+  const fixed = new Map([[WARNING.code, WARNING], [OVERSIZE.code, OVERSIZE]]);
   const codes = [...new Set((warnings ?? []).map((w) => w.code))];
-  return codes.map((code) => `\n\nWarning [${code}]: ${fixed.get(code)}`).join('');
+  return codes.map((code) => `\n\nWarning [${code}]: ${fixed.get(code)?.text}${remedyLine(fixed.get(code)!.remedy)}`).join('');
 }
 
 // Response metadata is held outside the Node object and keyed by the exact
@@ -172,7 +179,7 @@ export function beginIncludeWarningPath(ctx: Context, path: string): () => void 
   return () => { if (paths.get(ctx) === path) paths.delete(ctx); };
 }
 export async function responseIncludePinWarnings(ctx: Context, errored: ReadonlySet<string>) {
-  const out: { path: string; code: string; text: string }[] = [];
+  const out: { path: string; code: string; text: string; remedy: string }[] = [];
   const seen = new Set<string>();
   const entries = collected.get(ctx) ?? [];
   collected.delete(ctx);

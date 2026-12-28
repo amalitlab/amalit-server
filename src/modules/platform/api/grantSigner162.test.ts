@@ -34,10 +34,12 @@ let platformAdmin: Person, platformOwner: Person;
 /** Managers of the App in their own right. */
 let orgAdmin: Person, orgOwner: Person, appOwnerMember: Person, platformAndOrgAdmin: Person, platformAndOwnerMember: Person;
 
-async function person(handle: string, opts: { roles?: string[]; org?: 'ADMIN' | 'OWNER'; member?: boolean } = {}): Promise<Person> {
+async function person(handle: string, opts: { roles?: string[]; org?: 'ADMIN' | 'OWNER' | 'CONTRIBUTOR'; member?: boolean } = {}): Promise<Person> {
   const roles = opts.roles ?? [];
   const user = await db.user.create({ data: { handle, roles: roles as never } });
   if (opts.org) await db.orgMember.create({ data: { organizationId: orgId, userId: user.id, role: opts.org } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  if (opts.member && !opts.org) await db.orgMember.create({ data: { organizationId: orgId, userId: user.id, role: 'CONTRIBUTOR' } });
   if (opts.member) await db.appMember.create({ data: { appId, userId: user.id, role: 'owner' } });
   const key = softPasskey();
   await insertSoftPasskey(db, user.id, key, { label: `${handle} key` });

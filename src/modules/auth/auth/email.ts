@@ -5,10 +5,28 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { Request, Response, NextFunction } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
  *  can surface the same number without hardcoding a drift-prone copy. */
 export const TOKEN_EXPIRY_MINUTES = 15;
+
+/**
+ * The sign-in link mail's subject and HTML (amalit-server#8950: pure, so the brand's words are pinned without a mail
+ * provider). `verifyUrl` is built by the server from its own base URL and a random token.
+ */
+export function signInLinkContent(verifyUrl: string): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Sign in to ${brandName()}`,
+    html: `
+      <p>Click the link below to sign in to ${brand}:</p>
+      <p><a href="${verifyUrl}">Sign in to ${brand}</a></p>
+      <p>This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
+      <p>If you didn't request this, you can safely ignore this email.</p>
+    `,
+  };
+}
 
 let resend: Resend | null = null;
 
@@ -61,14 +79,17 @@ async function sendAcked(message: Parameters<Resend['emails']['send']>[0]): Prom
  * #1647: tell a user an administrator erased their account. The text deliberately carries NO reason: the reason is an
  * audit record, not something the notice discloses. Throws when the provider refuses, so the caller can count a try.
  */
+export function accountDeletionNoticeContent(): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Your ${brandName()} account was deleted`,
+    html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` +
+      `<p>If you believe this was a mistake, contact ${brand} support.</p>`,
+  };
+}
+
 export async function sendAccountDeletionNotice(to: string): Promise<void> {
-  await sendAcked({
-    from: mailSender(),
-    to,
-    subject: 'Your Amalit account was deleted',
-    html: '<p>An Amalit administrator deleted your account, and your data was erased.</p>' +
-      '<p>If you believe this was a mistake, contact Amalit support.</p>',
-  });
+  await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent() });
 }
 
 /**
@@ -400,13 +421,7 @@ export async function sendMagicLink(
     result = await getResend().emails.send({
       from: fromAddress,
       to: email,
-      subject: 'Sign in to Amalit',
-      html: `
-      <p>Click the link below to sign in to Amalit:</p>
-      <p><a href="${verifyUrl}">Sign in to Amalit</a></p>
-      <p>This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
-      <p>If you didn't request this, you can safely ignore this email.</p>
-    `,
+      ...signInLinkContent(verifyUrl),
     });
     assertProviderAck(result);
     logMagicLinkSend('acked', startedAt, { providerId: result.data?.id });
@@ -447,18 +462,40 @@ function logMagicLinkSend(
  * #1631 PR1b slice 2: the passkey ceremony's email leg. The link proves the inbox to the ONE browser that started
  * the leg and signs the person in to nothing, so the text says so rather than "sign in".
  */
-export async function sendCeremonySignInLink(to: string, verifyUrl: string): Promise<void> {
-  await sendAcked({
-    from: mailSender(),
-    to,
-    subject: 'Confirm it is you, to manage your Amalit passkeys',
+/** What a ceremony sign-in link leads to (amalit-server#8429): the step its confirmation is for. */
+export type CeremonyLinkPurpose = 'register' | 'window' | 'revoke' | 'connect' | 'disconnect' | 'confirm';
+
+/** What the step after the email is, in the words the email, the confirm page and the register page share. */
+export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string | null> = {
+  register: 'add your passkey',
+  window: "end your first passkey's cooling-off window",
+  revoke: 'remove a passkey',
+  connect: 'add a sign-in to your account',
+  disconnect: 'remove a sign-in from your account',
+  // amalit-server#9063: the legs are served with no passkey step behind them (registration off): nothing is named.
+  confirm: null,
+};
+
+/**
+ * amalit-server#8429: the ceremony link email's subject and HTML. Pure, so its words are pinned without a sender. The
+ * link must be opened in the browser that asked for it (cor:aut:040:09: a magic link counts only when bound to that
+ * browser), so the email says so; `verifyUrl` is built by the server from its own base URL and a random token.
+ */
+export function ceremonySignInLinkContent(verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): { subject: string; html: string } {
+  const next = Object.hasOwn(CEREMONY_LINK_NEXT_STEP, purpose) ? CEREMONY_LINK_NEXT_STEP[purpose] : CEREMONY_LINK_NEXT_STEP.register;
+  return {
+    subject: next ? `Confirm this is your email, then ${next}` : 'Confirm this is your email',
     html: `
-      <p>Someone asked to confirm this address to manage passkeys on Amalit.</p>
-      <p><a href="${verifyUrl}">Confirm it is you</a></p>
-      <p>Open it in the same browser you started from. This link expires in ${TOKEN_EXPIRY_MINUTES} minutes and does not sign you in.</p>
-      <p>If you didn't request this, you can safely ignore this email.</p>
+      <p>You asked to confirm this email address on ${brandNameHtml()}${next ? `, so that you can ${next}` : ''}.</p>
+      <p><a href="${verifyUrl}">Confirm this is your email</a></p>
+      <p>Open the link in the same browser where you asked for it. The link works for ${TOKEN_EXPIRY_MINUTES} minutes.</p>
+      <p>If you didn't ask for this, you can ignore this email: nothing changes.</p>
     `,
-  });
+  };
+}
+
+export async function sendCeremonySignInLink(to: string, verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...ceremonySignInLinkContent(verifyUrl, purpose) });
 }
 
 /** What a passkey registration notice says (cor:aut:040:02). */
@@ -478,10 +515,10 @@ export interface PasskeyNoticeContent {
 export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; html: string } {
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const when = (d: Date) => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-  const what = `<p>A passkey named <strong>${esc(n.label)}</strong> was added to your Amalit account on ${when(n.registeredAt)}.</p>`;
+  const what = `<p>A passkey named <strong>${esc(n.label)}</strong> was added to your ${brandNameHtml()} account on ${when(n.registeredAt)}.</p>`;
   if (n.kind === 'first' && n.cancelUrl) {
     return {
-      subject: 'A passkey was added to your Amalit account',
+      subject: `A passkey was added to your ${brandName()} account`,
       html: `${what}
 <p>Anything it signs stays pending until ${n.windowEndsAt ? when(n.windowEndsAt) : 'its cooling-off window ends'}.</p>
 <p><strong>If this wasn't you</strong>, remove it now. No sign-in is needed, and it also signs out any sessions it started:</p>
@@ -490,7 +527,7 @@ export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; 
     };
   }
   return {
-    subject: 'A passkey was added to your Amalit account',
+    subject: `A passkey was added to your ${brandName()} account`,
     html: `${what}
 <p>It was vouched for by a passkey you already hold. If this wasn't you, revoke it from your account's passkey page.</p>`,
   };

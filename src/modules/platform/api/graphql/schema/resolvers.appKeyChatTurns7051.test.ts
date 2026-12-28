@@ -167,7 +167,11 @@ describe('#7051 every other chat, and a chat that does not exist, is CHAT_NOT_FO
       session: await plantChat(session.memoryId, 'f'),
       unknown: 'chats:20261217000000-nope-flow',
     };
-    const before = await writes();
+    // The planted memories' own rows are compared too (#8215): a count passes an in-place update of one of them that makes no revision.
+    const planted = [personal.id, priv.id, group.id, otherShared.id, workerHome.id, session.memoryId];
+    const before = await writes(...planted);
+    // One row in each planted memory (#8852): a count alone passes two rows in one memory and none in another.
+    expect((JSON.parse(before.otherRows) as { memoryId: string }[]).map((r) => r.memoryId).sort()).toEqual([...planted].sort());
     const answers = new Set<string>();
     for (const [name, chatId] of Object.entries(chats)) {
       for (const call of [() => send(key, chatId), () => respond(key, chatId)]) {
@@ -177,7 +181,7 @@ describe('#7051 every other chat, and a chat that does not exist, is CHAT_NOT_FO
       }
     }
     expect(answers.size).toBe(1);
-    expect(await writes()).toEqual(before);
+    expect(await writes(...planted)).toEqual(before);
   });
 });
 

@@ -3,17 +3,19 @@
  * write path that converts HTML (createNode, updateNode, importNode with `content` and with `url`); a page within the
  * limit is stored; every other converter failure stays PDF_SERVICE_ERROR; nothing is stored on a refusal.
  *
- * A local server stands in for the converter and applies the same rule (more than 1000 nested divs: 422).
+ * A local server stands in for the converter and applies the same rule (more than 1000 nested divs: 422). `MAX:<value>`
+ * in a page makes it answer the refusal with that limit.
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readFileSync } from 'node:fs';
+import { assertInputObjectType, buildASTSchema, parse } from 'graphql';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { convertHtmlToMarkdown } from '../../../../core/lib/pdfClient.js';
+import { convertHtmlToMarkdown, MAX_HTML_DEPTH } from '../../../../core/lib/pdfClient.js';
 
 const page = vi.hoisted(() => ({ html: '' }));
 vi.mock('../../../lib/webFetch.js', async (importOriginal) => ({
@@ -26,18 +28,30 @@ vi.mock('../../../lib/articleExtract.js', async (importOriginal) => {
 });
 
 const nested = (n: number): string => `${'<div>'.repeat(n)}x${'</div>'.repeat(n)}`;
+/** How deeply the page's divs nest (siblings do not add up). */
+const divDepth = (html: string): number => {
+  let depth = 0;
+  let deepest = 0;
+  for (const [tag] of html.matchAll(/<\/?div\b/g)) {
+    depth += tag.startsWith('</') ? -1 : 1;
+    deepest = Math.max(deepest, depth);
+  }
+  return deepest;
+};
 
 let converter: Server;
-const seen: string[] = [];
 beforeAll(async () => {
   converter = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       const { html } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { html: string };
-      seen.push(html);
       res.setHeader('content-type', 'application/json');
-      if (html.includes('CODED-500')) {
+      const stated = /MAX:([-\d.]+)/.exec(html);
+      if (stated) {
+        res.statusCode = 422;
+        res.end(JSON.stringify({ code: 'HTML_TOO_DEEP', max: Number(stated[1]) }));
+      } else if (html.includes('CODED-500')) {
         res.statusCode = 500;
         res.end(JSON.stringify({ error: 'x', code: 'HTML_TOO_DEEP', max: 1000 }));
       } else if (html.includes('CONVERTER-500')) {
@@ -49,7 +63,7 @@ beforeAll(async () => {
       } else if (html.includes('CONVERTER-LEAKY')) {
         res.statusCode = 422;
         res.end(JSON.stringify({ error: 'RangeError: Maximum call stack size exceeded at turndown', code: 'HTML_TOO_DEEP', max: 'lots' }));
-      } else if (html.split('<div>').length - 1 > 1000) {
+      } else if (divDepth(html) > 1000) {
         res.statusCode = 422;
         res.end(JSON.stringify({ error: 'The HTML is nested too deeply to convert.', code: 'HTML_TOO_DEEP', max: 1000 }));
       } else {
@@ -69,7 +83,6 @@ afterAll(async () => {
 let ctx: Context;
 let memoryId: string;
 beforeEach(async () => {
-  seen.length = 0;
   await cleanDb(db);
   const org = await db.organization.create({ data: { id: generateId(), name: 'deep-org', urn: 'deep-org' } });
   const admin = await db.user.create({ data: { githubId: 16401, githubUsername: 'deep-admin', roles: ['ADMIN'] } });
@@ -94,6 +107,8 @@ describe('convertHtmlToMarkdown: the converter answer', () => {
     expect(codeOf(err)).toBe('HTML_TOO_DEEP');
     expect((err as { extensions: { max: number } }).extensions.max).toBe(1000);
     expect((err as Error).message).toMatch(/nested/i);
+    // The helper cannot know what a caller stored, so the text does not say.
+    expect((err as Error).message).not.toMatch(/stored/i);
   });
 
   it('carries nothing of the converter answer: no text, no stack, no detail; a bad max falls back to the server limit', async () => {
@@ -103,6 +118,20 @@ describe('convertHtmlToMarkdown: the converter answer', () => {
     };
     expect(err.extensions).toEqual({ code: 'HTML_TOO_DEEP', max: 1000 });
     expect(JSON.stringify([err.message, err.extensions])).not.toMatch(/RangeError|stack|turndown/i);
+  });
+
+  it.each([
+    ['another positive integer is kept', '1500', 1500],
+    ['zero is not a limit', '0', MAX_HTML_DEPTH],
+    ['a negative number is not a limit', '-5', MAX_HTML_DEPTH],
+    ['a fraction is not a limit', '1.5', MAX_HTML_DEPTH],
+  ])('the stated max: %s', async (_name, stated, max) => {
+    const err = (await convertHtmlToMarkdown(`MAX:${stated}`).catch((e: unknown) => e)) as { extensions: Record<string, unknown> };
+    expect(err.extensions).toEqual({ code: 'HTML_TOO_DEEP', max });
+  });
+
+  it('many shallow siblings are not deep', async () => {
+    await expect(convertHtmlToMarkdown('<div></div>'.repeat(1001))).resolves.toBeDefined();
   });
 
   it('a 500 stays PDF_SERVICE_ERROR', async () => {
@@ -170,17 +199,17 @@ describe('write paths', () => {
 });
 
 describe('the schema documents the refusal', () => {
-  const sources = [
-    'src/modules/core/api/graphql/schema/typeDefs.ts',
-    'src/composition/api/graphql/schema/typeDefs.ts',
-  ].map((p) => readFileSync(p, 'utf8'));
+  const schema = buildASTSchema(typeof typeDefs === 'string' ? parse(typeDefs) : typeDefs, { assumeValidSDL: true });
+  const contentTypeDocs = ['CreateNodeInput', 'UpdateNodeInput', 'ImportNodeInput'].map(
+    (name) => assertInputObjectType(schema.getType(name)).getFields().contentType!.description ?? '',
+  );
 
-  it('every description of the html contentType (createNode, updateNode, importNode) names HTML_TOO_DEEP with its reason', () => {
-    const lines = sources.flatMap((s) => s.split('\n')).filter((l) => /MIME type of ('content'|content)/.test(l) && /text\/html/.test(l));
-    expect(lines).toHaveLength(3);
-    for (const l of lines) {
-      expect(l).toContain('HTML_TOO_DEEP');
-      expect(l).toMatch(/cannot convert/i);
+  it('every description of the html contentType (createNode, updateNode, importNode) names HTML_TOO_DEEP, its limit and its reason', () => {
+    for (const doc of contentTypeDocs) {
+      expect(doc).toContain('HTML_TOO_DEEP');
+      // The limit the text spells is the one the server falls back to.
+      expect(doc).toContain(`more than ${MAX_HTML_DEPTH} elements deep`);
+      expect(doc).toMatch(/cannot convert/i);
     }
   });
 });

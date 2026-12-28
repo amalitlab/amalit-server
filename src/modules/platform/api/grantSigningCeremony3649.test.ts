@@ -22,6 +22,7 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
+import { ENDED_REASON, UNSIGNABLE_REASON } from '../lib/signing/grantCeremony.js';
 import { createSigningRequestInTransaction } from '../../core/lib/signing/requests.js';
 import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
@@ -226,6 +227,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.view.summary).toBe(`Create a schedule in ${appUrn} that starts at the entry node ${entryNodeUrn}`);
     expect(p.json.view.requesterReason).toBe(REASON);
     expect(p.json.view.app.urn).toBe(appUrn);
+    // #8368: the holder by its id, the value the signature binds (cor:acl:140:09), beside its changeable name
+    expect(p.json.view.holder).toEqual({ kind: 'worker', id: workerId, name: 'gs-worker' });
     expect(p.json.view.maxUses).toBe(3);
     expect(p.json.signing.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
@@ -294,6 +297,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.outcome).toBe('open');
     expect(p.json.view.summary).toBeNull();
     expect(p.json.canSign).toBe(false);
+    // hadron-internal#247: the reason says why and names the way out, and leaks nothing the sentence withholds.
+    expect(p.json.view.unsignableReason).toBe(UNSIGNABLE_REASON.UNREADABLE);
     expect(p.text).not.toContain(nodeUrnPart);
     expect(p.text).not.toContain(nodeId);
     expect(p.text).not.toContain('gs-hidden');
@@ -323,6 +328,7 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const req = await openRequest(g);
     const first = await prove(req.id, admin);
     expect(first.json.canSign).toBe(true);
+    expect(first.json.view.unsignableReason).toBeNull();
     expect(await unconsumedGrantSign(admin.id)).toBe(1);
     // The node the grant names is gone, so the next proof in the SAME browser cannot build the terms.
     await db.node.update({ where: { id: entryNodeId }, data: { deletedAt: new Date() } });
@@ -340,7 +346,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const req = await openRequest(g);
     const p = await prove(req.id, member);
     expect(p.status).toBe(403);
-    expect(p.text).toBe(FORBIDDEN);
+    expect(p.text).toBe(FORBIDDEN); // hadron-internal#247: no view, so no reason either
+    expect(p.text).not.toContain('unsignableReason');
     expect(await unconsumedGrantSign(member.id)).toBe(0);
   });
 
@@ -1022,7 +1029,7 @@ describe('completion: the credential, App and context arms; the proof\'s grant c
     expect(await requestState(req.id)).toBe('open');
     const p = await prove(req.id, admin);
     expect(p.status).toBe(200);
-    expect(p.json).toEqual({ outcome: 'ended', state: 'STALE' });
+    expect(p.json).toEqual({ outcome: 'ended', state: 'STALE', unsignableReason: ENDED_REASON.STALE });
     expect(await unconsumedGrantSign(admin.id)).toBe(0);
   });
 });

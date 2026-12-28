@@ -24,7 +24,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { createPendingGrant, GrantCreateRefusal, PENDING_GRANT_CAP_LOCK } from '../lib/grants/create.js';
-import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../test/grantFixtures3668.js';
 import { runContext } from '../jobs/appRunDeps.js';
 import { amalitCreateGrant } from '../../../composition/lib/runner/tools/index.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

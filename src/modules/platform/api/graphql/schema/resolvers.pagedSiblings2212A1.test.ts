@@ -107,12 +107,12 @@ describe('nodeRevisionsPage', () => {
     for (const f of foreign) expect(ids(after.items)).not.toContain(f.id);
   });
 
-  it('does not under-return when unreadable snapshots sit at the top of the order (the old field does)', async () => {
+  it('does not under-return when unreadable snapshots sit at the top of the order (the list and the page alike, #8616)', async () => {
     await db.nodeRevision.createMany({ data: Array.from({ length: 6 }, (_, i) => rev(memA.id, i, T(i))) });
     await db.nodeRevision.createMany({ data: Array.from({ length: 9 }, (_, i) => rev(memB.id, 100 + i, T(100 + i))) });
     const c = asUser(member.id);
-    const old = await Q.nodeRevisions({}, { nodeRef: node.id, limit: 5 }, c);
-    expect(old).toHaveLength(0); // all five newest are in the unreadable memory: dropped after take
+    const list = await Q.nodeRevisions({}, { nodeRef: node.id, limit: 5 }, c);
+    expect(list).toHaveLength(5); // #8616: the memory gate is in the where, before take (it used to drop all five newest after take)
     const page = await Q.nodeRevisionsPage({}, { nodeRef: node.id, limit: 5 }, c);
     expect(page.items).toHaveLength(5);
     expect(page.total).toBe(6);

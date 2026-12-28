@@ -17,7 +17,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
-import { InvalidLocError, validateLoc } from '../lib/validateLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite, readEdgeType } from '../lib/edgeType.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
@@ -305,23 +304,15 @@ export async function addEdge(args: {
   // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
   edgeType = normalizeRoutingEdgeWrite({ name, type: edgeType }).type ?? edgeType;
   const edgeLoc =
-    authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
-  // An absent or empty loc derives from the endpoints. As with GraphQL's
-  // createEdge door, the total cap applies only to a caller-authored loc.
+    isAuthoredLoc(authoredLoc) ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
+  // An absent or empty loc derives from the endpoints. As on GraphQL's createEdge door, only a loc the caller
+  // SUPPLIED is held to the grammar and the total cap; a derived loc is carried, not authored (#8911, ruling A on #8898),
+  // so an edge between two stored nodes whose locs predate today's grammar is written on both doors.
   if (isAuthoredLoc(authoredLoc)) {
     try {
       validateLocOrThrow(authoredLoc, 'loc');
     } catch (e) {
       if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
-      throw e;
-    }
-  } else {
-    // Existing endpoint locs can predate today's grammar. Preserve the old
-    // per-atom check without imposing the authored-loc total-length cap.
-    try {
-      validateLoc(edgeLoc);
-    } catch (e) {
-      if (e instanceof InvalidLocError) return { error: 'The loc derived from the endpoints is not valid. Pass a loc to create this edge.' };
       throw e;
     }
   }
@@ -547,7 +538,8 @@ export async function applyIncludesInTransaction(
   // #2041 S2b — `storedPlaintext` is the node's plaintext from the row this
   // write locked and revalidated, before its update (null for a create).
   const readable = plaintextContent?.includes('{{>') ? await getAccessibleMemoryIds(db, auth) : null;
-  const stored = { storedPlaintext };
+  // #9105: called after the row is written, so a literal result keeps its tags as text.
+  const stored = { storedPlaintext, rowIsWritten: true as const };
   const tags = await assertIncludesWritable(tx, node, plaintextContent, readable, undefined, stored);
   await syncDerivedIncludesEdges(tx, node, tags, readable, stored);
 }

@@ -8,7 +8,10 @@
  *
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
+import { guardMetadataOnlyFields, isMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
+import { coreTypeDefs } from './typeDefs.js';
 import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
+import { attachOrganizationMembers } from '../../../../auth/lib/auth/userOrganizationMemberships.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
@@ -37,6 +40,7 @@ import { effectiveMaxRevCount } from '../../../lib/platformRevCap.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { edgeSetMarkFor, outgoingRowsAfterMark } from './edgeSetMarkRead.js';
 import { guardCoreNodeFields } from './nodeFieldGuards.js';
+import { vectorIndexErrorCode } from '../../../lib/embedding/errorCode.js';
 import { commentFieldResolvers, isConcealedCommentHistory } from './resolvers.comments.js';
 import {
   type Context,
@@ -56,6 +60,7 @@ import {
 import { memoryConfigFieldResolvers } from './resolvers.memoryConfig.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { memoryVectorIndexFieldResolvers } from './resolvers.memoryVectorIndex.js';
+import { memoryRemoteImagesFieldResolvers } from './resolvers.memoryRemoteImages.js';
 import { nodeApprovalFieldResolvers } from './resolvers.nodeApproval.js';
 import { nodeAttributionFieldResolvers } from './resolvers.nodeAttribution.js';
 import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from './resolvers.nodeBatchEdges.js';
@@ -105,10 +110,19 @@ async function callerMayReadShares(
   return isStrictOwner(ctx, ownerUserId);
 }
 
-/** #6293: the organization rows raised in the same tick share one query. Decides nothing about who may see them. */
+/**
+ * #6293: the organization rows raised in the same tick share one query. Decides nothing about who may see them. A deleted
+ * organization is no row (#8588): `organization(ref:)` does not resolve one, and a platform admin passes the role gate for it.
+ */
 const organizationRowOf = tickBatch<string, Prisma.OrganizationGetPayload<object> | null>(
-  async (ctx, ids) => new Map((await ctx.db.organization.findMany({ where: { id: { in: ids } } })).map((row) => [row.id, row])), null);
+  async (ctx, ids) => new Map((await ctx.db.organization.findMany({ where: { id: { in: ids }, deletedAt: null } })).map((row) => [row.id, row])), null);
 
+/**
+ * An organization reached through another entity's field answers as `organization(ref:)` does for this caller
+ * (cor:acl:110:02): the row for a READER of it, null for anyone else and for a deleted organization. #8588: the roster is
+ * attached as a function only after the gate passed, so `Organization.members` answers on every nested door and reads
+ * nothing unless the client selects it.
+ */
 export async function loadReadableNestedOrganization(ctx: Context, orgId: string) {
   try {
     await requireOrgRole(ctx, orgId, 'READER');
@@ -116,7 +130,8 @@ export async function loadReadableNestedOrganization(ctx: Context, orgId: string
     if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return null;
     throw error;
   }
-  return organizationRowOf(ctx, orgId);
+  const row = await organizationRowOf(ctx, orgId);
+  return row && attachOrganizationMembers(ctx, row);
 }
 
 /**
@@ -402,6 +417,12 @@ export function portalUrlOfEntity(kind: 'memory' | 'agent' | 'app', stored: stri
 
 /** `Node`'s fields before the guards. Not exported: see the head of this file. */
 const nodeFields = {
+    /**
+     * Why the last embed attempt failed, as a CODE from the closed list (`vectorIndexErrorCode`), never stored text
+     * (cor:api:260:01): the same for every reader. A failed node whose stored value is blank reads `unknown`.
+     */
+    embeddingError: (n: { embeddingError?: string | null; embeddingFailedAt?: Date | null }) =>
+      vectorIndexErrorCode(n.embeddingError) ?? (n.embeddingFailedAt ? 'unknown' : null),
     /** #5018 — the bytes this node takes as stored (content, description, data, properties); null = not measured yet. Any reader of the node. */
     storedBytes: async (n: { id: string; storedBytes?: number | null }, _: unknown, ctx: Context) =>
       n.storedBytes !== undefined ? n.storedBytes : ((await nodeBytesOf(ctx, n.id))?.stored ?? null),
@@ -764,13 +785,16 @@ export const coreTypeResolvers = {
       if (m.ownerUserId === null || m.deletedAt) return null;
       const own = ownIdIfCaller(ctx, m);
       if (own) return own;
+      // #8700: the owner is part of a metadata record, admitted when `memory(ref)` marked it (the record gate refuses it).
+      if (isMetadataOnlyRecord(m)) return m.ownerUserId ?? null;
       const memory = await loadReadableMemoryRecord(ctx, m.id) as { ownerUserId: string | null } | null;
       return memory?.ownerUserId ?? null;
     },
     // #5688: a row does not grant access to a nested memory; repeat the record read gate.
     canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
       try {
-        const memory = await loadReadableMemoryRecord(ctx, m.id) as import('../../../../../generated/prisma/index.js').Memory | null;
+        // #8700: a metadata record's delete verdict is the delete gate's own, on the row `memory(ref)` admitted and marked.
+        const memory = (isMetadataOnlyRecord(m) ? m : await loadReadableMemoryRecord(ctx, m.id)) as import('../../../../../generated/prisma/index.js').Memory | null;
         if (!memory) return null;
         if (isReadOnlyImpersonation(ctx) || (!ctx.userId && !ctx.appId)) return false;
         try { await requireMemoryDeleteAccess(ctx, memory); }
@@ -945,6 +969,7 @@ export const coreTypeResolvers = {
     // #1325: the memory's config; and its vector index.
     ...memoryConfigFieldResolvers.Memory,
     ...memoryVectorIndexFieldResolvers.Memory,
+    ...memoryRemoteImagesFieldResolvers.Memory,
   },
   // 023-app-shape US3: asymmetric cross-user grant on personal-class memory.
   MemoryShare: {
@@ -1008,3 +1033,10 @@ export const coreTypeResolvers = {
     },
   },
 };
+
+/**
+ * #8700: core's `Memory` fields outside a metadata record's list, guarded once, here (`metadataOnlyRecord.ts`). Core's endpoint
+ * and `/graphql` both serve these functions (#7871: one resolver for a field at both endpoints), and the composition guards
+ * only the fields it adds. In place, so the literal above stays the one the cross-parent manifest reads.
+ */
+Object.assign(coreTypeResolvers, guardMetadataOnlyFields(coreTypeResolvers, coreTypeDefs));

@@ -1,7 +1,9 @@
 /**
  * #2819: a memory create/clone/extract onto a URN a live memory already holds
- * is a typed CONFLICT, not INTERNAL_SERVER_ERROR (cor:api:260:01 masks a plain
+ * is a typed refusal, not INTERNAL_SERVER_ERROR (cor:api:260:01 masks a plain
  * Error). The refusal is the same whoever holds the URN: no holder fields.
+ * hadron-internal#71: that refusal is MEMORY_NAME_UNAVAILABLE (it was CONFLICT), and
+ * its message names no URN; the full matrix is resolvers.memoryNameUnavailable71.test.ts.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -44,37 +46,41 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: orgId, userId: otherId, role: 'CONTRIBUTOR' } });
 });
 
-// #5203 S3 (cor:urn:010:01): a DERIVED slug never refuses, it iterates; the CONFLICT below is the answer to a
+// #5203 S3 (cor:urn:010:01): a DERIVED slug never refuses, it iterates; the refusal below is the answer to a
 // SUPPLIED slug a live memory holds, so these cases pass `slug` explicitly. A same-name create without one iterates.
-describe('already-existing memory URN is CONFLICT (#2819)', () => {
-  it('a. createMemory twice in an org: CONFLICT with the unchanged message', async () => {
+/** The one refusal for a held address (hadron-internal#71). */
+const UNAVAILABLE = { code: 'MEMORY_NAME_UNAVAILABLE' };
+const UNAVAILABLE_MESSAGE = 'That name can\'t be used for a memory here. Choose another one.';
+
+describe('already-existing memory URN is a typed refusal (#2819)', () => {
+  it('a. createMemory twice in an org: MEMORY_NAME_UNAVAILABLE, naming no URN', async () => {
     await M.createMemory({}, { orgRef: orgId, name: 'Probe Yed', vectorIndexEnabled: false }, ctx());
     const r = await refusal(M.createMemory({}, { orgRef: orgId, name: 'Probe Yed', slug: 'probe-yed', vectorIndexEnabled: false }, ctx()));
-    expect(r.extensions?.code).toBe('CONFLICT');
-    expect(r.message).toBe(`A memory with URN "${orgUrn}:probe-yed" already exists`);
+    expect(r.extensions).toEqual(UNAVAILABLE);
+    expect(r.message).toBe(UNAVAILABLE_MESSAGE);
     // The same name with no slug supplied iterates instead (#5203 S3).
     const derived = await M.createMemory({}, { orgRef: orgId, name: 'Probe Yed', vectorIndexEnabled: false }, ctx());
     expect(derived.urn).toBe(`${orgUrn}:probe-yed-2`);
   });
 
-  it('b. createMemory twice user-owned: CONFLICT', async () => {
+  it('b. createMemory twice user-owned: MEMORY_NAME_UNAVAILABLE', async () => {
     const args = { name: 'Mine', memoryClass: 'private' };
     await M.createMemory({}, args, ctx());
     const r = await refusal(M.createMemory({}, { ...args, slug: 'mine' }, ctx()));
-    expect(r.extensions?.code).toBe('CONFLICT');
-    expect(r.message).toBe('A memory with URN "cadmin:mine" already exists');
+    expect(r.extensions).toEqual(UNAVAILABLE);
+    expect(r.message).toBe(UNAVAILABLE_MESSAGE);
     // The same name with no slug supplied iterates instead (#5203 S3).
     expect((await M.createMemory({}, args, ctx())).urn).toBe('cadmin:mine-2');
   });
 
-  it('c1. cloneMemory onto an existing memory URN: CONFLICT', async () => {
+  it('c1. cloneMemory onto an existing memory URN: MEMORY_NAME_UNAVAILABLE', async () => {
     const src = await M.createMemory({}, { orgRef: orgId, name: 'src', vectorIndexEnabled: false }, ctx());
     await M.createMemory({}, { orgRef: orgId, name: 'taken', vectorIndexEnabled: false }, ctx());
     const r = await refusal(M.cloneMemory({}, { ref: src.id, targetUrn: `hrn:mem:${orgUrn}:taken` }, ctx()));
-    expect(r.extensions?.code).toBe('CONFLICT');
+    expect(r.extensions).toEqual(UNAVAILABLE);
   });
 
-  it('c2. extractParentNodeToMemory onto an existing memory URN: CONFLICT', async () => {
+  it('c2. extractParentNodeToMemory onto an existing memory URN: MEMORY_NAME_UNAVAILABLE', async () => {
     const src = await M.createMemory({}, { orgRef: orgId, name: 'esrc', vectorIndexEnabled: false }, ctx());
     const parent = await db.node.create({
       data: { id: generateId(), memoryId: src.id, loc: 'sec', name: 'Sec', content: 'x' },
@@ -86,7 +92,7 @@ describe('already-existing memory URN is CONFLICT (#2819)', () => {
     const r = await refusal(
       M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: `hrn:mem:${orgUrn}:etaken` }, ctx()),
     );
-    expect(r.extensions?.code).toBe('CONFLICT');
+    expect(r.extensions).toEqual(UNAVAILABLE);
   });
 
   it('d. oracle: the response is identical for a holder the caller can see and one they cannot', async () => {
@@ -104,10 +110,12 @@ describe('already-existing memory URN is CONFLICT (#2819)', () => {
     const attempt = (name: string) => M.createMemory({}, { orgRef: orgId, name, slug: name, vectorIndexEnabled: false }, ctx());
     const v = await refusal(attempt('visible'));
     const h = await refusal(attempt('hidden'));
-    expect(v.extensions?.code).toBe('CONFLICT');
+    expect(v.extensions).toEqual(UNAVAILABLE);
     expect(h.extensions).toEqual(v.extensions);
     expect(Object.keys(h.extensions ?? {}).sort()).toEqual(['code']);
-    expect(h.message.replace('hidden', 'X')).toBe(v.message.replace('visible', 'X'));
+    // hadron-internal#71: the messages are now equal outright, with no slug to mask.
+    expect(h.message).toBe(v.message);
+    expect(h.message).toBe(UNAVAILABLE_MESSAGE);
   });
 
   it('e. a soft-deleted memory at a SUPPLIED slug is still reclaimed; a derived slug skips it (#5203 S3)', async () => {

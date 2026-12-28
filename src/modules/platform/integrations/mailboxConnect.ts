@@ -795,16 +795,10 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           { kind: 'user', id: pending.userId },
           ...(existing ? [{ kind: 'connection' as const, id: existing.id }] : []),
         ], 'shared');
-        // The shared gates declare `db: PrismaClient`; a Prisma transaction client is the same runtime
-        // object minus the denied admin methods ($disconnect and kin), none of which the gates touch —
-        // so one documented cast here, at the boundary (Gaia P3 on the #5590 delta). The alternative,
-        // narrowing the gates' own signatures to `Pick<Prisma.TransactionClient, …>` workerName-style,
-        // is a production change in the gates' files, outside this delta.
-        const txDb = tx;
-        const freshRoles = await getCurrentUserRoles(txDb, { workerCredential: null, userId: pending.userId });
+        const freshRoles = await getCurrentUserRoles(tx, { workerCredential: null, userId: pending.userId });
         if (freshRoles === null) throw authorizationDenied();
         await requireOrgRole(
-          { workerCredential: null, db: txDb, userId: pending.userId, roles: freshRoles },
+          { workerCredential: null, db: tx, userId: pending.userId, roles: freshRoles },
           pending.orgId,
           'ADMIN',
         );

@@ -31,6 +31,9 @@ describe('the worker credential is required on a hand-built context (#8140)', ()
     // @ts-expect-error the Context inherits the required field.
     const omitted: Context = { db: {} as Context['db'], userId: 'u', roles: [] };
     expect(omitted.workerCredential).toBeUndefined();
+    // Control: with the field stated the same literal compiles, so the directive above can only be answering the omission.
+    const stated: Context = { db: {} as Context['db'], userId: 'u', roles: [], workerCredential: null };
+    expect(stated.workerCredential).toBeNull();
   });
 
   it('a worker credential is still carried as is', () => {

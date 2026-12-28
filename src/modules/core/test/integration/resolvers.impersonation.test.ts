@@ -686,7 +686,8 @@ describe('#876 — identity-scoped read surfaces are denied under impersonation'
 
   it('class sweep: other identity-scoped surfaces are denied or empty', async () => {
     // Cross-org / personal inventories.
-    await expect(q('myUserApiKeys')({}, {}, impCtx)).rejects.toThrow(/Forbidden/);
+    // #8814: an impersonated read of the key inventory answers IMPERSONATION_READ_ONLY.
+    await expect(q('myUserApiKeys')({}, {}, impCtx)).rejects.toMatchObject({ extensions: { code: 'IMPERSONATION_READ_ONLY' } });
     await expect(q('myAgentSubscriptions')({}, {}, impCtx)).resolves.toEqual([]);
     await expect(q('usageActivity')({}, {}, impCtx)).resolves.toEqual([]);
     await expect(q('dashboardWidgets')({}, {}, impCtx)).resolves.toEqual([]);

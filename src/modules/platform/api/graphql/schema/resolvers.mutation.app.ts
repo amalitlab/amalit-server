@@ -6,7 +6,7 @@ import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
 import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal, spendAdmittedGrant, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
@@ -84,7 +84,9 @@ import { type Context,
   assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
-import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
+import { installAgentIntoAppCore, setAppMainAgentCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
+import { reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
@@ -164,11 +166,10 @@ async function revokeUserKeySubtree(tx: Prisma.TransactionClient, userId: string
 }
 
 /**
- * #974 / cor:agt:020:02: a soft-deleted App keeps reserving its workers'
- * names FOREVER — history (PR trailers, chat archives) references them, and
- * `Worker.appId` is onDelete: Cascade, so hard-deleting the tombstone would
- * silently take the castings with it and recycle their names. Every
- * tombstone-reclaim path must refuse instead when castings exist.
+ * #974: `Worker.appId` is onDelete: Cascade, so hard-deleting a soft-deleted App's tombstone would silently take its
+ * castings, and every record that names them by id, with it. Every tombstone-reclaim path refuses instead when
+ * castings exist. #8884 (#6382 W10; QAHL, Proposed): the NAMES of a soft-deleted App's workers are free, as a retired
+ * worker's are (names are per App, and the reclaimed App is a new row); what this guards is the castings' history.
  */
 async function assertNoWorkers(
   db: Context['db'],
@@ -176,10 +177,13 @@ async function assertNoWorkers(
   appUrn: string,
   action: 'reclaim',
 ): Promise<void> {
-  const workers = await db.worker.count({ where: { appId } });
+  // #8876 (#6382 W3): an install's nameless Worker that was never used (no name, and no working memory, which its first bind
+  // makes) reserves no name and has no history, so it does not hold the URN; the hard delete takes it with the tombstone.
+  // Without this every App created since W3 would hold its URN forever.
+  const workers = await db.worker.count({ where: { appId, NOT: { name: null, memoryId: null } } });
   if (workers > 0) {
     throw new GraphQLError(
-      `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose names are permanently reserved (cor:agt:020:02).`,
+      `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose history a reclaim would delete.`,
       { extensions: { code: 'WORKER_NAMES_RESERVED', appId, workers } },
     );
   }
@@ -237,6 +241,7 @@ async function admitMemberAct(
   refuse: () => Error,
   expected?: StaffActAdmission,
   lock = false,
+  spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) {
@@ -245,7 +250,7 @@ async function admitMemberAct(
   // #7970: another owner's App answers a credential as an unknown App does (`resolveRequiredAppRef`), before any refusal.
   if (!(await credentialReachesManagedApp(ctx, app))) throw refArgNotFoundError('app', app.id);
   const admission = await requireInstructedAct(ctx, app.id, instruction, async () => true, readActInstruction, refuse,
-    { name: 'app.members', lock });
+    { name: 'app.members', lock, spend });
   if (expected && !sameActPrincipal(expected, admission)) throw refuse();
   return admission;
 }
@@ -356,7 +361,8 @@ async function removeAppMemberWithAdmission(
         throw new Error('App ownership changed; retry member management');
       }
       if (isRefusedPrincipal(txCtx)) throw forbidRemove();
-      admission = await admitMemberAct(txCtx, app, instruction, forbidRemove, initial, true);
+      // #6549 / QKD A: admitted, not yet spent: a use is spent only when this call deletes a member row (below).
+      admission = await admitMemberAct(txCtx, app, instruction, forbidRemove, initial, true, false);
       if (!(await callerManagesAppMembers(txCtx, current, resolvedAppId)) && resolvedUserId !== txCtx.userId) {
         throw forbidRemove();
       }
@@ -369,6 +375,7 @@ async function removeAppMemberWithAdmission(
       });
       const { count } = await tx.appMember.deleteMany({ where: { appId: resolvedAppId, userId: resolvedUserId } });
       // #2766: an idempotent no-op (no row) records nothing.
+      if (count > 0) await spendAdmittedGrant(tx, admission, resolvedAppId, ctx.sessionId, forbidRemove);
       if (count > 0 && existing) {
         await appendMemberRemovedEvent(tx, { appId: resolvedAppId, actor: staffingActActor(admission), userId: resolvedUserId, role: existing.role, instruction: staffingInstruction(admission) });
       } else {
@@ -679,12 +686,10 @@ export const appMutations = {
       }) : null;
       if (existing) {
         if (existing.deletedAt) {
-          // #974 / cor:agt:020:02: a soft-deleted App keeps reserving all of
-          // its workers' names — history (PR trailers, chat archives)
-          // references them, and `Worker.appId` is onDelete: Cascade, so
-          // hard-deleting the tombstone here would silently take the castings
-          // with it and recycle their permanently-reserved names. Refuse
-          // instead.
+          // #974: `Worker.appId` is onDelete: Cascade, so hard-deleting the
+          // tombstone here would silently take the castings and their history
+          // with it. Refuse instead (assertNoWorkers; #8884: not a name
+          // reservation any more).
           await assertNoWorkers(ctx.db, existing.id, appUrn, 'reclaim');
           // #1468 — the delete cascades the App's memories: refused while one
           // is a stamped corpus still holding a spec.
@@ -782,9 +787,17 @@ export const appMutations = {
             anonymousTtlDays: anonymousTtlDays ?? 7,
             createdBy: ctx.userId ?? null,
             appAgents: { create: { agentId: resolvedAgentId, createdBy: ctx.userId ?? null } },
+            // #8875 (#6382 W2): the Agent createApp installs is the App's main Agent (the install trigger agrees).
+            mainAgentId: resolvedAgentId,
           },
           include: APP_INCLUDE,
         });
+          // #8876 (#6382 W3): the App's row install makes its default Worker, in this transaction.
+          await reconcileInstallWorkers(tx, { appId: app.id, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          // #8878 (W5): and each Agent it imports is installed here by derivation, so it has its Worker too.
+          for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [app.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+            await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          }
           // #2553: the App's reserved project AT0, in the transaction that creates the App.
           await ensureProjectZero(tx, app.id, { userId: app.ownerUserId ?? ctx.userId ?? null });
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
@@ -957,6 +970,11 @@ export const appMutations = {
                   },
                 },
               });
+              // #8876 (#6382 W3): the dependency App's row install makes its default Worker too, and (#8878) one for each Agent it imports.
+              await reconcileInstallWorkers(tx, { appId: cascaded.id, agentId: imp.importedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              for (const pair of [...(await importedPairsOfParent(tx, imp.importedAgentId, [cascaded.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+                await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              }
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
               // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
@@ -1386,6 +1404,16 @@ export const appMutations = {
     ) => {
       const result = await uninstallAgentFromAppCore(ctx, { appRef, agentRef });
       return { appId: result.appId, agentId: result.agentId };
+    },
+
+    // #8875 (#6382 W2; plan 4.3): name the App's main Agent. Gated like install; see setAppMainAgentCore.
+    setAppMainAgent: async (
+      _: unknown,
+      { appRef, agentRef }: { appRef: string; agentRef: string },
+      ctx: Context,
+    ) => {
+      const { appId } = await setAppMainAgentCore(ctx, { appRef, agentRef });
+      return ctx.db.app.findUniqueOrThrow({ where: { id: appId }, include: APP_INCLUDE });
     },
 
     // DEPRECATED — pre-023 callers. Delegates to installAgentIntoAppCore

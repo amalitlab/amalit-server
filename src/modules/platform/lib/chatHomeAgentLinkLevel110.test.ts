@@ -22,7 +22,7 @@ let otherMemory: string; // a second memory, so the batched path has two to answ
 async function org(name: string) {
   return (await db.organization.create({ data: { name: `${name}-${tag()}`, urn: `lvl110.${name}.${tag()}` } })).id;
 }
-async function memory(organizationId: string, name: string, extra: Partial<Prisma.MemoryUncheckedCreateInput> = {}) {
+async function memory(organizationId: string | null, name: string, extra: Partial<Prisma.MemoryUncheckedCreateInput> = {}) {
   return (await db.memory.create({ data: { id: generateId(), organizationId, urn: `lvl110-${name}-${tag()}`, name, class: 'knowledge', ...extra } })).id;
 }
 async function agent(organizationId: string, name: string, n: number, extra: Partial<Prisma.AgentUncheckedCreateInput> = {}) {
@@ -44,7 +44,7 @@ beforeEach(async () => {
   await cleanDb(db);
   orgA = await org('a');
   orgB = await org('b');
-  orgMemory = await memory(orgA, 'private-knowledge', { visibility: 'ORGANIZATION' });
+  orgMemory = await memory(orgA, 'private-knowledge', { id: 'lvl110-org-memory', visibility: 'ORGANIZATION' });
   orgPublicMemory = await memory(orgA, 'public-knowledge', { visibility: 'PUBLIC' });
   otherMemory = await memory(orgA, 'other', { visibility: 'ORGANIZATION' });
 });
@@ -118,37 +118,39 @@ describe('the legacy chat-home choice counts a link only when the cap admits it'
     const owner = (await db.user.create({ data: { handle: `lvl110-${tag()}` } })).id;
     const stranger = (await db.user.create({ data: { handle: `lvl110-${tag()}` } })).id;
     const userAgent = await agent(orgA, 'user-owned', 1, { organizationId: null, ownerUserId: owner });
-    const mine = await memory(orgA, 'mine', { organizationId: null, ownerUserId: owner });
-    const theirs = await memory(orgA, 'theirs', { organizationId: null, ownerUserId: stranger });
+    const mine = await memory(null, 'mine', { ownerUserId: owner });
+    const theirs = await memory(null, 'theirs', { ownerUserId: stranger });
     await link(userAgent.id, mine);
     await link(userAgent.id, theirs);
     expect((await choose(mine)).single).toBe(userAgent.id);
     expect(await choose(theirs)).toEqual({ single: null, batched: null });
   });
 
-  it('a memory of another visibility with no reach for the tenant confers nothing', async () => {
+  it('a group memory is not knowledge: a foreign tenant\'s read-write link on it confers nothing', async () => {
     const foreign = await agent(orgB, 'foreign', 1);
-    const groupish = await memory(orgA, 'org-only-2', { visibility: 'ORGANIZATION' });
-    await link(foreign.id, groupish, { role: 'read-write' });
-    expect(await choose(groupish)).toEqual({ single: null, batched: null });
+    const group = await memory(orgA, 'group', { class: 'group', visibility: 'GROUP' });
+    await link(foreign.id, group, { role: 'read-write' });
+    expect(await choose(group)).toEqual({ single: null, batched: null });
   });
 
-  it('equal createdAt falls back to the id', async () => {
-    const first = await agent(orgA, 'tie-1', 4);
-    const second = await agent(orgA, 'tie-2', 4);
-    await link(first.id, orgMemory);
-    await link(second.id, orgMemory);
-    const lower = first.id < second.id ? first.id : second.id;
-    expect(await choose(orgMemory)).toEqual({ single: lower, batched: lower });
+  it('equal createdAt falls back to the id, not to the order the rows were made in', async () => {
+    // The first-created Agent has the higher id, so a read that drops the id tiebreak returns it and fails here.
+    const higher = await agent(orgA, 'tie-high', 4, { id: 'lvl110-tie-b' });
+    const lower = await agent(orgA, 'tie-low', 4, { id: 'lvl110-tie-a' });
+    await link(higher.id, orgMemory);
+    await link(lower.id, orgMemory);
+    expect(await choose(orgMemory)).toEqual({ single: lower.id, batched: lower.id });
   });
 
   it('one Agent linked to two memories: each is decided on its own link, and a soft-deleted item in the batch is ignored', async () => {
     const both = await agent(orgA, 'both', 1);
-    const foreignMemory = await memory(orgB, 'foreign-owned', { visibility: 'ORGANIZATION' });
+    // The foreign memory sorts first by id as well as by creation, so the winning link is second in either order a read may use.
+    const foreignMemory = await memory(orgB, 'foreign-owned', { id: 'lvl110-link-a', visibility: 'ORGANIZATION' });
     const deletedLinkMemory = await memory(orgA, 'deleted-link', { visibility: 'ORGANIZATION' });
-    await link(both.id, orgMemory);
+    // The foreign link is made first and the winning link second, so a read of only the Agent's first link fails here.
     await link(both.id, foreignMemory);
     await link(both.id, deletedLinkMemory, { deletedAt: new Date() });
+    await link(both.id, orgMemory);
     const got = await legacyChatHomeAgents(db, [orgMemory, foreignMemory, deletedLinkMemory]);
     expect(got.get(orgMemory)?.id).toBe(both.id);
     expect(got.has(foreignMemory)).toBe(false);

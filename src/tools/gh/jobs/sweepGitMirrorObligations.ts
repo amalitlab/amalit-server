@@ -148,7 +148,7 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
                 // #7067: at the slug loc README.md may rightly stay, as the live legacy root's; only the removed node's own is a debt.
                 const file = nodeFilePath(localPath, ref.removeLoc ?? '', memoryUrn);
                 const ownedByLegacyRoot = await legacyRootAheadOf(db, memoryId, memoryUrn, ref.removeLoc ?? '') !== null;
-                if ((ownedByLegacyRoot ? readNodeFileId(file) === ref.nodeId : existsSync(file)) ||
+                if ((ownedByLegacyRoot ? readNodeFileId(file, localPath) === ref.nodeId : existsSync(file)) ||
                   existsSync(orphanedLegacyPaths(localPath, ref.removeLoc ?? '').readme)) return false;
               }
               return true;

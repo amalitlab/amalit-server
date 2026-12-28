@@ -13,7 +13,7 @@ import { workerSessionCredentialEnabled } from '../modules/platform/lib/workerSe
 import type { AuthContext } from '../modules/auth/middleware/auth.js';
 
 /** A caller with a worker session's credential, only for asking the rule whether it applies; never used to authorize. */
-const PROBE = { userId: 'switch-guard', roles: [], workerCredential: { id: 'switch-guard', sessionId: 'switch-guard', workerId: 'switch-guard' } } as AuthContext;
+const PROBE = { userId: 'switch-guard', roles: [], workerCredential: { id: 'switch-guard', sessionId: 'switch-guard', workerId: 'switch-guard' } } satisfies AuthContext;
 
 export class CredentialSwitchUnsafe extends Error {}
 

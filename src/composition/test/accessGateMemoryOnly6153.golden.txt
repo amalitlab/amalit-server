@@ -905,7 +905,7 @@ padmin | sys:agentSolo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN
 padmin | sys:agentX | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
 padmin | sys:agentY | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
 padmin | sys:agentZ | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
-padmin | uo:k:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
+padmin | uo:k:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=--md mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
 po-member-in | app:foreign-tenant | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
 po-member-in | app:session:app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-
 po-member-in | app:session:app1:other | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND mWd=- mWo=- gWd=FORBIDDEN mB=-- gB=-- gML=- gRecL=- gS=-

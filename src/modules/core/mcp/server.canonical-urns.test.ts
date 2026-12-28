@@ -46,7 +46,9 @@ const TOOL_SHAPES_TS = [
   join(__dirname, '..', '..', 'platform', 'mcp', 'platformToolShapes.ts'),
   join(__dirname, '..', '..', 'team', 'mcp', 'teamToolShapes.ts'),
 ];
-const readServerSources = (): string => [SERVER_TS, ...TOOL_SHAPES_TS].map((f) => readFileSync(f, 'utf8')).join('\n');
+// #46 slice 1: the selection tools (amalit_set_active_memory among them) moved out of server.ts into selectionTools.ts.
+const SELECTION_TOOLS_TS = join(__dirname, '..', '..', '..', 'composition', 'mcp', 'selectionTools.ts');
+const readServerSources = (): string => [SERVER_TS, SELECTION_TOOLS_TS, ...TOOL_SHAPES_TS].map((f) => readFileSync(f, 'utf8')).join('\n');
 
 /**
  * Strip TypeScript/JavaScript comments from source before running

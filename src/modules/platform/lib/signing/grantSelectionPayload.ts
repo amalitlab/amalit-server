@@ -30,8 +30,8 @@ export function isAcceptedGrantSelectionPayloadVersion(version: string): version
   return (ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS as readonly string[]).includes(version);
 }
 
-/** The selection payload version new selection requests pin: still `hadron-*` until the signing flip. */
-export const CURRENT_GRANT_SELECTION_PAYLOAD_VERSION: GrantSelectionPayloadVersion = GRANT_SELECTION_PAYLOAD_V1;
+/** The selection payload version new selection requests pin: `amalit-*` since the signing flip (#8431). A row keeps the tag it was signed with. */
+export const CURRENT_GRANT_SELECTION_PAYLOAD_VERSION: GrantSelectionPayloadVersion = GRANT_SELECTION_PAYLOAD_V1_AMALIT;
 
 /** The most grants one selection holds (cor:acl:140:09; Decided, Holger, 2026-11-24, hadron-server#5001). */
 export const GRANT_SELECTION_CAP = 25;

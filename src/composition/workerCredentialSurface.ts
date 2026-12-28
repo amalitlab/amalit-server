@@ -29,7 +29,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
   query: {
     ...listed(`
       __typename __schema __type authContext authenticationStatus serverInfo me
-      resolveUrn effectiveAccess node findNodes object findObjects globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport
+      resolveUrn effectiveAccess effectiveAccesses node findNodes object findObjects globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport
       nodeUsage nodeRevisions nodeRevisionsPage nodeRevision nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode
       validateMemory checkNodeSchema specBacklinksPage specDocument specUnresolvedReferencesPage teamSpecSchema
       memory memories installMemory memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig memoryUsageSummary usageActivity

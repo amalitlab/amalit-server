@@ -11,7 +11,7 @@
  *    the chain, grants do not; an extending agent installed in the same App is not reached by its base's grant, item 20a);
  *  - a grant to a PERSON reaches an agent or worker only while that person drives the session, which the server cannot check
  *    (ruling 0180, the accepted gap), so it reaches no worker here; a grant to an APP names no worker either;
- *  - a grant whose holder departed (`holder_departed_at`) or whose App is soft-deleted reaches nothing.
+ *  - a grant whose holder departed (`holder_departed_at`), whose secret was deleted (`secret_deleted_at`, #8528) or whose App is soft-deleted reaches nothing.
  * The team-agent lookup is NOT used (ruling 0248: "Let's drop the lookup").
  */
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
@@ -22,7 +22,7 @@ import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient
 export async function workersReachedByGrant(db: Db, grantId: string): Promise<string[]> {
   const grant = await db.$queryRaw<Array<{ app_id: string; agent_id: string | null; worker_id: string | null }>>`
     SELECT g.app_id, g.agent_id, g.worker_id FROM grants g
-    WHERE g.id = ${grantId} AND g.holder_departed_at IS NULL
+    WHERE g.id = ${grantId} AND g.holder_departed_at IS NULL AND g.secret_deleted_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.id = g.app_id AND a.deleted_at IS NOT NULL)`;
   const g = grant[0];
   if (!g) return [];

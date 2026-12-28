@@ -34,7 +34,6 @@ import {
   SECRET_COLUMNS,
   SIGNED_TABLES,
 } from './mentions.js';
-import { RULES } from './rules.js';
 
 /** One Agent or memory that moves to `serverOrganization`, and its URN before and after. */
 export interface Moved {
@@ -242,7 +241,7 @@ export async function scannable(c: Client, cat: Catalog): Promise<Column[]> {
   const isKey = (r: { t: string; col: string; in_key: boolean }) =>
     r.in_key || cat.refs.some((x) => x.table === r.t && x.column === r.col);
   return rows
-    .filter((r) => cat.tables.includes(r.t) && RULES[r.t] !== 'none')
+    .filter((r) => cat.tables.includes(r.t) && cat.rules[r.t] !== 'none')
     .map((r) => ({
       table: r.t,
       column: r.col,

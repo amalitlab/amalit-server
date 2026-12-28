@@ -39,7 +39,7 @@ async function outcome(run: () => Promise<string | null>) {
 /** A full resolved read of `loc` (splice, then the render), with a fresh Context. */
 async function readUnder(loc: string, limits: Partial<ResolutionLimits>) {
   setResolutionLimits({ limits });
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
   return outcome(async () => (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string);
 }
 

@@ -45,9 +45,10 @@ describe('closed mirror diagnostic allowlist', () => {
     expect(mirrorFailureMetadata(error, 'push', 'PUSH_FAILED')).toEqual({ phase: 'push', class: 'PUSH_FAILED', providerCode: 'GIT_COMMAND_FAILED' });
   });
   it('a non-allowlisted native code falls through to an allowlisted errorCode', () => {
-    expect(mirrorFailureMetadata({ code: 'EPERM', errorCode: 'P1001' }, 'sequence', 'ATTEMPT_SEQUENCE'))
+    // EXDEV, not EPERM: EPERM joined the allowed codes (a read-only or permission-denied checkout), so it no longer stands for "not allowed".
+    expect(mirrorFailureMetadata({ code: 'EXDEV', errorCode: 'P1001' }, 'sequence', 'ATTEMPT_SEQUENCE'))
       .toEqual({ phase: 'sequence', class: 'ATTEMPT_SEQUENCE', providerCode: 'P1001' });
-    expect(mirrorFailureMetadata({ code: 'EPERM', errorCode: 'EPERM' }, 'sequence', 'ATTEMPT_SEQUENCE'))
+    expect(mirrorFailureMetadata({ code: 'EXDEV', errorCode: 'EXDEV' }, 'sequence', 'ATTEMPT_SEQUENCE'))
       .toEqual({ phase: 'sequence', class: 'ATTEMPT_SEQUENCE' });
   });
   it.each([['sequence', 'ATTEMPT_SEQUENCE'], ['settle', 'SETTLEMENT']] as const)('a real initialization error at %s keeps providerCode and errorType together', (phase, cls) => {
@@ -105,3 +106,37 @@ describe('closed mirror diagnostic allowlist', () => {
     }
   });
 });
+
+describe('the origin of a native errno, and the codes a full disk or a read-only file system raise', () => {
+  const errno = (extra: Record<string, unknown>) => Object.assign(new Error('secret /srv/private'), extra);
+  it.each([
+    ['open', 'filesystem'], ['mkdir', 'filesystem'], ['unlink', 'filesystem'],
+    ['spawn git', 'spawn'], ['spawn /usr/bin/git', 'spawn'],
+    ['connect', 'socket'], ['getaddrinfo', 'socket'],
+  ] as const)('a syscall of %s is the %s origin', (syscall, origin) => {
+    expect(mirrorFailureMetadata(errno({ code: 'ENOENT', syscall }), 'tree', 'TREE_WRITE')).toEqual({ phase: 'tree', class: 'TREE_WRITE', providerCode: 'ENOENT', origin });
+  });
+  it('an address or a port is the socket origin, with or without a syscall', () => {
+    expect(mirrorFailureMetadata(errno({ code: 'ETIMEDOUT', address: '10.9.8.7' }), 'lock', 'LOCK_FAILED').origin).toBe('socket');
+    expect(mirrorFailureMetadata(errno({ code: 'ETIMEDOUT', port: 5432 }), 'lock', 'LOCK_FAILED').origin).toBe('socket');
+  });
+  it('a spawn ENOENT and a connect ENOENT no longer log alike', () => {
+    expect(mirrorFailureMetadata(errno({ code: 'ENOENT', syscall: 'spawn git' }), 'git', 'GIT_COMMAND_FAILED'))
+      .not.toEqual(mirrorFailureMetadata(errno({ code: 'ENOENT', syscall: 'connect' }), 'git', 'GIT_COMMAND_FAILED'));
+  });
+  it('an unknown syscall, a non-string syscall and an inherited one name no origin, and no syscall text is ever echoed', () => {
+    for (const syscall of ['kill', 7, { toString: () => '/srv/private' }, undefined]) {
+      const result = mirrorFailureMetadata(errno({ code: 'ENOENT', syscall }), 'tree', 'TREE_WRITE');
+      expect(result).not.toHaveProperty('origin');
+      expect(JSON.stringify(result)).not.toContain('private');
+    }
+    expect(mirrorFailureMetadata(Object.create({ syscall: 'open', code: 'ENOENT' }), 'tree', 'TREE_WRITE')).toEqual({ phase: 'tree', class: 'TREE_WRITE' });
+  });
+  it.each(['ENOSPC', 'EROFS', 'EPERM'])('%s is an allowed code', code => {
+    expect(mirrorFailureMetadata(errno({ code, syscall: 'write' }), 'tree', 'TREE_WRITE')).toEqual({ phase: 'tree', class: 'TREE_WRITE', providerCode: code, origin: 'filesystem' });
+  });
+  it('a code outside the allowed set is still dropped', () => {
+    expect(mirrorFailureMetadata(errno({ code: 'EXDEV', syscall: 'rename' }), 'tree', 'TREE_WRITE')).toEqual({ phase: 'tree', class: 'TREE_WRITE', origin: 'filesystem' });
+  });
+});
+

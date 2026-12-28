@@ -74,11 +74,10 @@ function consoleSpies() {
  * only the logger's own fields (time, level, service, release, the server-minted requestId, msg) besides those three.
  */
 const LOGGER_FIELDS = new Set(['time', 'level', 'service', 'release', 'requestId', 'msg', 'event', 'route', 'errorClass']);
+/** Any field on a failure line beyond the logger's own and the three (#8474: a plain read, so a failure names the field). */
+const unexpectedFields = () => logged.filter((l) => l.event === LINE).flatMap((l) => Object.keys(l).filter((k) => !LOGGER_FIELDS.has(k)));
 const lines = (spies: ReturnType<typeof consoleSpies>) => [
-  ...logged.filter((l) => l.event === LINE).map((l) => {
-    for (const key of Object.keys(l)) expect(LOGGER_FIELDS, `unexpected field ${key} on the failure line`).toContain(key);
-    return [l.event, { route: l.route, errorClass: l.errorClass }];
-  }),
+  ...logged.filter((l) => l.event === LINE).map((l) => [l.event, { route: l.route, errorClass: l.errorClass }]),
   ...spies.flatMap((s) => s.mock.calls).filter((c) => c[0] === LINE),
 ];
 /** Everything written to the logger and the console, as one string. */
@@ -92,6 +91,7 @@ describe('#8368: ceremony-route failures are logged by class and answered unchan
     expect(res.status).toBe(403);
     expect(await res.text()).toBe(FORBIDDEN);
     expect(lines(spies)).toEqual([[LINE, { route: 'proof/challenge', errorClass: 'error:LeakyDriverError' }]]);
+    expect(unexpectedFields()).toEqual([]);
     expect(everything(spies)).not.toContain(SECRET);
     expect(everything(spies)).not.toContain(REQUEST_ID);
   });
@@ -103,6 +103,7 @@ describe('#8368: ceremony-route failures are logged by class and answered unchan
     expect(res.status).toBe(403);
     expect(await res.text()).toBe(FORBIDDEN);
     expect(lines(spies)).toEqual([[LINE, { route: 'proof', errorClass: 'error:LeakyDriverError' }]]);
+    expect(unexpectedFields()).toEqual([]);
     for (const s of [SECRET, REQUEST_ID, 'NONCE_SECRET_8368', assertion.ceremonyId]) expect(everything(spies)).not.toContain(s);
   });
 
@@ -113,6 +114,7 @@ describe('#8368: ceremony-route failures are logged by class and answered unchan
     expect(res.status).toBe(403);
     expect(await res.text()).toBe(FORBIDDEN);
     expect(lines(spies)).toEqual([[LINE, { route: 'challenge', errorClass: 'error:LeakyDriverError' }]]);
+    expect(unexpectedFields()).toEqual([]);
     for (const s of [SECRET, REQUEST_ID, 'NONCE_SECRET_8368']) expect(everything(spies)).not.toContain(s);
   });
 

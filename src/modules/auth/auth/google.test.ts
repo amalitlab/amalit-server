@@ -293,21 +293,25 @@ describe('resolveGoogleUser', () => {
     }
   });
 
-  it('(b) links an existing user by email when Google verified it', async () => {
+  // amalit-server#9062 (cor:aut:030:01, QAJN): a matching email address never connects a sign-in.
+  it('(b) does NOT link an existing account by verified email: a new account without the email', async () => {
     const existing = await db.user.create({
-      data: {
-        email: 'ada@example.com',
-        identityProvider: 'EMAIL',
-        name: 'Ada',
-        roles: ['READER'],
-      },
+      data: { email: 'ada@example.com', identityProvider: 'EMAIL', name: 'Ada', roles: ['READER'] },
     });
     const user = await resolveGoogleUser(identity);
-    expect(user.id).toBe(existing.id);
+    expect(user.id).not.toBe(existing.id);
     expect(user.googleId).toBe(identity.sub);
-    // Linking keeps the original provider and never overwrites an existing name.
-    expect(user.identityProvider).toBe('EMAIL');
-    expect(user.name).toBe('Ada');
+    expect(user.email).toBeNull();
+    expect(await db.user.findUniqueOrThrow({ where: { id: existing.id } })).toEqual(existing);
+    // It now signs in to its own account.
+    expect((await resolveGoogleUser(identity)).id).toBe(user.id);
+  });
+
+  it('(a) still signs in an account that was linked by email earlier', async () => {
+    const linked = await db.user.create({
+      data: { googleId: identity.sub, email: 'ada@example.com', identityProvider: 'EMAIL', roles: ['READER'] },
+    });
+    expect((await resolveGoogleUser(identity)).id).toBe(linked.id);
     expect(await db.user.count()).toBe(1);
   });
 

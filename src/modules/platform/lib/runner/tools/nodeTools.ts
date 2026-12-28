@@ -3,8 +3,8 @@
  * amalit_create_node / amalit_update_node — the first tools a flow's LLM
  * can call to ACT on the graph, under the run principal. Names follow the
  * MCP convention (locked); the write tools carry FULL MCP arg parity
- * (Holger review 2026-07-07 — e.g. `seq` so an appended chat message gets
- * explicit ordering).
+ * (Holger review 2026-07-07 — e.g. `seq`, the sort order among siblings; a
+ * chat message is not appended with these tools, #9035).
  *
  * Every handler inherits the flow guards via resolveFlowMemory: same-org
  * only, encrypted memories denied. Writes go through writeNodeCore under
@@ -15,6 +15,7 @@
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import type { AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
 import { refuseNulInClaimTask } from '../../../../core/lib/taskUsed.js';
+import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
 import { runAuthoring, runReadsNode } from '../runAuthoring.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../../shared/lib/urn.js';
@@ -39,12 +40,12 @@ const WRITE_ARG_PROPERTIES = {
   content: { type: 'string', description: 'Markdown content.' },
   nodeType: {
     type: 'string',
-    description: 'Node classification (info, record, system, reference, …). Default: record.',
+    description: 'Node classification (info, record, system, reference, …). Default: info.',
   },
   data: { type: 'object', description: 'Structured key-value data.' },
   seq: {
     type: 'number',
-    description: 'Sort order among siblings (lower first) — set this when appending ordered items like chat messages.',
+    description: 'Sort order among siblings (lower first). Set it when appending ordered items of an ordinary node type; refused for a record or chat-message.',
   },
   tags: { type: 'array', items: { type: 'string' } },
   description: { type: 'string', description: 'Short description.' },
@@ -64,6 +65,20 @@ function pickWriteFields(args: Record<string, unknown>): Record<string, unknown>
     if (args[k] !== undefined) out[k] = args[k];
   }
   return out;
+}
+
+/**
+ * The `data` of a node a run creates: the model's own plain object with the run's id under the stamp that keeps the body literal
+ * (#8314), the stamp the model cannot override. The model controls this input, so anything but a plain object is a loud tool error
+ * (as `amalit_update_node` does, for an object-shaped value): never passed on unstamped, where the write core would store it and the body would be a template.
+ */
+function runStampedData(data: unknown, runId: string): Record<string, unknown> {
+  // A model often sends null for an optional argument it has nothing for: that is no data, as an absent one is (still stamped).
+  if (data === undefined || data === null) return { [RUN_WRITTEN_DATA_KEY]: runId };
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`amalit_create_node: "data" must be a plain object (got ${Array.isArray(data) ? 'array' : typeof data}).`);
+  }
+  return { ...(data as Record<string, unknown>), [RUN_WRITTEN_DATA_KEY]: runId };
 }
 
 function principalAuth(ctx: RunToolContext): AuthContext {
@@ -141,7 +156,7 @@ export const amalitCreateNode: RunToolDef = {
   description:
     'Create a new Amalit node at the given fully-qualified URN (hrn:node:<root>:<memory>:<loc>). ' +
     'Fails if a node already exists there — use amalit_update_node to change one. ' +
-    'Set seq when appending ordered items of an ordinary node type. The default nodeType is record, and a record (or chat-message) outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
+    'Set seq when appending ordered items of an ordinary node type. The default nodeType is info: a node a run creates is its work product, and its text is kept as written (include-shaped text in it is never expanded). This tool cannot post to a Channel: a create at a Channel\'s address is refused (LOC_PROTECTED), whatever the nodeType. A record or chat-message outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
     'When the memory\'s owner has reached its node limit, nothing is written and the result is created: false with an error whose code is OWNER_LIMIT_REACHED.',
   inputSchema: {
     type: 'object',
@@ -152,6 +167,7 @@ export const amalitCreateNode: RunToolDef = {
   execute: async (ctx, args) => {
     const urn = String(args.urn ?? '');
     const { memoryUrn, loc } = splitNodeUrn(urn);
+    const data = runStampedData(args.data, ctx.run.id);
     const memory = await resolveFlowMemory(ctx.db, memoryUrn, requireOwnerRefOf(ctx.run), urn);
     // No pre-existence probe (PR-545 review, Copilot): writeNodeCore's own
     // create gate rejects live-loc collisions (NodeLocConflictError) and
@@ -162,8 +178,11 @@ export const amalitCreateNode: RunToolDef = {
         {
           memoryId: memory.id,
           loc,
-          nodeType: 'record',
+          // amalit-server#8314 (cor:dmo:020:04): the run's work product is `info`; the run's id in `data` keeps its body literal
+          // (isIncludeLiteralNode), and no argument of the model's overrides it.
+          nodeType: 'info',
           ...pickWriteFields(args),
+          data,
           reason: `run tool amalit_create_node (run ${ctx.run.id})`,
         } as never,
         ctx.principal,
@@ -188,7 +207,10 @@ export const amalitUpdateNode: RunToolDef = {
   name: 'amalit_update_node',
   description:
     'Update an existing Amalit node by fully-qualified URN. Only the fields you pass ' +
-    'change; `data` merges shallowly into the existing data (your keys win, others stay).',
+    'change; `data` merges shallowly into the existing data (your keys win, others stay). ' +
+    'You cannot add an include tag ({{> …}}) to a page you did not create, and you cannot change a page\'s literal-ness. ' +
+    'When you rewrite such a page, keep the page\'s own include tags as they are (amalit_read_node shows them) and leave out ' +
+    'only the ones you added; a write that adds one returns updated: false with the reason.',
   inputSchema: {
     type: 'object',
     properties: WRITE_ARG_PROPERTIES,
@@ -212,6 +234,13 @@ export const amalitUpdateNode: RunToolDef = {
           ? (node.data as Record<string, unknown>)
           : {};
       fields.data = { ...existing, ...(fields.data as Record<string, unknown>) };
+      // #8314: a node a run wrote stays literal through a later patch: the run's stamp is never patched away.
+      if (typeof existing[RUN_WRITTEN_DATA_KEY] === 'string' && existing[RUN_WRITTEN_DATA_KEY] !== '') {
+        (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY] = existing[RUN_WRITTEN_DATA_KEY];
+      } else {
+        // #9012: the model cannot stamp a page it did not write: whether a node is literal is the STORED node's, never the call's.
+        delete (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY];
+      }
     }
     try {
       const written = await writeNodeCore(
@@ -223,7 +252,9 @@ export const amalitUpdateNode: RunToolDef = {
         } as never,
         ctx.principal,
         'update',
-        { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id },
+        { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id,
+          // #9012/#9104 (QAJF = yes): a run's replace keeps the page's own tags; one it adds is refused unless the node is literal.
+          includeTagPolicy: 'no-more' },
       );
       return { updated: true, urn, id: written.id };
     } catch (err) {

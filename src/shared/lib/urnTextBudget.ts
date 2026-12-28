@@ -47,6 +47,11 @@ interface Budget { readonly max: number; used: number }
 
 const scope = new AsyncLocalStorage<Budget>();
 
+/** The code units the current scope has been charged so far; undefined outside a scope. Read-only, for the margin test (#250). */
+export function urnTextUsed(): number | undefined {
+  return scope.getStore()?.used;
+}
+
 /** Runs `fn` (and everything it starts) with a fresh budget of `max` code units. */
 export function withUrnTextBudget<T>(max: number, fn: () => T): T {
   return scope.run({ max, used: 0 }, fn);

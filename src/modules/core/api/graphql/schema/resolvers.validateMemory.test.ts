@@ -196,15 +196,15 @@ describe('validateMemory — the five checks (#819)', () => {
     expect(r.findings.map((f: { kind: string }) => f.kind)).toContain('STALE_ABSTRACT');
   });
 
-  it('EMBED_FAILED: surfaces the failure reason', async () => {
+  it('EMBED_FAILED: surfaces the failure code', async () => {
     const n = await createDbNode(db, { loc: 'ef', memoryId: mem.id, name: 'E', content: 'x' });
     await db.node.update({
       where: { id: n.id },
-      data: { embeddingFailedAt: new Date(), embeddingError: 'provider 429' },
+      data: { embeddingFailedAt: new Date(), embeddingError: 'http-4xx' },
     });
     const r = await validate();
     const ef = r.findings.find((f: { kind: string }) => f.kind === 'EMBED_FAILED');
-    expect(ef?.detail).toBe('provider 429');
+    expect(ef?.detail).toBe('http-4xx');
   });
 
   it('EMBED_FAILED renders "unknown" for a blank error rather than an empty reason', async () => {

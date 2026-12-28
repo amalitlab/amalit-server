@@ -2081,7 +2081,7 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   // (E001's LOCAL delta at a99c4fdc: `</textarea>` / `- -\t-` / `  ```` / blank / ` ````). The line above is read once per walk; the last
   // blank line once per text ({@link lastBlankLineOf}), as a walk runs once per end tag (E001's LOCAL delta at 1d8e7e77, F1).
   const htmlAbove = from >= 0 && text[from] === '\n' && ((above: string): boolean => HTML_BLOCK_START_LINE.test(above) ||
-    HTML_ONE_TAG_LINE.test(above.replace(/^ {0,3}/, '').replace(/[ \t]*$/, '')))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
+    HTML_ONE_TAG_LINE.test(trimSpacesTabsEnd(above.replace(/^ {0,3}/, ''))))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
   const htmlHoldsLine = (e: number): boolean => htmlAbove && e !== -1 && lastBlankLineOf(text) > e;
   // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces). The start of the last
   // such line in the range is found once, on the first question, so each later one is a comparison (Jorge's BLIND delta at f093476c: a scan
@@ -2462,11 +2462,61 @@ const fenceHides = (text: string, model: ReaderModel): boolean => firstUntermina
 const isAtxHeading = (line: string): boolean => /^#{1,6}(?:[ \t\r]|$)/.test(line);
 
 /**
+ * hadron-internal#205 — `line` without the blanks (spaces, tabs, carriage returns) at its end, read once from the end: what
+ * `line.replace(/[ \t\r]+$/, '')` gives. The pattern is not used because it restarts at every blank of a long run inside the line (one try
+ * per blank, each reading to the run's end), so a line of n blanks and a letter takes n squared steps.
+ */
+function trimBlankEnd(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 13) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+/**
+ * hadron-internal#205 — `line` without a final carriage return (if there is one) and the spaces and tabs before it, read once from the end: what
+ * `line.replace(/[ \t]*\r?$/, '')` gives (spaces and tabs, then an optional CR at the very end; a CR with blanks after it is left in place).
+ */
+function trimEndCrAndBlanks(line: string): string {
+  let end = line.length;
+  if (end > 0 && line.charCodeAt(end - 1) === 13) end -= 1;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+/**
+ * hadron-internal#205 — `line` without the spaces and tabs at its end (a carriage return is not one), read once from the end: what
+ * `line.replace(/[ \t]*$/, '')` gives. The pattern is not used because a carriage return after a long run of blanks stops it at the run's end, and it
+ * restarts at every blank (a closer line that holds a run and a CR is "alone on its line", as `trim()` reads a CR as a blank).
+ */
+function trimSpacesTabsEnd(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+/** Test seams for the trims above, compared with the patterns they replace (bodyEndBlankRun205.test.ts). */
+export const trimBlankEndForTests = trimBlankEnd;
+export const trimEndCrAndBlanksForTests = trimEndCrAndBlanks;
+export const trimSpacesTabsEndForTests = trimSpacesTabsEnd;
+
+/**
  * #6427 — a complete tag alone on its line, as CommonMark's type 7 HTML block starts (it cannot interrupt a paragraph): a start tag of types 1 to
  * 5 is not one (those blocks end elsewhere), and an end tag is. A type 6 name never reaches here: the block walk has opened it. Trailing blanks are allowed.
  */
 function isType7Line(line: string): boolean {
-  const l = line.replace(/[ \t\r]+$/, '');
+  const l = trimBlankEnd(line);
   const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(l)?.[1]?.toLowerCase();
   if (name === undefined) return false;
   if (l.startsWith('</')) return CM_CLOSE_TAG.test(l);
@@ -2508,7 +2558,20 @@ const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
 /** #7583 — a fence's closer: a run indented at most three columns with nothing but blanks after it (CommonMark 4.5; four columns or a tab is code). */
 const SHAPE_FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 /** #7376 — a column-0 fence that opens a completed block before the HTML block: its info string may hold anything, but a backtick fence's holds no backtick (CommonMark 4.5). */
-const SHAPE_FENCE_OPENER = /^(`{3,}|~{3,})(.*)$/;
+/**
+ * hadron-internal#205 — a line that opens a fence: a run of three or more of one fence character, then the rest (the info string, which may hold the other
+ * character). What `/^(`{3,}|~{3,})(.*)$/` gave, with the same groups: the run is the whole run of its character (`(?!`)` after it), so a carriage return
+ * that fails the match does not give the run back one character at a time while `.*` takes it again (time quadratic in the run).
+ */
+const SHAPE_FENCE_OPENER = /^(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
+/**
+ * hadron-internal#205 — a run of backticks or of three tildes or more, then no backtick to the end: what `/^(?:`{3,}|~{3,})[^`]*$/` gave. After three
+ * tildes `[^`]*` takes the rest of the tildes itself, so a backtick that fails the match does not make the run be given back one tilde at a time.
+ */
+const FENCE_RUN_NO_BACKTICK = /^(?:`{3,}[^`]*|~{3}[^`]*)$/;
+/** Test seams for the two patterns above, compared with the ones they replaced (bodyEndBlankRun205.test.ts). */
+export const shapeFenceOpenerForTests = () => SHAPE_FENCE_OPENER;
+export const fenceRunNoBacktickForTests = () => FENCE_RUN_NO_BACKTICK;
 const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
 const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
 const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
@@ -2837,7 +2900,7 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
       continue;
     }
     if (line.trim() === '') continue;
-    const opener = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    const opener = SHAPE_FENCE_OPENER.exec(line);
     if (opener) {
       if (opener[1]![0] === '`' && opener[2]!.includes('`')) return 'cannot-tell';
       open = { ch: opener[1]![0]!, len: opener[1]!.length };
@@ -2846,9 +2909,9 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
     // #7376: a line indented four columns or more (a tab is to the next tab stop, so any leading tab) is indented code, or a paragraph's
     // continuation: never a fence, and (outside a list item, which the walk judges) never a container, so a fence run in it opens nothing (CommonMark 4.4).
     // What follows the indent is judged as any line is: a fence run (with its info string) or plain prose; anything else is left to the caller's walk.
-    const indented = legacy ? null : /^(?: {4,}| {0,3}\t)[ \t]*(.*)$/.exec(line);
+    const indented = legacy ? null : INDENTED_LINE.exec(line);
     const unindented = indented ? indented[1]! : line;
-    if (indented && (unindented === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(unindented))) continue;
+    if (indented && (unindented === '' || FENCE_RUN_NO_BACKTICK.test(unindented))) continue;
     if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(unindented)) return 'cannot-tell';
   }
   return open !== null ? 'open' : 'not-open';
@@ -2911,7 +2974,7 @@ export function topFenceOpenPastItems(text: string): string | null {
       paragraph = false;
       continue;
     }
-    const marker = /^([-*+]|(\d{1,9})[.)])([ \t]+)(.*)$/.exec(rest);
+    const marker = LIST_MARKER_REST.exec(rest);
     if (!marker || item > 0 || !PLAIN_TEXT_LINE.test(marker[4]!)) return null;
     // An ordered marker interrupts a paragraph only when it is 1 (CommonMark 5.2).
     if (paragraph && marker[2] !== undefined && Number(marker[2]) !== 1) return null;
@@ -2995,7 +3058,7 @@ function lastBlockMayHoldHtml(text: string): boolean {
     const start = text.lastIndexOf('\n', end - 1) + 1;
     const line = text.slice(start, end);
     if (/^[ \t]*\r?$/.test(line)) return false;
-    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(line.replace(/^ {0,3}/, '').replace(/[ \t]*\r?$/, ''))) return true;
+    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(trimEndCrAndBlanks(line.replace(/^ {0,3}/, '')))) return true;
     if (start === 0) return false;
     end = start - 1;
   }
@@ -3141,8 +3204,29 @@ function escapeHashInterruptedListFence(text: string): string {
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
 
-/** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string. */
-const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \t]*)\r?$/;
+/**
+ * hadron-internal#205 — a line indented four columns or more (a tab is to the next tab stop, so any leading tab), and what follows the indent. What
+ * `/^(?: {4,}| {0,3}\t)[ \t]*(.*)$/` gave, with the same groups: four spaces and then any blanks are the spaces of `{4,}` and the blanks after them, so
+ * the run is read by one `[ \t]*`, and `(.*)` starts at a character that is no blank (the blanks are all before it), so a carriage return that fails the
+ * match does not split the run between the two in every way (the old shape took time cubic in the run).
+ */
+const INDENTED_LINE = /^(?: {4}| {0,3}\t)[ \t]*((?:[^ \t\r\n\u2028\u2029].*)?)$/;
+/**
+ * hadron-internal#205 — a list marker, the blanks after it and the rest of the line: what `/^([-*+]|(\d{1,9})[.)])([ \t]+)(.*)$/` gave, with the same
+ * groups. The rest starts at a character that is no blank, as the old pattern's did (its `[ \t]+` took every blank), so a carriage return that fails
+ * the match does not hand the run to `.*` one blank at a time.
+ */
+const LIST_MARKER_REST = /^([-*+]|(\d{1,9})[.)])([ \t]+)((?:[^ \t\r\n\u2028\u2029].*)?)$/;
+/** Test seams for the two patterns above, compared with the ones they replaced (bodyEndBlankRun205.test.ts). */
+export const indentedLineForTests = INDENTED_LINE;
+export const listMarkerRestForTests = LIST_MARKER_REST;
+
+/** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string.
+ * hadron-internal#205 — the blanks after the info string follow a character of it (`(?:…{1,40}[ \t]*)?`), not a second `[ \t]*` beside the first: the same
+ * lines match, but a long run of blanks that a carriage return then fails is no longer split between the two in every way. */
+const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*(?:[A-Za-z0-9_+.-]{1,40}[ \t]*)?)\r?$/;
+/** Test seam for the pattern above, compared with the one it replaced (bodyEndBlankRun205.test.ts). */
+export const hashFenceOpenerForTests = HASH_FENCE_OPENER;
 /**
  * #6580 — a line of prose after the opener: it starts with a letter and holds none of the characters that start or change a block or an inline.
  * Deliberately narrow and fail-open: ASCII letters only, at most 200 characters, and no blank line; anything else leaves the body as authored (the

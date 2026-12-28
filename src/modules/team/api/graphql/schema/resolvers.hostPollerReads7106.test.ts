@@ -144,7 +144,7 @@ async function oneByOne(ctx: Context, hostId: string): Promise<EligibleDeliveryW
           AND (n.data -> 'authorWorkerId') IS DISTINCT FROM ${JSON.stringify(w.id)}::jsonb
           AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    out.push({ workerId: w.id, workerName: w.name, token, channels: list });
+    out.push({ workerId: w.id, workerName: w.name!, token, channels: list });
   }
   return out;
 }

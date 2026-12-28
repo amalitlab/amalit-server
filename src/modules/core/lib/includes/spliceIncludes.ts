@@ -26,9 +26,31 @@ export const BROKEN_INCLUDE_NOTICE = '[Include unavailable]';
 /** Node types whose body is a literal record, never a template: an include-shaped string in one is text (#2041). */
 export const INCLUDE_LITERAL_NODE_TYPES: ReadonlySet<string> = new Set(['chat-message', 'record']);
 
+/**
+ * amalit-server#8314 (cor:dmo:020:04): a run's output and the nodes a run creates are `info`, and stay literal: the run stamps the
+ * run's id in `data.appRunId` (the headless output writer and `amalit_create_node` both do), and a body so stamped is text, as a `record`
+ * body is. Run output is model-produced text; read as a template, an include-shaped string in it would be spliced. The marker is a
+ * `data` key of the node, no new node type; whoever may write the node may also change its type, so it holds no less than the type did.
+ */
+export const RUN_WRITTEN_DATA_KEY = 'appRunId';
+
+/** True when a node's body is literal text, never a template: by its type (#2041) or by the run that wrote it (#8314). */
+export function isIncludeLiteralNode(node: { nodeType?: string | null; data?: unknown }): boolean {
+  if (node.nodeType && INCLUDE_LITERAL_NODE_TYPES.has(node.nodeType)) return true;
+  const data = node.data;
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+  const stamp = (data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY];
+  return typeof stamp === 'string' && stamp !== '';
+}
+
 /** `content` is the live row's decrypted text; `memory` is kept so a past revision can be decrypted with the same authorized context. */
 export interface IncludeTarget { id: string; memoryId: string; content: string | null; revSeq: number; memory: { id: string; isEncrypted: boolean } }
-type Target = IncludeTarget;
+/**
+ * amalit-server#9015 (QAIS = A) — a target as a read loads it: the LIVE row's type and decrypted `data` travel with
+ * it, so the splice can tell a literal node (`isIncludeLiteralNode`) from a template. Judged on the live row whatever
+ * revision a tag selects: a `rev=N` pin of a node that is literal now is literal, and the reverse.
+ */
+interface Target extends IncludeTarget { nodeType: string | null; data: unknown }
 
 /**
  * Per-request lookups, and nothing else. It holds a reader's authorized
@@ -66,6 +88,14 @@ export interface SpliceOptions {
    */
   literalGuard?: string;
   /**
+   * amalit-server#9015 (QAIS = A) — when set, the text of every included literal node (`isIncludeLiteralNode`) is
+   * kept out of the spliced text: it is pushed onto `bodies` and its place holds `guard`, its index, `guard`, so a
+   * later Mustache render cannot read any of it (tags, variables, sections, a delimiter change made around it). The
+   * caller puts the bodies back after the render (`restoreLiteralBodies`). Unset, the body is spliced as stored,
+   * which is already exactly as stored for a caller that renders nothing.
+   */
+  literalBodies?: LiteralBodies;
+  /**
    * Incremented once for each include that resolved to the notice (missing, unreadable, cyclic, too deep, no
    * qualifying revision). The resolver's own verdict, so a caller never has to infer failure by searching the
    * spliced text for the notice, which a successful target may legitimately contain.
@@ -96,6 +126,18 @@ function openSealed(content: string | null, memory: { id: string; isEncrypted: b
   }
 }
 
+/** `openSealed` for a whole target row: its content and its `data` (the run stamp, #9015), or undefined if either fails. */
+function openSealedRow(
+  content: string | null, data: unknown, memory: { id: string; isEncrypted: boolean },
+): { content: string | null; data: unknown } | undefined {
+  try {
+    const opened = decryptNodeFields({ content, data: data as never }, memory);
+    return { content: opened.content ?? null, data: opened.data ?? null };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The stored text of a node the reader may read, or null for missing, deleted, unreadable and keyless-encrypted alike. */
 async function lookupTarget(
   db: Db, access: Record<string, unknown>, memo: IncludeReadMemo, memoryId: string, loc: string, targetId?: string,
@@ -112,15 +154,19 @@ async function lookupTarget(
     hit = (async () => {
       const node = await db.node.findFirst({
         where: { ...(targetId ? { id: targetId } : { loc }), memoryId, deletedAt: null, AND: [access, { memory: { deletedAt: null } }] },
-        select: { id: true, memoryId: true, content: true, revSeq: true, memory: { select: { id: true, isEncrypted: true } } },
+        select: {
+          id: true, memoryId: true, content: true, revSeq: true, nodeType: true, data: true,
+          memory: { select: { id: true, isEncrypted: true } },
+        },
       });
       if (!node) return null;
       const memory = { id: node.memoryId, isEncrypted: node.memory?.isEncrypted === true };
-      const base = { id: node.id, memoryId: node.memoryId, revSeq: node.revSeq, memory };
-      if (!memory.isEncrypted) return { ...base, content: node.content };
+      const base = { id: node.id, memoryId: node.memoryId, revSeq: node.revSeq, nodeType: node.nodeType ?? null, memory };
+      if (!memory.isEncrypted) return { ...base, content: node.content, data: node.data };
       if (!sessionKeyCache.getByMemoryId(memory.id)) return null;
-      const text = openSealed(node.content, memory);
-      return text === undefined ? null : { ...base, content: text };
+      // #9015: `data` holds the run stamp, so it is opened with the content; either failing is the same "can't resolve".
+      const opened = openSealedRow(node.content, node.data, memory);
+      return opened === undefined ? null : { ...base, ...opened };
     })();
     memo.targetByAddress.set(key, hit);
   }
@@ -132,7 +178,7 @@ async function lookupTarget(
 
 /** The stored text of one past revision of `target`, or null. History is never resolved against today's targets. */
 async function lookupRevision(
-  db: Db, memo: IncludeReadMemo, target: Target, revNo: number, budget?: ResolutionBudget,
+  db: Db, memo: IncludeReadMemo, target: IncludeTarget, revNo: number, budget?: ResolutionBudget,
 ): Promise<string | null> {
   const key = `${target.id}\u0000${revNo}`;
   let hit = memo.revisionByKey.get(key);
@@ -174,7 +220,7 @@ async function lookupRevision(
  * an encrypted memory is NOT_APPLICABLE.
  */
 async function approvedText(
-  db: Db, target: Target, pinned: number | undefined, budget?: ResolutionBudget,
+  db: Db, target: IncludeTarget, pinned: number | undefined, budget?: ResolutionBudget,
 ): Promise<{ revNo: number; text: string } | null> {
   // Not memoized, so every approved tag pays for its work. The approval helpers charge each query they run
   // and each text they load (the search's verdicts and the chosen revision's alike), so a long approval
@@ -202,7 +248,7 @@ async function approvedText(
  * revision's signature re-counted by the caller. Every query is charged to `budget` before it runs.
  */
 async function revisionCoveredForPrunedSignedPin(
-  db: Db, target: Target, pinned: number, budget?: ResolutionBudget,
+  db: Db, target: IncludeTarget, pinned: number, budget?: ResolutionBudget,
 ): Promise<number | null> {
   if (target.memory.isEncrypted || pinned >= target.revSeq) return null;
   budget?.chargeLookup(2);
@@ -323,6 +369,42 @@ export async function selectIncludeRevision(
   return { revNo: target.revSeq, text: target.content ?? '' };
 }
 
+/** The bodies `SpliceOptions.literalBodies` holds out of a render, and the per-render guard that marks their places. */
+export interface LiteralBodies { guard: string; bodies: string[] }
+
+/** #9015: an included literal node's selected text, as stored: spliced in, or held out of the render behind a placeholder. */
+function placeLiteralBody(opts: SpliceOptions, text: string): string {
+  const held = opts.literalBodies;
+  // Charged as spliced text either way: it reaches the output, and the placeholder must not make it free (#40).
+  opts.budget?.chargeSpliced(text);
+  if (!held) return text;
+  // The body itself needs no guard check: it goes back after every restore, so none runs over its text. Every
+  // text the render does see is checked (`spliceWithin`, and the view in `compileTemplate`).
+  held.bodies.push(text);
+  return `${held.guard}${held.bodies.length - 1}${held.guard}`;
+}
+
+/**
+ * #9015 — put the bodies `placeLiteralBody` held out back into the rendered text. A section may have dropped a
+ * placeholder or repeated it; each one placed is charged as rendered output, since the render only paid for the
+ * placeholder (#40). A placeholder that does not name a held body cannot come from the splice (every text the render
+ * saw was checked for the guard), so it is an error, never text.
+ */
+export function restoreLiteralBodies(text: string, held: LiteralBodies, budget?: ResolutionBudget): string {
+  if (held.bodies.length === 0 && !text.includes(held.guard)) return text;
+  const parts = text.split(held.guard);
+  if (parts.length % 2 === 0) throw new Error('literal body placeholder is unbalanced');
+  let out = parts[0]!;
+  for (let i = 1; i < parts.length; i += 2) {
+    const index = /^\d+$/.test(parts[i]!) ? Number(parts[i]) : -1;
+    const body = held.bodies[index];
+    if (body === undefined) throw new Error('literal body placeholder names no body');
+    budget?.chargeRendered(body);
+    out += body + parts[i + 1]!;
+  }
+  return out;
+}
+
 function unresolved(opts: SpliceOptions): string {
   if (opts.broken) opts.broken.count += 1;
   // The notice is served text: the same bytes for every cause, so it reveals nothing about the target.
@@ -367,6 +449,9 @@ async function expandTag(
   const selected = await selectIncludeRevision(db, memo, target, settings, opts.budget);
   if (!selected) return unresolved(opts);
   if (!settings.approved && !settings.signed && settings.rev === undefined && target.content == null) return '';
+  // #9015 (QAIS = A): a literal node's text is placed exactly as stored. Its own tags are not followed, and with
+  // `literalBodies` its text is held out of the render that follows.
+  if (isIncludeLiteralNode(target)) return placeLiteralBody(opts, selected.text);
   // Rendered per traversal: this node's ancestors and depth travel with it.
   return spliceWithin(db, access, memo, opts, selected.text, target.memoryId, new Set([...trail, target.id]), level + 1);
 }
@@ -378,6 +463,7 @@ async function spliceWithin(
   const guard = opts.literalGuard;
   // The guard must be absent from every text it will be restored out of, whether or not that text has a tag.
   if (guard && content.includes(guard)) throw new LiteralGuardCollision();
+  if (opts.literalBodies && content.includes(opts.literalBodies.guard)) throw new LiteralGuardCollision();
   // #40: every piece of text that reaches the output is charged where it is appended, as UTF-8 and
   // before anything is assembled or parsed. A nested result is made of its own charged pieces, so
   // it is not charged again; each repetition of a target (a diamond) is charged once per tag.
@@ -443,12 +529,12 @@ export async function spliceIncludes(
   db: Db, access: Record<string, unknown>, content: string, includer: { id?: string; memoryId: string },
   opts: SpliceOptions = {},
 ): Promise<string> {
-  const bounded = opts.budget ? opts : { ...opts, budget: new ResolutionBudget() };
+  const budget = opts.budget ?? new ResolutionBudget();
   // The root text is loaded text like every text an include loads (hadron-internal#42): charged before it is
   // masked or its tags are located, so that work is bounded by the loaded limit. async, so a refusal rejects.
-  bounded.budget!.chargeLoaded(content);
+  budget.chargeLoaded(content);
   return spliceWithin(
-    db, access, opts.memo ?? new IncludeReadMemo(), bounded, content, includer.memoryId,
+    db, access, opts.memo ?? new IncludeReadMemo(), { ...opts, budget }, content, includer.memoryId,
     new Set(includer.id ? [includer.id] : []), 1,
   );
 }

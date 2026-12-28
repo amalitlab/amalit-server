@@ -51,7 +51,14 @@ describe('#48 MCP: an unreadable node answers as a missing one', () => {
     expect(norm(await call('amalit_get_node', { urn: hiddenUrn }), hiddenUrn)).toBe(missing);
     const byId = await call('amalit_get_node', { urn: hiddenId });
     expect(byId).not.toContain('body48');
-    expect(norm(byId, hiddenId)).toBe(norm(await call('amalit_get_node', { urn: generateId() }), 'REF'));
+    const missingId = generateId();
+    expect(norm(byId, hiddenId)).toBe(norm(await call('amalit_get_node', { urn: missingId }), missingId));
+  });
+
+  it('amalit_get_node: a node the caller reads is served by URN (the control for the pin above); an id is refused by its shape alone', async () => {
+    expect(await call('amalit_get_node', { urn: sourceUrn })).toContain('body48');
+    // The tool takes a URN only, so the by-id comparison above meets the shape refusal before any lookup, for a readable node too.
+    expect(norm(await call('amalit_get_node', { urn: sourceId }), sourceId)).toBe(norm(await call('amalit_get_node', { urn: hiddenId }), hiddenId));
   });
 
   it('amalit_update_node inline edges: an unreadable target gives "Edge target not found", as a missing one does, and writes no edge', async () => {

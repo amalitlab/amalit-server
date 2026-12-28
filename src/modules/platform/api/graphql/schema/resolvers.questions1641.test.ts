@@ -10,7 +10,7 @@ import { GraphQLError } from 'graphql';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { lockWaitersBehind, waitUntilWaitingBehind } from '../../../../../shared/test/lockWait.js';
+import { backendPid, lockWaitersBehind, waitUntilWaitingBehind } from '../../../../../shared/test/lockWait.js';
 import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
@@ -244,8 +244,7 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question.log' } })).toBe(0);
   });
 
-  let holderPid = 0;
-  const waitForRootSeqWaiter = async (pid: number): Promise<void> => {
+  const waitForRootSeqWaiter = async (holderPid: number, pid: number): Promise<void> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       // #8117: an advisory wait behind the holder, directly or queued behind another waiter.
@@ -263,15 +262,15 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     // Hold the memory's root-sequence key: a root create asks for it AFTER its in-transaction gate, so the create passes the gate and then waits.
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const isLocked = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const isLocked = new Promise<number>((r) => { locked = r; });
     const holder = db.$transaction(async (tx) => {
-      holderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      const pid = await backendPid(tx);
       await lockRootSiblings(tx, memory.id);
-      locked();
+      locked(pid);
       await held;
     }, { timeout: 30_000 });
-    await isLocked;
+    const holderPid = await isLocked;
 
     const observed = observeTransactionBackend(db);
     const create = createLog({ defaultDeciders: [reader.id] }, reader.id, { db: observed.db });
@@ -287,7 +286,7 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     try {
       const pid = await observed.backendFor(create);
       // The create is past its gate and waiting for the root-sequence key the holder owns.
-      await waitForRootSeqWaiter(pid);
+      await waitForRootSeqWaiter(holderPid, pid);
       demotion = db.$transaction(async (tx) => {
         demotionPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
         await tx.appMember.update({ where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' } });

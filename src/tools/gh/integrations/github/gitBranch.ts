@@ -1,4 +1,5 @@
 import { execGit } from './execGit.js';
+import { execGitConfigWrite } from './gitConfigWrite.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 
 /** True if `ref` resolves in the repo at `cwd`. */
@@ -90,12 +91,12 @@ export async function prepareWriteBranch(
   } else if (originExists) {
     // Remote branch exists but we've never checked it out locally — create a
     // local branch tracking it.
-    await execGit(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
+    await execGitConfigWrite(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
   } else {
     // Brand-new branch on both sides: fork it from the read branch (or the
     // remote default). `git push -u` (at the call sites) then publishes it.
     const base = await resolveBaseRef(localPath, baseBranch);
-    await execGit(['checkout', '-b', branch, ...(base ? [base] : [])], { cwd: localPath });
+    await execGitConfigWrite(['checkout', '-b', branch, ...(base ? [base] : [])], { cwd: localPath });
   }
 }
 

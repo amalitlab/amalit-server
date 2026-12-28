@@ -48,6 +48,8 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Defects', urn: `defects-${generateId()}.test` } });
   const app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   const otherApp = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'owner' } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   // Quinn's holder belongs only to the other App, so App A is not readable to that caller.

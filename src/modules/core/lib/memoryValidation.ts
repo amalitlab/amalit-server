@@ -17,6 +17,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isAbstractUnverified } from './contentHash.js';
 import { validateNodeAgainstSchema, NodeSchemaViolation } from './validateNodeAgainstSchema.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
+import { vectorIndexErrorCode } from './embedding/errorCode.js';
 import type { MemorySchema } from './memorySchema.js';
 
 /** The validation checks. Mirrors the GraphQL MemoryValidationCheck enum. */
@@ -275,8 +276,8 @@ export async function validateMemoryNodes(
         kind: 'EMBED_FAILED',
         nodeId: node.id,
         nodeLoc: node.loc,
-        // `?.trim() ||` (not `??`) so a blank message doesn't render empty.
-        detail: node.embeddingError?.trim() || 'unknown',
+        // A code, never stored text; a blank or pre-code value reads `unknown` (cor:api:260:01).
+        detail: vectorIndexErrorCode(node.embeddingError) ?? 'unknown',
       });
     }
     const schemaVerdict = judgeNodeSchema(

@@ -1,4 +1,5 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
@@ -49,7 +50,8 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { refNamesNothing, refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppGateRefusal, appNotFound } from '../../../lib/auth/workerRead.js';
-import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, ensureWorkerWorkspace, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { resolveWorkerWorkspaceById } from '../../../lib/workerWorkspace.js';
 import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.js';
 import { eventActor } from '../../../lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -59,7 +61,7 @@ import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
 import { trackUsageWrite } from '../../../../../shared/lib/pendingUsageWrites.js';
 import {
-  HANDOFFS_PARENT_LOC,
+  handoffsParentLocIn,
   HANDOFF_SESSION_KEY,
   nextHandoffLoc,
   newestHandoff,
@@ -81,8 +83,9 @@ import {
   AgentNotFoundError,
   AppNotFoundError,
   AmbiguousLegacyUrnError,
+  WorkerNotFoundError,
 } from '../../../../../shared/lib/entityRef/errors.js';
-import { triggerManualRun } from './resolvers.appRun.js';
+import { assertLaunchEntryVisible, triggerManualRun } from './resolvers.appRun.js';
 import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
@@ -112,7 +115,12 @@ import {
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
-import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
+import {
+  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp,
+  workerSessionCredentialEnabled, type WorkerSessionCredentialLineage,
+} from '../../../lib/workerSessionCredential.js';
+import { hostLaunchConsentLive } from '../../../lib/hostLaunchConsent.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireAgentBindable, resolveBindableAgentRef } from '../../../lib/auth/agentSessionBind.js';
 import { readAgentBindBriefing } from '../../../lib/bootPrompt/agentBind.js';
@@ -134,7 +142,7 @@ import {
   toCandidates,
   writeResumeClaim,
 } from '../../../lib/resumeClaims.js';
-import { lapsedResumeVerdict, resumeOwnLapsedSessionInTx } from '../../../lib/ownWorkerSessions.js';
+import { hostAsShown, lapsedResumeVerdict, resumeOwnSessionFromHostInTx, type DrivenElsewhere } from '../../../lib/ownWorkerSessions.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -252,6 +260,11 @@ type LaunchCtx = {
   grant: LoadedGrant; issuedBy: 'platform' | 'manager'; hold: { holdUserId: string | null; holdAt: Date | null };
   /** #4291: the settings the start named (`family`, and `model` and `effort` when it carried them): what a bind that reports none runs as. #4306: empty when the bind said the start did not apply them. */
   args: { family?: string; model?: string; effort?: string };
+  /**
+   * amalit-server#8996: set only on a redemption (`redeemLaunchGrant`, no bearer): the holder's live host launch permission
+   * for the grant's host when it was read, or null when there was none. Undefined on a holder's-token launch.
+   */
+  consentId?: string | null;
 };
 
 const launchGrantInvalid = () =>
@@ -408,7 +421,18 @@ const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   FORBIDDEN: 'The holder may no longer hold this worker.',
   WORKER_RETIRED: 'The worker was retired.',
   APP_UNINSTALLED: 'The App was uninstalled.',
+  // amalit-server#8996 (FIT delta 1): a valid grant redeemed with no permission from its holder for its host fails the start
+  // with its reason, so whoever started the worker sees why.
+  NO_HOST_PERMISSION: 'The holder has not given this host permission to start their workers, or took it back.',
 };
+
+/** `RedeemLaunchGrantInput`: SessionInput's self-reported fields, the grant and the host; nothing that names an App or a link. */
+type RedeemLaunchGrantInput = Pick<SessionInput,
+  'id' | 'workerRef' | 'type' | 'repo' | 'branch' | 'prNumber' | 'language' | 'llmModel' | 'transcriptPath' | 'host' | 'tool' | 'family'
+  | 'effort' | 'accountLabel' | 'startSettingsApplied' | 'plan'> & { launchGrant: string; hostId: string };
+
+const noHostPermission = () =>
+  new GraphQLError('No host launch permission.', { extensions: { code: 'NO_HOST_PERMISSION' } });
 
 /**
  * cor:agt:070:08 / Holger's ruling A (Vera #10761): a host-launched agent binds with its HOLDER's own token and the
@@ -418,7 +442,10 @@ const LAUNCH_STATE_REFUSALS: Record<string, string> = {
  * reason and spends the grant; a grant that is unknown, expired, used or someone else's reads as one refusal and
  * changes nothing (no oracle, and no way to fail another's start).
  */
-async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>): Promise<T> {
+async function withLaunch<T>(
+  given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>,
+  redeemed?: { grant: LoadedGrant; consentId: string | null },
+): Promise<T> {
   // #7466: `type` is a String on the wire and a SessionType in the database. A value that is none of the four is the caller's
   // mistake, answered here, before anything is read or written (a working memory made for the bind, a launch grant spent), and
   // never quoting the value sent (#5225). Omitted or null still means DEVELOPER. The SDL type stays String: an enum would be a
@@ -437,7 +464,8 @@ async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: Ses
     throw new GraphQLError('A launch cannot be forced: a worker with a live session is not started again.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
   const now = new Date();
-  const grant = await loadLiveGrant(ctx.db, given.launchGrant, now);
+  // amalit-server#8996: a redemption's grant was loaded and judged by `redeemLaunchGrant`, and `ctx` is its holder's.
+  const grant = redeemed ? redeemed.grant : await loadLiveGrant(ctx.db, given.launchGrant, now);
   if (!grant || grant.holderUserId !== ctx.userId) throw launchGrantInvalid();
   const op = await ctx.db.hostOperation.findUniqueOrThrow({ where: { id: grant.operationId }, select: { issuedBy: true, holdUserId: true, holdAt: true, args: true } });
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
@@ -449,8 +477,10 @@ async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: Ses
     // worker's last-used record and the task's applied stamp hold only what the bind itself reports. Emptied here, the
     // one place the start's args enter a bind, so no later read of `launch.args` can inherit by another path.
     args: given.startSettingsApplied === false ? {} : { family: str(opArgs.family), model: str(opArgs.model), effort: str(opArgs.effort) },
+    ...(redeemed ? { consentId: redeemed.consentId } : {}),
   };
   try {
+    if (launch.consentId === null) throw noHostPermission();
     return await run({ ...given, workerRef: given.workerRef ?? grant.workerId }, launch);
   } catch (e) {
     const code = e instanceof GraphQLError ? String(e.extensions?.code ?? '') : '';
@@ -556,20 +586,20 @@ export async function writeSessionHandoff(
   // (An encrypted working memory would hide the envelope and re-write — worker
   // memories are provisioned unencrypted, and the same limitation already
   // applies to the continuity status.)
-  const worker = await ctx.db.worker.findUniqueOrThrow({
-    where: { id: workerId },
-    select: { memoryId: true },
-  });
-  if (worker.memoryId) {
-    const newest = await newestHandoff(ctx.db, worker.memoryId);
+  // #8882: in the Worker's workspace (lib/workerWorkspace.ts): the App's shared memory under `workers:<id>:` for a
+  // main-Agent Worker with no memory of its own.
+  const current = await resolveWorkerWorkspaceById(ctx.db, workerId);
+  if (current) {
+    const newest = await newestHandoff(ctx.db, current.memoryId, handoffsParentLocIn(current.locPrefix));
     if (newest && handoffSessionId(newest.data) === sessionId) return;
   }
 
   try {
     const worker = await ctx.db.worker.findUniqueOrThrow({
       where: { id: workerId },
-      select: { id: true, name: true, slug: true, memoryId: true, appId: true },
+      select: { id: true, name: true, slug: true, appId: true, app: { select: { urn: true } } },
     });
+    const shown = workerDisplayName(worker, worker.app.urn); // #8827: a nameless Worker is named by its URN
 
     // AUTHORITY. The caller has already cleared `requireSessionWriteAccess` on
     // the session being ended, and the target memory is DERIVED from the worker
@@ -594,20 +624,10 @@ export async function writeSessionHandoff(
     // rather than refusing: refusing would mean a worker unlucky at cast can
     // NEVER write a handoff, which is a permanent gap created by a transient
     // failure.
-    let memoryId = worker.memoryId;
-    if (!memoryId) {
-      const app = await ctx.db.app.findUniqueOrThrow({
-        where: { id: worker.appId },
-        select: {
-          id: true, name: true, urn: true,
-          organizationId: true, ownerUserId: true, uninstalledAt: true,
-        },
-      });
-      memoryId = await provisionWorkerMemory(ctx, app, worker);
-      if (!memoryId) {
-        throw new Error(`worker ${worker.id} has no working memory and provisioning it failed`);
-      }
-    }
+    // #8882: or the main Agent's Worker's prefix of the App's shared memory, which is never provisioned per Worker.
+    const workspace = await ensureWorkerWorkspace(ctx, worker.id);
+    const memoryId = workspace.memoryId;
+    const parentLoc = handoffsParentLocIn(workspace.locPrefix);
 
     // The parent carries the convention for a human reading the sequence in the
     // portal. Created on first handoff, like the team chat's own root — and
@@ -615,19 +635,19 @@ export async function writeSessionHandoff(
     // (loc, memoryId).
     // loc-scope-ok: scoped to one memory by id.
     const parent = await ctx.db.node.findFirst({
-      where: { memoryId, loc: HANDOFFS_PARENT_LOC, deletedAt: null },
+      where: { memoryId, loc: parentLoc, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
       await writeNodeCore(
         {
           memoryId,
-          loc: HANDOFFS_PARENT_LOC,
+          loc: parentLoc,
           name: 'handoffs',
           nodeType: 'record',
-          description: `Handoff records for ${worker.name}, newest last — one per closed worker session.`,
+          description: `Handoff records for ${shown}, newest last — one per closed worker session.`,
           content:
-            `# Handoffs — ${worker.name}\n\n` +
+            `# Handoffs — ${shown}\n\n` +
             'One child per closed worker session, newest last, written by ' +
             '`endSession(handoff:)`.\n\n' +
             'Starting a session as this worker returns the newest child ' +
@@ -646,14 +666,14 @@ export async function writeSessionHandoff(
     }
 
     const at = new Date();
-    const loc = await nextHandoffLoc(ctx.db, memoryId, at);
+    const loc = await nextHandoffLoc(ctx.db, memoryId, at, parentLoc);
     await writeNodeCore(
       {
         memoryId,
         loc,
-        name: loc.slice(HANDOFFS_PARENT_LOC.length + 1),
+        name: loc.slice(parentLoc.length + 1),
         nodeType: 'record',
-        description: `Handoff from ${worker.name}'s session ${sessionId.slice(0, 8)}.`,
+        description: `Handoff from ${shown}'s session ${sessionId.slice(0, 8)}.`,
         content: body,
         // The writing session, which is what lets a later bind tell a CURRENT
         // handoff from a stale one it never replaced.
@@ -898,6 +918,18 @@ function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel |
 }
 
 /**
+ * #8433 (SECURITY seat P3-1): a resume now stores the caller's `host` in `lastDrivenFromHost` and echoes it back in the
+ * refusal, so it is bounded once, before any claim is read or spent: no NUL or unpaired surrogate (what a text column
+ * cannot hold),
+ * and at most 255 characters (a hostname's own limit). A blank host is not an error: it sends none.
+ */
+function refuseUnstorableHost(host: string | null | undefined): void {
+  if (host != null && (host.length > 255 || refHasUnstorableChars(host))) {
+    throw new GraphQLError('host must be at most 255 characters and hold no NUL or unpaired surrogate.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
+/**
  * #6601 (cor:agt:060:04): a blank model is not a model. Refused before any write on every session model report; omitted or
  * null is no report and leaves the recorded one as it was.
  */
@@ -927,6 +959,13 @@ type ResumeSessionInput = {
    * or a worker URN (cor:api:140:01).
    */
   expectedWorkerRef?: string | null;
+  /**
+   * #8433: the informed takeover of a live open session last driven from another host (#940's contract). Without it a
+   * resume from another host refuses SESSION_DRIVEN_ELSEWHERE; with it the resume passes and records the new host.
+   */
+  force?: boolean | null;
+  /** #8673: the driver the caller was shown, so a takeover is refused when another has driven the session since. */
+  expectedDrivenFrom?: string | null;
 };
 
 /**
@@ -963,6 +1002,35 @@ const resumeRefused = (dormant: boolean) =>
         'its hard expiry or has ended, or another session of the worker is live. Nothing was bound.',
     { extensions: { code: 'RESUME_REFUSED', dormant } },
   );
+
+/**
+ * #8433 (hrn:node:hadronmemory.com:specs:cor:agt:020:03, Proposed clause; QABL = allow, Holger 2026-12-24) — the caller's own
+ * OPEN session is live and was last driven from another host. A guard against honest duplicates (two relays recovering one
+ * session from copied state), NOT fencing: the host is self-reported, and the fencing is the per-session credential, until
+ * which this stands. `drivenFrom` is the compared host (`lastDrivenFromHost`, else `host`) and `lastSeenAt` the session's own
+ * derived activity: both are about the caller's own session, judged only after ownership, so it says nothing of anyone else's
+ * and no one without standing ever sees it (NOTHING_TO_RESUME, byte for byte). Nothing was written, and a claim redeemed is
+ * left UNSPENT, so the retry with `force: true` redeems the same one.
+ *
+ * #8673: the same code answers a retry whose `expectedDrivenFrom` no longer names the driver ("Takeover is informed and
+ * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none; the text then
+ * says to leave `expectedDrivenFrom` out, deliberately: there is no driver to name, so that retry drops the compare (and
+ * with no recorded host the host guard has nothing to hold out either). A rotation never gets here: it starts a new session.
+ */
+const sessionDrivenElsewhere = (e: DrivenElsewhere) => {
+  // #8738: the stored host is echoed without control characters (output only: the stored value is not rewritten and the stored-value comparison is as it was; `hostAsShown` names the one amendment).
+  const drivenFrom = e.drivenFrom === null ? null : hostAsShown(e.drivenFrom);
+  return new GraphQLError(
+    (e.changed
+      ? `That session's driver is not the one you named: ${drivenFrom === null ? 'it records none' : `it was last driven from ${drivenFrom}`}. ` +
+        'Nothing was bound and any resume claim is unspent. If you still mean to take it over, resume again with force, ' +
+        'naming the driver shown here (with no driver recorded, leave expectedDrivenFrom out); '
+      : `That session is live and was last driven from another host (${drivenFrom}). Nothing was bound and any resume claim ` +
+        'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ') +
+      'this refusal is a guard against duplicates, not fencing, and holds only until the per-session credential is in effect.',
+    { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
+  );
+};
 
 /**
  * #3822 (cor:agt:020:03; Vera's FIT and ruling on the issue) — the caller named the worker it expects to recover, nothing
@@ -1036,7 +1104,11 @@ export const sessionMutations = {
      * refused. It is not in the SDL, so no GraphQL caller can set or clear it; that door keeps `agentRef`'s read gate, where
      * the Agent is provenance and nothing is served.
      */
-    startSession: async (_: unknown, { input: given, agentBindGate }: { input: SessionInput; agentBindGate?: true }, ctx: Context) => withLaunch(given, ctx, async (input, launch) => {
+    startSession: async (
+      _: unknown,
+      { input: given, agentBindGate, redeemed }: { input: SessionInput; agentBindGate?: true; redeemed?: { grant: LoadedGrant; consentId: string | null } },
+      ctx: Context,
+    ) => withLaunch(given, ctx, async (input, launch) => {
       // #928: optional persona link. `agentRef` (PK or URN, cor:api:140)
       // resolves to Session.agentId. Gate mirrors Query.agent's read gate —
       // a PUBLIC agent attaches for any caller, otherwise owner / org member
@@ -1372,7 +1444,7 @@ export const sessionMutations = {
           });
           const who = holder?.handle ?? holder?.githubUsername ?? worker.heldByUserId;
           throw new GraphQLError(
-            `The name "${worker.name}" is held by ${who}. A held name is not freed by a worker session ending, ` +
+            `The name "${workerDisplayName(worker, null)}" is held by ${who}. A held name is not freed by a worker session ending, ` +
               'and this cannot be forced — cast your own worker instead ' +
               '(the holder, or an App/org admin, can release it).',
             {
@@ -1610,7 +1682,9 @@ export const sessionMutations = {
       // Without them a loss could commit beside it: the door would not see the new credential, nor the bind the loss.
       // #7430: a bind over MCP gets no credential: its answer is a chat transcript, no place to hand a secret back once. It
       // rests on the same standing (the bind gate re-judges it below), so it holds the same anchors and rows.
-      const credentialLineage = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx) : null;
+      // amalit-server#8996: a redemption's credential descends from the host launch permission it was redeemed under.
+      const credentialLineage: WorkerSessionCredentialLineage | null = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx)
+        : workerId && appId && launch?.consentId ? { kind: 'launch-consent', consentId: launch.consentId } : null;
       const restsOnStanding = !!launch || credentialLineage !== null || (!!agentBindGate && agentId !== undefined);
       const launchAnchors: AuthorityAnchor[] = [];
       if (restsOnStanding && appId && ctx.userId) {
@@ -1637,6 +1711,10 @@ export const sessionMutations = {
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
         issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
+        // amalit-server#8996: a redemption holds the permission it is redeemed under FOR SHARE right after the anchors, before
+        // any row, as a withdrawal takes it FOR UPDATE before the sessions and credentials it ends: one commits wholly before
+        // the other.
+        if (launch?.consentId && !(await hostLaunchConsentLive(tx, launch.consentId, true))) throw noHostPermission();
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily
         // checked lifecycle. Recheck the settled App in the transaction before
@@ -2015,6 +2093,8 @@ export const sessionMutations = {
             });
           }
         }
+        // amalit-server#8996: a redemption exists to answer its credential; one that would bind without it binds nothing.
+        if (launch?.consentId && issuedCredential === null) throw new Error('A redeemed launch issued no credential');
         if (supersedes.length > 0) {
           const ids = supersedes.map((r) => r.id).filter((id) => id !== created.id);
           const endedAt = new Date();
@@ -2033,7 +2113,54 @@ export const sessionMutations = {
       }));
       for (const id of supersededIds) sessionKeyCache.evict(id);
       return attachIssuedCredential(bound, issuedCredential);
-    }),
+    }, redeemed),
+
+    /**
+     * amalit-server#8996 (S5 of #1880; QME A): a host-launched agent redeems its launch grant with NO bearer: the grant is
+     * the only credential, good for this one act. Checked as a holder's-token launch is (`withLaunch`), plus the holder's
+     * live permission for the grant's host; it binds on the holder's behalf in the transaction that spends the grant and
+     * answers the session's credential once (`issued_via = 'launch'`). Refused, the grant unspent, while the credential is
+     * not accepted (WORKER_SESSION_CREDENTIAL_ENABLED off: FIT delta 4) and whenever any bearer is presented (a host key
+     * never redeems). One refusal, LAUNCH_GRANT_INVALID, for a grant unknown, used, expired, or for another host or worker;
+     * a valid grant with no permission, or a changed world, fails the start with its reason (LAUNCH_REFUSED).
+     */
+    redeemLaunchGrant: async (_: unknown, { input: redeemInput }: { input: RedeemLaunchGrantInput }, ctx: Context) => {
+      if (!workerSessionCredentialEnabled()) {
+        throw new GraphQLError('Launch grants are not redeemed without a token yet: start the session with the holder\'s own token (startSession with launchGrant).', {
+          extensions: { code: 'LAUNCH_REDEEM_UNAVAILABLE' },
+        });
+      }
+      if (ctx.userId || ctx.appId || ctx.appKeyId || ctx.apiKeyId || ctx.workerCredential || ctx.impersonation || ctx.clientId) {
+        throw new GraphQLError('redeemLaunchGrant takes no bearer: the launch grant is its only credential.', { extensions: { code: 'REDEEM_TAKES_NO_BEARER' } });
+      }
+      const { hostId, ...given } = redeemInput ?? ({} as RedeemLaunchGrantInput);
+      if (typeof given.launchGrant !== 'string' || given.launchGrant === '' || typeof hostId !== 'string') {
+        throw new GraphQLError('redeemLaunchGrant needs input.launchGrant and input.hostId.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
+      const grant = await loadLiveGrant(ctx.db, given.launchGrant, new Date());
+      if (!grant || grant.hostId !== hostId) throw launchGrantInvalid();
+      // A worker named that is not the grant's is the same one refusal, judged on identity only, scoped to the grant's
+      // worker: no read of another worker or App, so the answer says nothing about either.
+      if (given.workerRef != null) {
+        const named = await resolveWorkerRefId(ctx.db, given.workerRef, { scope: { id: grant.workerId } }).catch((e: unknown) => {
+          if (e instanceof WorkerNotFoundError || e instanceof AppNotFoundError || e instanceof AmbiguousLegacyUrnError) return null;
+          throw e;
+        });
+        if (!named) throw launchGrantInvalid();
+      }
+      const consent = await ctx.db.hostLaunchConsent.findFirst({
+        where: { appId: grant.appId, hostId: grant.hostId, holderUserId: grant.holderUserId, withdrawnAt: null }, select: { id: true },
+      });
+      // On the holder's behalf: their user id and their platform roles as the user row holds them now, and nothing of this
+      // request's (no caches, no credential). The bind re-reads their standing under its locks (liveTxContext).
+      const holder = await ctx.db.user.findUnique({ where: { id: grant.holderUserId }, select: { roles: true, deletedAt: true } });
+      const holderCtx = {
+        ...withoutRequestCaches(ctx), userId: grant.holderUserId, roles: holder && !holder.deletedAt ? holder.roles : [],
+        // Nothing this anonymous request named about a session stands for the holder.
+        sessionId: undefined, sessionBindingRefused: undefined,
+      } as unknown as Context;
+      return sessionMutations.startSession({}, { input: given as SessionInput, redeemed: { grant, consentId: consent?.id ?? null } }, holderCtx);
+    },
 
     // #931: set a live session's mutable provenance fields mid-session — a PR
     // usually gets opened AFTER startSession already ran, so prNumber needs a
@@ -2207,7 +2334,9 @@ export const sessionMutations = {
      * contexts never both take one claim. Resuming an open session goes through the shared lifecycle gate, so a
      * moved name, lost App eligibility, a hard expiry, dormancy or another live session refuses RESUME_REFUSED
      * (#1966 review, Anne P2-1); a STARTED redemption that startSession refuses surfaces that refusal. Either way
-     * the claim is spent. A fast-path pool too large to decide on refuses RESUME_AMBIGUOUS rather than guessing.
+     * the claim is spent, except for SESSION_DRIVEN_ELSEWHERE (#8433): an open session that is live and was last
+     * driven from another host than the caller's `host` is refused before any write and leaves the claim unspent,
+     * unless `force`. The rotation (STARTED) is not affected. A fast-path pool too large to decide on refuses RESUME_AMBIGUOUS rather than guessing.
      * Nothing is ever posted or recorded on a refusal.
      */
     resumeSession: async (_: unknown, { input }: { input?: ResumeSessionInput | null }, ctx: Context) => {
@@ -2219,6 +2348,12 @@ export const sessionMutations = {
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
       refuseBlankModel(given.llmModel);
+      refuseUnstorableHost(given.host);
+      // #8673: a blank name would read as "none named" and drop the compare the caller asked for. Only compared, never
+      // stored, so it needs no length or character bound: a session may have started on a longer host than a resume sends.
+      if (given.expectedDrivenFrom != null && !given.expectedDrivenFrom.trim()) {
+        throw new GraphQLError('expectedDrivenFrom must not be blank: omit it to resume without naming the driver you were shown.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
       // #7987: a bad account label refuses before any claim is read or spent. It is recorded only on a session this
       // redemption STARTS (a rotation); an open session it resumes keeps the label of its start, never overwritten or filled.
       const accountLabel = accountLabelOrThrow(given.accountLabel);
@@ -2325,7 +2460,9 @@ export const sessionMutations = {
        * Resume an open session through the shared lifecycle gate (#1966 review, Anne P2-1), in ONE transaction with
        * the claim's consume when there is one: the gate re-reads ownership, the hold, current App eligibility, the
        * hard expiry, dormancy and "no other live session" under the App→Worker locks a bind takes, and its touch is
-       * guarded. A claim is spent even when the gate refuses (it was redeemed; the answer is the refusal).
+       * guarded. A claim is spent even when the gate refuses (it was redeemed; the answer is the refusal), with ONE
+       * exception (#8433): SESSION_DRIVEN_ELSEWHERE leaves it unspent, as WORKER_MISMATCH does, so the retry with
+       * `force` redeems the same claim.
        * A claim lost to a racing replacement or redemption rolls the whole act back and answers NOTHING_TO_RESUME.
        */
       const resumeOpen = async (sessionId: string, claimId: string | null) => {
@@ -2333,10 +2470,18 @@ export const sessionMutations = {
         // order the claim writer's Session -> Claim agrees with. A claim that turns out spent (a replacement or a
         // racing redemption won) rolls the gate's touch back with it.
         const lost = new Error('resume claim lost');
-        let verdict: 'OK' | 'REFUSED' | 'GONE';
+        let verdict: 'OK' | 'REFUSED' | 'GONE' | 'ELSEWHERE';
+        let elsewhere: DrivenElsewhere | null = null;
         try {
           verdict = await ctx.db.$transaction(async (tx) => {
-            const ok = await resumeOwnLapsedSessionInTx(ctx, tx, sessionId);
+            const outcome = await resumeOwnSessionFromHostInTx(ctx, tx, sessionId, { host: given.host, force: given.force === true, expectedDrivenFrom: given.expectedDrivenFrom });
+            // #8433: a live session driven from another host holds the resume out BEFORE the claim is consumed and
+            // before anything is written, so the claim stays unspent for the retry with force.
+            if (outcome.drivenElsewhere) {
+              elsewhere = outcome.drivenElsewhere;
+              return 'ELSEWHERE' as const;
+            }
+            const ok = outcome.reason === null;
             // #2086: only after the gate permits, inside its transaction, so a refusal or a lost claim writes nothing.
             if (ok) {
               const stored = await tx.session.findUniqueOrThrow({ where: { id: sessionId }, select: { tool: true } });
@@ -2358,6 +2503,7 @@ export const sessionMutations = {
           verdict = 'GONE';
         }
         if (verdict === 'GONE') throw nothingToResume();
+        if (verdict === 'ELSEWHERE') throw sessionDrivenElsewhere(elsewhere!);
         if (verdict === 'REFUSED') throw resumeRefused((await lapsedResumeVerdict(ctx, sessionId)) === 'DORMANT');
         return resumed(sessionId, 'RESUMED');
       };
@@ -3949,7 +4095,8 @@ export const sessionMutations = {
       // loc without a memory rejects as UrnNotQualifiedError.
       let resolvedNodeId: string;
       try {
-        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: false }));
+        // A render (no appRef) has no run: the caller's own read decides. A launch is judged below, where the run is known.
+        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: !appRef }));
       } catch (e) {
         if (e instanceof NodeNotFoundError || e instanceof UrnNotQualifiedError) {
           throw new GraphQLError(refusalText(e), { extensions: { code: 'NOT_FOUND' } });
@@ -3968,6 +4115,11 @@ export const sessionMutations = {
           extensions: { code: 'NOT_FOUND' },
         });
       }
-      return dispatch(emitNodeUrnV2(resolved.memory.urn, resolved.loc));
+      const entryNodeUrn = emitNodeUrnV2(resolved.memory.urn, resolved.loc);
+      if (appRef) {
+        await assertLaunchEntryVisible(ctx, { appRef, entryNodeUrn, runAsSelf }, () =>
+          new GraphQLError(refusalText(new NodeNotFoundError(ref)), { extensions: { code: 'NOT_FOUND' } }));
+      }
+      return dispatch(entryNodeUrn);
     },
 };

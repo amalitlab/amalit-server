@@ -132,8 +132,9 @@ describe('nested App read gates', () => {
 
   it('an anonymous caller cannot read an App-scoped PUBLIC knowledge memory', async () => {
     const appResult = await gql(undefined, direct, app.id);
+    // hadron-internal#110: the unreadable App answers as a missing one: null, no error.
     expect(appResult.data?.app).toBeNull();
-    expect(appResult.errors?.length).toBeGreaterThan(0);
+    expect(appResult.errors).toBeUndefined();
 
     const result = await gql(undefined, nested, publicMemory.id);
     expect(result.errors).toBeUndefined();

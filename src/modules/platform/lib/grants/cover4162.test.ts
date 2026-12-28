@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw } from './grantFixtures3668.js';
-import { seedTriggerWorld, triggerGrant, useCount, useEvents, type TriggerWorld } from './triggerGrantFixtures3483.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw } from '../../test/grantFixtures3668.js';
+import { seedTriggerWorld, triggerGrant, useCount, useEvents, type TriggerWorld } from '../../test/triggerGrantFixtures3483.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
 import { coverSql, coverableAction, findCoveringGrants, spendGrant, valueCovers, type CoverableAction } from './cover.js';
 

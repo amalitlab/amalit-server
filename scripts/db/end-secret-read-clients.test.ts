@@ -99,14 +99,14 @@ describe('endLiveSecretReadClients', () => {
 });
 
 describe('the read-client grant actions are one list (Bill, team chat #122006)', () => {
-  it('is secret.reveal today, a registered platform action; S5 (#4000) adds secret.use to it', async () => {
-    expect([...READ_CLIENT_GRANT_ACTIONS]).toEqual(['secret.reveal']);
+  it('is secret.reveal and secret.use (S5 #4000, cor:sec:010:03; #8528 also ends their grants on a secret\'s deletion), each a registered platform action', async () => {
+    expect([...READ_CLIENT_GRANT_ACTIONS]).toEqual(['secret.reveal', 'secret.use']);
     for (const name of READ_CLIENT_GRANT_ACTIONS) expect(await db.action.findUnique({ where: { name } })).not.toBeNull();
   });
   it('is the one place: the module names no action outside the list', () => {
     const src = readFileSync(new URL('../../src/modules/platform/lib/secrets/endReadClients.ts', import.meta.url), 'utf8');
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    expect(code.match(/'secret\.[a-z-]+'/g)).toEqual(['\'secret.reveal\'']);
+    expect(code.match(/'secret\.[a-z-]+'/g)).toEqual(['\'secret.reveal\'', '\'secret.use\'']);
     expect(code).toMatch(/g\.action IN \(\$\{Prisma\.join\(READ_CLIENT_GRANT_ACTIONS\)\}\)/);
   });
 });

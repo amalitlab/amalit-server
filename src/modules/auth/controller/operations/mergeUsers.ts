@@ -1,14 +1,16 @@
 import { planUserMerge } from './mergeUsersPlan.js';
+import { forgetSignIns, recordSignIn, recordUndatedAsMerged } from '../../lib/signIns/records.js';
+import { connectedSignIns } from '../../lib/signIns/strongSignIns.js';
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
-import { consumeUserMergeConsent, mayStartUserMerge, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
+import { consumeUserMergeConsent, mayStartUserMerge, mergeApprovalsStillEnough, mergeConsentAlreadyApplied, strongSignInRequired } from '../../lib/userMergeConsent.js';
 import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChainCount, openSignInsWhere } from '../../lib/userMergeEffects.js';
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
-import { waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
+import { isDeadlock, waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
 import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock.js';
 
@@ -141,6 +143,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   node_role_rules: ['created_by', 'updated_by'],
   memory_config_templates: ['created_by', 'updated_by', 'deleted_by'],
   channels: ['created_by', 'updated_by', 'deleted_by'],
+  // #8885: who added a Channel member and who removed one; the member rows themselves move in platform's `usersMerged` handler.
+  channel_members: ['added_by', 'removed_by'],
   dashboard_widgets: ['created_by', 'updated_by'],
   organizations: ['created_by', 'updated_by', 'deleted_by'],
   register_entries: ['created_by', 'updated_by', 'deleted_by'],
@@ -203,11 +207,16 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 /**
- * A serialization abort: P2034 for the transaction, or P2010 / SQLSTATE 40001
- * when a raw statement (the account FOR UPDATE) hits it. The second form is
- * how a concurrent execution of the same proof loses (#1770).
+ * An abort the merge re-runs: P2034 for the transaction, or P2010 / SQLSTATE 40001 when a raw statement (the account FOR
+ * UPDATE) hits it. The second form is how a concurrent execution of the same proof loses (#1770). 40P01 (a deadlock the
+ * database broke, #8420 item 4) is the same kind of loss: the merge's locks are taken in a fixed order, but a writer that
+ * takes the org's rows in another order (an org's deletion against a row the lock held only shared) can still make this
+ * transaction the victim. The re-run judges the starter's standing, the proof and the rows again from the start, so it can
+ * only reach a refusal or a merge the lock allows; the retry budget (MERGE_RETRIES) bounds it.
  */
-function isSerializationAbort(e: unknown): boolean {
+function isRetryableAbort(e: unknown): boolean {
+  // The shared predicate judges both forms of 40P01: raw (P2010) and a typed query's PrismaClientUnknownRequestError (#5798).
+  if (isDeadlock(e)) return true;
   if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
   return e.code === 'P2034' || (e.code === 'P2010' && (e.meta as { code?: string } | undefined)?.code === '40001');
 }
@@ -410,7 +419,7 @@ export async function mergeUsers(
   if (sourceUserId === targetUserId) {
     throw new Error('mergeUsers: source and target must be different users');
   }
-  let aborted = false;
+  let hadRetryableAbort = false;
   for (let attempt = 1; ; attempt++) {
     try {
       const limitChanges: OwnerLimitChange[] = [];
@@ -418,16 +427,16 @@ export async function mergeUsers(
       logOwnerLimitChanges(actorUserId ?? null, limitChanges);
       return merged;
     } catch (e) {
-      const serialization = isSerializationAbort(e);
-      aborted ||= serialization;
-      if ((e instanceof MergeRaceError || e instanceof AuthoritySnapshotStale || serialization) && attempt <= MERGE_RETRIES) {
+      const retryable = isRetryableAbort(e);
+      hadRetryableAbort ||= retryable;
+      if ((e instanceof MergeRaceError || e instanceof AuthoritySnapshotStale || retryable) && attempt <= MERGE_RETRIES) {
         await waitForSerializationRetry(attempt);
         continue;
       }
       // #1770 (cor:api:010:02): after losing a race, if the winner was a merge
       // of this very proof, say so with a typed refusal; never surface the raw
       // 40001 or the tombstoned source the re-run meets.
-      if (aborted && consentProof && await mergeConsentAlreadyApplied(db, consentProof, sourceUserId, targetUserId, actorUserId))
+      if (hadRetryableAbort && consentProof && await mergeConsentAlreadyApplied(db, consentProof, sourceUserId, targetUserId, actorUserId))
         throw new GraphQLError('This merge was already applied by a concurrent request.',
           { extensions: { code: 'MERGE_ALREADY_APPLIED' } });
       throw e;
@@ -535,7 +544,11 @@ async function runMergeTxn(
     // (not $queryRawUnsafe) so the ids are bound, never interpolated.
     // #1631 PR3: the source's authority anchor (anchors before row locks, as deleteUserAccount takes them), so a
     // passkey registration can't race the live-passkey refusal below.
-    await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }], 'exclusive');
+    // #9145: the target's anchor too, so a connection or a sign-in removal on the target (they hold its anchor, then
+    // its row) is either done before the merge locks any row or waits for the merge whole. With the source's alone, a
+    // connection that also locks the source row (a GitHub login taken over) could hold the target row while the merge
+    // held the source row: a deadlock.
+    await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }, { kind: 'user', id: targetUserId }], 'exclusive');
     // #6799: both dashboard layouts, before the user rows (a tile save takes this lock, then the user row).
     await lockDashboardLayouts(tx, [sourceUserId, targetUserId]);
     await tx.$queryRaw`SELECT id FROM users WHERE id IN (${sourceUserId}, ${targetUserId}, ${actorUserId ?? ''}) ORDER BY id FOR UPDATE`;
@@ -564,6 +577,10 @@ async function runMergeTxn(
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
     await assertDashboardTilesFresh(tx, db, sourceUserId, targetUserId);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
+    // #9068 (cor:api:010:02, Decided): each approval judged again against its account as it is now,
+    // on the rows held FOR UPDATE above. A refusal rolls the whole transaction back, the spent proof included, so
+    // nothing moves and the account approves again.
+    if (!(await mergeApprovalsStillEnough(tx, source, target, consent.consentReceipt))) throw strongSignInRequired();
     await refuseUsersInOpenAlarmChains(tx, sourceUserId, targetUserId);
 
     const plan = planUserMerge(source, target);
@@ -603,6 +620,16 @@ async function runMergeTxn(
         updatedBy: actor,
       },
     });
+
+    // amalit-server#9061: a sign-in the target takes over came through this merge; the source keeps no record.
+    // It may also fill the target's identityProvider, which must not make the target's own unrecorded sign-in strong.
+    if (target.identityProvider == null && source.identityProvider != null) {
+      await recordUndatedAsMerged(tx, targetUserId, connectedSignIns(target));
+    }
+    for (const provider of connectedSignIns(source)) {
+      if (!connectedSignIns(target).includes(provider)) await recordSignIn(tx, { userId: targetUserId, provider, via: 'merge' });
+    }
+    await forgetSignIns(tx, sourceUserId);
 
     // Re-own the source's spec-047 owner-namespaced App / Agent / Memory rows
     // onto the target: move `owner_user_id`, re-root each `@source:slug` URN to

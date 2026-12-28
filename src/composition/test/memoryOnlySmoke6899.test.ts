@@ -5,7 +5,7 @@
  * Pinned (the issue's acceptance for pull request 4):
  * 1. it starts on a database with no data, records `auth` and `core` as installed, and `GET /modules` lists those two;
  * 2. with a user API key, a memory and a node are created, read, and found by search at `/core/v1/graphql`;
- * 3. there is no `/graphql` (QUA A) and no `/mcp` (pull request 5);
+ * 3. there is no `/graphql` (QUA A); `/mcp` answers (pull request 5: `memoryOnlyMcp6899.test.ts`);
  * 4. a node's revision names its editor; under a session header a read is answered and a write is refused, as
  *    on the full server for a session that is not the caller's (`memoryOnlyParity6899.test.ts` compares the bytes);
  * 5. every table of a module above `core` holds after the smoke what it held before (`scripts/modules/table-owners.tsv`);
@@ -73,11 +73,11 @@ describe('#6899 PR 4: the memory-only server, started from its entry point', () 
     expect(await res.json()).toEqual({ modules: { auth: { version: 'v1', url: '/auth/v1/graphql' }, core: { version: 'v1', url: '/core/v1/graphql' } } });
   });
 
-  it('has no /graphql and no /mcp', async () => {
-    for (const path of ['/graphql', '/mcp']) {
-      const res = await fetch(`${child.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: '{"query":"{ __typename }"}' });
-      expect(res.status, path).toBe(404);
-    }
+  it('has no /graphql (QUA A); /mcp is served with core\'s tools (pull request 5, `memoryOnlyMcp6899.test.ts`)', async () => {
+    const res = await fetch(`${child.url}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: '{"query":"{ __typename }"}' });
+    expect(res.status).toBe(404);
+    const mcp = await fetch(`${child.url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    expect(mcp.status).toBe(200);
   });
 
   it('creates, reads and finds a memory and a node with a user API key, and the revision names its editor', async () => {

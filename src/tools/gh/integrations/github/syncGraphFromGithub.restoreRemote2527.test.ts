@@ -5,9 +5,9 @@
  * of the real checkout lock must see the restored origin.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -105,9 +105,10 @@ vi.mock('./execGit.js', async original => {
         throw new Error('synthetic-partial-clone-fault');
       }
       return { stdout, stderr: '' };
-    } catch {
+    } catch (error) {
       // Match production execGit's sanitized error, never its raw argv/stderr.
-      throw new real.GitCommandError();
+      // #31: carry only the numeric exit status, as execFile's `code` does.
+      throw new real.GitCommandError({ code: (error as { status?: number }).status });
     }
   };
   return { ...real, execGit: vi.fn(async (args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => {
@@ -290,4 +291,23 @@ describe('#3228 a config.lock blocking the read restore is preserved', () => {
       assertNoCredentialSurface(result);
     });
   }
+});
+
+describe('#31 an abandoned config lock with a recorded dead writer is recovered at the read restore', () => {
+  it.each(['existing', 'fresh'] as const)('%s: the origin is restored and the sync result stands', async checkout => {
+    await setup(checkout);
+    const gone = String(spawnSync('true').pid); // a synchronous child is reaped: its pid is gone, not a zombie
+    env.plantLock = () => {
+      writeFileSync(join(env.local, '.git', 'config.lock'), 'synthetic-owner-31');
+      writeFileSync(join(env.local, '.git', 'hadron-config-writer.json'), JSON.stringify({
+        hostId: `${hostname()}/${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}`, serverPid: Number(gone), serverStartTime: null, gitChildPid: Number(gone),
+        gitChildStartTime: null, startedAt: Date.now() - 60_000,
+      }));
+    };
+    const result = await syncGraphFromGithub(graph);
+    expect(result.error).toBeUndefined();
+    expect(existsSync(join(env.local, '.git', 'config.lock'))).toBe(false);
+    expect(env.readOrigin()).toBe(SOURCE);
+    assertNoCredentialSurface(result);
+  });
 });

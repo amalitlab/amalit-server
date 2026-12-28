@@ -189,6 +189,7 @@ describe.each(['ADMIN', 'OWNER'])('a platform %s on an organization\'s App', (pl
         await passes(asPat());
         await db.orgMember.deleteMany({ where: { userId: pat.id } });
       }
+      await inAcme('CONTRIBUTOR'); // hadron-internal#125: an owner of an org App is a live member of it
       await inApp('owner');
       await passes(asPat());
     });

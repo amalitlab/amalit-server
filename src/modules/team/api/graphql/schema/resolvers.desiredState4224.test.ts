@@ -17,7 +17,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { declareAllStopLanes } from '../../../test/stopLanes.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { decideDesiredState, type DesiredStateFacts } from '../../../lib/desiredState/desiredState.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -541,16 +541,20 @@ describe('#4242 §10 F1: a revocation committed during the anchor wait is seen',
   it('a host key whose scope is revoked while its coherent read waits on the anchors is refused, never answered from the older snapshot', async () => {
     let release!: () => void;
     const released = new Promise<void>((r) => { release = r; });
+    let locked!: (holderPid: number) => void;
+    const holding = new Promise<number>((r) => { locked = r; });
     // The revoker: holds the App's anchors exclusively (as revokeAppKeyScope does) and revokes orca1's scope.
     const revoker = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }, { kind: 'org', id: org.id }], 'exclusive');
       await tx.appKeyScope.updateMany({ where: { appKeyId: orca1.id, scope: 'host:operate', revokedAt: null }, data: { revokedAt: new Date(), revokedByUserId: admin.id } });
+      locked(await backendPid(tx));
       await released;
     }, { timeout: 20_000 });
     // Give the revoker its locks before the read starts, then let the read block on the anchor (its snapshot is older).
     await waitForAnchorHeld();
+    const holderPid = await holding;
     const read = refusal(state(keyCtx(orca1), 'orca1'));
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await revoker;
     expect((await read).extensions.code).toBe('HOST_NOT_FOUND');

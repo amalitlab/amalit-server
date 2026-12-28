@@ -204,13 +204,20 @@ describe('#8221 acceptance 3: a post changes nothing else', () => {
     expect(before).toHaveLength(1);
     await postTeam(session.id);
     expect(await responded(t.id)).not.toBeNull();
-    expect(await readState()).toEqual(before);
+    // #8679: the post also stamps `last_responded_at`, and that is the only column of the row it changes.
+    const after = await readState();
+    expect(after).toHaveLength(1);
+    expect((after[0] as any).last_responded_at).not.toBeNull();
+    expect({ ...(after[0] as object), last_responded_at: null }).toEqual({ ...(before[0] as object), last_responded_at: null });
   });
-  it('a worker with no read-state row gets none from a post', async () => {
+  it('a worker with no read-state row gets one from a post: seq 0, never checked, only last_responded_at set (#8679)', async () => {
     const t = await ticker(30);
     await delivered(t.id, -10);
     await postTeam(session.id);
-    expect(await readState()).toEqual([]);
+    const rows = await readState() as any[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ channel_id: team.id, last_seen_seq: 0, last_checked_at: null, channel_incarnation: null });
+    expect(rows[0].last_responded_at).not.toBeNull();
   });
 });
 

@@ -2,6 +2,7 @@
  * #1631 PR2 (cor:aut:040:02, 05, 06, 07): binding a REGISTER ceremony (first or later) and finishing it, against a real
  * database and a software authenticator. Rook's §10 conditions (#1631 6316353964) are pinned by name.
  */
+import { strongSignIns } from '../../test/strongSignIn.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -26,6 +27,7 @@ beforeEach(async () => {
   await cleanDb(db);
   vi.stubEnv('PASSKEY_RP_ID', RP);
   ana = (await db.user.create({ data: { handle: 'reg-ana', roles: [] } })).id;
+  await strongSignIns(db, ana); // #9067: a provider sign-in must be strong to remove a passkey or end a window
 });
 
 async function ceremony(cookie = CEREMONY_COOKIE, ttlSeconds = 300) {
@@ -67,15 +69,17 @@ describe('first passkey: binding at the options step', () => {
     const id = await ceremony();
     const b = await bindFirst(id);
     expect(b).toMatchObject({ userId: ana, handle: 'reg-ana', excludeCredentialIds: [] });
-    expect(b!.userHandle).toHaveLength(32);
+    expect((b as Exclude<typeof b, 'has-passkey' | null>)!.userHandle).toHaveLength(32);
     expect(await ceremonyRow(id)).toMatchObject({ userId: ana, kind: 'first', registrationMethod: 'github', signInBrowserHash: h(SIGN_IN_COOKIE), consumedAt: null });
     expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).toMatchObject({ consumedFor: 'register' });
   });
 
-  it('refuses a user who holds an unrevoked passkey (it would not be a first passkey)', async () => {
+  it('refuses a user who holds an unrevoked passkey (it would not be a first passkey), saying so (amalit-server#8429)', async () => {
     await insertSoftPasskey(db, ana, softPasskey());
     await freshSignIn();
-    expect(await bindFirst(await ceremony())).toBeNull();
+    const id = await ceremony();
+    expect(await bindFirst(id)).toBe('has-passkey');
+    expect(await ceremonyRow(id)).toMatchObject({ userId: null, consumedAt: null });
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
   });
 

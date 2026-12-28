@@ -1,4 +1,5 @@
 import { verifyAutomationPin, checkAutomationRevisions, assertPinnedAiIdentity, type AutomationPreview } from '../lib/automation/pins.js';
+import { isIncludeLiteralNode } from '../../core/lib/includes/spliceIncludes.js';
 /**
  * Production RunExecutionDeps (spec 040 plan §6 + plan-multi-node §4) — the
  * seams between the run kernel and the platform:
@@ -332,8 +333,12 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       // fresh target: create. Same eager-validation split as importNode.
       const exists = await db.node.findUnique({
         where: { loc_memoryId: { loc: targetLoc, memoryId: targetMemoryId } },
-        select: { id: true },
+        select: { id: true, nodeType: true, data: true },
       });
+      // #9012 (QAJA = refuse): a run's output into an EXISTING page that is not literal is not stamped (the page keeps its type, its
+      // data and its includes), and a live include tag in the text is refused in the write; the run then fails OUTPUT_WRITE_FAILED with
+      // the refusal's message, as for any other refused output write. A literal target (record, chat-message, stamped) is stamped as before.
+      const pageStaysAsItIs = exists !== null && !isIncludeLiteralNode(exists);
       // A FRESH node always needs a name — including a writeTo target that
       // doesn't exist yet (first live urgent-triage run, 2026-07-07:
       // "Argument `name` is missing"). Derive it from the target loc's last
@@ -347,14 +352,22 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           loc: targetLoc,
           name: exists ? (spec.writeTo ? undefined : createName) : createName,
           content,
-          nodeType: 'record',
-          data: { appRunId: run.id, generatedAt: new Date().toISOString() },
+          // amalit-server#8314 (cor:dmo:020:04): a work product, `info`; `data.appRunId` keeps its body literal (isIncludeLiteralNode).
+          // Only a NEW node: an existing target keeps its type (QYY: existing rows stay, new rows only).
+          nodeType: exists ? undefined : 'info',
+          ...(pageStaysAsItIs ? {} : { data: { appRunId: run.id, generatedAt: new Date().toISOString() } }),
           reason: `headless run ${run.id} (${run.triggerKind.toLowerCase()})`,
         } as never,
         ctx,
         exists ? 'update' : 'create',
         // #1328: generated output states no task, so a governed target refuses.
-        { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run) },
+        {
+          ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run),
+          // #9104 (QAJF = yes): a replace and an append alike keep the page's own tags and add none.
+          ...(exists ? { includeTagPolicy: 'no-more' } as const : {}),
+          // #9096 (cor:agt:010:03): the two stamp entries are added to what an existing node's `data` holds, never in its place.
+          ...(exists ? { keepStoredData: true } : {}),
+        },
       );
       return written.id as string;
     },

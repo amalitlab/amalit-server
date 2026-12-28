@@ -45,9 +45,9 @@ const PRISMA_CODE = /^P[0-9]{4}$/;
  * reached Prisma's `meta.code`, else `prisma:<Pnnnn>`, else `other`. Never the message, the SQL, or any value that could
  * carry a key, a signer, a request or a grant identifier; anything outside the two code shapes collapses to `other`.
  * Written for this file's own Prisma transaction, where `meta.code` is PostgreSQL's SQLSTATE as the driver reported it;
- * the ceremony routes' failure class (grantSigningCeremonyRoutes.ts, #8368) applies it to any error, which is safe
- * because five characters of [0-9A-Z], or `P` and four digits, cannot hold an identifier whatever their source.
- * (Named `observationFailureClass` until #8406, which shared it with the routes.)
+ * the ceremony routes' failure class (grantSigningCeremonyRoutes.ts, #8368) applies it to any error. A code from a
+ * caller-influenced source can still echo up to five of the caller's characters, but never a message, a long value or a
+ * whole identifier: that is the closed shape, and it is why the class stays this short.
  */
 export function driverErrorClass(error: unknown): string {
   if (typeof error !== 'object' || error === null) return 'other';

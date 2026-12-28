@@ -28,6 +28,7 @@ import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { listedChannelsWhere } from '../../../lib/listedChannels.js';
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
@@ -39,12 +40,6 @@ import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
  * eager-loads its host memory's urn (below), every other path does not.
  */
 type ChannelWithHostUrn = Channel & { memory?: { urn: string } | null };
-
-/** The caller's readable-memory clause: always a list-backed filter, never an unrestricted principal (#3921). */
-async function readableMemoryWhere(ctx: Context): Promise<Prisma.MemoryWhereInput> {
-  const accessible = await getAccessibleMemoryIds(ctx);
-  return { id: { in: accessible } };
-}
 
 async function readableChannel(ctx: Context, ref: string): Promise<Channel | null> {
   // #1171: the ref is the Channel's id OR its chat root's node URN — the
@@ -77,24 +72,25 @@ export const channelQueries = {
     const empty = { items: [] as Channel[], total: 0 };
     const scope = await resolveOrgScope(ctx, orgRef);
     if (!scope) return empty;
-    const memoryWhere: Prisma.MemoryWhereInput[] = [{ deletedAt: null }, await readableMemoryWhere(ctx)];
-    if (scope.scopedOrgId) memoryWhere.push({ organizationId: scope.scopedOrgId });
+    let memoryId: string | null = null;
     if (filter?.memoryRef) {
       try {
-        memoryWhere.push({ id: (await resolveMemoryRef(ctx.db, filter.memoryRef.trim())).id });
+        memoryId = (await resolveMemoryRef(ctx.db, filter.memoryRef.trim())).id;
       } catch {
         return empty;
       }
     }
+    let appId: string | null = null;
     if (filter?.appRef) {
       try {
-        memoryWhere.push({ appId: (await resolveAppRef(ctx.db, filter.appRef.trim())).id });
+        appId = (await resolveAppRef(ctx.db, filter.appRef.trim())).id;
       } catch (e) {
         if (!isAppRefResolutionFailure(e)) throw e;
         return empty;
       }
     }
-    const where: Prisma.ChannelWhereInput = { deletedAt: null, memory: { AND: memoryWhere } };
+    // #8504: the one predicate `NodeFilter.excludeChannelRoots` shares, so the App page's two lists cannot drift.
+    const where = await listedChannelsWhere(ctx, { scopedOrgId: scope.scopedOrgId, memoryId, appId });
     const take = clampListTake(limit);
     const skip = Math.max(0, offset ?? 0);
     const [total, items] = await Promise.all([

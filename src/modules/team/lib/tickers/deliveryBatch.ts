@@ -11,10 +11,12 @@
 // message is eligible when it REACHES the worker (src/modules/platform/lib/mentionReach.ts, the one S4 predicate) and lies above both the
 // read position and the delivered-through mark of the channel's current incarnation.
 
+import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
+import { workerMentionTokens } from '../../../platform/lib/workerMentionTokens.js';
 import { reachEnvelopeOf, mentionReachSql } from '../../../platform/lib/mentionReach.js';
 import { renderBatch, type BatchMessage } from '../messaging/renderBatch.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
@@ -99,18 +101,21 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
     },
     orderBy: { id: 'asc' },
     take: first + 1,
-    select: { id: true, name: true, heldByUserId: true },
+    select: { id: true, name: true, slug: true, heldByUserId: true },
   });
   const hasMore = workers.length > first;
   const page = workers.slice(0, first);
   const nextAfter = hasMore ? page[page.length - 1]!.id : null;
   if (page.length === 0) return { workers: [], nextAfter };
+  const appUrn = await appUrnIfNameless(db, app.id, page); // #8827: a nameless Worker shows its URN
 
   // #7106: everything below is read once for the page, not once per worker: the caller's reading right and each holder's
   // (as before), the registers, the channels, the read positions and the delivered marks. Each worker then takes its own
   // rows from these, so its channels, marks and predicates are the ones its own reads gave.
   const readers = await readDeliveryReaders(ctx);
   const tokenOf = new Map(page.map((w) => [w.id, mentionTokenOf(w.name)]));
+  // #8884: every token that reaches the worker, a name it gave up included until another takes it.
+  const tokensOf = await workerMentionTokens(db, page);
   const named = page.filter((w) => tokenOf.get(w.id));
   const registers = await collectWorkersRegisterRows(db, named.map((w) => w.id));
   const channelIdsOf = new Map(named.map((w) => [w.id, [...new Set((registers.get(w.id) ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId))]]));
@@ -118,7 +123,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   const watching = named.filter((w) => channelIdsOf.get(w.id)!.length > 0).map((w) => w.id);
   const [channelRows, seenRows, deliveredRows] = allChannelIds.length === 0 ? [[], [], []] : await Promise.all([
     policyChannels(db, allChannelIds),
-    db.channelReadState.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } }, select: { workerId: true, channelId: true, lastSeenSeq: true } }),
+    db.channelMember.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } }, select: { workerId: true, channelId: true, lastSeenSeq: true } }),
     db.workerDeliveryChannel.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } } }),
   ]);
   const seenOf = new Map(seenRows.map((r) => [`${r.workerId}:${r.channelId}`, r.lastSeenSeq]));
@@ -141,9 +146,9 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
       eligibleChannels.push({ channelId: ch.id, incarnation: ch.incarnation, mark, lo,
         predicate: Prisma.sql`n.message_channel_id = ${ch.id}
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
-          AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${[token]}::text[]`)}` });
+          AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${tokensOf.get(w.id)!}::text[]`)}` });
     }
-    selected.push({ workerId: w.id, workerName: w.name, token, channels: eligibleChannels });
+    selected.push({ workerId: w.id, workerName: workerDisplayName(w, appUrn), token, channels: eligibleChannels });
   }
   return { workers: selected, nextAfter };
 }

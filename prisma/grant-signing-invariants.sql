@@ -86,7 +86,7 @@ BEGIN
     -- sees the request; one that committed first is seen here (the lock re-reads the newest row).
     PERFORM 1 FROM grants g
       WHERE g.id = NEW.grant_id AND g.version = NEW.version
-        AND g.activated_at IS NULL AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL
+        AND g.activated_at IS NULL AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL AND g.secret_deleted_at IS NULL
       FOR SHARE;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'A grant signing request needs a pending grant at its current version' USING ERRCODE = '23514';
@@ -188,7 +188,7 @@ BEGIN
     RAISE EXCEPTION 'A grant signature must sign exactly what its request pinned' USING ERRCODE = '23514';
   END IF;
   IF g.id IS NULL OR g.version <> NEW.version
-     OR g.activated_at IS NOT NULL OR g.revoked_at IS NOT NULL OR g.holder_departed_at IS NOT NULL THEN
+     OR g.activated_at IS NOT NULL OR g.revoked_at IS NOT NULL OR g.holder_departed_at IS NOT NULL OR g.secret_deleted_at IS NOT NULL THEN
     RAISE EXCEPTION 'A grant signature needs a pending grant at its signed version' USING ERRCODE = '23514';
   END IF;
   IF ROW(NEW.holder_kind, NEW.holder_id) IS DISTINCT FROM ROW(
@@ -227,16 +227,16 @@ FOR EACH ROW EXECUTE FUNCTION hadron_guard_grant_signature();
 CREATE OR REPLACE FUNCTION hadron_grant_signing_stale() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
-  IF ROW(NEW.version, NEW.revoked_at, NEW.holder_departed_at, NEW.activated_at, NEW.app_id, NEW.user_id, NEW.agent_id, NEW.worker_id,
+  IF ROW(NEW.version, NEW.revoked_at, NEW.holder_departed_at, NEW.secret_deleted_at, NEW.activated_at, NEW.app_id, NEW.user_id, NEW.agent_id, NEW.worker_id,
          NEW.grantee_app_id, NEW.action, NEW.action_values, NEW.starts_at, NEW.expires_at, NEW.max_uses, NEW.reason)
      IS DISTINCT FROM
-     ROW(OLD.version, OLD.revoked_at, OLD.holder_departed_at, OLD.activated_at, OLD.app_id, OLD.user_id, OLD.agent_id, OLD.worker_id,
+     ROW(OLD.version, OLD.revoked_at, OLD.holder_departed_at, OLD.secret_deleted_at, OLD.activated_at, OLD.app_id, OLD.user_id, OLD.agent_id, OLD.worker_id,
          OLD.grantee_app_id, OLD.action, OLD.action_values, OLD.starts_at, OLD.expires_at, OLD.max_uses, OLD.reason) THEN
     PERFORM hadron_end_open_grant_signing_requests(NEW.id);
   END IF;
   RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS grant_signing_stale ON grants;
-CREATE TRIGGER grant_signing_stale AFTER UPDATE OF version, revoked_at, holder_departed_at, activated_at, app_id, user_id, agent_id, worker_id,
+CREATE TRIGGER grant_signing_stale AFTER UPDATE OF version, revoked_at, holder_departed_at, secret_deleted_at, activated_at, app_id, user_id, agent_id, worker_id,
   grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason ON grants
 FOR EACH ROW EXECUTE FUNCTION hadron_grant_signing_stale();

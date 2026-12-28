@@ -263,6 +263,15 @@ export const coreTypeDefs = `#graphql
     where: NodeWhereInput
     "#1591 — only nodes in this approval state (read from the stored revision; a node changed outside a revisioned writer is reconciled on its next read)."
     approvalState: NodeApprovalState
+    """
+    #8504 (hrn:node:hadronmemory.com:specs:cor:dmo:090:01) — appNodes and appNodesPage only. true leaves out the chat root of every live Channel that
+    channels(filter: {appRef}) lists to this caller for the same App, through that query's predicate, so a root is in
+    exactly one of the two lists and nothing is shown about a Channel the caller cannot list. It ANDs with the other
+    filters inside the App's scope and applies before total and paging. A deleted Channel's root is not left out
+    (includeDeleted). false, null and omitted read as without it. findNodes has no App and refuses true with
+    BAD_USER_INPUT naming the field.
+    """
+    excludeChannelRoots: Boolean
   }
 
   "Per-hit vector-retrieval lineage (cor:api:090:04), present when a hit came from the vector index."
@@ -862,17 +871,18 @@ export const coreTypeDefs = `#graphql
     (deterministic 4xx, dimension mismatch, encrypted-no-plaintext)
     clear embeddingPendingAt — recovery is the retryFailedEmbeddings
     mutation. The portal renders this as a red badge with the
-    embeddingError message inline so users with an empty index can
+    embeddingError code inline so users with an empty index can
     distinguish "nothing matched" from "every embed failed".
     System-managed.
     """
     embeddingFailedAt: DateTime
     """
-    Spec 033 — last embed error message (diagnosability; also surfaced
-    by amalit_validate). Common values: encrypted-no-plaintext (#206),
-    embedding-endpoint-unreachable, dimension-mismatch. Null when no
-    failure has been recorded since the most recent success or revoke.
-    System-managed.
+    Spec 033 — why the last embed attempt failed, as a code and never
+    the error text (also surfaced by amalit_validate): timeout, http-4xx,
+    http-5xx, dimension-mismatch, encrypted-no-plaintext, bad-response
+    or unknown. The same for every reader. The cause is in the server
+    log. Null when no failure has been recorded since the most recent
+    success or revoke. System-managed.
     """
     embeddingError: String
     """
@@ -1183,7 +1193,7 @@ export const coreTypeDefs = `#graphql
     revision: Int!
     "The approval hash v1 of the pinned content (64 lowercase hex)."
     approvalHash: String!
-    "The signature payload version the signer signs: hadron-signature-v3 (hrn:node:hadronmemory.com:specs:cor:dmo:130:01). The same version also verifies under the prefix amalit-signature-v3; new requests still report hadron-signature-v3 until the signing flip, and a row keeps the tag it was signed with. A request still open with a v1 pin when v3 deployed ended STALE."
+    "The signature payload version the signer signs: amalit-signature-v3 (hrn:node:hadronmemory.com:specs:cor:dmo:130:01). The same version also verifies under the earlier prefix hadron-signature-v3; a row keeps the tag it was signed with, so one signed or requested before the change reports hadron-signature-v3. A request still open with a v1 pin when v3 deployed ended STALE."
     payloadVersion: String!
     "The effective state."
     state: SigningRequestState!
@@ -1745,7 +1755,7 @@ export const coreTypeDefs = `#graphql
   An Amalit memory (git repo + branch settings).
   """
   type Memory {
-    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
+    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Question records can still prevent deletion (a memory's Channels are deleted with it, #8892). Null if the Memory is unreadable or evaluation fails."
     canDelete: Boolean
     id: ID!
     organizationId: String
@@ -1841,6 +1851,13 @@ export const coreTypeDefs = `#graphql
     Null for anyone who may not manage the memory, whatever its indexing state.
     """
     vectorIndex: MemoryVectorIndex
+    """
+    #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): whether authored remote images in this memory's content are shown as images or as the text
+    written. \`enabled\` is the value in effect; \`isSet\` is whether anyone set it (false means the class default is in
+    effect: on only for a private memory with no App and no Agent, off for every other class). Readable wherever the
+    memory's content is readable; carries no secret. A surface that cannot read it shows images as the text written.
+    """
+    authoredRemoteImages: MemoryRemoteImages
     """
     Spec 033 US2 — chunk-window size in tokens (~4 chars/token). Null = platform default (512).
     Applies when embeddingSource includes content chunks.
@@ -1950,6 +1967,12 @@ export const coreTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+  }
+
+  """#9155: a memory's switch for authored remote images: the value in effect, and whether anyone set it."""
+  type MemoryRemoteImages {
+    enabled: Boolean!
+    isSet: Boolean!
   }
 
   """
@@ -2675,7 +2698,7 @@ export const coreTypeDefs = `#graphql
     "Paragraph-length summary of this node — see Node.abstract for the surfacing contract. Optional. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
-    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
+    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep, which the converter cannot convert, is refused with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     seq: Int
     tags: [String!]
@@ -2806,7 +2829,7 @@ export const coreTypeDefs = `#graphql
     "Paragraph-length summary of this node — see Node.abstract for the surfacing contract. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
-    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
+    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep, which the converter cannot convert, is refused with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     seq: Int
     "Omit to preserve existing tags (issue #235); supply to replace the set."
@@ -3704,6 +3727,9 @@ export const coreTypeDefs = `#graphql
     Accepts the node's ID or URN. Access-gated on the node's memory: a node
     whose memory the caller can't read returns an empty list (no existence
     disclosure).
+
+    #8601: a limit over 200 is served as 200 (never a refusal); default 20, a negative limit is an empty list. To read
+    past 200, page with nodeRevisionsPage (offset, total, hasMore).
     """
     nodeRevisions(nodeRef: ID!, limit: Int): [NodeRevision!]!
     """
@@ -3711,8 +3737,18 @@ export const coreTypeDefs = `#graphql
     target, newest first (default 20). A separate record, never a NodeRevision: revisions stay snapshots of the node's
     own fields. A soft delete keeps its edges and records nothing. Same read gate as nodeRevisions; a node you cannot
     read returns an empty list. hrn:node:hadronmemory.com:specs:cor:dmo:010:04
+
+    #8601: no upper bound on limit, unlike nodeRevisions and nodeUsage (capped at 200): this field has no page sibling or
+    offset, so a cap would leave rows past it unreachable (the CLI documents no upper bound on --limit).
     """
     nodeEdgeRemovals(nodeRef: ID!, limit: Int): [NodeEdgeRemoval!]!
+    """
+    #8609 (slice of #2212) - \`nodeEdgeRemovals\` as a page: the same read gate (a miss or an unreadable node is an
+    empty page), the same memory gate applied before counting, so \`total\` and the pages hold only entries you may
+    read, and the same masking of the deleted target's loc and the edge's loc. Newest first with an id tiebreak.
+    Default 20 per page, at most 200; a negative offset is 0. \`nodeEdgeRemovals\` is unchanged.
+    """
+    nodeEdgeRemovalsPage(nodeRef: ID!, limit: Int, offset: Int): NodeEdgeRemovalPage!
     """
     #2212 - \`nodeRevisions\` as a page: the same access gate (a miss or an unreadable node is an empty page),
     with the snapshot-memory gate applied before counting, so \`total\` and the pages hold only snapshots you
@@ -4638,7 +4674,7 @@ export const coreTypeDefs = `#graphql
       orgRef: ID
       name: String!
       """
-      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT, and a slug a memory already holds is refused MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it, naming no URN or slug (hadron-internal#71; a deleted holder the caller may reclaim is reclaimed instead). Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
       slug: String
       shortDescription: String
@@ -4682,6 +4718,14 @@ export const coreTypeDefs = `#graphql
     ): Memory!
 
     """
+    #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): set whether authored remote images in a memory's content are shown as images (true) or as the
+    text written (false); an explicit null puts the class default back (leaving enabled out is refused, not a reset). Whoever manages the memory, as a person acting as themselves:
+    a worker or agent session, an App key, a run and an impersonation are refused, and someone who cannot manage the
+    memory is told it is not found. Writes one audit record (who, when, old, new) when the stored value changes.
+    """
+    setMemoryAuthoredRemoteImages(ref: ID!, enabled: Boolean): Memory!
+
+    """
     Update a Memory.
 
     Accepts the entity's ID or URN.
@@ -4704,6 +4748,8 @@ export const coreTypeDefs = `#graphql
     before the rule, attached memories and session memories that carry an App.
     The refusal follows the access check, so a caller who may not manage the
     memory never receives it. Its display name (\`name\`) can still be changed.
+
+    A \`urn\` a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
 
     Spec 033 FR-026: enabling \`vectorIndexEnabled\` on an \`isEncrypted\` memory
     requires \`acknowledgeVectorInversionRisk: true\` in the same call. Without
@@ -4734,6 +4780,9 @@ export const coreTypeDefs = `#graphql
     organization), these moves are refused FORBIDDEN, also by dryRun: a move to themselves; a move to an organization they
     are a current member of, at any role; and a move that leaves the memory a group memory, including a group memory
     moved with no targetClass. Moving a memory for someone else works as before.
+    #9197 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): a transfer turns the memory's authored remote images OFF, whatever
+    their old value and the target class (the new manager can turn them on again); dryRun lists it as the dependent
+    "Remote images" (handling REMOVE; count 0 when the stored value is already off, 1 otherwise, a never-set memory included).
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 
@@ -4795,10 +4844,11 @@ export const coreTypeDefs = `#graphql
     Authorization: the SOURCE side requires (personal/private →
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
-    reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there. system/app-class sources and encrypted memories are rejected.
+    reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254). system/app-class sources and encrypted memories are rejected.
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right, or hold memory.clone without the role; the role alone
     does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -4830,7 +4880,7 @@ export const coreTypeDefs = `#graphql
     NODE_NOT_FOUND). For knowledge/group sources the caller needs the SOURCE
     org's memory.clone grant (an export) AND the destination org's memory.create
     (plus a non-reader membership for a cross-org drop); a personal/private
-    extract instead requires the owner to be a non-reader member of the destination org; reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there.
+    extract instead requires the owner to be a non-reader member of the destination org; reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254).
     'move' additionally requires source write access and must leave a live
     node outside the extracted subtree; otherwise it would empty the source
     (clone + deleteMemory instead). The guard uses node membership, not the
@@ -4860,6 +4910,7 @@ export const coreTypeDefs = `#graphql
     unresolved PendingEdges within the subtree are dropped.
     A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
     (re-run the same call).
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 
@@ -5288,6 +5339,13 @@ export const coreTypeDefs = `#graphql
   "#2212 — one page of a node's revision snapshots, counted over the snapshots the caller may read."
   type NodeRevisionPage {
     items: [NodeRevision!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#8609 - one page of a node's edge-removal entries, counted over the entries the caller may read."
+  type NodeEdgeRemovalPage {
+    items: [NodeEdgeRemoval!]!
     total: Int!
     hasMore: Boolean!
   }

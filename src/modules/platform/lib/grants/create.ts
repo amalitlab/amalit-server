@@ -10,7 +10,7 @@ import { assertSecretUseHeader, assertUrlWithinPrefix } from '../runner/secrets.
  * WHO. Two callers, both judged by the caller's gate (resolvers.grantCreate.ts) and re-judged here under the locks it took, BEFORE
  * the first write. A bound worker, in its own App, for ITSELF or its ROLE AGENT (`Worker.agentId`), and no one else (item 6: this
  * refusal is the rule; hadron-internal#121: a person holder included). And (#3711) a PERSON who manages the App, for any live worker of it, an
- * agent installed in it or, for secret.reveal, a live person; the row
+ * agent installed and licensed in it or, for secret.reveal, a person who takes part in the App (hadron-internal#248); the row
  * records that person as requester and no worker or session. The other callers rulings 0253 and 0255 allow (an installed
  * agent's headless run or session) are a later slice; their absence here is an omission, not the rule.
  *
@@ -46,6 +46,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
+import { personTakesPartInApp } from './personHolder.js';
 import { isModelReadableKind } from '../secrets.js';
 import { ACT_TEXT_TYPE, DESCRIBED_ACT_ACTION, isActText } from './actText.js';
 import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
@@ -258,7 +259,7 @@ async function findPendingTwin(tx: Prisma.TransactionClient, appId: string, hold
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT id FROM grants WHERE app_id = ${appId} AND ${column} = ${holder.id} AND action = ${action}
       AND action_values = ${JSON.stringify(values)}::jsonb
-      AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+      AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
       AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
     ORDER BY created_at, id LIMIT 1`);
   return rows[0]?.id ?? null;
@@ -344,7 +345,9 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
     // itself or its role agent, and gets the one holder refusal here, before the person row is read.
     if (me) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
     const people = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE id = ${holder.id} AND deleted_at IS NULL FOR SHARE`;
-    if (people.length === 0) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
+    // hadron-internal#248: the person takes part in this App (the predicate issueSecretReadClient uses). A person who does not, a missing
+    // one and a deleted one are the one refusal with the one text, so this door tells a manager nothing about who exists.
+    if (people.length === 0 || !(await personTakesPartInApp(tx, holder.id, appId))) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else {
     throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   }
@@ -411,10 +414,13 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
     if (p.type !== 'secret-ref') continue;
     const secretId = (values as Record<string, unknown>)[p.name] as string;
     // Judge ownership before locking, so a secret of another App is never locked on a requester's say-so.
-    if (action.name === 'secret.use' && !(await tx.secret.findFirst({ where: { id: secretId, ownerType: 'app', ownerId: appId }, select: { id: true } }))) {
+    // #8528: for EVERY secret-ref action (`secret.reveal` too, which took no lock before): the secret row is locked before the grant is
+    // written, so a delete that commits first is seen here (refused) and one that waits finds this grant and stamps it. The cap's
+    // advisory lock below stays the last lock.
+    if (!(await tx.secret.findFirst({ where: { id: secretId, ownerType: 'app', ownerId: appId }, select: { id: true } }))) {
       throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
     }
-    if (action.name === 'secret.use' && !(await lockSecretRow(tx, secretId))) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
+    if (!(await lockSecretRow(tx, secretId))) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
     const secret = await tx.secret.findFirst({ where: { id: secretId, ownerType: 'app', ownerId: appId }, select: { kind: true, metadata: true } });
     if (!secret || (action.name === 'secret.use' ? secret.kind !== 'webfetch-auth' : !isModelReadableKind(secret.kind))) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
     if (action.name === 'secret.use') {

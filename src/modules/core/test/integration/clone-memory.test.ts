@@ -500,7 +500,7 @@ describe('cloneMemory', () => {
         { ref: 'org-a::src-mem', targetUrn: 'org-a::clone-mem' },
         adminCtx(),
       ),
-    ).rejects.toThrow(/already exists/);
+    ).rejects.toMatchObject({ extensions: { code: 'MEMORY_NAME_UNAVAILABLE' } }); // hadron-internal#71
   });
 
   // ── #604: cross-org clone ────────────────────────────────────────────────

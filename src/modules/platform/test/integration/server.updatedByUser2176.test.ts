@@ -120,6 +120,8 @@ describe('MCP: single calls and concurrent batches record the user', () => {
     expect((await stamp('m1')).updatedByUserId).toBe(user.id);
   });
 
+  /** #8663: five sequential rounds of HTTP round trips through the server outgrew vitest's 5 s default under load. */
+  const BATCH_ROUNDS_TIMEOUT_MS = 30_000;
   it('every call of a JSON-RPC batch records the user, over several rounds', async () => {
     const { batch } = await mcp();
     for (let round = 0; round < 5; round++) {
@@ -128,7 +130,7 @@ describe('MCP: single calls and concurrent batches record the user', () => {
       await batch(locs.map((l) => ({ name: 'amalit_update_node', args: { urn: nodeUrn(l), name: `${l}!` } })));
       for (const l of locs) expect((await stamp(l)).updatedByUserId, l).toBe(user.id);
     }
-  });
+  }, BATCH_ROUNDS_TIMEOUT_MS);
 });
 
 describe('impersonation is refused before any stamp, on both surfaces', () => {

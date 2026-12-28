@@ -88,6 +88,7 @@ export const AGENT_PURGE_LEFT_IN_PLACE: readonly string[] = [
   'Usage events on a node of the purged memory keep their rows; the foreign key clears usage_events.node_id and the event keeps its memory and node address (#6626).',
   'Plain id and URN columns with no foreign key are left as they are: attribution (nodes.created_by_agent_id, node_revisions.edited_by_agent_id, agent_tasks and agent_team_events actor columns, tickers), agents.cloned_from_agent_ref, agent_clone_audits, grants.agent_id and other history rows.',
   'URN aliases that point at the memory\'s nodes or edges are left as they are; they forward nowhere once their entity is gone.',
+  'An App naming the Agent as its main Agent keeps its row; the foreign key clears apps.main_agent_id, so the App has no main Agent (#8827).',
 ];
 
 /** How a purge answers one `SetNull` key: a blocker kind, or history that keeps its row. */
@@ -124,6 +125,8 @@ export const AGENT_PURGE_SETNULL_KEYS: Readonly<Record<string, PurgeKeyAnswer>> 
   // Session state is a per-connection cache, not configuration: a cleared scope there means the next call resolves again.
   'mcp_session_state.scope_id': 'left-in-place',
   'usage_events.node_id': 'left-in-place',
+  // #8827: an App whose main Agent is purged is left with none (QAFU); an installed Agent already refuses (APP_INSTALL).
+  'apps.main_agent_id': 'left-in-place',
 };
 
 /** How a purge answers one `ON DELETE CASCADE` key: the `removes` kind that counts its rows, or a blocker kind. */
@@ -189,6 +192,7 @@ export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswe
   'node_signatures.signing_request_id': 'NODE_SIGNATURE',
   'register_entries.channel_id': 'REGISTER_ENTRY',
   'channel_read_states.channel_id': 'CHANNEL_READ_STATE',
+  'channel_members.channel_id': 'CHANNEL_MEMBER',
   'node_role_rules.config_id': 'NODE_ROLE_RULE',
   'scope_memories.scope_id': 'SCOPE_MEMORY',
   // Below a purged Agent's own keys (#6630's table): a run refuses the purge (APP_RUN), so none of these is ever reached.
@@ -477,6 +481,8 @@ async function removesOf(
       agentReadStates,
       { channel: removedChannelsWhere, OR: [{ agentId: null }, { agentId: { notIn: inSet } }] },
     ] } }) },
+    // #8885: a member row goes with its Channel (a Worker's or a person's), whichever participant it names.
+    { kind: 'CHANNEL_MEMBER', count: removedChannelsWhere === null ? 0 : await tx.channelMember.count({ where: { channel: removedChannelsWhere } }) },
     // #6616: the links of the Agent's own scopes, whichever memory they name (a scope cascades from its Agent). A link
     // from any other scope to the purged memory blocks (SCOPE_MEMORY under blockers), so none is counted twice.
     { kind: 'SCOPE_MEMORY', count: await tx.scopeMemory.count({ where: { scope: { agentId } } }) },

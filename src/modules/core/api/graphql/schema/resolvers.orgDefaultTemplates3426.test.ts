@@ -9,7 +9,7 @@ import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersOfType, backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { formatGraphQLError } from '../formatError.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -458,18 +458,18 @@ describe('#3426 atomicity (C8)', () => {
   it('a template update in flight is waited for: a creation sees the flag as committed, not a stale one', async () => {
     const t = await tpl('base', [rule('spec', taskA)], { orgDefault: true });
     let release!: () => void;
-    let held!: () => void;
+    let held!: (pid: number) => void;
     const hold = new Promise<void>((r) => { release = r; });
-    const holding = new Promise<void>((r) => { held = r; });
+    const holding = new Promise<number>((r) => { held = r; });
     const updater = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "memory_config_templates" WHERE "id" = ${t.id} FOR UPDATE`;
-      held();
+      held(await backendPid(tx));
       await hold;
       await tx.memoryConfigTemplate.update({ where: { id: t.id }, data: { orgDefault: false } });
     }, { timeout: 30_000 });
-    await holding;
+    const holderPid = await holding;
     const creating = gql(as(admin), CREATE_MEMORY, { o: org.id, n: 'inflight1', c: 'knowledge' });
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await updater;
     const r = await creating;

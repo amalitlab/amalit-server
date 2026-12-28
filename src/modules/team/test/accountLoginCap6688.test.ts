@@ -13,7 +13,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../auth/middleware/auth.js';
 import { joinHostForKey } from './agentTeamHost.js';
 import { serveEveryAgent } from '../../platform/test/servedBootPrompt.js';
-import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import { lockAccountLogins } from '../lib/accountLogin/accountLogin.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
@@ -58,7 +58,7 @@ function holdLock(afterLock?: (tx: any) => Promise<void>) {
   const pid = new Promise<number>((r) => { ready = r; });
   const done = db.$transaction(async (tx) => {
     await lockAccountLogins(tx, app.id);
-    const [{ p }] = await tx.$queryRaw<Array<{ p: number }>>`SELECT pg_backend_pid() AS p`;
+    const p = await backendPid(tx);
     ready(p);
     await hold;
     if (afterLock) await afterLock(tx);

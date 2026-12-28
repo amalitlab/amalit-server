@@ -184,7 +184,7 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     // An ACTIVE memory.read grant given by the creator (who reads both in their own right) opens the plain memory to the App's
     // run, and never the holding.
     const { upsertPlatformActions } = await import('../../../lib/grants/actions.js');
-    const { DB_NOW, raw, insertGrantUnguarded } = await import('../../../lib/grants/grantFixtures3668.js');
+    const { DB_NOW, raw, insertGrantUnguarded } = await import('../../../test/grantFixtures3668.js');
     await upsertPlatformActions(db);
     await insertGrantUnguarded({ appId, userId: u.creator } as never, {
       user_id: null, grantee_app_id: appId, issuer_user_id: u.creator, action: 'memory.read', action_values: { memory: [plainId, holdingId] },
@@ -328,8 +328,8 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     }
     it('the shared gate refuses a run principal and an impersonated context carrying the creator id, and an App key; the creator and ordinary memories pass (M1, M4)', async () => {
       const { requireMemoryManageAccess } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
-      const row = await db.memory.findUniqueOrThrow({ where: { id: holdingId }, select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } });
-      const plain = await db.memory.findUniqueOrThrow({ where: { id: plainId }, select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } });
+      const row = await db.memory.findUniqueOrThrow({ where: { id: holdingId }, select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true, appId: true } });
+      const plain = await db.memory.findUniqueOrThrow({ where: { id: plainId }, select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true, appId: true } });
       const run = { db, ...runAuthContext({ id: generateId(), appId, userId: u.creator, organizationId: orgId }) } as unknown as Context;
       const impersonated = { db, userId: u.creator, roles: [], impersonation: { orgId } } as unknown as Context;
       const appKey = { db, appId, organizationId: orgId, roles: [] } as unknown as Context;

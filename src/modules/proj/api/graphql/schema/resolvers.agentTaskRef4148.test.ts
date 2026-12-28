@@ -28,7 +28,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 useTeamEventHorizonTimeout(); // the events cases wait on the commit-safe horizon (#4316)
 
@@ -127,14 +127,14 @@ describe('#4148 list filters take refs and keep concealment parity', () => {
   it.each(['agentTeamEvents', 'agentTeamEventsPage'])('%s(taskRef:) filters by PK, bare handle and handle URN; unresolvable is empty; old name rejected', async field => {
     const sel = field === 'agentTeamEvents' ? '{taskId}' : '{events{taskId}}';
     const rows = (d: any) => (field === 'agentTeamEvents' ? d[field] : d[field].events) as Array<{ taskId: string }>;
-    await settleTeamEventHorizon(db); // the forward feed is commit-safe: wait until the fixture's events are past the horizon
+    // The forward feed is commit-safe: each read is the checked read (#8569), past the fixture's events.
     for (const ref of Object.values(await forms(child))) {
-      const r = await run(`query($a:ID!,$t:ID){${field}(appRef:$a,taskRef:$t)${sel}}`, { a: app.id, t: ref });
+      const r = await checkedTeamEventRead(db, () => run(`query($a:ID!,$t:ID){${field}(appRef:$a,taskRef:$t)${sel}}`, { a: app.id, t: ref }));
       expect(r.errors, ref).toBeUndefined();
       expect(rows(r.data).length, ref).toBeGreaterThan(0);
       expect(rows(r.data).every(e => e.taskId === child.id), ref).toBe(true);
     }
-    const none = await run(`query($a:ID!,$t:ID){${field}(appRef:$a,taskRef:$t)${sel}}`, { a: app.id, t: 'AT999' });
+    const none = await checkedTeamEventRead(db, () => run(`query($a:ID!,$t:ID){${field}(appRef:$a,taskRef:$t)${sel}}`, { a: app.id, t: 'AT999' }));
     expect(none.errors).toBeUndefined();
     expect(rows(none.data)).toEqual([]);
     const old = await run(`query($a:ID!,$t:ID){${field}(appRef:$a,taskId:$t)${sel}}`, { a: app.id, t: child.id });

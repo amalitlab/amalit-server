@@ -12,7 +12,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import { renderGrantSummary, GrantSummaryError } from './summary.js';
-import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { summaryFor, type GrantRow } from '../signing/grantCeremony.js';
 
 const ENTRY = 'hrn:node:example.com:m:flows:entry';
@@ -191,7 +191,7 @@ describe('the signing page resolves the automation behind the server\'s own look
   const row = (values: Record<string, unknown>): GrantRow => ({
     id: generateId(), app_id: w.appId, user_id: null, agent_id: null, worker_id: null, grantee_app_id: w.appId, action: 'memory.read',
     action_values: values, starts_at: null, expires_at: null, max_uses: null, reason: 'r', version: 1, activated_at: null, revoked_at: null,
-    holder_departed_at: null, requested_by_user_id: manager, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
+    holder_departed_at: null, secret_deleted_at: null, requested_by_user_id: manager, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
   });
   const sentence = (values: Record<string, unknown>) => db.$transaction((tx) => summaryFor({ db, userId: manager, roles: [] } as never, tx, row(values), 'hrn:app:x.test:a'));
 

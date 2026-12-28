@@ -108,10 +108,16 @@ afterAll(async () => {
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 });
 
+// hadron-internal#125: an owner of an org App is a live member of it (a READER, so the owner arm alone manages the App).
+async function ownerOfAppX(userId: string) {
+  await db.orgMember.create({ data: { organizationId: orgId, userId, role: 'READER' } });
+  await createDbAppMember(db, appX.id, userId, 'owner');
+}
+
 describe('#3254 — an owner-role App member manages the App for the same-App link', () => {
   it('links the App group memory read to their Agent installed in the App', async () => {
     const owner = await mkUser('ownr-group');
-    await createDbAppMember(db, appX.id, owner.id, 'owner');
+    await ownerOfAppX(owner.id);
     const agentId = await ownAgentIn(appX.id, owner.id, 'ownr-group');
     const r = await gql(owner.key, ATTACH, { g: agentId, m: groupMem.urn, r: 'read' });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
@@ -120,7 +126,7 @@ describe('#3254 — an owner-role App member manages the App for the same-App li
 
   it('links App-scoped knowledge read the same way', async () => {
     const owner = await mkUser('ownr-know');
-    await createDbAppMember(db, appX.id, owner.id, 'owner');
+    await ownerOfAppX(owner.id);
     const agentId = await ownAgentIn(appX.id, owner.id, 'ownr-know');
     const r = await gql(owner.key, ATTACH, { g: agentId, m: knowMem.urn, r: 'read' });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
@@ -129,7 +135,7 @@ describe('#3254 — an owner-role App member manages the App for the same-App li
 
   it('read-write is refused for the same caller, and nothing is stored', async () => {
     const owner = await mkUser('ownr-rw');
-    await createDbAppMember(db, appX.id, owner.id, 'owner');
+    await ownerOfAppX(owner.id);
     const agentId = await ownAgentIn(appX.id, owner.id, 'ownr-rw');
     const r = await gql(owner.key, ATTACH, { g: agentId, m: groupMem.urn, r: 'read-write' });
     expect(r.errors).toBeDefined();
@@ -144,6 +150,15 @@ describe('#3254 — who does not manage the App is still refused, as a missing m
     await createDbAppMember(db, appX.id, plain.id, 'member');
     const agentId = await ownAgentIn(appX.id, plain.id, 'plain');
     const r = await gql(plain.key, ATTACH, { g: agentId, m: groupMem.urn, r: 'read' });
+    expect(code(r)).toBe('MEMORY_NOT_FOUND');
+    expect(await linked(agentId, groupMem.id)).toBeNull();
+  });
+
+  it('an owner-role member who is not a member of the organization (hadron-internal#125)', async () => {
+    const outsider = await mkUser('outsider-owner');
+    await createDbAppMember(db, appX.id, outsider.id, 'owner');
+    const agentId = await ownAgentIn(appX.id, outsider.id, 'outsider-owner');
+    const r = await gql(outsider.key, ATTACH, { g: agentId, m: groupMem.urn, r: 'read' });
     expect(code(r)).toBe('MEMORY_NOT_FOUND');
     expect(await linked(agentId, groupMem.id)).toBeNull();
   });

@@ -192,19 +192,9 @@ export async function loadMcpSessionState(
 
     // ── The App: lifecycle, then the SHARED participation gate ──────────────
     const app = row.app;
-    if (app && !app.deletedAt && !app.uninstalledAt) {
-      const ctx = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId,
-        workerCredential: auth.workerCredential,
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      } as Context;
-      if (await isAppParticipant(ctx, app)) {
-        restored.appId = app.id;
-        restored.organizationId = app.organizationId;
-      }
+    if (app && (await appSelectableNow(db, auth, app))) {
+      restored.appId = app.id;
+      restored.organizationId = app.organizationId;
     }
 
     // ── The memory: the ordinary read gate ──────────────────────────────────
@@ -227,6 +217,69 @@ export async function loadMcpSessionState(
     // A restore is best-effort by construction — see the doc comment.
     return {};
   }
+}
+
+type SelectedApp = { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt: Date | null; uninstalledAt: Date | null };
+
+/**
+ * May this user hold this App as their App in focus right now? Lifecycle, then the shared participation gate
+ * (`isAppParticipant`). One answer for a stored selection restored at open and for the focus an open connection
+ * carries into each call (`rejudgeAppFocus`).
+ */
+async function appSelectableNow(db: PrismaClient, auth: AuthContext, app: SelectedApp): Promise<boolean> {
+  if (!auth.userId || app.deletedAt || app.uninstalledAt) return false;
+  const ctx = {
+    db,
+    clientId: auth.clientId ?? undefined,
+    userId: auth.userId,
+    workerCredential: auth.workerCredential,
+    roles: auth.roles as Context['roles'],
+    organizationId: auth.organizationId ?? undefined,
+  } as Context;
+  return isAppParticipant(ctx, app);
+}
+
+/**
+ * hadron-internal#275 (cor:acl:090:02, cor:acl:020:01): an open MCP connection judges each call as the caller is now.
+ *
+ * A person's App in focus (`auth.appId`) is a choice the connection keeps: the one App they belonged to when it opened,
+ * a restored selection, or `amalit_set_active_app`. The App fold reads that App's memories for them
+ * (`getPrincipalAppMemoryAccess`), so the focus is judged as the person is now, as a new connection and GraphQL judge
+ * them. Asked before every call: when the person may no longer hold the
+ * App, the focus is dropped (the organization taken from it with it), and the call is judged with no App in focus, on
+ * the Apps they take part in now. Nothing is chosen in its place: an App-scoped call then asks for a selection, as it
+ * does for a person in several Apps. An App the credential itself names (an App key) is not a choice and is left alone.
+ *
+ * Returns whether the focus was dropped.
+ */
+export async function rejudgeAppFocus(
+  db: PrismaClient,
+  auth: AuthContext,
+  credential: { appId?: string; organizationId?: string },
+): Promise<boolean> {
+  if (!auth.userId || !auth.appId || auth.appId === credential.appId) return false;
+  if (await appFocusHoldsNow(db, auth, auth.appId)) return false;
+  auth.appId = credential.appId;
+  auth.organizationId = credential.organizationId;
+  return true;
+}
+
+/**
+ * Whether this person may hold `appId` in focus right now (lifecycle, then `isAppParticipant`). A connection also keeps
+ * the App it pinned apart from `auth.appId` (`activeAppByMcpSession`, which `restoreSelectedApp` puts back on an
+ * App-scoped call), so that copy is judged by this too: a dropped focus must not come back through it.
+ *
+ * Which credentials carry an App together with a person, and so are never dropped by `rejudgeAppFocus`: only a worker
+ * session credential (`resolveWorkerSessionCredential`: the holder as `userId`, the session's App as `appId`). A person's
+ * own token (JWT, OAuth, `hdr_user_` key) carries no App; an App key carries no person. A run principal is not an MCP
+ * connection.
+ */
+export async function appFocusHoldsNow(db: PrismaClient, auth: AuthContext, appId: string): Promise<boolean> {
+  const app = await db.app.findUnique({
+    where: { id: appId },
+    select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
+  });
+  return app !== null && (await appSelectableNow(db, auth, app));
 }
 
 /**

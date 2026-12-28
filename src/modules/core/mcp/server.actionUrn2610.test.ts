@@ -343,14 +343,14 @@ describe('#2711 delta review — D-1 impersonation, D-2 pins', () => {
     const byAction = await createTestableMcpServer(impersonated)
       .callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(byAction).toBe('Node not found.');
-    // The same impersonated caller still reads the entry by NODE address —
-    // the memory gate's org fold is the pre-existing, separately-routed
-    // surface (Rico D-1: "exposes nothing new"). This boundary is what makes
-    // D-1 a gate-parity fix rather than a leak fix; pin it so a future
-    // tightening of the memory fold turns this assertion red deliberately.
+    // hadron-internal#249 (cor:acl:100:03): the node address is refused as a node in a memory that does not exist is.
+    // The memory gate's organization fold holds the session to its one shared organization, by either address.
     const byNode = await createTestableMcpServer(impersonated)
       .callToolText('amalit_get_node', { urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`) });
-    expect(byNode).toContain(`hrn:node:${teamMemoryUrn}:register:${CODE}`);
+    const nowhere = await createTestableMcpServer(impersonated)
+      .callToolText('amalit_get_node', { urn: emitNodeUrnV2(`${org.urn}:no-such-memory`, `register:${CODE}`) });
+    expect(byNode).not.toContain(`hrn:node:${teamMemoryUrn}:register:${CODE}`);
+    expect(byNode).toBe(nowhere);
   });
 
   it('D-2: a soft-deleted Agent\'s action address refuses (mutant-kill masked — see comments)', async () => {

@@ -23,7 +23,7 @@ let memoryId: string;
 let reader: { id: string };
 const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const read = async (loc: string): Promise<string> => {
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
   return (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
 };
 

@@ -120,6 +120,7 @@ describe('appKeysPage', () => {
     await db.orgMember.create({ data: { organizationId: org.id, userId: users.admin!, role: 'ADMIN' } });
     appId = (await db.app.create({ data: { urn: `${org.urn}:a`, name: 'A', organizationId: org.id } })).id;
     otherAppId = (await db.app.create({ data: { urn: `${org.urn}:b`, name: 'B', organizationId: org.id } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: users.owner!, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.create({ data: { appId, userId: users.owner!, role: 'owner' } });
     await db.appMember.create({ data: { appId, userId: users.member!, role: 'member' } });
   });

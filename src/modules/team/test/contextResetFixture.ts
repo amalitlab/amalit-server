@@ -16,6 +16,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../auth/middleware/auth.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { testContext } from '../../core/test/testContext.js';
 import { nodeMutations } from '../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { agentMutations } from '../../platform/api/graphql/schema/resolvers.mutation.agent.js';
 import { sessionMutations } from '../../platform/api/graphql/schema/resolvers.mutation.session.js';
@@ -39,7 +40,7 @@ export const M = {
 } as any;
 export const MIN = 60_000;
 
-export const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+export const ctx = (userId?: string): Context => testContext(db, { userId, roles: ['READER'] });
 
 /** The GraphQL error code a call rejects with, or undefined when it resolves. */
 export async function code(p: Promise<unknown>): Promise<string | undefined> {
@@ -104,7 +105,7 @@ export async function setUpResetFixture(): Promise<ResetFixture> {
     data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Kit', slug: 'kit', heldByUserId: holder.id, reportsToWorkerId: ada.id, memoryId: kitMemory.id },
     select: { id: true },
   });
-  const keyCtx = (k: { id: string } = orca1): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+  const keyCtx = (k: { id: string } = orca1): Context => testContext(db, { appId: app.id, appKeyId: k.id });
   const hostKey = async (hostId: string) => {
     const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) }, select: { id: true } });

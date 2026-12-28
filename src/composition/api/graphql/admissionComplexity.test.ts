@@ -25,6 +25,7 @@ const REVIEWED_PAGED_FIELDS = [
   "AgentTaskResult.findings", // #2662: pageArgs default20/cap200; result itself is bounded at100 findings.
   "AppKey.hostUses",
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Channel.members", // #8888: first default 50, cap 200 (memberPage, MAX_PAGE).
   "Chat.servedPrompts",
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
   "Grant.uses", // #6518: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
@@ -113,12 +114,15 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.memoryMembers", // #6784: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.memoryNodes",
   "Query.myAgentSubscriptionsPage", // #2213 S2: pageArgs, default 20, cap 200.
+  "Query.myChannels", // #8888: first default 50, cap 200 (memberPage, MAX_PAGE).
   "Query.myChats",
   "Query.myChatsPage", // #2212 A3: pageArgs, default 20, cap 200.
   "Query.myGrants", // #3800: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Query.myHostLaunchConsents", // amalit-server#8996: limit, default 100, cap 500 (resolvers.hostLaunchConsent.ts); the common omitted bound 100 matches.
   "Query.mySecretReadClients", // #3998: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.myUserApiKeysPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.nodeEdgeRemovals",
+  "Query.nodeEdgeRemovalsPage", // #8609: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.nodeRevisions",
   "Query.nodeRevisionsPage",
   "Query.nodeUsage",

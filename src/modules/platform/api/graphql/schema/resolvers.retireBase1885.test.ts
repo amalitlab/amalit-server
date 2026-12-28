@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { pausedWrite } from '../../../../../shared/test/pausedWrite.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -41,31 +42,8 @@ async function snapshot(...agents: Array<{ id: string; systemMemoryId: string }>
 
 /** Pause an actual mutation after its write, with its real transaction and locks still open. */
 function pauseWrite(model: 'agent', operation: 'update') {
-  let release!: () => void;
-  let signal!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const held = new Promise<void>(resolve => { signal = resolve; });
-  const wrapped = new Proxy(db, { get(target, property) {
-    if (property !== '$transaction') return Reflect.get(target, property);
-    return (callback: (tx: any) => Promise<unknown>, options: any) => target.$transaction(async tx => {
-      const proxied = new Proxy(tx, { get(t, p) {
-        if (p !== model) return Reflect.get(t, p);
-        const delegate = Reflect.get(t, p);
-        return new Proxy(delegate, { get(d, method) {
-          if (method !== operation) return Reflect.get(d, method);
-          return async (args: any) => {
-            const invoke = Reflect.get(d, method) as (args: unknown) => Promise<unknown>;
-            const result = await invoke.call(d, args);
-            signal();
-            await gate;
-            return result;
-          };
-        } });
-      } });
-      return callback(proxied);
-    }, options);
-  } });
-  return { ctx: { ...ctx(), db: wrapped }, held, release };
+  const paused = pausedWrite(db, model, operation);
+  return { ctx: { ...ctx(), db: paused.db }, held: paused.held, release: paused.release, holderPid: paused.holderPid };
 }
 
 /** Capture errors immediately so a controlled competing refusal cannot be unhandled. */
@@ -138,7 +116,7 @@ describe('S8 races: set-base against retiring the same base', () => {
     await pause.held;
     const retiring = resultOf(deleteAgent(base.id));
     try {
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, pause.holderPid());
       pause.release();
       expect((await setting).ok).toBe(true);
       expect((await retiring).error).toMatchObject({ extensions: { code: 'AGENT_IN_USE' } });
@@ -160,7 +138,7 @@ describe('S8 races: set-base against retiring the same base', () => {
     await pause.held;
     const setting = resultOf(setBase(child.id, base.id));
     try {
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, pause.holderPid());
       pause.release();
       expect((await retiring).ok).toBe(true);
       expect((await setting).ok).toBe(false);

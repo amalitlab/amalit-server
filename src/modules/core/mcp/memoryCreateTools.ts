@@ -8,7 +8,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { unstorableTextText } from '../../../shared/lib/unstorableTextInput.js';
 import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
-import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { memoryMutations } from '../api/graphql/schema/resolvers.mutation.memory.js';
@@ -40,12 +40,13 @@ export function registerMemoryCreateTools(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       };
       try {
         const created = await memoryMutations.createMemory(

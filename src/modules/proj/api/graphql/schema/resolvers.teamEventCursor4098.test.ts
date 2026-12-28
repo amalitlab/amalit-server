@@ -6,7 +6,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { type TeamEventsArgs } from './resolvers.agentTask.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 60 s timeout, not an import side effect.
 
 let appId:string,userId:string;
@@ -14,6 +14,8 @@ const T=Date.UTC(2026,10,1);
 const context=():Context=>({ workerCredential: null,db,userId,roles:['READER']});
 const event=(at:number)=>db.agentTeamEvent.create({data:{appId,type:'task.created',createdAt:new Date(at)}});
 const settle=()=>settleTeamEventHorizon(db);
+/** #8569: a settled read, checked (the shared helper); absence reads too, since a lowered horizon would read [] for nothing. */
+const checked=<T,>(fn:()=>Promise<T>)=>checkedTeamEventRead(db,fn);
 beforeEach(async()=>{
  await cleanDb(db);
  userId=(await db.user.create({data:{email:`${generateId()}@cursor.test`}})).id;
@@ -24,27 +26,29 @@ async function read(surface:typeof surfaces[number],after:string|undefined,limit
  if(surface==='legacy')return resolvers.Query.agentTeamEvents({}, {appRef:appId,after,limit},context());
  return (await resolvers.Query.agentTeamEventsPage({}, {appRef:appId,after,limit},context())).events;
 }
+const checkedRead=(surface:typeof surfaces[number],after:string|undefined,limit=1)=>checked(()=>read(surface,after,limit));
 describe('#4098 committed-event completeness',()=>{
  it.each(surfaces.flatMap(surface=>[{surface,anchored:true},{surface,anchored:false}]))('$surface: an older open writer is delivered after commit (existing cursor=$anchored)',async({surface,anchored})=>{
   const anchor=anchored?await event(T):null;await settle();
   const pg=new Client({connectionString:process.env.DATABASE_URL});await pg.connect();let open=false;
   const olderId=generateId();let cursor=anchor?.id;const seen:string[]=[];
-  const poll=async()=>{const rows=await read(surface,cursor);seen.push(...rows.map(r=>r.id));if(rows.length)cursor=rows[rows.length-1].id;};
+  // While the other connection is open the read is direct; after it committed, checked (#8569).
+  const poll=async(checkedAfterCommit=false)=>{const at=cursor;const rows=checkedAfterCommit?await checkedRead(surface,at):await read(surface,at);seen.push(...rows.map(r=>r.id));if(rows.length)cursor=rows[rows.length-1].id;};
   try{
    await pg.query('BEGIN');open=true;
    await pg.query(`INSERT INTO agent_team_events(id,app_id,type,created_at) VALUES($1,$2,'task.created',$3::timestamp)`,[olderId,appId,new Date(T+1000).toISOString()]);
    const newer=await event(T+2000);
    await poll(); // The newer committed row may not move the reader past the older transaction's reserved slot.
-   await pg.query('COMMIT');open=false;await settle();
-   for(let i=0;i<3;i++)await poll();
+   await pg.query('COMMIT');open=false;
+   for(let i=0;i<3;i++)await poll(true);
    expect(seen,'every committed event must be delivered exactly once').toEqual([olderId,newer.id]);
-   expect(await read(surface,cursor)).toEqual([]);
+   expect(await checkedRead(surface,cursor)).toEqual([]);
   }finally{if(open)await pg.query('ROLLBACK');await pg.end();}
  });
  it.each(surfaces)('%s: a later transaction with an older caller stamp cannot land behind a served cursor',async(surface)=>{
-  const anchor=await event(T);await settle();expect(await read(surface,anchor.id)).toEqual([]);
-  const later=await event(T-3600000);await settle();
-  expect((await read(surface,anchor.id)).map(r=>r.id)).toEqual([later.id]);
+  const anchor=await event(T);expect(await checkedRead(surface,anchor.id)).toEqual([]);
+  const later=await event(T-3600000);
+  expect((await checkedRead(surface,anchor.id)).map(r=>r.id)).toEqual([later.id]);
  });
  it.each(surfaces)('%s: a same-transaction sibling behind the cursor at finer stored precision is not re-served (#4372 fold)',async(surface)=>{
   // #4372 fold (Baylor P2: the key round-trip unpinned): the cursor key carries created_at as TEXT, and the
@@ -63,15 +67,15 @@ describe('#4098 committed-event completeness',()=>{
     [behindId,appId,'2026-11-01T00:00:01.123',curId,'2026-11-01T00:00:01.999']);
    await pg.query('COMMIT');open=false;
   }finally{if(open)await pg.query('ROLLBACK');await pg.end();}
-  const after=await event(T+4000);await settle();
-  expect((await read(surface,curId,10)).map(r=>r.id)).toEqual([after.id]);
+  const after=await event(T+4000);
+  expect((await checkedRead(surface,curId,10)).map(r=>r.id)).toEqual([after.id]);
  });
 });
 
 describe('#4098 row and filter parity',()=>{
  it('returns the same row fields as the ORM, plus the existing task handle',async()=>{
-  const e=await event(T);await settle();
-  const rows=await resolvers.Query.agentTeamEvents({}, {appRef:appId},context());
+  const e=await event(T);
+  const rows=await checked(()=>resolvers.Query.agentTeamEvents({}, {appRef:appId},context()));
   expect(rows).toEqual([{...await db.agentTeamEvent.findUniqueOrThrow({where:{id:e.id}}),taskHandle:null}]);
  });
  it('filters before paging and keeps the public page cursor an event id',async()=>{
@@ -80,12 +84,12 @@ describe('#4098 row and filter parity',()=>{
    {appId,type:'task.progress',createdAt:new Date(T+1000)},
    {appId,type:'task.edited',createdAt:new Date(T+1000)},
    {appId,type:'task.edited',createdAt:new Date(T+1000)},
-  ]});await settle();
-  const first=await resolvers.Query.agentTeamEventsPage({}, {appRef:appId,after:anchor.id,types:['task.edited'],codePrefix:'task.',limit:1},context());
+  ]});
+  const first=await checked(()=>resolvers.Query.agentTeamEventsPage({}, {appRef:appId,after:anchor.id,types:['task.edited'],codePrefix:'task.',limit:1},context()));
   expect(first.events).toHaveLength(1);expect(first.hasMore).toBe(true);expect(first.nextCursor).toBe(first.events[0].id);
-  const next=await resolvers.Query.agentTeamEventsPage({}, {appRef:appId,after:first.nextCursor,types:['task.edited'],codePrefix:'task.',limit:1},context());
+  const next=await checked(()=>resolvers.Query.agentTeamEventsPage({}, {appRef:appId,after:first.nextCursor,types:['task.edited'],codePrefix:'task.',limit:1},context()));
   expect(next.events).toHaveLength(1);expect(next.events[0].id).not.toBe(first.events[0].id);expect(next.hasMore).toBe(false);expect(next.nextCursor).toBeNull();
-  expect(await resolvers.Query.agentTeamEvents({}, {appRef:appId,after:anchor.id,codePrefix:'task_%'},context())).toEqual([]);
+  expect(await checked(()=>resolvers.Query.agentTeamEvents({}, {appRef:appId,after:anchor.id,codePrefix:'task_%'},context()))).toEqual([]);
  });
 });
 
@@ -98,7 +102,7 @@ describe('#4098 row and filter parity',()=>{
 describe('#4098 every filter selects the same events on the forward (SQL) and the newest-first (ORM) read',()=>{
  const ids=(rows:Array<{id:string}>)=>rows.map(r=>r.id).sort();
  const both=async(filter:Record<string,unknown>)=>({
-  forward:ids(await resolvers.Query.agentTeamEvents({}, {appRef:appId,limit:200,...filter},context())),
+  forward:ids(await checked(()=>resolvers.Query.agentTeamEvents({}, {appRef:appId,limit:200,...filter},context()))),
   newest:ids(await resolvers.Query.agentTeamEvents({}, {appRef:appId,limit:200,newestFirst:true,...filter},context())),
  });
  it('since, types, codePrefix, alarmsOnly, alarmsInEffect and taskId, alone and combined',async()=>{
@@ -113,7 +117,6 @@ describe('#4098 every filter selects the same events on the forward (SQL) and th
   await db.agentTeamEvent.update({where:{id:acked.id},data:{acknowledgedAt:new Date(T+6000),acknowledgedByUserId:userId}});
   const ended=await mk('stall.not-started',T+7000,{severity:'alarm'});
   await db.alarmEscalationEnd.create({data:{eventId:ended.id,endedAt:new Date(T+8000)}});
-  await settle();
   const all=[plain,onTask,underscore,other,open,acked,ended].map(e=>e.id).sort();
   // #4316 item 4: the cases are tied to TeamEventsArgs at the type level. FilterArg is every filter key of
   // the args (appRef is identity, after/before/newestFirst are read direction, limit is page size — none
@@ -151,9 +154,9 @@ describe('#4098 every filter selects the same events on the forward (SQL) and th
 
 describe('#4098 first forward page and continuation agree',()=>{
  it.each(surfaces)('%s: one-row pages keep every event when a later transaction has an older stamp',async(surface)=>{
-  const first=await event(T+1000),second=await event(T);await settle();
-  const page=await read(surface,undefined);expect(page.map(r=>r.id)).toEqual([first.id]);
-  expect((await read(surface,page[0].id)).map(r=>r.id)).toEqual([second.id]);
-  expect(await read(surface,second.id)).toEqual([]);
+  const first=await event(T+1000),second=await event(T);
+  const page=await checkedRead(surface,undefined);expect(page.map(r=>r.id)).toEqual([first.id]);
+  expect((await checkedRead(surface,page[0].id)).map(r=>r.id)).toEqual([second.id]);
+  expect(await checkedRead(surface,second.id)).toEqual([]);
  });
 });

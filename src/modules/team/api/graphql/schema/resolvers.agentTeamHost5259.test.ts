@@ -206,6 +206,8 @@ describe('joining an existing host (A3, Q6, N2)', () => {
     await join({ hostId: 'mac1', label: 'Old' });
     await update({ hostId: 'mac1', pollIntervalSeconds: 30, deliveryEnabled: false });
     await remove({ hostId: 'mac1' });
+    // hadron-internal#125: an owner of an org App is a live member of it
+    await db.orgMember.create({ data: { organizationId: org.id, userId: holder.id, role: 'CONTRIBUTOR' } });
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: holder.id } }, data: { role: 'owner' } });
     const back = await join({ hostId: 'mac1', label: 'New' }, ctx(holder.id));
     expect(back.host).toMatchObject({ hostId: 'mac1', label: 'New', pollIntervalSeconds: null, deliveryEnabled: null });

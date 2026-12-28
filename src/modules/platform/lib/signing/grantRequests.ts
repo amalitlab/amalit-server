@@ -10,7 +10,7 @@
  * ends the request; withdrawal and (slice C) completion lock the grant, then the request.
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
+import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload } from '../grants/terms.js';
 import { CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION } from './grantPayload.js';
 import { signingRequestTtlSeconds } from '../../../auth/lib/signing/config.js';
 import { newSigningRequestId, requesterAccount, type SigningRequester, type SigningRequestState } from '../../../core/lib/signing/requests.js';
@@ -46,7 +46,7 @@ export class GrantSigningRefusal extends Error {
 interface LockedGrant {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
-  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; expired: boolean;
+  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; secret_deleted_at: Date | null; expired: boolean;
 }
 
 /**
@@ -57,7 +57,7 @@ async function lockGrant(tx: Prisma.TransactionClient, grantId: string, appId: s
   await tx.$queryRaw`SELECT id FROM grants WHERE id = ${grantId} AND app_id = ${appId} FOR UPDATE`;
   const [row] = await tx.$queryRaw<LockedGrant[]>`
     SELECT id, app_id, user_id, agent_id, worker_id, grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason,
-           version, activated_at, revoked_at, holder_departed_at,
+           version, activated_at, revoked_at, holder_departed_at, secret_deleted_at,
            (expires_at IS NOT NULL AND expires_at <= hadron_signing_now()) AS expired
       FROM grants WHERE id = ${grantId} AND app_id = ${appId}`;
   return row ?? null;
@@ -76,22 +76,25 @@ export async function createGrantSigningRequestInTransaction(
 ) {
   const g = await lockGrant(tx, grantId, opts.appId);
   if (!g) throw new GrantSigningRefusal('GRANT_NOT_FOUND', 'Grant not found');
-  if (g.activated_at || g.revoked_at || g.holder_departed_at) {
+  if (g.activated_at || g.revoked_at || g.holder_departed_at || g.secret_deleted_at) {
     throw new GrantSigningRefusal('GRANT_NOT_PENDING', 'Only a pending grant can be signed.');
   }
   if (g.expired) throw new GrantSigningRefusal('GRANT_EXPIRED', 'This grant is past its expiry, so it can no longer be signed.');
-  let termsHash: string;
+  let termsHash: string | null;
   try {
-    termsHash = grantTermsHash(grantTermsFromRow({
+    // #8431: the terms tag follows the payload tag the request pins, so the pin and the staleness check (`grantEnded`) agree.
+    termsHash = grantTermsHashForPayload(grantTermsFromRow({
       appId: g.app_id, userId: g.user_id, agentId: g.agent_id, workerId: g.worker_id, granteeAppId: g.grantee_app_id,
       action: g.action, values: g.action_values, startsAt: g.starts_at, expiresAt: g.expires_at, maxUses: g.max_uses, reason: g.reason,
-    }));
+    }), CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION);
   } catch (error) {
     if (error instanceof GrantTermsError) {
       throw new GrantSigningRefusal('GRANT_TERMS_UNREPRESENTABLE', 'This grant\'s terms cannot be written in the signed terms document.', { reason: error.reason });
     }
     throw error;
   }
+  // Null only for a tag no terms tag follows; the current tag is in the closed list, so this is a code fault, never a request's.
+  if (termsHash === null) throw new Error('the current grant payload version implies no terms tag');
   const id = newSigningRequestId();
   const ttl = signingRequestTtlSeconds();
   // Both times from ONE clock read: the guard keeps their difference as the lifetime (NP-2) when it re-bases them after its lock.

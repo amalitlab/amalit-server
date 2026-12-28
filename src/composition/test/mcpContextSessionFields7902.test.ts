@@ -18,7 +18,12 @@ const read = (file: string) => readFileSync(join(root, file), 'utf8');
 
 /** Each file that builds an MCP tool context, and how many contexts it spreads the session fields into. */
 const SPREADS: Array<[file: string, count: number]> = [
-  ['composition/mcp/server.ts', 12],
+  ['composition/mcp/server.ts', 1], // #46 slice 4: the other nine moved with the disabled team-cut tools (same ten in all)
+  ['composition/mcp/resumeAndCastTools.ts', 3],
+  ['composition/mcp/teamChatTools.ts', 1],
+  ['composition/mcp/workerRosterTools.ts', 3],
+  ['composition/mcp/workRecordTools.ts', 2],
+  ['composition/mcp/sessionTools.ts', 2], // #46 slice 2: amalit_start_session and amalit_end_session moved here from server.ts
   ['modules/core/mcp/assetTools.ts', 1],
   ['modules/core/mcp/bulkWriteTools.ts', 2],
   ['modules/core/mcp/callContext.ts', 2],

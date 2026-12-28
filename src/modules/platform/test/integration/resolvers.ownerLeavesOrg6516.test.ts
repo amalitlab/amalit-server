@@ -12,7 +12,7 @@ import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutatio
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { managesApp } from '../../lib/auth/appManagement.js';
 import { ensureAppMember } from '../../controller/operations/ensureAppMember.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import type { AuthRequest } from '../../../auth/lib/auth/authRequest.js';
 
 const as = (userId: string, roles: string[] = ['READER']) => ({ db, userId, roles }) as unknown as AuthRequest;
@@ -123,17 +123,17 @@ describe('an owner admission racing the removal (Bianca SEC P2)', () => {
     await db.appAgent.create({ data: { appId: appA, agentId: agent.id } });
     let release!: () => void;
     const hold = new Promise<void>((r) => { release = r; });
-    let admitted!: () => void;
-    const admittedP = new Promise<void>((r) => { admitted = r; });
+    let admitted!: (pid: number) => void;
+    const admittedP = new Promise<number>((r) => { admitted = r; });
     // The admission holds its transaction open after writing the owner row; the removal starts, snapshots, then waits on the org row.
     const admission = db.$transaction(async (tx) => {
       await ensureAppMember(tx, appA, person, 'owner');
-      admitted();
+      admitted(await backendPid(tx));
       await hold;
     });
-    await admittedP;
+    const holderPid = await admittedP;
     const removal = remove(person);
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await admission;
     await expect(removal).resolves.toBe(true);

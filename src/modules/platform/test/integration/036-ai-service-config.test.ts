@@ -21,7 +21,7 @@ import { captureSetupConsent } from '../../lib/automation/pins.js';
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -1263,14 +1263,15 @@ describe('write-time invariants hold against a concurrent edit (#1389 review)', 
    * write re-judge the row as it is now.
    */
   async function race(id: string, change: Record<string, unknown>, write: () => Promise<unknown>) {
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => (locked = r));
+    let locked!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (locked = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const holder = db.$transaction(
       async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${id} FOR UPDATE`;
-        locked();
+        locked(pid);
         await gate;
         await tx.aiServiceConfig.update({ where: { id }, data: change });
       },
@@ -1280,11 +1281,11 @@ describe('write-time invariants hold against a concurrent edit (#1389 review)', 
     // row is held. Whether it then reaches the lock before or after the
     // holder commits, it must judge the committed row: the pre-check read the
     // old one, and the in-transaction check reads under the lock.
-    await holding;
+    const holderPid = await holding;
     const pending = write().then(() => null, (e: unknown) => e);
     // The write has passed its unlocked pre-check and waits on the lock, so
     // it is the in-transaction check that must refuse (#1389 review).
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await holder;
     return pending;
@@ -1324,26 +1325,27 @@ describe('updateAiServiceConfig judges the provider/style pair on the locked row
       { ownerType: 'ORGANIZATION', ownerRef: org.id, name: 'oa', provider: 'openai', model: 'gpt', apiKey: 'k-1' },
       ctxFor(admin.id),
     );
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => (locked = r));
+    let locked!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (locked = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     // Another admin's update: holds the row, then switches the provider.
     const holder = db.$transaction(
       async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${c.id} FOR UPDATE`;
-        locked();
+        locked(pid);
         await gate;
         await tx.aiServiceConfig.update({ where: { id: c.id }, data: { provider: 'anthropic' } });
       },
       { timeout: 15_000 },
     );
-    await holding; // the row is locked before our write starts
+    const holderPid = await holding; // the row is locked before our write starts
     const write = resolvers.Mutation.updateAiServiceConfig({}, { ref: c.id, apiStyle: 'RESPONSES' }, ctxFor(admin.id)).then(
       () => null,
       (e: unknown) => e,
     );
-    await waitForLockWaiters(db); // the write has passed its pre-check and waits on the lock
+    await waitForLockWaitersBlockedBy(db, holderPid); // the write has passed its pre-check and waits on the lock
     release();
     await holder;
     expect(((await write) as GraphQLError | null)?.extensions?.code).toBe('AiConfigValidationError');
@@ -1353,26 +1355,27 @@ describe('updateAiServiceConfig judges the provider/style pair on the locked row
 
 describe('the legacy writer clears a stale endpoint/style against the LOCKED row (#1380 review)', () => {
   async function holdAndSwitch(id: string, write: () => Promise<unknown>) {
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => (locked = r));
+    let locked!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (locked = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     // A concurrent modern update: switches the row to GLM with a GLM endpoint and style.
     const holder = db.$transaction(
       async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${id} FOR UPDATE`;
         await tx.aiServiceConfig.update({
           where: { id },
           data: { provider: 'glm', endpoint: 'https://open.bigmodel.cn/api/paas/v4', apiStyle: 'CHAT_COMPLETIONS' },
         });
-        locked();
+        locked(pid);
         await gate;
       },
       { timeout: 15_000 },
     );
-    await holding;
+    const holderPid = await holding;
     const pending = write();
-    await waitForLockWaiters(db); // the legacy write has read the OLD row and is now waiting on the lock
+    await waitForLockWaitersBlockedBy(db, holderPid); // the legacy write has read the OLD row and is now waiting on the lock
     release();
     await holder;
     await pending;
@@ -1398,23 +1401,24 @@ describe('updateApp legacy: omitted provider/model come from the LOCKED row (#13
       { ownerType: 'APP', ownerRef: app.id, name: 'default', provider: 'openai', model: 'gpt-old', apiKey: 'k-1' },
       ctxFor(admin.id),
     );
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => (locked = r));
+    let locked!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (locked = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const holder = db.$transaction(
       async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${c.id} FOR UPDATE`;
         await tx.aiServiceConfig.update({ where: { id: c.id }, data: { model: 'gpt-new' } });
-        locked();
+        locked(pid);
         await gate;
       },
       { timeout: 15_000 },
     );
-    await holding;
+    const holderPid = await holding;
     // Only the key changes; provider and model are omitted.
     const pending = resolvers.Mutation.updateApp({}, { ref: app.id, aiApiKey: 'k-2' } as never, ctxFor(admin.id));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await holder;
     await pending;

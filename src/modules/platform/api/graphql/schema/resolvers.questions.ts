@@ -68,6 +68,7 @@ import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/r
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { ownerRoleOfPerson } from '../../../lib/auth/appManagement.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
@@ -438,7 +439,8 @@ async function isOwnerRoleAppMember(
   if (memory.class === 'personal' || memory.class === 'private') return false;
   if (!memory.appId || !ctx.userId || ctx.impersonation) return false;
   const member = await ctx.db.appMember.findFirst({
-    where: { appId: memory.appId, userId: ctx.userId, role: 'owner', app: { deletedAt: null, uninstalledAt: null } },
+    // hadron-internal#125: the same owner-role condition as managesApp, so an owner row of someone outside the App's organization counts for nothing.
+    where: { appId: memory.appId, ...ownerRoleOfPerson(ctx.userId), app: { deletedAt: null, uninstalledAt: null } },
     select: { userId: true },
   });
   return member !== null;

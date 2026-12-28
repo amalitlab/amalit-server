@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { mergeUsers } from '../../auth/test/mergeConsent.js';
@@ -69,7 +69,7 @@ function credentialSide(first: (tx: Prisma.TransactionClient) => Promise<unknown
   const gate = new Promise<void>(resolve => (go = resolve));
   const holding = new Promise<number>(resolve => (held = resolve));
   const done = db.$transaction(async tx => {
-    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    const pid = await backendPid(tx);
     await first(tx);
     held(Number(pid));
     await gate;

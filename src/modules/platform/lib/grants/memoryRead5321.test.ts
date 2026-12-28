@@ -14,7 +14,7 @@ import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import { requireActionIssuer } from './issuers.js';
 import { renderGrantSummary, GrantSummaryError } from './summary.js';
-import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 

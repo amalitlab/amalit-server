@@ -7,9 +7,10 @@ import { canReadMemoryRecord, requireMemoryWriteAccess } from '../../../../core/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import * as authorityAnchors from '../../../../auth/lib/auth/authorityAnchors.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { buildSchema, graphql } from 'graphql';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation as any;
@@ -139,7 +140,7 @@ describe('#2661 new free-standing app memory', () => {
   });
   for (const revoker of ['uninstall', 'revoke', 'delete']) it(`real ${revoker} mutation takes the matching exclusive authority anchor`, async () => {
     const locks = vi.spyOn(authorityAnchors, 'lockAuthorityAnchors');
-    if (revoker === 'uninstall') await M.uninstallAgentFromApp({}, {appRef:app.id,agentRef:agent.id}, ctx(owner.id));
+    if (revoker === 'uninstall') { await releaseMainAgent(db, app.id, agent.id); await M.uninstallAgentFromApp({}, {appRef:app.id,agentRef:agent.id}, ctx(owner.id)); }
     else if (revoker === 'revoke') await M.removeOrgMember({}, {orgRef:org.id,userRef:admin.id}, ctx(owner.id));
     else await M.deleteApp({}, {ref:app.id}, ctx(owner.id));
     expect(locks).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([
@@ -148,8 +149,8 @@ describe('#2661 new free-standing app memory', () => {
   });
   for (const race of ['uninstall','revoke','transfer','delete','demote']) it(`waits for concurrent ${race}, then refuses with no memory`, async () => {
     expect(M.createAppMemory).toBeTypeOf('function');
-    let release!: () => void, held!: () => void;
-    const gate = new Promise<void>(r => release=r), ready = new Promise<void>(r => held=r);
+    let release!: () => void, held!: (pid: number) => void;
+    const gate = new Promise<void>(r => release=r), ready = new Promise<number>(r => held=r);
     const revoker = db.$transaction(async tx => {
       await lockAuthorityAnchors(tx, [{kind: ['revoke','demote'].includes(race) ? 'org':'app', id: ['revoke','demote'].includes(race) ? org.id:app.id}], 'exclusive');
       if (race === 'uninstall') await tx.appAgent.deleteMany({where:{appId:app.id}});
@@ -157,15 +158,15 @@ describe('#2661 new free-standing app memory', () => {
       else if (race === 'delete') await tx.app.update({where:{id:app.id},data:{deletedAt:new Date()}});
       else if (race === 'demote') await tx.orgMember.updateMany({where:{organizationId:org.id,userId:admin.id},data:{role:'CONTRIBUTOR'}});
       else await tx.orgMember.updateMany({where:{organizationId:org.id,userId:admin.id},data:{deletedAt:new Date()}});
-      held(); await gate;
+      held(await backendPid(tx)); await gate;
     });
-    await ready;
+    const holderPid = await ready;
     let settled = false;
     const pending = create().then(() => 'created', (e: unknown) => e).finally(() => { settled = true; });
     try {
       // A bypass must fail an assertion, not leave a revoker hanging until
       // the test timeout. Always release and join both transactions.
-      await waitForLockWaiters(db, 1, 1000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 1000);
       expect(settled, 'creator must wait for the authority revoker').toBe(false);
     } finally { release(); await revoker; await pending; }
     expect(await pending).toMatchObject({extensions:{code:race === 'uninstall'?'AGENT_NOT_INSTALLED':'FORBIDDEN'}});

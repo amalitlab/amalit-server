@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -26,10 +26,10 @@ const edge = (tx: Tx | typeof db, sourceId: string, targetId: string, memory = m
   tx.edge.create({ data: { id: generateId(), memoryId: memory, sourceId, targetId, loc: generateId() } });
 const mark = async (nodeId: string) => (await db.nodeEdgeMark.findUnique({ where: { nodeId } }))?.seq ?? 0;
 
-/** A barrier: `open()` resolves `opened`. */
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((r) => { open = r; });
+/** A barrier: `open(value)` resolves `opened` with it. A holder opens its barrier with its own backend pid. */
+function gate<T = void>() {
+  let open!: (value: T) => void;
+  const opened = new Promise<T>((r) => { open = r; });
   return { open, opened };
 }
 
@@ -50,17 +50,15 @@ beforeEach(async () => {
 describe('item 1: the memory total is always locked before an edge marker', () => {
   it('a commit that fires the marker fold first holds no marker while it waits for the total', async () => {
     await edge(db, source, a);
-    const holding = gate();
+    const holding = gate<number>();
     const release = gate();
-    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${memoryId} FOR UPDATE`;
-      holding.open();
+      holding.open(pid);
       await release.opened;
     }, { timeout: 30_000 });
-    await holding.opened;
+    const holderPid = await holding.opened;
     // The edge is written first, so the marker fold's event is queued before the total's.
     const writer = db.$transaction(async (tx) => {
       await edge(tx, source, b);
@@ -83,9 +81,10 @@ describe('item 1: the memory total is always locked before an edge marker', () =
       await tx.node.create({ data: { id: generateId(), memoryId, loc: 'n1', name: 'n1' } as never });
       await edge(tx, source, b);
       await tx.$executeRaw`SET CONSTRAINTS memory_node_pending_fold IMMEDIATE`;
-      const [{ pid: ownPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const ownPid = await backendPid(tx);
       totalHeld.open();
-      // Until the other transaction is blocked (or has made this one's next step impossible).
+      // Until the other transaction is blocked behind this one: the helper waits only for a blocked backend, not for the
+      // other transaction to have made this one's next step impossible.
       await waitForLockWaitersBlockedBy(db, ownPid);
       await tx.$executeRaw`SET CONSTRAINTS node_edge_mark_pending_fold IMMEDIATE`;
     }, { timeout: 30_000 });
@@ -104,17 +103,15 @@ describe('item 1: the memory total is always locked before an edge marker', () =
 describe('item 1: the totals the marker fold takes for itself', () => {
   /** Holds `lock` in a transaction of its own until `release` is called. */
   async function holding(lock: (tx: Tx) => Promise<unknown>) {
-    const held = gate();
+    const held = gate<number>();
     const release = gate();
-    let holderPid = 0;
     const done = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await lock(tx);
-      held.open();
+      held.open(pid);
       await release.opened;
     }, { timeout: 30_000 });
-    await held.opened;
+    const holderPid = await held.opened;
     return Object.assign(async () => { release.open(); await done; }, { pid: holderPid });
   }
 
@@ -168,17 +165,15 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
     await node('high', memoryId, high);
     await edge(db, low, a);
     await edge(db, high, a);
-    const holding = gate();
+    const holding = gate<number>();
     const release = gate();
-    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${low} FOR UPDATE`;
-      holding.open();
+      holding.open(pid);
       await release.opened;
     }, { timeout: 30_000 });
-    await holding.opened;
+    const holderPid = await holding.opened;
     const writer = db.$transaction(async (tx) => {
       await edge(tx, high, b);
       await edge(tx, low, b);
@@ -201,17 +196,15 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
   it('both commit, each marker counting both', async () => {
     await edge(db, source, a);
     await edge(db, other, a);
-    const held = gate();
+    const held = gate<number>();
     const release = gate();
-    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id IN (${source}, ${other}) FOR UPDATE`;
-      held.open();
+      held.open(pid);
       await release.opened;
     }, { timeout: 30_000 });
-    await held.opened;
+    const holderPid = await held.opened;
     const writer = (first: string, second: string) => db.$transaction(async (tx) => {
       await edge(tx, first, a);
       await edge(tx, second, b);

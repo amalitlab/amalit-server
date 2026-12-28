@@ -94,13 +94,13 @@ export async function endHeldGrants<K extends GrantHolderKind>(
   // waits for the row lock, so a grant that expired while the departure waited behind another transaction would still be stamped.
   // The second statement reads the database clock after the locks are held. Locked in id order, so two departures cannot deadlock.
   await tx.$queryRaw(Prisma.sql`
-    SELECT id FROM grants WHERE ${column} = ${holderId} AND holder_departed_at IS NULL AND revoked_at IS NULL
+    SELECT id FROM grants WHERE ${column} = ${holderId} AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id) ${inScope}
     ORDER BY id FOR UPDATE`);
   return tx.$executeRaw(Prisma.sql`
     UPDATE grants SET holder_departed_at = ${GRANT_DB_NOW}, updated_at = ${GRANT_DB_NOW},
       holder_departure_reason = ${fittedCause(Prisma.sql`${reason}::text`)}
-    WHERE ${column} = ${holderId} AND holder_departed_at IS NULL AND revoked_at IS NULL
+    WHERE ${column} = ${holderId} AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id) ${inScope}
       AND NOT ${ALREADY_ENDED}`);
 }
@@ -167,7 +167,7 @@ export async function endAgentGrantsAtApps(
   const reasons = pairs.map((p) => p.reason);
   const inPairs = Prisma.sql`(grants.app_id, grants.agent_id) IN (SELECT * FROM unnest(${appIds}::text[], ${agentIds}::text[]))`;
   await tx.$queryRaw(Prisma.sql`
-    SELECT id FROM grants WHERE ${inPairs} AND holder_departed_at IS NULL AND revoked_at IS NULL
+    SELECT id FROM grants WHERE ${inPairs} AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
     ORDER BY id FOR UPDATE`);
   return tx.$executeRaw(Prisma.sql`
@@ -175,7 +175,7 @@ export async function endAgentGrantsAtApps(
       holder_departure_reason = ${fittedCause(Prisma.sql`(SELECT p.reason FROM unnest(${appIds}::text[], ${agentIds}::text[], ${reasons}::text[])
           WITH ORDINALITY AS p(app_id, agent_id, reason, n)
         WHERE p.app_id = grants.app_id AND p.agent_id = grants.agent_id ORDER BY p.n LIMIT 1)`)}
-    WHERE ${inPairs} AND holder_departed_at IS NULL AND revoked_at IS NULL
+    WHERE ${inPairs} AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
       AND NOT ${ALREADY_ENDED}`);
 }

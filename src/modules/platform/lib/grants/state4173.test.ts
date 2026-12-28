@@ -8,7 +8,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { DB_NOW, dropTestActions, grantValues, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, grantValues, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { grantLiveSql, isGrantLive } from './live.js';
 import { endGrant, GrantManageRefusal } from './manage.js';
 import { getGrantForManager, getGrantForWorker, listGrantsForManager, listGrantsForPerson, listGrantsForWorker } from './read.js';
@@ -25,7 +25,7 @@ const ts = (d: Date | null) => (d ? raw(`'${iso(d)}'::timestamp`) : null);
 const ACT = at(-86_400_000);
 
 const full = (row: Partial<GrantStateFields>): GrantStateFields => ({
-  activatedAt: null, revokedAt: null, withdrawnAt: null, holderDepartedAt: null, appDeletedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 0, actionMaxUses: null, actionLifetimeSeconds: null, ...row,
+  activatedAt: null, revokedAt: null, withdrawnAt: null, holderDepartedAt: null, secretDeletedAt: null, appDeletedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 0, actionMaxUses: null, actionLifetimeSeconds: null, ...row,
 });
 
 type Case = { name: string; state: GrantState; row: Partial<GrantStateFields> };

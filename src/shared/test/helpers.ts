@@ -313,6 +313,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.secretRootCheck.deleteMany();
   // #1667 — the public-link audit is FK-free (it outlives the asset), so nothing cascades it away.
   await db.assetPublicLinkAudit.deleteMany();
+  // #9155 — the remote-images audit is FK-free (it outlives the memory), so nothing cascades it away.
+  await db.memoryRemoteImagesAudit.deleteMany();
   // 036-ai-service-config: configs FK every owner level (incl.
   // hadron_server, which nothing below deletes) — clear them first.
   await db.aiServiceConfig.deleteMany();
@@ -578,6 +580,24 @@ export async function createDbAppMember(
 ) {
   return db.appMember.create({
     data: { appId, userId, role },
+  });
+}
+
+/** An organization role: the `Role` enum without `BILLING`, a platform role that an organization member never holds. */
+export type OrgMemberRole = Exclude<Role, 'BILLING'>;
+
+/**
+ * Insert a live OrgMember row (hadron-internal#263: the one fixture line `db.orgMember.create({ data: { organizationId, userId,
+ * role } })` that the owner-role pins repeated). `role` is required, so a caller names the role it means and a typo does not compile.
+ */
+export async function createDbOrgMember(
+  db: PrismaClient,
+  organizationId: string,
+  userId: string,
+  role: OrgMemberRole,
+) {
+  return db.orgMember.create({
+    data: { organizationId, userId, role },
   });
 }
 

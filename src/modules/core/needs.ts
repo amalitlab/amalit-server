@@ -366,6 +366,7 @@
  * | `memoryEncryptionHeldBack` | Either door ends with rows a module above held back: `encryptMemory` after all its passes and its history passes (after the bare history refusal, which wins); the promotion right after `memoryEncryptedOnPromotion` answered | none at `encryptMemory`; at the promotion it runs inside the promotion's transaction | at the promotion, the promotion's locks | `platform` (the content-free `ENCRYPTION_INCOMPLETE` of #3575) |
  * | `beforeMemoryVisibilityChange` | `updateMemory` names a visibility: after the class guards of the visibility, before the `maxRevCount` guard and before the transaction | the request's client | nothing | `platform` (a PUBLIC Agent of the memory's own tenant that refers to it) |
  * | `memoryVisibilityChanged` | `updateMemory` named a visibility: in its transaction, right after `core` wrote the memory row | the update's transaction | the memory row `FOR UPDATE` | `platform` (the same check again, then the Agent references the new visibility no longer justifies) |
+ * | `afterMemorySoftDeleted` (#8736) | A door of `core`'s wrote a memory's tombstone: `deleteMemory` in its transaction right after, only when this call wrote it (a repeat delete asks nothing); `mergeMemories` right after it tombstones the source, every time | that door's transaction | the memory row `FOR UPDATE` | `platform` (hard-deletes the Agents' links to the memory; `deleteAgent` calls the same function itself for the Agent's system memory, under its own locks) |
  *
  * **Why these are slots of their own and not members of `beforeMemoryReconfigured`.** That slot's filler "takes no
  * lock of its own and writes nothing", runs before the write and is asked once, in the flip transaction of a first
@@ -403,6 +404,32 @@
  *   visibility fillers return, or throw their refusal.
  * - **A refusal is the filler's own thrown error** and reaches the door's caller unchanged; `core` adds no handling.
  * - A process that reads a slot without having loaded the composition is refused (`NeedsNotComposedError`).
+ *
+ * ## What becomes of a memory's Channels when `core` acts on the memory (a record that writes; required)
+ *
+ * A Channel (`platform`'s `channels` row, its members and its read state) lives in one memory, at the address of its
+ * chat root. When `core` deletes, merges, transfers or clones the memory, the Channels go with that act (#8892, #6382
+ * slice C7a; QAFQ = a, D-2026-12-11-002 and -004): delete soft-deletes them, merge moves them with their nodes,
+ * transfer keeps them with the memory, clone copies their rows without members. `core` keeps the order of each act and
+ * its node writes; it asks this slot for the Channel rows (plan B10: `core` names no Channel table here). The record is
+ * one member with five questions:
+ *
+ * | Member | Asked by, and when | Client | What `core` holds then | What the filler writes |
+ * |---|---|---|---|---|
+ * | `softDeleteAll` | `deleteMemory`, in its transaction, after the memory row `FOR UPDATE` and before the tombstone, only on the call that will write it | that transaction | the memory structure key, the memory row `FOR UPDATE` | each live Channel's row, tombstoned with `actor` at `at`; an App's default link to it cleared. It takes each Channel's `<loc>:messages` path lock (the key a post takes), in `loc` order, so no post lands after the tombstone. It answers the chat root ids, and `core` tombstones those nodes |
+ * | `live` | `mergeMemories` (preflight, then again inside each Channel move) and `memoryTransfer` (its count) | the caller's client | nothing, or the merge's two structure keys | nothing |
+ * | `personMemberOtherThan` | `mergeMemories` into a `private` target, and `memoryTransfer` into a `private` class: does a live Channel of this memory have a person member (not removed) other than `userId`? | the caller's client | as above | nothing |
+ * | `rehome` | `mergeMemories`'s Channel phase, in the transaction that has just relocated the Channel's live subtree | that transaction | both structure keys, the subtree's loc keys, both memory rows, the subtree's node rows | the Channel row's `memoryId` (same id; members, read state and register rows key on the Channel and stay) |
+ * | `copyForClone` | `cloneMemory`, in its transaction, after the nodes are copied | that transaction | the source's structure key | a new Channel row for each live source Channel whose chat root was copied, at the copied root, with no members and no read state |
+ *
+ * **Why a record, and why required.** The five answers are one module's view of one table, and a merge needs three of
+ * them in order. An absent filler must not mean "no Channels": a delete would leave live Channels in a deleted memory
+ * and a merge would strand them, so a composition that fills nothing does not start (`NeedsUnfilledError`). A
+ * composition with no module above `core` has no Channel writer and fills it with a record that finds none
+ * (`src/composition/memoryOnly/answers.ts`).
+ *
+ * **What a filler may write:** only the rows the table names, of its own module, on the client it is handed; it never
+ * opens or commits a transaction. Its refusals are `core`'s to make: it answers, `core` refuses.
  *
  * ## Who is acting on an `app` row, for an act of `core`'s (required; it takes locks and writes)
  *
@@ -828,6 +855,28 @@ export interface OwnedNodeFamily {
    * family. Answers at once; a merge asks it for every node it folds.
    */
   dataNotFoldedOnto?(target: FoldTarget): readonly string[];
+}
+
+/** #8892 — a live Channel of a memory, as `core` needs it: its id and its address (see "What becomes of a memory's Channels"). */
+export interface MemoryChannel {
+  id: string;
+  loc: string;
+  name: string;
+}
+
+/** #8892 — the record behind `channelsOfMemory` (see "What becomes of a memory's Channels when `core` acts on the memory"). */
+export interface ChannelsOfMemory {
+  softDeleteAll(tx: Prisma.TransactionClient, deletion: { memoryId: string; actor: string | null; at: Date }): Promise<readonly string[]>;
+  live(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<readonly MemoryChannel[]>;
+  personMemberOtherThan(
+    db: Prisma.TransactionClient | PrismaClient,
+    ask: { memoryId: string; userId: string | null; channelId?: string },
+  ): Promise<MemoryChannel | null>;
+  rehome(tx: Prisma.TransactionClient, move: { channelId: string; toMemoryId: string; actor: string | null }): Promise<void>;
+  copyForClone(
+    tx: Prisma.TransactionClient,
+    copy: { sourceMemoryId: string; targetMemoryId: string; rootIdMap: ReadonlyMap<string, string>; actor: string | null },
+  ): Promise<number>;
 }
 
 /** A node at the target of a merge's fold, as a family judges which of the source's data keys it takes. */
@@ -1593,8 +1642,6 @@ export interface InheritedEdge<E extends keyof InheritedEdgeEnds = 'named'> {
 /** What every ask of `inheritedEdges` names, whatever it reads of the other ends. */
 interface InheritedEdgesAskBase {
   nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
-  /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
-  concealFrom?: { nodeMemoryId: string };
   /** #6898: throws the caller's own error once more than `maxResults` edges are admitted; the walk's own error when left out. */
   onLimit?: () => never;
 }
@@ -1736,6 +1783,16 @@ export interface CoreNeeds {
   beforeMemoryVisibilityChange: (db: PrismaClient, change: MemoryVisibilityChange) => Promise<void>;
   /** In the update's transaction, after the row is written: may refuse, then soft-deletes the module's references. */
   memoryVisibilityChanged: (tx: Prisma.TransactionClient, change: MemoryVisibilityChange & { actor: string | null }) => Promise<void>;
+  /**
+   * #8736: in the transaction that wrote the memory's tombstone, right after it, under the memory row's `FOR UPDATE`:
+   * `deleteMemory` asks only when this call wrote the tombstone; `mergeMemories` asks every time it deletes its source. The
+   * module above removes the links it keeps to the memory (for `platform`: the Agents' `agent_memory_items` rows,
+   * hard-deleted). Writes its own module's rows only; takes no lock of its own. The lock does not stop a link attached at the
+   * same moment (#8847 item 7, `platform/lib/agentMemoryLinkCascade.ts`).
+   */
+  afterMemorySoftDeleted: (tx: Prisma.TransactionClient, deletion: { memoryId: string }) => Promise<void>;
+  // A required record that writes: see "What becomes of a memory's Channels when `core` acts on the memory" above.
+  channelsOfMemory: () => ChannelsOfMemory;
   // A required record that takes locks and writes: see "Who is acting on an `app` row" above.
   /** Who acts on an `app` row's App for an act of `core`'s, its locks, and the record of an instructed act. Answers at once. */
   appRowActs: () => AppRowActs;
@@ -1788,6 +1845,8 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryEncryptionHeldBack: { required: true },
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },
+  afterMemorySoftDeleted: { required: true },
+  channelsOfMemory: { required: true },
   appRowActs: { required: true },
   memoryGitFields: { required: true },
   clientErrorMappings: { required: true },

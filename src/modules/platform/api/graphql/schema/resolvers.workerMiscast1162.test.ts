@@ -1,7 +1,7 @@
 /** #1162: empty ended stints are repairable; persisted attribution is not. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -11,6 +11,7 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { miscastHasReferences } from '../../../lib/workerMiscastRepair.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 let ctx: Context;
@@ -30,6 +31,11 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Repair team', urn: `${org.urn}:team` } });
   appId = app.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so deleting the cast one is not deleting the Agent's last (WORKER_LAST_OF_INSTALL).
+  await addInstallWorker(db, appId, agentId);
+  // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
+  // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
   await serveEveryAgent(db); // #2712: binds need a served prompt
 });
 
@@ -212,18 +218,16 @@ describe('#1162 never-referenced repair', () => {
   it('does not erase a first no-FK reference committed while deletion waits', async () => {
     const worker = await cast();
     let release!: () => void;
-    let locked!: () => void;
-    const lockedPromise = new Promise<void>((resolve) => { locked = resolve; });
+    let locked!: (pid: number) => void;
+    const lockedPromise = new Promise<number>((resolve) => { locked = resolve; });
     const releasePromise = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR KEY SHARE`;
-      locked();
+      locked(pid);
       await releasePromise;
     }, { timeout: 20_000 });
-    await lockedPromise;
+    const holderPid = await lockedPromise;
     const deletion = remove(worker.id).then(() => 'deleted', (error: unknown) => (error as { extensions?: { code?: string } }).extensions?.code ?? 'unexpected');
     try {
       await waitForLockWaitersBlockedBy(db as any, holderPid);
@@ -233,8 +237,11 @@ describe('#1162 never-referenced repair', () => {
       } });
     } finally { release(); }
     await holder;
-    expect(await deletion).toBe('WORKER_IN_USE');
+    // #8655: the first reference committed under the door's snapshot aborts it (40001): a retryable abort, not yet a census answer.
+    expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
     expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+    // The retry re-runs the census and finds the reference.
+    await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
   it('refuses a REPEATABLE READ first reference after its snapshot Worker is deleted', async () => {
@@ -297,17 +304,15 @@ describe('#1162 never-referenced repair', () => {
     it(`fences a first ${kind} reference committed while deletion waits`, async () => {
       const worker = await cast();
       let release!: () => void;
-      let locked!: () => void;
-      const ready = new Promise<void>((resolve) => { locked = resolve; });
+      let locked!: (pid: number) => void;
+      const ready = new Promise<number>((resolve) => { locked = resolve; });
       const done = new Promise<void>((resolve) => { release = resolve; });
-      let holderPid = 0;
       const holder = db.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-        holderPid = pid;
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR KEY SHARE`;
-        locked(); await done;
+        locked(pid); await done;
       }, { timeout: 20_000 });
-      await ready;
+      const holderPid = await ready;
       const deletion = remove(worker.id).then(() => 'deleted', (error: unknown) => (error as { extensions?: { code?: string } }).extensions?.code ?? 'unexpected');
       try {
         await waitForLockWaitersBlockedBy(db as any, holderPid);
@@ -323,16 +328,18 @@ describe('#1162 never-referenced repair', () => {
         }
       } finally { release(); }
       await holder;
-      expect(await deletion).toBe('WORKER_IN_USE');
+      // #8655: aborted by the reference committed under its snapshot (a retryable abort); the retry's census finds it.
+      expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
       expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+      await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
     });
   }
 
   it('rejects a first reference whose Worker was deleted while the writer waited', async () => {
     const worker = await cast();
     let release!: () => void;
-    let locked!: () => void;
-    const ready = new Promise<void>((resolve) => { locked = resolve; });
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => { locked = resolve; });
     const done = new Promise<void>((resolve) => { release = resolve; });
     // Stage the winning delete transaction at the same two locks the resolver
     // takes; actual PostgreSQL triggers and the waiting publisher remain live.
@@ -340,14 +347,14 @@ describe('#1162 never-referenced repair', () => {
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
       await tx.$executeRaw`INSERT INTO worker_reference_fences(subject_id) VALUES (${worker.id})
         ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
-      locked(); await done;
+      locked(await backendPid(tx)); await done;
       await tx.worker.delete({ where: { id: worker.id } });
     }, { timeout: 20_000 });
-    await ready;
+    const holderPid = await ready;
     const publication = db.node.create({ data: {
       id: generateId(), memoryId: otherMemoryId, loc: 'late-publication', name: 'Late work', createdByWorkerId: worker.id,
     } }).then(() => null, (error: unknown) => error);
-    try { await waitForLockWaiters(db as any); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await deletion;
     expect(await publication).toMatchObject({ extensions: { code: 'WORKER_REFERENCE_NOT_FOUND', workerRef: worker.id, writer: 'nodes' } });
     expect(await db.node.count({ where: { memoryId: otherMemoryId, loc: 'late-publication' } })).toBe(0);

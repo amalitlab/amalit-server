@@ -1,5 +1,5 @@
-import { copyCheckoutPath, preflightCheckoutTree, confinedCheckoutPath, ensureCheckoutDirectory, removeCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 /** #3242: a failed row must not leave partial files for a sibling's git add -A. */
+import { copyCheckoutPath, preflightCheckoutTree, confinedCheckoutPath, ensureCheckoutDirectory, removeCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 import { lstatSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';

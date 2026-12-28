@@ -506,9 +506,18 @@ export async function getPrincipalAppMemoryAccess(
     }
     : undefined;
 
+  // hadron-internal#249 (cor:acl:100:03): a scoped session folds only Apps of its one shared organization, in both
+  // branches below, as the participation folds already do (`participantAppIds`). A person's own App has no organization
+  // and never folds under a scope.
+  const scopeOrgId = principal.impersonation?.orgId;
+  const inScope = (app: { organizationId: string | null } | null): boolean =>
+    !principal.impersonation || (app !== null && app.organizationId === scopeOrgId);
+
   if (principal.appId) {
     const sessionIsolated = Boolean(principal.sessionId) && !principal.userId;
-    folds.push({
+    if (inScope(principal.impersonation
+      ? await db.app.findUnique({ where: { id: principal.appId }, select: { organizationId: true } })
+      : null)) folds.push({
       appId: principal.appId,
       map: await getAppMemoryAccess(db, principal.appId, {
         includeTeamSpace: !sessionIsolated,
@@ -522,7 +531,7 @@ export async function getPrincipalAppMemoryAccess(
       }),
     });
   } else if (principal.userId) {
-    const apps = await resolveUserApps(principal.userId, db);
+    const apps = (await resolveUserApps(principal.userId, db)).filter(inScope);
     const maps = await Promise.all(
       apps.map((app) => getAppMemoryAccess(db, app.id, {
         callerUserId: principal.userId, memberAdmitted: !principal.impersonation, loadItemUserAccess,

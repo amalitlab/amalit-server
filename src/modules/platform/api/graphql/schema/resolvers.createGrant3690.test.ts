@@ -20,7 +20,7 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { isGrantLive } from '../../../lib/grants/live.js';
-import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -133,7 +133,7 @@ describe('a bound worker creates a PENDING grant for itself or its role agent', 
     const row = (await db.$queryRawUnsafe<any[]>('SELECT * FROM grants WHERE id = $1', g.id))[0];
     expect(row).toMatchObject({ activated_at: null, verification_kind: null, verified_by: null, signature_id: null, use_count: 0, version: 1, holder_departed_at: null });
     expect(isGrantLive({
-      activatedAt: row.activated_at, revokedAt: row.revoked_at, holderDepartedAt: row.holder_departed_at, appDeletedAt: null,
+      activatedAt: row.activated_at, revokedAt: row.revoked_at, holderDepartedAt: row.holder_departed_at, secretDeletedAt: null, appDeletedAt: null,
       startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, actionMaxUses: null, actionLifetimeSeconds: null,
     }, new Date())).toBe(false);
     const read = await post(rawKey, sessionId, 'query($r:ID!){grant(ref:$r){id allows}}', { r: g.id });
@@ -227,7 +227,7 @@ describe('typed refusals, each judged before any write: no refused call leaves a
   it('a retired worker, and a worker whose App is deleted, create nothing', async () => {
     await db.worker.update({ where: { id: w.workerId }, data: { retiredAt: new Date() } });
     expect(code(await asWorker(selfInput()))).toBe('GRANT_REQUESTER_NOT_WORKER');
-    await db.worker.update({ where: { id: w.workerId }, data: { retiredAt: null } });
+    await db.worker.update({ where: { id: w.workerId }, data: { retiredAt: null, retiredReason: null } });
     await db.app.update({ where: { id: w.appId }, data: { deletedAt: new Date() } });
     expect(code(await asWorker(selfInput()))).toBe('GRANT_REQUESTER_NOT_WORKER');
     expect(await rowCount()).toBe(0);

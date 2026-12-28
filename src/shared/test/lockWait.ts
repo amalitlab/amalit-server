@@ -116,6 +116,21 @@ export async function isWaitingBehind(db: LockWaitReader, holderPid: number, wai
 }
 
 /**
+ * #8575: the pid of the backend `db` runs on, for a lock barrier's holder to hand to {@link waitForLockWaitersBlockedBy}.
+ * Call it inside the holder's own transaction (a Prisma interactive transaction pins one connection) or on the one `pg`
+ * client that holds the lock; on a pool or the plain Prisma client it names whichever connection answers. Resolve the
+ * holder's `holding` promise WITH the result, so a caller that forgets to await `holding` has no pid at all and fails
+ * where it reads it, rather than waiting behind a placeholder `0`.
+ */
+export async function backendPid(db: LockWaitReader): Promise<number> {
+  const rows = '$queryRaw' in db
+    ? await db.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`
+    : ((await db.query('SELECT pg_backend_pid()::int AS pid')).rows as Array<{ pid: number }>);
+  if (rows.length !== 1 || typeof rows[0].pid !== 'number') throw new Error('backendPid: pg_backend_pid() did not answer one pid');
+  return rows[0].pid;
+}
+
+/**
  * #4940: resolve once `n` backends in THIS database wait behind the backend `blockerPid`. Use it when a pin must know ITS
  * competitor is waiting on ITS holder: an unrelated waiter, in this database or any other, cannot satisfy it. `blockerPid`
  * is the holder's `SELECT pg_backend_pid()`, read inside its own transaction (a Prisma interactive transaction pins one

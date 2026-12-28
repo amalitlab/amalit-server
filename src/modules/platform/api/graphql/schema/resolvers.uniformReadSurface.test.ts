@@ -167,7 +167,7 @@ describe('Query.agent(ref) — the uniform single-agent read', () => {
       data: { deletedAt: new Date() },
     });
     expect(await Q.agent(null, { ref: agentA.id }, ctx(member.id))).toBeNull(); // #1944: as absent
-    await expect(Q.app(null, { ref: app.id }, ctx(member.id))).rejects.toThrow('Forbidden');
+    await expect(Q.app(null, { ref: app.id }, ctx(member.id))).resolves.toBeNull();
   });
 
   it('a REVOKED membership no longer grants memory WRITE access (requireMemoryWriteAccess sweep)', async () => {

@@ -9,6 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { getInstallationToken, toHttpsUrl } from './githubApp.js';
 import { prepareWriteBranch, unpublishedCommitCount } from './gitBranch.js';
 import { execGit } from './execGit.js';
+import { execGitConfigWrite } from './gitConfigWrite.js';
 import { validateMemorySource, GitSourceError } from '../../lib/gitSource.js';
 import { deserializeTags } from '../../../../shared/integrations/db/provider.js';
 import {
@@ -28,7 +29,7 @@ import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { withMirrorCheckoutLock, EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { checkoutFailureText } from './checkoutFailureText.js';
+import { checkoutFailureText, reportCheckoutFailure } from './checkoutFailureText.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE, logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 import { SERVICE_NAME } from '../../../../shared/lib/serviceName.js';
 
@@ -69,7 +70,7 @@ export async function pushMemoryToGit(
       console.error('[pushMemoryToGit] Checkout path refused', mirrorFailureMetadata(err, 'tree', 'TREE_WRITE'));
       return { nodeCount: 0, error: 'Git checkout path refused' };
     }
-    console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
+    if (!reportCheckoutFailure(err, { phase: 'lock', failureClass: 'LOCK_FAILED' })) console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
     return { nodeCount: 0, error: checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`) };
   }
 }
@@ -157,7 +158,7 @@ async function pushMemoryToGitUnderLock(
 
       if (checkoutPathExists(localPath, join(localPath, '.git'))) {
         if (token) {
-          await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
+          await execGitConfigWrite(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath, recover: true });
         }
         await execGit(['fetch', 'origin'], { cwd: localPath });
       } else {
@@ -191,6 +192,7 @@ async function pushMemoryToGitUnderLock(
       }
       await prepareWriteBranch(localPath, branch, memory.readBranch ?? undefined);
     } catch (err) {
+      reportCheckoutFailure(err, { phase: 'branch', failureClass: 'BRANCH_SETUP' });
       return { nodeCount: 0, error: checkoutFailureText(err, `Git setup failed: ${(err as Error).message}`) };
     }
 
@@ -367,7 +369,7 @@ async function pushMemoryToGitUnderLock(
 
       if (token) {
         const tokenUrl = toHttpsUrl(memory.source, token);
-        await execGit(['remote', 'set-url', 'origin', tokenUrl], { cwd: localPath });
+        await execGitConfigWrite(['remote', 'set-url', 'origin', tokenUrl], { cwd: localPath, recover: true });
       }
 
       // `-u` sets upstream tracking so the branch isn't left tracking-less —
@@ -378,7 +380,7 @@ async function pushMemoryToGitUnderLock(
       // used (@codex, PR #1247). Both characters are refused by
       // validateGitBranch as well; this removes the class rather than the
       // instance.
-      await execGit(
+      await execGitConfigWrite(
         ['push', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`],
         { cwd: localPath },
       );
@@ -386,6 +388,7 @@ async function pushMemoryToGitUnderLock(
 
       return { nodeCount: nodes.length };
     } catch (err) {
+      reportCheckoutFailure(err, { phase: 'push', failureClass: 'PUSH_FAILED' });
       return { nodeCount: 0, error: checkoutFailureText(err, `Commit/push failed: ${(err as Error).message}`) };
     }
   } finally {
@@ -404,7 +407,7 @@ async function pushMemoryToGitUnderLock(
 async function restoreRemote(localPath: string, originalUrl: string): Promise<void> {
   try {
     if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
-    await execGit(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
+    await execGitConfigWrite(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS, recover: true });
   } catch (err) {
     console.error(
       '[pushMemoryToGit] Failed to restore the origin URL; the checkout may still hold an installation token until the next successful restore. A config.lock can block future restores; safe recovery requires proven ownership.',

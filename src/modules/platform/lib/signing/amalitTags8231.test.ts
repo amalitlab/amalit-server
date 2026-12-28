@@ -1,6 +1,6 @@
 /**
  * #8231 (cor:dmo:130:01, cor:acl:140:07, :09; Holger QYE B): every verifier accepts the `amalit-*` form of the four signing
- * tags next to the `hadron-*` form; nothing signs `amalit-*` yet. Pinned both ways per tag, plus the third tag refused.
+ * tags next to the `hadron-*` form (#8431 then flipped what new requests pin to `amalit-*`). Pinned both ways per tag, plus the third tag refused.
  *
  * Expected bytes come from `amalitTags8231.fixture.json` (`scripts/generate-amalit-tag-fixture.py`, Python hashlib), never
  * from the builders under test. The stored `hadron-*` fixtures stay as they are and their own tests keep proving them.
@@ -53,16 +53,16 @@ const credentialOf = (k: ReturnType<typeof softPasskey>) => ({ credentialId: k.c
 beforeEach(() => clearSignatureVerifyCache());
 
 describe('the exact strings, and what new rows still pin', () => {
-  it('names the four amalit tags literally and keeps signing on hadron-* (QYE B)', () => {
+  it('names the four amalit tags literally; new requests pin them since #8431 (QYE B)', () => {
     expect(fixture.tags).toEqual({
       'hadron-signature-v3': 'amalit-signature-v3', 'hadron-grant-signature-v1': 'amalit-grant-signature-v1',
       'hadron-grant-selection-signature-v1': 'amalit-grant-selection-signature-v1', 'hadron-grant-terms-v1': 'amalit-grant-terms-v1',
     });
     expect([SIGNATURE_PAYLOAD_V3_AMALIT, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, GRANT_SELECTION_PAYLOAD_V1_AMALIT, GRANT_TERMS_V1_AMALIT])
       .toEqual(['amalit-signature-v3', 'amalit-grant-signature-v1', 'amalit-grant-selection-signature-v1', 'amalit-grant-terms-v1']);
-    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe('hadron-signature-v3');
-    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('hadron-grant-signature-v1');
-    expect(CURRENT_GRANT_SELECTION_PAYLOAD_VERSION).toBe('hadron-grant-selection-signature-v1');
+    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-signature-v3');
+    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v1');
+    expect(CURRENT_GRANT_SELECTION_PAYLOAD_VERSION).toBe('amalit-grant-selection-signature-v1');
   });
 });
 

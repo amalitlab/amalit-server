@@ -8,7 +8,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { activeGrant, alicesMemory, keyAuth, seedBranchRig } from '../../../lib/grants/branchReadFixtures5982.js';
+import { activeGrant, alicesMemory, keyAuth, seedBranchRig } from '../../../test/branchReadFixtures5982.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 

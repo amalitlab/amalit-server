@@ -37,6 +37,7 @@
     "admin:first-admin": "tsx scripts/admin-first-admin.ts",
     "admin:backfill-urn-v2": "tsx scripts/backfill-urn-v2.ts",
     "admin:backfill-shared-memory-agent": "tsx scripts/backfill-shared-memory-agent.ts",
+    "admin:backfill-derived-install-workers": "tsx scripts/backfill-derived-install-workers.ts",
     "admin:backfill-system-embeddings": "tsx scripts/jobs/backfillSystemMemoryEmbeddings.ts",
     "admin:transfer-exchange-tokens": "tsx scripts/admin-transfer-exchange-tokens.ts",
     "admin:audit-system-memory": "tsx scripts/admin-audit-system-memory.ts",

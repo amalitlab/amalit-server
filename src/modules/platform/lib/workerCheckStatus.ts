@@ -44,6 +44,8 @@ export type WorkerPendingReason = PendingReason;
 export type WorkerNoSessionReason = 'IDLE' | 'ENDED' | 'NEVER_BOUND';
 
 export type WorkerCheckStatus = {
+  /** #8598: set only on an OVERDUE judged from a delivered ticker wake, not from the settings timer. */
+  overdueByDeliveredWake?: true;
   status: WorkerCheckState;
   pendingReason: WorkerPendingReason | null;
   /** #3077: set only when status is NO_SESSION. */
@@ -143,7 +145,7 @@ export function deriveWorkerCheckStatus(i: WorkerCheckInputs, s: CheckSettings, 
   );
   if (i.tickerWakes != null) {
     const unanswered = i.tickerWakes.some((w) => w.respondedAt == null && w.deliveredAt.getTime() > clockStart && now.getTime() - w.deliveredAt.getTime() > OVERDUE_SLACK_MS);
-    return out(unanswered ? 'OVERDUE' : 'OK');
+    return unanswered ? { ...out('OVERDUE'), overdueByDeliveredWake: true } : out('OK');
   }
   return out(now.getTime() - clockStart > overdueAfterMs(s) ? 'OVERDUE' : 'OK');
 }
@@ -185,7 +187,7 @@ export async function loadWorkerCheckStatuses(
       _max: { assignedAt: true },
     }),
     teamChannelId
-      ? db.channelReadState.findMany({ where: { workerId: { in: ids }, channelId: teamChannelId }, select: { workerId: true, lastCheckedAt: true } })
+      ? db.channelMember.findMany({ where: { workerId: { in: ids }, channelId: teamChannelId }, select: { workerId: true, lastCheckedAt: true } })
       : Promise.resolve([]),
     db.workerWakeSettings.findMany({ where: { workerId: { in: ids } }, select: { workerId: true, pausedUntil: true, exemptEndedAt: true } }),
     loadPendingReasons(db, appId, ids, now),

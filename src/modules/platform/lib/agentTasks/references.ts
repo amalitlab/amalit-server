@@ -8,6 +8,7 @@
  */
 import { parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
+import { UrnTextBudgetError } from '../../../../shared/lib/urnTextBudget.js';
 
 export const TASK_REFERENCE_KINDS = ['issue', 'pull_request', 'node', 'task', 'url'] as const;
 export type TaskReferenceKind = typeof TASK_REFERENCE_KINDS[number];
@@ -71,6 +72,7 @@ function urnOfType(target: string, type: string): boolean {
   try {
     return parseUrnV2(target).type === type;
   } catch (e) {
+    if (e instanceof UrnTextBudgetError) throw e;
     if (e instanceof Error) return false;
     throw e;
   }

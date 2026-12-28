@@ -41,7 +41,7 @@ import {
   RoleGovernedError, RoleNotDeclaredError, assertGovernedWrite, assertRoleDeclaredForWrite, mergedGovernedState,
 } from '../lib/governedRole.js';
 import { includePinWarningsFor, renderIncludePinWarnings, safePlainPinWarnings } from '../lib/includes/plainPinWarnings.js';
-import { includeRefusalText } from '../lib/includes/writeIncludes.js';
+import { dropIncludeEdgesIfLiteral, includeRefusalText } from '../lib/includes/writeIncludes.js';
 import {
   TASK_ROLE_NOT_RUNNABLE_MESSAGE, assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal,
 } from '../lib/instructionRoles.js';
@@ -1324,6 +1324,8 @@ export function registerNodeWriteTools(
               await applyIncludesInTransaction(tx, updated, savedBody, auth, (currentForDiff.content as string | null) ?? null);
               includePinContentSaved = true;
               includePinPriorContent = (currentForDiff.content as string | null) ?? null;
+            } else if (nodeType !== undefined || nodeData !== undefined) {
+              await dropIncludeEdgesIfLiteral(tx, updated); // #9105: a page retyped to a literal, no new text
             }
             existing.embeddingWorkToken = await stampEmbeddingObligation(tx, updated.id, updated.memoryId);
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;

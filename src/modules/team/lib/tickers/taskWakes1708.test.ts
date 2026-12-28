@@ -36,8 +36,8 @@ let holder: { id: string };
 let outsider: { id: string };
 let app: { id: string; organizationId: string | null; ownerUserId: string | null };
 let agent: { id: string };
-let liam: { id: string; name: string };
-let rook: { id: string; name: string };
+let liam: { id: string; name: string | null };
+let rook: { id: string; name: string | null };
 
 async function mkUser(n: number) {
   return db.user.create({

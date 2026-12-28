@@ -120,6 +120,9 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
+  // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
+  // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: app.id }, data: { mainAgentId: null } });
   await db.appMember.create({ data: { appId: app.id, userId: appMember.id, role: 'member' } });
   await db.appMember.create({ data: { appId: app.id, userId: appReader.id, role: 'reader' } });
   await serveEveryAgent(db); // #2712: binds need a served prompt
@@ -136,7 +139,7 @@ async function workerSession(userId: string, name = 'Iris'): Promise<{ workerId:
   await db.session.create({
     data: { id: sessionId, appId: app.id, userId, agentId: teamAgent.id, workerId: worker.id },
   });
-  return { workerId: worker.id, workerName: worker.name, sessionId };
+  return { workerId: worker.id, workerName: worker.name!, sessionId };
 }
 
 /**

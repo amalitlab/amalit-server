@@ -11,7 +11,7 @@ import { formatGraphQLError } from '../../../core/api/graphql/formatError.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
@@ -55,16 +55,16 @@ type Hold = 'budget' | 'anchor';
 async function holdLock(which: Hold) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let held!: () => void;
-  const isHeld = new Promise<void>((r) => { held = r; });
+  let held!: (pid: number) => void;
+  const isHeld = new Promise<number>((r) => { held = r; });
   const done = db.$transaction(async (t) => {
     if (which === 'budget') await lockWakeBudget(t, app.id);
     else await lockAuthorityAnchors(t, [{ kind: 'app', id: app.id }], 'exclusive');
-    held();
+    held(await backendPid(t));
     await gate;
   }, { timeout: 60_000 });
-  await isHeld;
-  return { release, done };
+  const pid = await isHeld;
+  return { release, done, pid };
 }
 /** Runs `body` with a lock held, and lets it go however `body` ends: a failed assertion must not leave it up for the next test. */
 async function whileHeld<T>(which: Hold, body: () => Promise<T>): Promise<T> {
@@ -103,7 +103,7 @@ describe('a wait on a lock longer than the old 5 s default (#6472)', () => {
     try {
       const read = spend();
       read.catch(() => undefined); // judged below, once the lock is let go
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holder.pid);
       await new Promise((r) => setTimeout(r, 6_000));
       holder.release();
       await holder.done;

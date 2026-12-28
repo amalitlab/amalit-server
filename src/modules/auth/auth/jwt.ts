@@ -1,9 +1,14 @@
 import type { Role } from '../../../generated/prisma/index.js';
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 
+/** The login methods a verified first-party login callback writes: the one set the claim's type and every gate that judges it read. */
+export const LOGIN_METHODS = ['github', 'google', 'apple', 'email'] as const;
+export type LoginMethod = (typeof LOGIN_METHODS)[number];
+export const isLoginMethod = (value: unknown): value is LoginMethod => typeof value === 'string' && (LOGIN_METHODS as readonly string[]).includes(value);
+
 export interface AmalitJwtPayload extends JWTPayload {
   /// Only verified first-party login callbacks set this; token issuance alone is not re-authentication.
-  login?: { at: number; method: 'github' | 'google' | 'apple' | 'email' };
+  login?: { at: number; method: LoginMethod };
   sub: string;            // User.id (cuid)
   roles: Role[];
   githubUsername?: string; // GitHub username (GitHub users)

@@ -18,7 +18,7 @@
  *
  * ORDER OF ANSWERS (each after the one before): not found; `GRANT_NOT_RECORDABLE` (the action's level is not `HARNESS_INSTRUCTION`
  * or `RECORDED_ONLY`: only its own door spends a `SERVER` or `CREDENTIAL` grant); the grant's state (`GRANT_PENDING`, `GRANT_SPENT`,
- * `GRANT_EXPIRED`, `GRANT_REVOKED`, `GRANT_WITHDRAWN`, `GRANT_HOLDER_GONE`, and `GRANT_NOT_STARTED` for a signed grant before its
+ * `GRANT_EXPIRED`, `GRANT_REVOKED`, `GRANT_WITHDRAWN`, `GRANT_HOLDER_GONE`, `GRANT_SECRET_DELETED` (#8528), and `GRANT_NOT_STARTED` for a signed grant before its
  * start); the holder's reach now (not found when the role agent was uninstalled); `GRANT_NOT_COVERING` (a value outside the signed terms).
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
@@ -33,11 +33,11 @@ export const GRANT_USE_DETAIL_MAX = 500;
 
 export type GrantUseCode =
   | 'GRANT_NOT_FOUND' | 'GRANT_NOT_RECORDABLE' | 'GRANT_PENDING' | 'GRANT_SPENT' | 'GRANT_EXPIRED' | 'GRANT_REVOKED'
-  | 'GRANT_WITHDRAWN' | 'GRANT_HOLDER_GONE' | 'GRANT_NOT_STARTED' | 'GRANT_NOT_COVERING' | 'BAD_USER_INPUT';
+  | 'GRANT_WITHDRAWN' | 'GRANT_HOLDER_GONE' | 'GRANT_SECRET_DELETED' | 'GRANT_NOT_STARTED' | 'GRANT_NOT_COVERING' | 'BAD_USER_INPUT';
 
 export const GRANT_USE_CODES = [
   'GRANT_NOT_FOUND', 'GRANT_NOT_RECORDABLE', 'GRANT_PENDING', 'GRANT_SPENT', 'GRANT_EXPIRED', 'GRANT_REVOKED',
-  'GRANT_WITHDRAWN', 'GRANT_HOLDER_GONE', 'GRANT_NOT_STARTED', 'GRANT_NOT_COVERING', 'BAD_USER_INPUT',
+  'GRANT_WITHDRAWN', 'GRANT_HOLDER_GONE', 'GRANT_SECRET_DELETED', 'GRANT_NOT_STARTED', 'GRANT_NOT_COVERING', 'BAD_USER_INPUT',
 ] as const satisfies readonly GrantUseCode[];
 
 const MESSAGES: Record<GrantUseCode, string> = {
@@ -49,6 +49,7 @@ const MESSAGES: Record<GrantUseCode, string> = {
   GRANT_REVOKED: 'The grant was revoked.',
   GRANT_WITHDRAWN: 'The grant was withdrawn.',
   GRANT_HOLDER_GONE: 'The grant ended because its holder is gone.',
+  GRANT_SECRET_DELETED: 'The grant ended because the secret it names was deleted.',
   GRANT_NOT_STARTED: 'The grant is signed but its start time has not come.',
   GRANT_NOT_COVERING: 'The grant does not cover that act.',
   BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors.',
@@ -111,7 +112,7 @@ export interface RecordUseArgs {
 }
 
 const STATE_CODE: Partial<Record<GrantState, GrantUseCode>> = {
-  PENDING: 'GRANT_PENDING', SPENT: 'GRANT_SPENT', EXPIRED: 'GRANT_EXPIRED', REVOKED: 'GRANT_REVOKED', WITHDRAWN: 'GRANT_WITHDRAWN', HOLDER_GONE: 'GRANT_HOLDER_GONE',
+  PENDING: 'GRANT_PENDING', SPENT: 'GRANT_SPENT', EXPIRED: 'GRANT_EXPIRED', REVOKED: 'GRANT_REVOKED', WITHDRAWN: 'GRANT_WITHDRAWN', HOLDER_GONE: 'GRANT_HOLDER_GONE', SECRET_DELETED: 'GRANT_SECRET_DELETED',
 };
 
 /** Record one use of `grantId` (see the module comment). Throws {@link GrantUseRefusal}; writes nothing on any refusal. */

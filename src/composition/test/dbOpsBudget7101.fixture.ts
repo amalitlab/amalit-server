@@ -35,6 +35,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { testContext } from '../../modules/core/test/testContext.js';
 import { resolveAuthContextWithStatus } from '../../modules/platform/lib/requestSessionBinding.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { COMMENT_SUMMARIES, GET_NODE, LIVE_REVISIONS, RESOLVE_URN } from './nodeGetStatements7053.fixture.js';
@@ -135,7 +136,7 @@ export async function seedWorld(): Promise<World> {
   await joinHostForKey(db, id('appKey'), 'orca1');
   const orgAdmin = await apiUser('org-admin', ['READER']);
   await db.orgMember.create({ data: { id: id('orgMember:org-admin'), organizationId: org, userId: orgAdmin.userId, role: 'ADMIN' } });
-  const asOrgAdmin = { db, userId: orgAdmin.userId, roles: ['READER'] } as Context;
+  const asOrgAdmin = testContext(db, { userId: orgAdmin.userId, roles: ['READER'] });
   await M.grantAppKeyScope({}, { id: id('appKey'), scope: 'attention:deliver' }, asOrgAdmin);
   await M.grantAppKeyScope({}, { id: id('appKey'), scope: 'host:operate', hostId: 'orca1' }, asOrgAdmin);
 
@@ -163,7 +164,7 @@ export async function seedWorld(): Promise<World> {
 
   for (let n = 0; n < CHAT_MESSAGES; n++) await say(channel, n, [n % 5 === 0 ? tokenOf(MEMBER_WORKER) : tokenOf(n % WORKERS)]);
 
-  const asAdmin = { db, userId: admin.userId, roles: ['ADMIN'] } as Context;
+  const asAdmin = testContext(db, { userId: admin.userId, roles: ['ADMIN'] });
   for (let t = 0; t < TASKS; t++) {
     await M.createAgentTask({}, { input: {
       appRef: app, title: `task ${t}`, ...(t % 4 === 0 ? { assignee: { worker: id(`worker:${workerName((t / 4) % WORKERS)}`) } } : {}),

@@ -27,7 +27,7 @@ import {
   streamDigest,
   withAppendOnlyTriggerOff,
 } from './eventKeyRebase.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
 
 const caps = await suiteRoleCapabilities();
@@ -41,17 +41,15 @@ let owner: any;
 let apps: any[];
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
 
-/**
- * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
- * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
- */
-const settle = () => settleTeamEventHorizon(db);
-useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
+/** #8569: every read below is the shared checked read (settle, read, confirm no other database's transaction ended). */
+useTeamEventHorizonTimeout(); // 60 s per test
 
 type Served = { cursor: string; kind: string; externalId: string };
 /** Every change the read serves for an App, paging with `limit`, from `after`. */
 async function readAll(appId: string, limit = 3, after: string | null = null): Promise<Served[]> {
-  await settle();
+  return checkedTeamEventRead(db, () => readAllOnce(appId, limit, after));
+}
+async function readAllOnce(appId: string, limit: number, after: string | null): Promise<Served[]> {
   const out: Served[] = [];
   let cursor = after;
   for (let i = 0; i < 100; i++) {

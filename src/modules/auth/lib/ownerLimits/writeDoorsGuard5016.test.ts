@@ -303,6 +303,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; calls?: number
   'src/modules/platform/lib/agentSkeleton.ts': { n: 1, checks: 0, because: 'an Agent\'s skeleton parents, composed by the platform' },
   'src/modules/chatbot/lib/chatbotAncestors.ts': { n: 1, checks: 0, because: '#5390: empty container parents (a name and a fixed description), composed by the platform' },
   'src/modules/platform/lib/channels.ts': { n: 10, checks: 0, because: 'channel roots and their revival or deletion, composed by the platform' },
+  'src/modules/core/api/graphql/schema/memoryDelete.ts': { n: 1, checks: 0, because: '#8892: a deleted memory\'s channel roots tombstoned with it: no content, nothing counted' },
   'src/modules/platform/lib/chatRoot.ts': { n: 3, checks: 0, because: 'a chat\'s engine state, written by the platform' },
   'src/modules/core/lib/comments/lifecycle.ts': { n: 2, checks: 0, because: 'comment thread deletion and restore: no content' },
   'src/modules/core/lib/comments/merge.ts': { n: 1, checks: 0, because: 'comment threads carried by a merge: no new content' },

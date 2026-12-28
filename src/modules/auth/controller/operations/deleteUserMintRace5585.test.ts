@@ -10,7 +10,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { deleteUserAccount } from './deleteUser.js';
 
 const CLIENT_ID = `dcr_${'d'.repeat(32)}`;
@@ -27,22 +27,21 @@ describe('a code minted while the deletion waits on the user anchor does not sur
   it('the mint holds the anchor SHARED and writes a code; the deletion waits, then leaves no auth_codes row', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
-    let inserted!: () => void;
-    const mintWritten = new Promise<void>((r) => { inserted = r; });
+    let inserted!: (pid: number) => void;
+    const mintWritten = new Promise<number>((r) => { inserted = r; });
     // The mint: anchor SHARED, then the code row, held open until the deletion is provably waiting.
     const mint = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'shared');
-      holderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      const pid = await backendPid(tx);
       await tx.authCode.create({ data: {
         codeHash: createHash('sha256').update(randomBytes(16)).digest('hex'), clientId: CLIENT_ID, userId, redirectUri: REDIRECT,
         codeChallenge: 'c'.repeat(43), resource: ['https://hadron.example/mcp'], oauthScopes: ['mcp'],
         expiresAt: new Date(Date.now() + 600_000), createdBy: userId,
       } });
-      inserted();
+      inserted(pid);
       await gate;
     }, { timeout: 30_000 });
-    await mintWritten;
+    const holderPid = await mintWritten;
 
     const deletion = deleteUserAccount(db, { targetUserId: userId, actorUserId: userId });
     await waitForLockWaitersBlockedBy(db, holderPid);

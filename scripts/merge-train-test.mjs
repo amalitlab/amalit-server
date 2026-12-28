@@ -1,5 +1,5 @@
 /** Test/bisect decisions for #5905. Side effects are injected: a suite runs on a built worktree, and rebuild creates a fresh subset on the same base. */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -91,7 +91,8 @@ export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), 
  * databases. Its creation is a host step (the role, the base database, the empty template and the pg_hba lines are in
  * scripts/merge-train.md, "The test database role").
  */
-const DEFAULT_TEST_DATABASE_URL = 'postgresql://hadron_train@localhost:5432/hadron_train_test';
+/** The batch's own default URL: the train's role and base database (merge-train8028.test.ts pins the literal once). */
+export const DEFAULT_TEST_DATABASE_URL = 'postgresql://hadron_train@localhost:5432/hadron_train_test';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
 /**
  * The query parameters a test database URL may carry (#8028). Any other one could change who the batch connects as, or
@@ -439,6 +440,109 @@ export function execSuiteCommand(command, args, { cwd, env, report, unhandledRep
   return { code: child.status, signal: child.signal ?? undefined, report: contents, unhandledReport, stdout: child.stdout ?? '', stderr: child.stderr ?? '', error: child.error?.message };
 }
 
+/** #6482: how long a suite may go without a new result before it is reported as stalled. Chosen at 15 minutes: a whole one-PR suite took about 19 minutes on 2026-12-14, so no single file's wait comes close; `--stall-seconds` changes it. */
+export const DEFAULT_STALL_SECONDS = 900;
+const PROGRESS_POLL_MS = 5000;
+const STALL_KILL_GRACE_MS = 10000;
+const FORCE_FINISH_MS = 2000;
+const STDIO_MAX_BYTES = 128 * 1024 * 1024;
+
+/** The latest time a `Date` holds: past it `toISOString()` throws, so the record's time reads as absent (#9002). */
+const MAX_DATE_MS = 8.64e15;
+
+/** One progress record of the reporter, or undefined if it is not exactly that shape (a batch wrote it: trust nothing in it). */
+export function readProgress(path) {
+  const text = readBatchFile(path);
+  if (text === undefined) return undefined;
+  let p;
+  try { p = JSON.parse(text); } catch { return undefined; }
+  if (!p || p.version !== 1 || !Number.isSafeInteger(p.total) || !Number.isSafeInteger(p.finished) || !Number.isSafeInteger(p.tests) || !Array.isArray(p.open)) return undefined;
+  if (p.total < 0 || p.finished < 0 || p.tests < 0) return undefined;
+  const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 1000) : []);
+  if (p.finished > p.total) return undefined;
+  return { total: p.total, finished: p.finished, tests: p.tests, open: names(p.open), running: names(p.running), updatedAt: Number.isSafeInteger(p.updatedAt) && p.updatedAt > 0 && p.updatedAt <= MAX_DATE_MS ? p.updatedAt : undefined };
+}
+
+/** A file name from the batch, as printable text for one line: printable ASCII only, and short. */
+export function shownName(name, worktree) {
+  const prefix = worktree ? `${worktree.replace(/\/$/, '')}/` : '';
+  const short = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+  return short.replace(/[^\x20-\x7e]/g, '?').slice(0, 200);
+}
+
+/**
+ * #6482: `execSuiteCommand` for the suite step, as a promise, and with a watchdog. While the suite runs it reads the
+ * progress file of the reporter every `pollMs`; the operator's clock, not the batch's, says when the last result came
+ * in. A run with no new result for `stallMs` is stopped and returned with `stalled` set (the progress it had reached,
+ * and its open files); it is never a pass, whatever the batch wrote. The watchdog keeps the boundary of #5976: it signals
+ * only the command it started (SIGTERM, then SIGKILL after a grace), never another process, and what it reads is the
+ * batch's file in the run directory through `readBatchFile`. Without `stallMs` it is `execSuiteCommand`.
+ * `waitForFirstProgress` starts the clock only once the reporter has written (a slot wrapper may wait for a free slot first).
+ */
+export function execSuiteCommandWatched(command, args, { cwd, env, report, unhandledReportPath, progressPath, stallMs, pollMs = PROGRESS_POLL_MS, killGraceMs = STALL_KILL_GRACE_MS, waitForFirstProgress = false, onProgress, now = Date.now }) {
+  if (!stallMs || !progressPath) return Promise.resolve(execSuiteCommand(command, args, { cwd, env, report, unhandledReportPath }));
+  for (const path of [report, unhandledReportPath, progressPath]) {
+    if (!path) continue;
+    try { rmSync(path, { force: true }); }
+    catch (e) { return Promise.resolve({ code: 1, cleanupError: `cannot clear ${path}: ${e instanceof Error ? e.message : String(e)}`, stderr: '' }); }
+  }
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e) { resolve({ code: null, stdout: '', stderr: '', error: e instanceof Error ? e.message : String(e) }); return; }
+    const out = [], errOut = [];
+    let bytes = 0, overflow = false, stalled, spawnError, settled = false;
+    const collect = (into) => (chunk) => {
+      bytes += chunk.length;
+      if (bytes > STDIO_MAX_BYTES) { if (!overflow) { overflow = true; child.kill('SIGKILL'); } return; }
+      into.push(chunk);
+    };
+    child.stdout.on('data', collect(out));
+    child.stderr.on('data', collect(errOut));
+    child.on('error', (e) => { spawnError = e; });
+    let seen, signature, changedAt = now(), killTimer, forceTimer;
+    const poll = () => {
+      const p = readProgress(progressPath);
+      if (p) {
+        const sig = `${p.finished}/${p.tests}/${p.total}`;
+        if (!seen || sig !== signature) { signature = sig; changedAt = now(); try { onProgress?.(p); } catch { /* a printer must not end the run */ } }
+        seen = p;
+      }
+      const idle = now() - changedAt;
+      // Before the reporter's first record the run may be a slot wait or a slow start: it gets three times the time (twelve
+      // under a slot wrapper, which may wait for a free slot). A copy of the scripts whose reporter predates this one writes
+      // no record, so under it a suite longer than that limit is stopped: update the scripts together.
+      const limit = seen ? stallMs : stallMs * (waitForFirstProgress ? 12 : 3);
+      if (!stalled && idle >= limit) {
+        stalled = { idleSeconds: Math.round(idle / 1000), limitSeconds: Math.round(limit / 1000), finished: seen?.finished ?? 0, tests: seen?.tests ?? 0, total: seen?.total ?? 0, open: seen?.open ?? [], running: seen?.running ?? [], started: seen !== undefined };
+        child.kill('SIGTERM');
+        killTimer = setTimeout(() => {
+          child.kill('SIGKILL');
+          // A descendant that outlived the child can hold its pipes open, so `close` may never come: stop waiting for it.
+          forceTimer = setTimeout(() => finish(child.exitCode, child.signalCode), FORCE_FINISH_MS);
+        }, killGraceMs);
+      }
+    };
+    const timer = setInterval(poll, pollMs);
+    const finish = (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (forceTimer) clearTimeout(forceTimer);
+      child.stdout.destroy(); child.stderr.destroy();
+      const contents = report ? readBatchFile(report) : undefined;
+      const unhandledReport = unhandledReportPath ? readBatchFile(unhandledReportPath) : undefined;
+      const error = spawnError?.message ?? (overflow ? 'maxBuffer exceeded' : undefined);
+      resolve({ code, signal: signal ?? undefined, report: contents, unhandledReport, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(errOut).toString('utf8'), error, ...(stalled ? { stalled } : {}) });
+    };
+    child.on('close', finish);
+    // A stalled child that has exited is waited for a moment more, not for ever (a descendant may hold its pipes).
+    // The same for a child that ended by itself: its real exit status is returned, not a stall that a leaked descendant's pipes would cause.
+    child.on('exit', (code, signal) => { if (!settled) setTimeout(() => finish(code, signal), FORCE_FINISH_MS).unref(); });
+  });
+}
+
 const wellFormedFailure = (f) => f && typeof f === 'object' && (f.tests === undefined || (Array.isArray(f.tests) && f.tests.every((t) => typeof t === 'string')));
 /** A report is consistent: a PASS lists no failure, and every failure record is an object whose tests, if any, are strings. */
 const valid = (r) => r && ['PASS', 'FAIL', 'ERROR'].includes(r.status) && Array.isArray(r.failures) &&
@@ -500,7 +604,7 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
       return { status: 'ERROR', reason: 'failed suite did not identify failing files' };
     }
     const rerun = await runSuite(b, [...new Set(first.failures.map((f) => f.file))]);
-    if (!valid(rerun) || rerun.status === 'ERROR') return { status: 'ERROR', reason: 'failure rerun did not complete' };
+    if (!valid(rerun) || rerun.status === 'ERROR') return { status: 'ERROR', reason: rerun?.stalled ? `failure rerun did not complete: ${rerun.reason}` : 'failure rerun did not complete' };
     if (rerun.status === 'FAIL' && !namesFiles(rerun.failures)) return { status: 'ERROR', reason: 'failure rerun did not identify failing files' };
     const requested = [...new Set(first.failures.map((f) => f.file))];
     if (!hasRerunCoverage(rerun.executed, requested)) return { status: 'ERROR', reason: 'rerun report of executed tests is missing or malformed' };
@@ -584,7 +688,7 @@ function preparationDiagnostic(r) {
 }
 
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
-export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, keepFailedClone = false, isolate, databaseUrl, emptyTemplate }) {
+export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, keepFailedClone = false, isolate, databaseUrl, emptyTemplate, stallSeconds = DEFAULT_STALL_SECONDS, log = () => {} }) {
   // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
   if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
   // The batch's DATABASE_URL is only ever the one the boundary checked (testDatabaseUrl), never read here from the
@@ -597,12 +701,13 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // AMALIT_TEST_SLOW=1: the train is a merge gate, so its whole-suite run includes the slow tests a plain local
   // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
   const unhandledPath = `${reportPath}.unhandled`;
+  const progressPath = `${reportPath}.progress`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
   // `test` passes the database URL establishBoundary checked, so the runner never reads another one from the environment.
   // #8028: vitest.config.ts and the harness (dbWorkers.ts baseTestDbUrl) take the suite's database from TEST_DATABASE_URL,
   // falling back to a developer's default, and DATABASE_URL only serves prisma generate. Both carry the checked URL, or
   // the suite would run as whatever role that default names.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, AMALIT_TRAIN_PROGRESS_FILE: progressPath, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
     // #8028: the train's role cannot create pgvector, so its schema templates are built from the empty template the host made.
     ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}),
     // #8502: `test --keep-failed-clone`, for the MAIN suite only (a failing-file rerun is a second run that could keep a second clone); the value is fixed here, never the operator's environment (the list above is an allow-list).
@@ -628,7 +733,19 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   }
   const args = ['vitest', 'run', '--reporter=json', `--reporter=${UNHANDLED_REPORTER}`, '--outputFile', reportPath, ...(files ?? [])];
   const [suiteCommand, suiteArgs] = useTestSlot ? slotted('test-slot', 'pnpm', args) : inside('pnpm', args);
-  const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath });
+  // #6482: the pass this is, for the progress lines and for a stall report.
+  const pass = files === null ? 'full suite' : 'failure rerun';
+  const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath, progressPath, stallMs: (Number.isFinite(stallSeconds) && stallSeconds > 0 ? stallSeconds : DEFAULT_STALL_SECONDS) * 1000, waitForFirstProgress: useTestSlot,
+    onProgress: (p) => log(`merge-train test: ${pass}: ${p.finished} of ${p.total} files finished, ${p.tests} test results, last result ${new Date(p.updatedAt ?? Date.now()).toISOString()}`) });
+  if (r.stalled) {
+    const st = r.stalled;
+    const running = (st.running ?? []).map((n) => shownName(n, batch.worktree));
+    const queued = st.open.map((n) => shownName(n, batch.worktree)).filter((n) => !running.includes(n));
+    const listed = running.slice(0, 10).join(', ') + (running.length > 10 ? ` (+${running.length - 10} more)` : '');
+    const open = running.length ? `running: ${listed}${queued.length ? `; ${queued.length} more not started` : ''}` : `still open: ${queued.slice(0, 10).join(', ') || 'none listed'}${queued.length > 10 ? ` (+${queued.length - 10} more)` : ''}`;
+    const where = st.started ? `${st.finished} of ${st.total} files finished, ${st.tests} test results; ${open}` : 'the reporter never wrote a result';
+    return { status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${pass}): no new result for ${st.idleSeconds}s (limit ${st.limitSeconds}s), so the run was stopped; ${where}. This says nothing about the batch's pull requests` };
+  }
   if (!Number.isInteger(r.code)) {
     const why = [r.signal && `signal ${r.signal}`, r.error && `error: ${r.error}`].filter(Boolean).join(', ');
     return { status: 'ERROR', failures: [], reason: `suite command exit status unknown${why ? ` (${why})` : ''}` };
@@ -800,7 +917,7 @@ function pushEvidence(gitDir, state) {
 }
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
-export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, keepFailedClone = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
+export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, keepFailedClone = false, out = console.log, err = console.error, commandRunner = execSuiteCommandWatched, stallSeconds = DEFAULT_STALL_SECONDS, log = console.error,
   acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }), boundary = establishBoundary }) {
   let dir;
   let ownedLock;
@@ -856,7 +973,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     });
     const result = await runRecordedTrain(state, {
       verify, rebuild,
-      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, keepFailedClone, isolate: fence.isolate, databaseUrl: fence.databaseUrl, emptyTemplate: fence.emptyTemplate }),
+      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, keepFailedClone, stallSeconds, log, isolate: fence.isolate, databaseUrl: fence.databaseUrl, emptyTemplate: fence.emptyTemplate }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
     out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));
@@ -875,18 +992,19 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
 }
 
 async function cli(argv) {
-  let worktree, operator, workers = 12, useTestSlot = false, keepFailedClone = false;
+  let worktree, operator, workers = 12, useTestSlot = false, keepFailedClone = false, stallSeconds = DEFAULT_STALL_SECONDS;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--worktree' && argv[i + 1] && !argv[i + 1].startsWith('--')) worktree = argv[++i];
     else if (argv[i] === '--operator' && argv[i + 1] && !argv[i + 1].startsWith('--')) operator = argv[++i];
     else if (argv[i] === '--workers' && /^[1-9]\d*$/.test(argv[i + 1] ?? '')) workers = Number(argv[++i]);
+    else if (argv[i] === '--stall-seconds' && /^[1-9]\d{1,4}$/.test(argv[i + 1] ?? '') && Number(argv[i + 1]) >= 60 && Number(argv[i + 1]) <= 86400) stallSeconds = Number(argv[++i]);
     else if (argv[i] === '--test-slot') useTestSlot = true;
     else if (argv[i] === '--keep-failed-clone') keepFailedClone = true;
     else { console.error(`unknown or incomplete argument: ${argv[i]}`); return 2; }
   }
   if (!worktree) { console.error('test requires --worktree <absolute path>'); return 2; }
   const train = await import('./merge-train.mjs');
-  return testCommand({ worktree, operator, workers, useTestSlot, keepFailedClone, tmpdir: process.env.TMPDIR, train });
+  return testCommand({ worktree, operator, workers, useTestSlot, keepFailedClone, stallSeconds, tmpdir: process.env.TMPDIR, train });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await cli(process.argv.slice(2));

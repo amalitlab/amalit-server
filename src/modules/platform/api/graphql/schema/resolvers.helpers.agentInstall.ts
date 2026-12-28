@@ -23,6 +23,9 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { endRetiredWorkersGrants, reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { lockAppReportsTo } from '../../../lib/workerReportsTo.js';
+import { lockAppTickers, lockStopFence } from '../../../lib/workerWriteNeeds.js';
 
 /** #4142 (S6 chunk F) — the collapsed single-ref agent form (revokeAgentSubscription's pair is gone). */
 export const resolveRequiredAgentRef = (
@@ -246,6 +249,14 @@ export async function installAgentIntoAppCore(
         agentId: resolvedAgentId,
         createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
       });
+      // #8876 (#6382 W3, plan 4.2): the install makes the pair's default Worker, or revives the ones its last uninstall retired,
+      // under the install lock and the pair lock, before the grant requests (whose rows are the last locks this act takes).
+      await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+      // #8878 (#6382 W5) and #8920 E003 P2: the agents this one imports are installed here by derivation now, so each has a Worker:
+      // made when it has none, its marker recording the importer, and a strand a previous uninstall of this parent left cleared.
+      for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+      }
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
       fullReport = await writeInstallGrantRequests(tx, {
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
@@ -258,7 +269,14 @@ export async function installAgentIntoAppCore(
       await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: visibleReport }, fullReport);
       return installed;
     },
-    { afterLock: async (tx) => {
+    { // #8875 (#6382 W2): an install into an App with no main Agent may name it (app-main-agent-invariants.sql), an UPDATE
+      // of this App row, which every install holds FOR SHARE (the App anchor): two such installs taking the anchors shared
+      // would deadlock on that UPDATE. While the App has no main Agent they take them exclusive, as uninstall always does, so
+      // they queue; the second's trigger then finds a named main Agent and writes nothing. Judged on the row read above: an
+      // App whose main Agent goes between that read and the lock is the one window left, and two installs meeting in it fail
+      // one of them with a deadlock error (40P01), rolled back whole.
+      lockMode: app.mainAgentId === null ? 'exclusive' : 'shared',
+      afterLock: async (tx) => {
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
       await tx.$queryRaw`SELECT id FROM agents WHERE id = ${resolvedAgentId} FOR SHARE`;
     } },
@@ -270,6 +288,20 @@ export async function installAgentIntoAppCore(
     grantRequests: visibleReport,
   };
 }
+
+/**
+ * #9011 (QAHN, Holger 2026-12-26 23:21Z; QAIP = a, 2026-12-27 16:18Z): the App's main Agent is never uninstalled, also when it is
+ * the App's only Agent. The way out is the same gate's `setAppMainAgent` naming another Agent installed by its own row (installed
+ * first if there is none), then the uninstall. To drop its last Agent an owner uninstalls or deletes the App.
+ *
+ * The answer carries its code and nothing else: no ref, no id, no name (gate delta 4). That the named Agent is the main one is
+ * all it says, and a caller who may uninstall but cannot read the main Agent learns that much because the door must refuse.
+ * It cannot arise on an uninstalled App (the App anchor refuses that first), where `setAppMainAgent` would refuse too.
+ */
+const mainAgentUninstallRefused = () => new GraphQLError(
+  'That Agent is the App\'s main Agent, and the main Agent is not uninstalled. Name another installed Agent the main Agent with setAppMainAgent (install one first if there is none), then uninstall this one.',
+  { extensions: { code: 'MAIN_AGENT_UNINSTALL_REFUSED' } },
+);
 
 export async function uninstallAgentFromAppCore(
   ctx: Context,
@@ -312,6 +344,11 @@ export async function uninstallAgentFromAppCore(
       await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
     },
     async (tx) => {
+      // #9011: judged here, on the App row `afterLock` holds FOR NO KEY UPDATE, never on what was read before the transaction:
+      // `setAppMainAgent` takes that row too, so the main Agent is the one this delete meets. Not in the trigger: a hard delete of
+      // an Agent or App deletes these rows as well, and must still succeed.
+      const [locked] = await tx.$queryRaw<{ main_agent_id: string | null }[]>`SELECT main_agent_id FROM apps WHERE id = ${resolvedAppId}`;
+      if (locked?.main_agent_id === resolvedAgentId) throw mainAgentUninstallRefused();
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });
       // #3435: the delete is row-keyed. An Agent that is STILL installed by derivation (a direct import of an installed
       // Agent, #2168) has not left the App, so the App's own register rows naming it stay.
@@ -326,15 +363,101 @@ export async function uninstallAgentFromAppCore(
       const importedHere = removedRow.count > 0 ? await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]) : [];
       // #4180: the uninstalled agent records AGENT_UNINSTALLED; an agent it imported, which lost its derived install here, records
       // AGENT_IMPORTER_UNINSTALLED (it was not uninstalled itself).
+      // #8876 (#6382 W3, plan 4.2): with no witness left the Agent's Workers are retired (UNINSTALL); with one left (a derived
+      // install) they stay and record the importer. Before the grant step: their own grants end last, below.
+      const workers = await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'retire' });
+      // #8920 E003 P1: an agent this one imports keeps its Workers (QAGL = b: losing a derived install strands, never retires); with
+      // another witness left they record it, with none they are stranded. Their grants stay the departure judge's below (AGENT_IMPORTER_UNINSTALLED), as before.
+      for (const pair of [...importedHere].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'strand' });
+      }
       await endGrantsOfAgentsNoLongerInstalled(
         tx, [{ appId: resolvedAppId, agentId: resolvedAgentId }, ...importedHere], ctx.userId ?? null,
         (p) => (p.agentId === resolvedAgentId ? 'AGENT_UNINSTALLED' : 'AGENT_IMPORTER_UNINSTALLED'));
+      // #3690 / cor:acl:140:03: the grants the retired Workers held end with them; a reinstall does not bring them back.
+      await endRetiredWorkersGrants(tx, workers.retired);
     },
     { lockMode: 'exclusive', afterLock: async (tx) => {
+      // #8876: a retirement's locks, in retireWorker's order (the stop fence, the reports-to graph, the App tickers), before
+      // the App row and any Worker row.
+      await lockStopFence(tx, resolvedAppId, 'exclusive');
+      await lockAppReportsTo(tx, resolvedAppId);
+      await lockAppTickers(tx, resolvedAppId);
       // NO KEY UPDATE, not SHARE (#4210 F1): two uninstalls of different agents in one App delete their own app_agents rows and then
       // scan each other's FOR SHARE; the fence makes the second wait before it deletes anything.
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR NO KEY UPDATE`;
     } },
   );
   return { appId: resolvedAppId, agentId: resolvedAgentId };
+}
+
+/**
+ * #8875 (#6382 W2; plan hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge 4.2, 4.3): name the
+ * App's main Agent (`apps.main_agent_id`). Besides the backfill, createApp and the first install into an App with no Agent
+ * (app-main-agent-invariants.sql), the only writer.
+ *
+ * Gated like install and uninstall: `requireAppManageAccess(ctx, app, 'CONTRIBUTOR')`, before the Agent ref is resolved, and
+ * again on the locked App. An uninstalled App refuses APP_UNINSTALLED (cor:dmo:050:21: it is read-only). The Agent must have
+ * its own installation row here: a derived install (an import of an installed Agent) or none refuses AGENT_NOT_INSTALLED,
+ * because deleting the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
+ * question on #8875, issuecomment-8105474417). As in uninstall (#1946), an Agent that is not installed here answers as an absent one
+ * unless the caller may read it.
+ *
+ * #9011: uninstalling the main Agent is refused (`uninstallAgentFromAppCore`), so only a hard delete of the Agent (its owner's account
+ * erased) clears it. The App's main Agent also reads as empty (`App.mainAgent` null) when it was deleted while the App was uninstalled:
+ * after a reinstall the column still names the deleted Agent. In both cases this is the way to name another installed Agent.
+ *
+ * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE. The App row's lock is what
+ * orders this write against a concurrent uninstall of that Agent (both take it in `afterLock`): the uninstall either commits
+ * first (and this refuses) or waits for this write, then reads this Agent as the main one and is refused (#9011). The
+ * installation row's FOR SHARE is a second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
+ */
+export async function setAppMainAgentCore(
+  ctx: Context,
+  args: { appRef: string; agentRef: string },
+): Promise<{ appId: string; agentId: string }> {
+  const { id: appId } = await resolveAppRef(ctx.db, args.appRef);
+  const app = await ctx.db.app.findUniqueOrThrow({ where: { id: appId } });
+  await requireAppManageAccess(ctx, app, 'CONTRIBUTOR');
+  const uninstalled = () => new GraphQLError('Cannot update an uninstalled App.', { extensions: { code: 'APP_UNINSTALLED', appId } });
+  if (app.uninstalledAt) throw uninstalled();
+  const { id: agentId } = await resolveAgentRef(ctx.db, args.agentRef);
+  const notInstalled = () => new GraphQLError('That Agent has no installation of its own in this App, so it cannot be its main Agent.', {
+    extensions: { code: 'AGENT_NOT_INSTALLED', appId, agentId },
+  });
+  const row = await ctx.db.appAgent.findUnique({ where: { appId_agentId: { appId, agentId } }, select: { agentId: true } });
+  if (!row) {
+    await requireReadableAgent(ctx, await ctx.db.agent.findUnique({ where: { id: agentId } }), args.agentRef);
+    throw notInstalled();
+  }
+  await withAuthorizedTx(
+    ctx,
+    [
+      { kind: 'app', id: appId },
+      { kind: 'agent', id: agentId },
+      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    ],
+    async (txCtx) => {
+      const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: appId } });
+      if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
+        throw new Error('App ownership changed; retry setting the main Agent');
+      }
+      await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
+      if (current.uninstalledAt) throw uninstalled();
+    },
+    async (tx) => {
+      const held = await tx.$queryRaw<{ agent_id: string }[]>`
+        SELECT agent_id FROM app_agents WHERE app_id = ${appId} AND agent_id = ${agentId} FOR SHARE`;
+      if (held.length === 0) throw notInstalled();
+      await tx.app.update({
+        where: { id: appId },
+        data: { mainAgentId: agentId, updatedBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null },
+      });
+    },
+    { lockMode: 'exclusive', afterLock: async (tx) => {
+      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${appId} FOR NO KEY UPDATE`;
+    } },
+  );
+  return { appId, agentId };
 }

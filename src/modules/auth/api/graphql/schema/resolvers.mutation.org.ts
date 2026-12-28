@@ -11,6 +11,7 @@ import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/us
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { requireFreshPortalPerson } from '../../../lib/auth/freshPortalSignIn.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
+import { attachOrganizationMembers } from '../../../lib/auth/userOrganizationMemberships.js';
 import { AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import {
@@ -745,7 +746,12 @@ export const orgMutations = {
         },
       );
       const created = deliverConfirmationRefusal(invite);
-      return { ...created, activationCount: created.activations.length };
+      // #8588: the caller passed this organization's ADMIN gate above, so its roster is theirs to read; attached, read only if selected.
+      return {
+        ...created,
+        organization: created.organization && attachOrganizationMembers(ctx, created.organization),
+        activationCount: created.activations.length,
+      };
     },
 
     inviteUser: async (

@@ -26,7 +26,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { db } from '../../../../shared/integrations/db/client.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { testRunAgentId } from '../../../platform/test/runAgent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { clearPriceCache, recordLlmUsage } from './index.js';
@@ -95,7 +95,7 @@ describe('#5675 acceptance 4: a correction never splits a unit from its debit (t
     const W = await mkRow(30_000_000n, 150_000_000n);
     // Hold the debit: SHARE on the ledger table blocks its INSERT and nothing else this test runs.
     await pg.query('BEGIN');
-    const { rows: [{ pid: holder }] } = await pg.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    const holder = await backendPid(pg);
     await pg.query('LOCK TABLE credit_ledger_entries IN SHARE MODE');
     const recording = recordLlmUsage(db, { ...BASE, billableAccount: { organizationId: orgId }, keyOwnerType: 'HADRON_SERVER' });
     await waitForLockWaitersBlockedBy(db, holder, 1, 5_000);
