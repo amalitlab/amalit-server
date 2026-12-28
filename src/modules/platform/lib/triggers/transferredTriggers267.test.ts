@@ -17,6 +17,7 @@ import {
   type DetachNotice,
 } from './transferredTriggers.js';
 import { tellOwnersByEmail } from './detachNotice.js';
+import { runDetachCli } from './detachCli.js';
 
 const SRC = 'trg-src';
 const DEST = 'trg-dest';
@@ -352,5 +353,101 @@ describe('the owner mail', () => {
     sent.length = 0;
     await expect(flaky({ organizationId: src.id, ownerUserIds: [ownerA.id, ownerB.id], entries })).rejects.toThrow('1 owner notice(s) failed');
     expect(sent.map((s) => s.to)).toEqual(['owner-b@example.test']); // the other owner was still told
+  });
+});
+
+/** `db` whose first N transactions fail, as a row that cannot be written would. */
+const failingFirst = (n: number) => {
+  let left = n;
+  return new Proxy(db, { get(target, prop, receiver) {
+    if (prop === '$transaction') return (fn: never, o: never) => (left-- > 0 ? Promise.reject(new Error('boom')) : (target.$transaction as (...a: unknown[]) => unknown)(fn, o));
+    return Reflect.get(target, prop, receiver);
+  } }) as typeof db;
+};
+
+describe('a failing row does not stop the others', () => {
+  const opts = { actor: 'op:test', now: new Date('2026-12-29T10:00:00Z') };
+
+  it('a detach that fails on one row reports it and detaches the rest', async () => {
+    await seed();
+    const report = await detachLeftBehindTriggers(failingFirst(1), opts);
+    expect(report.skipped).toHaveLength(1);
+    expect(report.skipped[0].reason).toBe('error: boom');
+    expect(report.detached).toHaveLength(5);
+    expect(await db.triggerDetachment.count({ where: { reattachedAt: null } })).toBe(5);
+  });
+
+  it('a re-attach that fails on one record reports it, leaves it open, and restores the rest', async () => {
+    await seed();
+    await detachLeftBehindTriggers(db, opts);
+    const { results } = await reattachDetachedTriggers(failingFirst(1), { actor: 'op:undo', allowMemoryElsewhere: true });
+    expect(results.map((r) => r.note).sort()).toEqual(['failed', 'restored', 'restored', 'restored', 'restored', 'restored']);
+    expect(results.find((r) => r.note === 'failed')?.error).toBe('boom');
+    expect(await db.triggerDetachment.count({ where: { reattachedAt: null } })).toBe(1);
+  });
+});
+
+describe('the script\'s logic (runDetachCli)', () => {
+  const notices: DetachNotice[] = [];
+  const env = { notifyOwners: async (n: DetachNotice) => { notices.push(n); } };
+  const state = async () => [await triggerRows(), await db.triggerDetachment.findMany({ orderBy: { id: 'asc' } }), await db.appLogEntry.count()];
+  beforeEach(() => { notices.length = 0; });
+
+  it('detach without --apply writes nothing and says what it would do; with --apply it detaches, and a second run is a no-op', async () => {
+    await seed();
+    const before = await state();
+    const dry = await runDetachCli(['detach', '--actor', 'op:cli'], db, env);
+    expect(dry).toMatchObject({ code: 0 });
+    expect(dry.err).toContain('would detach 6');
+    expect(await state()).toEqual(before);
+    expect(notices).toEqual([]);
+    const applied = await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], db, env);
+    expect(applied.code).toBe(0);
+    expect(applied.err).toContain('detached 6');
+    expect(notices).toHaveLength(1);
+    const after = await state();
+    expect((await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], db, env)).err).toContain('detached 0');
+    expect(await state()).toEqual(after);
+  });
+
+  it('exits 2 when an owner notice did not go', async () => {
+    await seed();
+    const r = await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], db, { notifyOwners: async () => { throw new Error('mail down'); } });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('owners NOT told');
+  });
+
+  it('reattach --all without --apply writes nothing and shows which records it would refuse', async () => {
+    await seed();
+    await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], db, env);
+    const before = await state();
+    const dry = await runDetachCli(['reattach', '--actor', 'op:cli', '--all'], db, env);
+    expect(dry.code).toBe(0);
+    expect(dry.err).toContain('would re-attach 0, would refuse 6');
+    expect(JSON.parse(dry.out).every((p: { memoryStillElsewhere: boolean; wouldRestore: boolean }) => p.memoryStillElsewhere && !p.wouldRestore)).toBe(true);
+    expect(await state()).toEqual(before);
+    const allowed = await runDetachCli(['reattach', '--actor', 'op:cli', '--all', '--allow-memory-elsewhere'], db, env);
+    expect(allowed.err).toContain('would re-attach 6');
+    expect(await state()).toEqual(before);
+  });
+
+  it('reattach --apply refuses a Memory still elsewhere (exit 2, nothing changed, the summary does not count refusals) and restores with --allow-memory-elsewhere', async () => {
+    await seed();
+    await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], db, env);
+    const before = await state();
+    const refused = await runDetachCli(['reattach', '--actor', 'op:cli', '--all', '--apply'], db, env);
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain('re-attached 0 of 6, refused 6');
+    expect(await state()).toEqual(before);
+    const forced = await runDetachCli(['reattach', '--actor', 'op:cli', '--all', '--apply', '--allow-memory-elsewhere'], db, env);
+    expect(forced.code).toBe(0);
+    expect(forced.err).toContain('re-attached 6 of 6');
+    expect(await db.triggerDetachment.count({ where: { reattachedAt: null } })).toBe(0);
+  });
+
+  it('refuses a blank actor, an unknown option and a re-attach with no records named', async () => {
+    expect((await runDetachCli(['detach', '--actor', '  ', '--apply'], db, env)).err).toContain('--actor <who> is required');
+    expect((await runDetachCli(['reattach', '--actor', 'x', '--apply', '--ids', 'a'], db, env)).code).toBe(1);
+    expect((await runDetachCli(['reattach', '--actor', 'x', '--apply'], db, env)).err).toContain('--all');
   });
 });

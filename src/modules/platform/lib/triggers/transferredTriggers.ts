@@ -208,8 +208,9 @@ export async function detachLeftBehindTriggers(db: PrismaClient, options: Detach
     try {
       reason = await db.$transaction((tx) => detachOne(tx, row, { actor: options.actor, now }), { timeout: 30_000 });
     } catch (e) {
-      if (!isUniqueViolation(e)) throw e;
-      reason = 'already-detached'; // a concurrent run holds the open record (the unique index)
+      // A concurrent run holds the open record (the unique index); any other failure rolled this row back and is reported, and
+      // the rows after it are still tried.
+      reason = isUniqueViolation(e) ? 'already-detached' : `error: ${e instanceof Error ? e.message : 'unknown'}`;
     }
     if (reason) report.skipped.push({ kind: row.kind, id: row.id, reason });
     else report.detached.push(row);
@@ -235,7 +236,9 @@ export async function detachLeftBehindTriggers(db: PrismaClient, options: Detach
 export interface ReattachResult {
   detachmentId: string; kind: TriggerKind; triggerId: string;
   /** `memory-still-elsewhere`: nothing was changed and the record stays open. */
-  note: 'restored' | 'trigger-gone' | 'changed-since-detach' | 'memory-still-elsewhere';
+  note: 'restored' | 'trigger-gone' | 'changed-since-detach' | 'memory-still-elsewhere' | 'failed';
+  /** For `failed`: what threw. The record stays open and the next record is still tried. */
+  error?: string;
 }
 
 /**
@@ -256,6 +259,7 @@ export async function reattachDetachedTriggers(
   });
   const results: ReattachResult[] = [];
   for (const rec of open) {
+    let failure: string | undefined;
     const note = await db.$transaction(async (tx): Promise<ReattachResult['note'] | null> => {
       if (!options.allowMemoryElsewhere) {
         const memory = await tx.memory.findUnique({ where: { id: rec.memoryId }, select: { organizationId: true } });
@@ -294,8 +298,29 @@ export async function reattachDetachedTriggers(
       }
       await tx.triggerDetachment.update({ where: { id: rec.id }, data: { reattachNote: outcome } });
       return outcome;
-    }, { timeout: 30_000 });
-    if (note) results.push({ detachmentId: rec.id, kind: rec.kind as TriggerKind, triggerId: rec.triggerId, note });
+    }, { timeout: 30_000 }).catch((e: unknown): ReattachResult['note'] => {
+      failure = e instanceof Error ? e.message : 'unknown'; // rolled back: the record stays open
+      return 'failed';
+    });
+    if (note) results.push({ detachmentId: rec.id, kind: rec.kind as TriggerKind, triggerId: rec.triggerId, note, ...(failure ? { error: failure } : {}) });
   }
   return { results };
+}
+
+export interface ReattachPreview { detachmentId: string; kind: TriggerKind; triggerId: string; organizationId: string; memoryStillElsewhere: boolean; wouldRestore: boolean }
+
+/** What {@link reattachDetachedTriggers} would do with the same options, by the same Memory check; writes nothing. */
+export async function previewReattach(
+  db: Db,
+  options: { detachmentIds?: string[]; allowMemoryElsewhere?: boolean },
+): Promise<ReattachPreview[]> {
+  const open = await db.triggerDetachment.findMany({
+    where: { reattachedAt: null, ...(options.detachmentIds ? { id: { in: options.detachmentIds } } : {}) }, orderBy: { id: 'asc' },
+  });
+  const memories = await db.memory.findMany({ where: { id: { in: open.map((r) => r.memoryId) } }, select: { id: true, organizationId: true } });
+  const owner = new Map(memories.map((m) => [m.id, m.organizationId]));
+  return open.map((r) => {
+    const elsewhere = owner.get(r.memoryId) !== r.organizationId;
+    return { detachmentId: r.id, kind: r.kind as TriggerKind, triggerId: r.triggerId, organizationId: r.organizationId, memoryStillElsewhere: elsewhere, wouldRestore: !elsewhere || options.allowMemoryElsewhere === true };
+  });
 }
