@@ -440,21 +440,31 @@ export type Table = Map<string, Row>; // key: `${caller} | ${memory}`
 export const cellKey = (caller: string, mem: string) => `${caller} | ${mem}`;
 export const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0); // code-unit order: no collation dependence
 
-export async function buildTable(): Promise<Table> {
+/**
+ * One caller's rows of the table (#9151): everything the gate is asked about this caller, for every memory of the world. A caller's
+ * rows need nothing from another caller's, so the table is built one caller at a time and a test can build only the callers it judges.
+ */
+export async function buildCallerRows(callerName: string): Promise<Table> {
   const table: Table = new Map();
   const allIds = Object.values(memories).map((m) => m.id);
+  const auth = callers[callerName]!;
+  const batch = await filterReadableMemoryIds(db, auth, allIds);
+  const mcpList = await mcpAccessibleMemoryIds(db, auth);
+  const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
+  const gqlList = new Set(filter.memoryId.in);
+  const listed = await listedMemoryIds(auth);
+  const recordList = await recordListIds(auth);
+  const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
+  for (const memoryName of Object.keys(memories).sort(byCode)) {
+    table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
+  }
+  return table;
+}
+
+export async function buildTable(): Promise<Table> {
+  const table: Table = new Map();
   for (const callerName of Object.keys(callers).sort(byCode)) {
-    const auth = callers[callerName]!;
-    const batch = await filterReadableMemoryIds(db, auth, allIds);
-    const mcpList = await mcpAccessibleMemoryIds(db, auth);
-    const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
-    const gqlList = new Set(filter.memoryId.in);
-    const listed = await listedMemoryIds(auth);
-    const recordList = await recordListIds(auth);
-    const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
-    for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
-    }
+    for (const [key, row] of await buildCallerRows(callerName)) table.set(key, row);
   }
   return table;
 }
