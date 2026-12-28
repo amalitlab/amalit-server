@@ -126,6 +126,7 @@ import { agentOfferReadinessFieldResolvers } from '../../../../modules/platform/
 import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentClonedFrom.js';
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
 import { channelMutations, channelQueries, channelFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channel.js';
+import { channelMemberMutations, channelMemberQueries, channelMemberFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
 import { chatMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.chat.js';
@@ -161,6 +162,9 @@ const ownResolvers = {
   ...agentTaskMatchingFieldResolvers,
   AgentTeamEvent: { ...agentTaskFieldResolvers.AgentTeamEvent, ...agentTaskAlarmFieldResolvers.AgentTeamEvent },
   ...channelFieldResolvers,
+  // #8888: the member types, and Channel.members beside the Channel's own fields.
+  ...channelMemberFieldResolvers,
+  Channel: { ...channelFieldResolvers.Channel, ...channelMemberFieldResolvers.Channel },
   ...registerFieldResolvers,
   // `Agent` already has a block in typeResolvers; the register's field joins
   // it rather than replacing it (a bare spread would clobber the AI-config
@@ -240,6 +244,7 @@ const ownResolvers = {
     ...registerRolePickQueries,
     ...actionRegisterIndexQueries,
     ...channelQueries,
+    ...channelMemberQueries,
     ...registerQueries,
     ...readStateQueries,
     ...workerQueries,
@@ -323,6 +328,7 @@ const ownResolvers = {
     ...grantUseMutations,
     ...questionMutations,
     ...channelMutations,
+    ...channelMemberMutations,
     ...registerMutations,
     ...readStateMutations,
     ...appMutations,

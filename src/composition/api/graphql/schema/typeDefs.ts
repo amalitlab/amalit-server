@@ -206,6 +206,71 @@ const restTypeDefs = `#graphql
     lastMessageAt: DateTime
     createdAt: DateTime!
     updatedAt: DateTime
+    """
+    #8888 (#6382 C4): who belongs to this Channel, oldest first. The gate is the host memory's read gate, the one that
+    lets you read the Channel. Removed rows are left out, and so is a Worker whose Agent is not installed and licensed
+    in its App. While an encrypted host memory is closed this refuses SESSION_EXPIRED, as every other read of the
+    Channel does; the field is null with that error, so a list of Channels still answers. \`after\` is the
+    \`endCursor\` of the page before; a page can be shorter than \`first\` when rows are left out.
+    """
+    members(first: Int = 50, after: String): ChannelMemberConnection
+  }
+
+  "#8888: how much of a Channel's traffic wakes a member."
+  enum ChannelNotify {
+    ALL
+    MENTIONS
+    NONE
+  }
+
+  """
+  #8888 (#6382 C4): a person as a Channel member shows to the other members: the handle and the display name, and
+  nothing else (#552). A member may belong to another tenant.
+  """
+  type ChannelMemberUser {
+    handle: String!
+    "The person's name, or the handle when there is none."
+    displayName: String!
+  }
+
+  """
+  #8888 (#6382 C4): a Worker as a Channel member. A projection, never the Worker type, whose fields hand out its
+  working state. \`agent\` is null unless you may read that Agent.
+  """
+  type ChannelMemberWorker {
+    id: ID!
+    name: String
+    displayName: String!
+    runBy: WorkerRunner!
+    agent: Agent
+  }
+
+  """
+  #8888 (#6382 C4): one participant of one Channel, a person or a Worker. Membership never grants reading or
+  writing: the host memory's gates still decide both. \`canPost\` is false for a person who could
+  only read the host memory when they joined or were added; a post needs an active membership AND the memory's
+  write gate. \`active\` false is a paused member.
+  """
+  type ChannelMember {
+    id: ID!
+    channel: Channel!
+    "Set for a person member; null for a Worker."
+    user: ChannelMemberUser
+    "Set for a Worker member; null for a person."
+    worker: ChannelMemberWorker
+    notify: ChannelNotify!
+    canPost: Boolean!
+    active: Boolean!
+    "The read mark: the highest seq this member has seen."
+    lastSeenSeq: Int!
+    createdAt: DateTime!
+  }
+
+  type ChannelMemberConnection {
+    items: [ChannelMember!]!
+    "Pass as \`after\` for the next page; null when there is none."
+    endCursor: String
+    hasNextPage: Boolean!
   }
 
   type ChannelsPage {
@@ -8936,6 +9001,18 @@ const restTypeDefs = `#graphql
     channels(filter: ChannelFilter, orgRef: ID, limit: Int, offset: Int): ChannelsPage!
 
     """
+    #8888 (#6382 C4): your own member row in a Channel, or null when you are not a member. A Worker session answers
+    with its Worker's row. A Channel you cannot read answers as a missing one.
+    """
+    myChannelMembership(channelRef: ID!): ChannelMember
+
+    """
+    #8888 (#6382 C4): your memberships, oldest first, in Channels you can still read. \`appRef\` narrows to Channels
+    hosted in that App's memories. Channels in a closed encrypted memory are left out.
+    """
+    myChannels(first: Int = 50, after: String, appRef: ID): ChannelMemberConnection!
+
+    """
     Spec 049 Phase 5 — one register entry. Null when missing OR when you may
     neither read its Channel's host memory nor stand on the row's owner side.
     """
@@ -12247,6 +12324,34 @@ const restTypeDefs = `#graphql
     (\`Channel.chatRootUrn\`, #1171).
     """
     deleteChannel(ref: ID!): Boolean!
+
+    """
+    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
+    can only read it joins with \`canPost\` false. A Worker never joins by itself
+    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
+    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
+    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
+    """
+    joinChannel(channelRef: ID!): ChannelMember!
+
+    "#8888: leave a Channel. NOT_CHANNEL_MEMBER when you are not a member. The row keeps your read mark."
+    leaveChannel(channelRef: ID!): Boolean!
+
+    """
+    #8888 (#6382 C4): add a person (\`userRef\`) or a Worker (\`workerRef\`), exactly one, to a Channel. You must be
+    able to write the host memory. A person must be able to read it, and is added with \`canPost\` false if they can
+    only read it. In a private memory only Workers, or the owner, may be added (CHANNEL_MEMBER_PRIVATE_MEMORY).
+    """
+    addChannelMember(channelRef: ID!, userRef: ID, workerRef: ID, notify: ChannelNotify, canPost: Boolean): ChannelMember!
+
+    """
+    #8888 (#6382 C4): change a member row. The member (a person, on their own row) or anyone who can write the host
+    memory may; a person who cannot write it cannot set their own \`canPost\` to true.
+    """
+    updateChannelMember(memberId: ID!, notify: ChannelNotify, canPost: Boolean, active: Boolean): ChannelMember!
+
+    "#8888: remove a member row: your own, or anyone's if you can write the host memory. The row keeps its read mark."
+    removeChannelMember(memberId: ID!): Boolean!
 
     """
     Spec 049 Phase 5 — declare that an attendee takes part in a Channel. Owner:
