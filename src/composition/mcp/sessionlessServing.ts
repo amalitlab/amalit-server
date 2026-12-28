@@ -137,7 +137,17 @@ export function admitSessionlessRequest(req: Request, res: Response): { admitted
  * one difference: a database failure answers 503 here for the credential lookup, as it does below for what the caller
  * prepares. Returns the caller's `auth`, or null when it answered (405, 503, 401, 403, the in-flight limit).
  */
-export async function authenticateSessionlessCredential(req: Request, res: Response, slot: InFlightSlot | null): Promise<AuthContext | null> {
+export async function authenticateSessionlessCredential(
+  req: Request,
+  res: Response,
+  slot: InFlightSlot | null,
+  /**
+   * A server that cannot serve some principals says so here, and they are answered as no credential is (401), before the
+   * request line names them and before they take a place in the in-flight bound, so their answer is the same whatever their
+   * load. The full server serves every principal and passes none.
+   */
+  refuses?: (auth: AuthContext) => boolean,
+): Promise<AuthContext | null> {
   // Before authentication, like the unknown-session 404 of the sessionful path: the answer is the same for everyone
   // and says nothing about any principal.
   if (req.method !== 'POST') {
@@ -149,6 +159,10 @@ export async function authenticateSessionlessCredential(req: Request, res: Respo
   let auth: AuthContext;
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;
+    if (refuses?.(auth)) {
+      respondMcpAuthenticationRequired(req, res);
+      return null;
+    }
     noteMcpCaller(auth);
   } catch (error) {
     mcpLog('error', 'mcp_sessionless_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));

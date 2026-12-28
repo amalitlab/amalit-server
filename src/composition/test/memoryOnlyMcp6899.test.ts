@@ -32,7 +32,7 @@ import { createSignIn } from '../../modules/auth/auth/signIn.js';
 import { hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { generateId } from '../../shared/lib/id.js';
 import { coreMcpTools } from '../../modules/core/mcp/coreTools.js';
-import { memoryOnlyMcpHost, memoryOnlyNamedSession } from '../memoryOnly/mcp.js';
+import { memoryOnlyMcpHost, memoryOnlyNamedSession, memoryOnlyRefuses } from '../memoryOnly/mcp.js';
 import { namedSessionRefusalResult } from '../mcp/sessionArgument.js';
 import { MAX_INFLIGHT_PER_PRINCIPAL_ENV } from '../mcp/sessionlessInFlight.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
@@ -362,6 +362,15 @@ describe('#6899 PR 5: a refused request has the full server\'s answer', () => {
     }
   });
 
+  it('memoryOnlyRefuses: each of an App, an App key and a worker credential alone is refused; a user, or an OAuth client, is not', () => {
+    const none = { appId: undefined, appKeyId: undefined, workerCredential: null } as const;
+    expect(memoryOnlyRefuses(none)).toBe(false);
+    expect(memoryOnlyRefuses({ ...none, appId: 'a' })).toBe(true);
+    expect(memoryOnlyRefuses({ ...none, appKeyId: 'k' })).toBe(true);
+    expect(memoryOnlyRefuses({ ...none, workerCredential: { id: 'c', sessionId: 's', workerId: 'w' } })).toBe(true);
+    expect(memoryOnlyRefuses({ ...none })).toBe(false);
+  });
+
   it('GET and DELETE answer 405 with the method that is allowed, nothing being held for a stream or a close', async () => {
     for (const method of ['GET', 'DELETE']) {
       const answer = await same(tokens.key, undefined, { method });
@@ -526,7 +535,7 @@ describe('#6899 PR 5: what the run left', () => {
     await raw(on.url, tokens.billing, call('amalit_list_memories'));
     await raw(on.url, undefined, call('amalit_list_memories'));
     expect(await counts(upper)).toEqual(start);
-    expect(before).toBeDefined();
+    expect(Object.keys(start).length).toBeGreaterThan(100); // the probe sees the tables of the modules above core
   });
 
   it('the in-flight bound env is the full server\'s own (one source for both)', () => {

@@ -56,7 +56,6 @@ import {
   authenticateSessionlessCredential,
   createSessionlessAdapter,
   refuseSubscriptionsListen,
-  respondMcpAuthenticationRequired,
   respondPrepareFailure,
   respondSessionNameConflict,
 } from '../mcp/sessionlessServing.js';
@@ -226,17 +225,20 @@ export function memoryOnlyNamedSession(headerValue: string | string[] | undefine
   return { named: true, conflict: false };
 }
 
+/**
+ * The principals this server cannot serve, answered 401 as an unknown credential is (the shared step asks before it names the
+ * caller or counts it). It has no App: an App is `platform`'s, and so are the App-scoped answers, the host key's refusal (#5814)
+ * and the recording of an App key's use. So an App key, and a worker's session credential (which carries its App and is judged
+ * against a closed table of tools by the full server), are refused. A database a full server also uses holds both.
+ */
+export function memoryOnlyRefuses(auth: Pick<AuthContext, 'appId' | 'appKeyId' | 'workerCredential'>): boolean {
+  return Boolean(auth.appId) || Boolean(auth.appKeyId) || auth.workerCredential != null;
+}
+
 async function dispatch(req: Request, res: Response, slot: InFlightSlot | null): Promise<void> {
   // The same refusals, in the same order, as the full server's sessionless serving.
-  const auth = await authenticateSessionlessCredential(req, res, slot);
+  const auth = await authenticateSessionlessCredential(req, res, slot, memoryOnlyRefuses);
   if (!auth) return;
-  // This server has no App: an App is `platform`'s, and so are the App-scoped answers, the host key's refusal (#5814) and the
-  // App's use of its key. A credential that resolves to one (a database a full server also uses holds Apps) is an unknown
-  // key here, answered as one, and no tool code runs for it.
-  if (auth.appId || auth.appKeyId) {
-    respondMcpAuthenticationRequired(req, res);
-    return;
-  }
   let principal: MemoryOnlyMcpPrincipal;
   try {
     const { named, conflict } = memoryOnlyNamedSession(readRenamedHeader(req, 'session'), req.body);
