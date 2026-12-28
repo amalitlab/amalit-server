@@ -31,10 +31,10 @@ const EMAIL_MADE: Sign = { identityProvider: 'EMAIL' };
 const GOOGLE_MADE = (tag: string): Sign => ({ identityProvider: 'GOOGLE', googleId: `g-${tag}` });
 
 let n = 0;
-async function pair(source: Sign, target: Sign) {
+async function pair(source: Sign | { existing: string }, target: Sign) {
   n += 1;
   const admin = await db.user.create({ data: { handle: `m9068-admin-${n}`, roles: ['ADMIN'] } });
-  const s = await db.user.create({ data: { handle: `m9068-src-${n}`, ...source } });
+  const s = 'existing' in source ? await db.user.findUniqueOrThrow({ where: { id: source.existing } }) : await db.user.create({ data: { handle: `m9068-src-${n}`, ...source } });
   const t = await db.user.create({ data: { handle: `m9068-tgt-${n}`, ...target } });
   const { proof } = await beginUserMergeConsent(db, s.id, t.id, admin.id, transportRateIdentity({ workerCredential: null, userId: admin.id }));
   const row = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
@@ -53,7 +53,7 @@ async function pair(source: Sign, target: Sign) {
     expect(await db.userMerge.count({ where: { sourceUserId: s.id } })).toBe(0);
   };
   const merged = async () => expect(await db.userMerge.count({ where: { sourceUserId: s.id, targetUserId: t.id } })).toBe(1);
-  return { s, t, approve, consent, execute, preview, nothingMoved, merged };
+  return { s, t, consentId: row.id, approve, consent, execute, preview, nothingMoved, merged };
 }
 
 describe('#9068 approving a merge: an account with a strong sign-in approves with a strong one', () => {
@@ -107,7 +107,8 @@ describe('#9068 approving a merge: an account with a strong sign-in approves wit
       await db.user.update({ where: { id: side === 'target' ? p.t.id : p.s.id }, data: { googleId: `g-reapprove-${side}` } });
       await expect(p.execute()).rejects.toMatchObject(refused);
       // A sealed approval that is still enough is not replaced, and a weak one never replaces a sealed approval.
-      await p.approve(other, 'google').catch(() => undefined);
+      // BLIND F1 (#9133): the other account's sealed approval is still enough, so this call resolves and changes nothing.
+      await expect(p.approve(other, 'google')).resolves.toBeDefined();
       expect((await p.consent())[side === 'target' ? 'sourceLoginMethod' : 'targetLoginMethod']).toBe('email');
       await expect(p.approve(side, 'email')).rejects.toMatchObject(refused);
       await p.approve(side, 'google');
@@ -115,6 +116,48 @@ describe('#9068 approving a merge: an account with a strong sign-in approves wit
       await p.execute();
       await p.merged();
     });
+
+    const loginCols = (side_: 'source' | 'target') => side_ === 'target' ? { at: 'targetLoginAt', method: 'targetLoginMethod' } as const : { at: 'sourceLoginAt', method: 'sourceLoginMethod' } as const;
+    const sealRaw = (p: Awaited<ReturnType<typeof pair>>, method: string | null) =>
+      db.userMergeConsent.update({ where: { id: p.consentId }, data: { [loginCols(side).at]: new Date(), [loginCols(side).method]: method } });
+
+    for (const stored of [null, 'passkey'] as const) {
+      it(`BLIND F2: a sealed ${side} approval whose method is ${stored === null ? 'null' : 'not a login method'} is not enough: a weak approval is refused, an enough one replaces it`, async () => {
+        const p = await pair(...signs(GOOGLE_MADE(`f2-${side}-${stored}`), EMAIL_MADE));
+        await sealRaw(p, stored);
+        await expect(p.approve(side, 'email')).rejects.toMatchObject(refused);
+        expect((await p.consent())[loginCols(side).method]).toBe(stored);
+        await p.approve(side, 'google');
+        expect((await p.consent())[loginCols(side).method]).toBe('google');
+      });
+    }
+
+    it(`BLIND F5: the ${side} sealed a Google approval, Google is then removed, and it approves again with Apple: the new approval replaces it and the merge runs`, async () => {
+      const p = await pair(...signs({ ...GOOGLE_MADE(`f5-${side}`), appleId: `a-f5-${side}` }, EMAIL_MADE));
+      await p.approve(side, 'google');
+      await p.approve(other, 'email');
+      await db.user.update({ where: { id: side === 'target' ? p.t.id : p.s.id }, data: { googleId: null } });
+      // Google made the account and is gone, so nothing is strong now: Apple, still on the account, is enough.
+      await expect(p.execute()).rejects.toMatchObject(refused);
+      await p.nothingMoved();
+      await p.approve(side, 'apple');
+      expect((await p.consent())[loginCols(side).method]).toBe('apple');
+      await p.execute();
+      await p.merged();
+    });
+
+    // A null method is an incomplete approval (the proof cannot be consumed); a stored value that is no login method is a
+    // complete one that is not enough, judged by the strong sign-in check.
+    for (const [stored, code] of [[null, 'MERGE_CONSENT_REQUIRED'], ['passkey', STRONG]] as const) {
+      it(`BLIND item 6: a ${side} approval stored with ${stored === null ? 'a null method' : 'a method that is no login method'} is refused when the merge runs (${code}), nothing moves`, async () => {
+        const p = await pair(...signs(EMAIL_MADE, EMAIL_MADE));
+        await p.approve(side, 'email');
+        await p.approve(other, 'email');
+        await db.userMergeConsent.update({ where: { id: p.consentId }, data: { [loginCols(side).method]: stored } });
+        await expect(p.execute()).rejects.toMatchObject({ extensions: { code } });
+        await p.nothingMoved();
+      });
+    }
 
     it(`the ${side}'s approving strong sign-in is gone by the time the merge runs: refused, nothing moves`, async () => {
       const p = await pair(...signs({ ...GOOGLE_MADE(`gone-${side}`), appleId: `a-gone-${side}` }, EMAIL_MADE));
@@ -185,6 +228,65 @@ describe('#9068 approving a merge: an account with a strong sign-in approves wit
     expect((await p.preview()).blockers).not.toContainEqual(expect.objectContaining({ code: STRONG }));
     await db.user.update({ where: { id: p.s.id }, data: { googleId: 'g-preview' } });
     expect((await p.preview()).blockers).toContainEqual({ code: STRONG, count: 1 });
+    await p.nothingMoved();
+  });
+});
+
+describe('#9133 (BLIND item 6): outcomes the first suite left open', () => {
+  it('rule 10: a merge that would bring a provider onto an account that already holds one keeps the target\'s own and drops the source\'s', async () => {
+    const p = await pair({ ...GOOGLE_MADE('r10-s'), appleId: 'a-r10-s' }, { identityProvider: 'GOOGLE', googleId: 'g-r10-t' });
+    await p.approve('source', 'google');
+    await p.approve('target', 'google');
+    await p.execute();
+    await p.merged();
+    // Google: both held one, the target's stays. Apple: only the source held one, the target had none, so it is filled in.
+    expect(await db.user.findUniqueOrThrow({ where: { id: p.t.id } })).toMatchObject({ googleId: 'g-r10-t', appleId: 'a-r10-s', identityProvider: 'GOOGLE' });
+    expect(await db.user.findUniqueOrThrow({ where: { id: p.s.id } })).toMatchObject({ googleId: null, appleId: null });
+  });
+
+  it('an identity_provider an earlier merge filled in: strong when no record says how the sign-in came, not strong once the merge is recorded', async () => {
+    // B (Google-made) merges into A, which names no provider: A now carries B's Google sign-in and identity_provider.
+    const early = await pair({ identityProvider: 'GOOGLE', googleId: 'g-filled' }, { identityProvider: null });
+    await early.approve('source', 'google');
+    await early.approve('target', 'email');
+    await early.execute();
+    await early.merged();
+    expect(await db.user.findUniqueOrThrow({ where: { id: early.t.id } })).toMatchObject({ identityProvider: 'GOOGLE', googleId: 'g-filled' });
+    expect(await db.providerSignInRecord.findFirstOrThrow({ where: { userId: early.t.id, provider: 'google' } })).toMatchObject({ addedVia: 'merge' });
+
+    // A merge from before the records left none: the filled value cannot be told from a creating one, so for a merge
+    // approval it counts as strong (cor:aut:030:01, the stricter reading). A is the source of a later merge.
+    await db.providerSignInRecord.deleteMany({ where: { userId: early.t.id } });
+    const unrecorded = await pair({ existing: early.t.id }, EMAIL_MADE);
+    await expect(unrecorded.approve('source', 'email')).rejects.toMatchObject(refused);
+    await unrecorded.approve('source', 'google');
+  });
+
+  it('the same filled sign-in, with its merge recorded, is not strong: an emailed link approves', async () => {
+    const early = await pair({ identityProvider: 'GOOGLE', googleId: 'g-filled-2' }, { identityProvider: null });
+    await early.approve('source', 'google');
+    await early.approve('target', 'email');
+    await early.execute();
+    const recorded = await pair({ existing: early.t.id }, EMAIL_MADE);
+    await recorded.approve('source', 'email');
+    await recorded.approve('target', 'email');
+    await recorded.execute();
+    await recorded.merged();
+  });
+
+  it('a provider connected by another request, committed while the merge waits for the account locks, is judged when the merge runs', async () => {
+    const p = await pair({ identityProvider: 'GOOGLE', googleId: null }, EMAIL_MADE);
+    await p.approve('source', 'email');
+    await p.approve('target', 'email');
+    let merge: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      // This transaction holds the source row and connects Google; the merge starts and waits on the row lock.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${p.s.id} FOR UPDATE`;
+      await tx.user.update({ where: { id: p.s.id }, data: { googleId: 'g-concurrent' } });
+      merge = p.execute().then(() => undefined, (e) => e);
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(await merge).toMatchObject(refused);
     await p.nothingMoved();
   });
 });
