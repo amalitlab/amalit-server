@@ -5,6 +5,10 @@
  * change here is a cross-tenant leak or a lockout, so the whole table is compared with a golden copy and a mismatch
  * names every changed cell.
  *
+ * The table is built one caller at a time: each caller has its own `describe`, which builds that caller's rows and
+ * compares them with the golden's rows for it (#9151). The checks over the whole table run after the last one, so this
+ * file is run whole, or for one caller with `-t 'caller <name> every'`.
+ *
  * One seeded world (real rows, built once), callers built by the real auth layer (`resolveAuthContext` on a request
  * carrying a real credential: user API keys, App keys, `X-Hadron-Session`, an impersonation JWT; `runAuthContext` for
  * runs; the active-App selection as `amalit_set_active_app` pins it after `resolveAppIdentifier`), and the REAL gate
@@ -88,8 +92,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import {
-  buildTable, byCode, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users, type Column, type Row,
-  type Table,
+  buildRows, byCode, CALLER_NAMES, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users,
+  type Column, type Row, type Table,
 } from './accessGateWorld6153.js';
 import { accessibleMemoryIdsAmong, getAccessibleMemoryIds, memoryAccessFilter } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { coreNeeds } from '../../modules/core/needs.js';
@@ -260,31 +264,52 @@ function crossCheck(table: Table): { unexplained: string[]; stale: string[] } {
 
 // ── The test ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-let table: Table;
+/** Filled by each caller's `describe` in turn; whole once the last one has run. */
+const table: Table = new Map();
+let buildMs = 0;
 
 /**
- * The budget of the setup hook below. `buildTable` asks about a dozen gate functions of every caller about every memory, one
- * after another (29 callers x 43 memories), so that hook is this file's whole cost: about 125 s on an idle host and, in CI's
- * full shards, 250 to 350 s (the file took 283 to 387 s in the four merge-train runs of 2026-12-27, 206 s on 2026-12-16: it
- * still grows with the world). The 600 s the hook had was only 1.7 to 2.4 times that. Shard 11 of run 52220052133 ran 1.4 to
- * 2.1 times slower than the same shard in healthy runs (1353 s against 659 to 981 s) and cut the hook at 600 s (Postgres's
- * log shows no statement over 2 s in that window). 1200 s is 3.4 times the slowest healthy hook, and the hook alone stays under
- * the shard's 40-minute watchdog (which counts the whole step, so a hang late in a shard can still end at the watchdog first).
- * The hook asserts no time, so its budget has to catch a hang, not a slowdown.
+ * The budgets of the two setup hooks, each to catch a hang, not a slowdown: neither hook asserts a time. Seeding the
+ * world, and one caller's rows (about a dozen gate functions for every memory, one after another). A caller's rows took
+ * about 12 s on average in CI's full shards before the split (337 s for 29 callers, 2026-12-28), and a shard has been seen
+ * to run 2.1 times slower than a healthy one.
  */
-const SETUP_BUDGET_MS = 1_200_000;
+const SEED_BUDGET_MS = 120_000;
+const CALLER_BUDGET_MS = 180_000;
+
+const writingGolden = () => process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI;
 
 beforeAll(async () => {
   const start = Date.now();
   await seedWorld();
-  const seeded = Date.now();
-  table = await buildTable();
-  // One line per run: a hook that creeps toward its budget, or hits it, can then be judged from the CI log.
-  console.log(`[accessGate6153] setup: seedWorld ${seeded - start} ms, buildTable ${Date.now() - seeded} ms`);
-}, SETUP_BUDGET_MS);
+  console.log(`[accessGate6153] setup: seedWorld ${Date.now() - start} ms`);
+}, SEED_BUDGET_MS);
 
 afterAll(async () => {
   await cleanDb(db);
+});
+
+describe.each(CALLER_NAMES)('#6153 the memory access gate, caller %s', (caller) => {
+  let rows: Table;
+
+  beforeAll(async () => {
+    const start = Date.now();
+    rows = await buildRows(caller);
+    const ms = Date.now() - start;
+    buildMs += ms;
+    for (const [key, row] of rows) table.set(key, row);
+    console.log(`[accessGate6153] setup: ${caller}: ${rows.size} rows ${ms} ms`);
+  }, CALLER_BUDGET_MS);
+
+  it('every cell of this caller matches the golden', () => {
+    expect(rows.size).toBe(Object.keys(memories).length);
+    // A regeneration writes the golden from the whole table below; there is nothing to compare with until then.
+    if (writingGolden()) return;
+    const golden = parse(readFileSync(GOLDEN_PATH, 'utf8'));
+    const expected: Table = new Map([...golden].filter(([key]) => key.startsWith(`${caller} | `)));
+    const changed = diff(expected, rows);
+    expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
+  });
 });
 
 describe('#6153 the memory access gate, every decision pinned', () => {
@@ -294,9 +319,13 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     }
   });
 
+  // The whole table against the whole file: this also names a golden row whose caller or memory is no longer built.
   it('every cell matches the golden', () => {
+    console.log(`[accessGate6153] setup: ${table.size} rows, all callers ${buildMs} ms`);
+    // A partial table (a caller's hook failed, or a filtered run) must never be written over the golden.
+    expect(table.size).toBe(CALLER_NAMES.length * Object.keys(memories).length);
     const text = render(table);
-    if (process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI) writeFileSync(GOLDEN_PATH, text);
+    if (writingGolden()) writeFileSync(GOLDEN_PATH, text);
     const changed = diff(parse(readFileSync(GOLDEN_PATH, 'utf8')), table);
     expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
   });

@@ -38,6 +38,17 @@ export const COLUMNS = [
 export type Column = (typeof COLUMNS)[number];
 export type Row = Record<Column, string>;
 
+/**
+ * The names of the callers `seedWorld` builds, in code-unit order. Written out because a pin that builds its rows per
+ * caller declares its tests before the world exists; `seedWorld` asserts that it built exactly these.
+ */
+export const CALLER_NAMES = [
+  'anon', 'app-member', 'imp:padmin>o1-reader', 'key:app-gone', 'key:app-x', 'key:app1', 'key:app1+session', 'key:app2',
+  'key:po-app', 'key:solo-app', 'nobody', 'o1-admin', 'o1-contrib', 'o1-contrib+app1', 'o1-contrib+mcp-request-session',
+  'o1-contrib+worker-session', 'o1-departed', 'o1-owner', 'o1-reader', 'o2-contrib', 'padmin', 'po-member-in',
+  'po-member-out', 'po-owner', 'run:app1:o1-admin', 'run:app1:o1-contrib', 'run:app1:userless', 'solo', 'x-member',
+] as const;
+
 // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Stable names → generated ids. Nothing generated reaches the table: rows are keyed by these names. */
@@ -326,6 +337,8 @@ export async function seedWorld(): Promise<void> {
   const impToken = await signJwt({ sub: users['o1-reader'], roles: [], imp: { sid: imp.id, act: users.padmin, org: o1.id } } as never, { expiresIn: '1h' });
   callers['imp:padmin>o1-reader'] = await resolveAuthContext(bearer(impToken), db);
 
+  expect(Object.keys(callers).sort(byCode)).toEqual([...CALLER_NAMES]);
+
   // The fixture is only as good as its callers: each must have resolved to the shape it is named for.
   const shape = (a: AuthContext) => [a.userId ? 'U' : '', a.appId ? 'A' : '', a.appKeyId ? 'K' : '', a.sessionId ? 'S' : '', a.impersonation ? 'I' : '', a.clientId?.startsWith('run:') ? 'R' : ''].join('');
   const shapes = Object.fromEntries(Object.entries(callers).map(([n, a]) => [n, shape(a)]));
@@ -440,21 +453,28 @@ export type Table = Map<string, Row>; // key: `${caller} | ${memory}`
 export const cellKey = (caller: string, mem: string) => `${caller} | ${mem}`;
 export const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0); // code-unit order: no collation dependence
 
+/** One caller's rows: a row per memory of the world. A seeded world is the only thing it needs. */
+export async function buildRows(callerName: string): Promise<Table> {
+  const rows: Table = new Map();
+  const allIds = Object.values(memories).map((m) => m.id);
+  const auth = callers[callerName]!;
+  const batch = await filterReadableMemoryIds(db, auth, allIds);
+  const mcpList = await mcpAccessibleMemoryIds(db, auth);
+  const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
+  const gqlList = new Set(filter.memoryId.in);
+  const listed = await listedMemoryIds(auth);
+  const recordList = await recordListIds(auth);
+  const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
+  for (const memoryName of Object.keys(memories).sort(byCode)) {
+    rows.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
+  }
+  return rows;
+}
+
 export async function buildTable(): Promise<Table> {
   const table: Table = new Map();
-  const allIds = Object.values(memories).map((m) => m.id);
-  for (const callerName of Object.keys(callers).sort(byCode)) {
-    const auth = callers[callerName]!;
-    const batch = await filterReadableMemoryIds(db, auth, allIds);
-    const mcpList = await mcpAccessibleMemoryIds(db, auth);
-    const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
-    const gqlList = new Set(filter.memoryId.in);
-    const listed = await listedMemoryIds(auth);
-    const recordList = await recordListIds(auth);
-    const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
-    for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
-    }
+  for (const callerName of CALLER_NAMES) {
+    for (const [key, row] of await buildRows(callerName)) table.set(key, row);
   }
   return table;
 }
