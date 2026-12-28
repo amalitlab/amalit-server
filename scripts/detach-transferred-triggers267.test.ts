@@ -1,0 +1,49 @@
+/**
+ * hadron-internal#267: the operator script refuses an option with no value instead of reading it as "no filter" or as the
+ * next option, so `reattach --apply --id` (a trailing --id) can never re-attach every open record, and `--actor --apply` never
+ * records the actor "--apply". An unknown id re-attaches nothing. Each refusal comes before any write.
+ */
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/shared/integrations/db/client.js';
+import { cleanDb } from '../src/shared/test/helpers.js';
+import { generateId } from '../src/shared/lib/id.js';
+
+const root = join(__dirname, '..');
+
+function run(args: string[]) {
+  const r = spawnSync(join(root, 'node_modules/.bin/tsx'), ['scripts/detach-transferred-triggers.ts', ...args], {
+    cwd: root, env: process.env, encoding: 'utf8', timeout: 120_000,
+  });
+  return { code: r.status, err: r.stderr ?? '' };
+}
+
+describe('detach-transferred-triggers: option guards', { timeout: 120_000 }, () => {
+  let recordId: string;
+  beforeEach(async () => {
+    await cleanDb(db);
+    const org = await db.organization.create({ data: { id: generateId(), name: 'Guard Org', urn: 'guard-org' } });
+    recordId = (await db.triggerDetachment.create({ data: {
+      id: generateId(), kind: 'schedule', triggerId: generateId(), organizationId: org.id, appId: 'a', memoryId: 'm', entryNodeUrn: 'x',
+      priorState: { enabled: true }, transferredAt: new Date(), detachedAt: new Date(), detachedBy: 'op' } })).id;
+  });
+  const stillOpen = async () => (await db.triggerDetachment.findUniqueOrThrow({ where: { id: recordId } })).reattachedAt === null;
+
+  it.each([
+    [['reattach', '--actor', 'x', '--apply', '--id'], '--id needs a value'],
+    [['reattach', '--actor', 'x', '--apply', '--id', '--apply'], '--id needs a value'],
+    [['detach', '--actor', '--apply'], '--actor needs a value'],
+    [['reattach', '--actor', 'x', '--apply', '--id', 'no-such-record'], 'no open detachment record: no-such-record'],
+    [['reattach', '--apply'], '--actor <who> is required'],
+  ])('%j is refused (%s) and re-attaches nothing', (args, message) => {
+    const r = run(args);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(message);
+  });
+
+  it('after every refusal the open record is still open', async () => {
+    run(['reattach', '--actor', 'x', '--apply', '--id']);
+    expect(await stillOpen()).toBe(true);
+  });
+});

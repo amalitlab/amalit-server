@@ -25,7 +25,17 @@ function arg(name: string): string | undefined {
   if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`); // `--actor --apply` is not the actor "--apply"
   return value;
 }
-const all = (name: string) => process.argv.flatMap((a, i) => (a === `--${name}` && process.argv[i + 1] ? [process.argv[i + 1]] : []));
+/** Every value of a repeatable option; an option with no value (or one that starts with --) is an error, never "no filter". */
+function all(name: string): string[] {
+  const values: string[] = [];
+  process.argv.forEach((a, i) => {
+    if (a !== `--${name}`) return;
+    const value = process.argv[i + 1];
+    if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`);
+    values.push(value);
+  });
+  return values;
+}
 
 async function main(): Promise<void> {
   const mode = process.argv[2];
@@ -46,9 +56,18 @@ async function main(): Promise<void> {
     });
     console.log(JSON.stringify(report, null, 2));
     console.error(`${apply ? 'detached' : 'would detach'} ${report.detached.length}, skipped ${report.skipped.length}`);
+    if (report.noticeFailures.length > 0 || report.orgsWithoutOwners.length > 0) {
+      console.error(`owners NOT told by mail for ${report.noticeFailures.length + report.orgsWithoutOwners.length} organization(s) (see the report); the App log entries stand`);
+      process.exitCode = 2;
+    }
     return;
   }
   const ids = all('id');
+  if (ids.length > 0) {
+    const open = new Set((await db.triggerDetachment.findMany({ where: { id: { in: ids }, reattachedAt: null }, select: { id: true } })).map((r) => r.id));
+    const unknown = ids.filter((id) => !open.has(id));
+    if (unknown.length > 0) throw new Error(`no open detachment record: ${unknown.join(', ')}`); // a mistyped id re-attaches nothing
+  }
   if (!apply) {
     const open = await db.triggerDetachment.findMany({ where: { reattachedAt: null, ...(ids.length ? { id: { in: ids } } : {}) }, orderBy: { id: 'asc' } });
     // A re-attach puts the trigger back as it was, so it runs again against a Memory the organization may still not own.
