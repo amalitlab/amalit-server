@@ -19,6 +19,7 @@
 import type { PrismaClient } from '../../../generated/prisma/client.js';
 import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** `meta.target` spellings for each identity unique (the engine emits either mapping). */
 const EMAIL_TARGETS = ['email', 'users_email_key'];
@@ -127,6 +128,7 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
               data: { ...profile, githubId: ghUser.id, handle: ghHandle, identityProvider: 'GITHUB', roles: ['READER'] },
             });
         await ensureUserPrincipal(tx, user);
+        if (!account) await recordSignIn(tx, { userId: user.id, provider: 'github', via: 'signup' });
         return user;
       });
     } catch (err: any) {

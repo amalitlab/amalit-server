@@ -633,6 +633,33 @@ export const authTypeDefs = `#graphql
     changeReference: String!
   }
 
+  "A social sign-in provider an account can hold one sign-in of."
+  enum SignInProvider {
+    APPLE
+    GOOGLE
+    GITHUB
+  }
+
+  "One provider sign-in connected to the caller's account."
+  type MySignIn {
+    provider: SignInProvider!
+    "When it was connected. Null: it was connected before dates were kept."
+    addedAt: DateTime
+    "Whether another way to sign in would remain without it."
+    canDisconnect: Boolean!
+    "Why it cannot be removed, in plain words; null when it can."
+    disconnectBlockedReason: String
+  }
+
+  type MySignIns {
+    "The providers connected to the account."
+    signIns: [MySignIn!]!
+    "Whether an email address on the account is a way to sign in. The address is not returned here."
+    hasEmail: Boolean!
+    "The providers this server can connect now."
+    connectable: [SignInProvider!]!
+  }
+
   extend type Query {
     """Read-only estimate for the requester of a fully approved, unexpired proof. Never consumes or extends the proof; outcomes may change before execution. Entitlements report readable organization, App, Agent-subscription, memory-membership and memory-share collision rows and rule names, not recomputed winners; unreadable resources are omitted. If an owning module is absent, the preview refuses rather than returning an incomplete plan."""
     mergeUsersPreview(input: MergeUsersPreviewInput!): MergeUsersPreview!
@@ -735,6 +762,11 @@ export const authTypeDefs = `#graphql
     display fields; accepting the slug still performs its own authorization.
     """
     invitation(slug: String!): PublicInvitation
+    """
+    The caller's own provider sign-ins (amalit-server#9061, hrn:node:hadronmemory.com:specs:cor:aut:030:01). Only the
+    person signed in as themselves: an App key, a user API key, a worker session, a run and an impersonation are refused.
+    """
+    mySignIns: MySignIns!
     """
     #1631 PR3: the caller's own passkey records, revoked ones included, newest first. Only the
     owner sees them: an App key or an impersonation session is refused. Registering and revoking are interactive

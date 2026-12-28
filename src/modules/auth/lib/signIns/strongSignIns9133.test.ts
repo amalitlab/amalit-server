@@ -5,15 +5,16 @@ import { connectedSignIns, signInIsEnough, strongSignIns, type SignInColumns } f
 // never read as "not connected", because that would accept an emailed link for an account that holds a strong sign-in
 // (fail-open). A caller must pass every column, or the predicate refuses loudly.
 
-const FULL: SignInColumns = { identityProvider: 'GOOGLE', appleId: null, googleId: 'g-1', githubId: null, githubUsername: null };
-const COLUMNS = ['identityProvider', 'appleId', 'googleId', 'githubId', 'githubUsername'] as const;
-const without = (column: (typeof COLUMNS)[number]) => {
+const FULL: SignInColumns = { id: 'u-1', identityProvider: 'GOOGLE', appleId: null, googleId: 'g-1', githubId: null, githubUsername: null };
+const PROVIDER_COLUMNS = ['appleId', 'googleId', 'githubId', 'githubUsername'] as const;
+const ACCOUNT_COLUMNS = ['id', 'identityProvider'] as const;
+const without = (column: (typeof PROVIDER_COLUMNS)[number] | (typeof ACCOUNT_COLUMNS)[number]) => {
   const partial: Record<string, unknown> = { ...FULL };
   delete partial[column];
   return partial as unknown as SignInColumns;
 };
-// No database is read by the predicate; a typed stand-in for the client is enough.
-const NO_DB = {} as Parameters<typeof signInIsEnough>[0];
+// The predicate reads the account's sign-in records; an account with none is all these cases need.
+const NO_DB = { providerSignInRecord: { findMany: async () => [] } } as unknown as Parameters<typeof signInIsEnough>[0];
 
 describe('#9133: a partial select is refused, not read as "not connected"', () => {
   it('a full row still reads as before (control)', async () => {
@@ -23,10 +24,20 @@ describe('#9133: a partial select is refused, not read as "not connected"', () =
     expect(await signInIsEnough(NO_DB, FULL, 'email')).toBe(false);
   });
 
-  for (const column of COLUMNS) {
+  for (const column of PROVIDER_COLUMNS) {
     it(`a row without ${column} throws from connectedSignIns, strongSignIns and signInIsEnough`, async () => {
       const partial = without(column);
       expect(() => connectedSignIns(partial)).toThrow(column);
+      await expect(strongSignIns(NO_DB, partial)).rejects.toThrow(column);
+      await expect(signInIsEnough(NO_DB, partial, 'email')).rejects.toThrow(column);
+    });
+  }
+
+  // identity_provider decides which sign-in is strong, and id names the account whose records are read: without either,
+  // no sign-in would read as strong.
+  for (const column of ACCOUNT_COLUMNS) {
+    it(`a row without ${column} throws from strongSignIns and signInIsEnough`, async () => {
+      const partial = without(column);
       await expect(strongSignIns(NO_DB, partial)).rejects.toThrow(column);
       await expect(signInIsEnough(NO_DB, partial, 'email')).rejects.toThrow(column);
     });
