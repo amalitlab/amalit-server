@@ -21,8 +21,8 @@ beforeEach(async () => {
   bob = (await db.user.create({ data: { handle: 'fresh-bob', roles: [] } })).id;
 });
 
-const consume = (browserNonceHash: string, actingUserId: string, purpose: FreshSignInPurpose = 'register') =>
-  db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash, actingUserId, purpose }));
+const consume = (browserNonceHash: string, actingUserId: string, purpose: FreshSignInPurpose = 'register', strong?: Parameters<typeof consumeFreshSignIn>[1]['strong']) =>
+  db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash, actingUserId, purpose, ...(strong ? { strong } : {}) }));
 
 /** Move a row's times back, past the guard, to simulate age. */
 async function age(id: string, seconds: number) {
@@ -121,7 +121,7 @@ describe('IdP leg', () => {
   it('revoke accepts an IdP sign-in', async () => {
     const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
-    expect(await consume(BROWSER_A, alice, 'revoke')).toMatchObject({ method: 'google' });
+    expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toMatchObject({ method: 'google' }); // #9067: the caller names the strong ones
   });
 });
 

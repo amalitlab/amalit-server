@@ -27,6 +27,7 @@ import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import type { AssertionParts } from '../signing/verify.js';
 import { verifyCeremonyAssertion, type VerifiedAssertion } from './ceremony.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
+import { isStrongMethod } from '../signIns/strong.js';
 import { issueCancelToken } from './cancel.js';
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -91,8 +92,11 @@ export async function bindFirstRegistration(
     // Nothing is written before this point, so every refusal above leaves the sign-in unspent.
     const spent = await consumeFreshSignIn(tx, { browserNonceHash: input.signInBrowserHash, actingUserId: userId, purpose: 'register' });
     if (!spent) throw new RegistrationRefused();
+    // #9067 (Proposed, Holger may change it): a first passkey registered with a provider sign-in that is not strong is recorded as
+    // registered by an emailed link, so an emailed link cannot end its waiting period either.
+    const registeredBy = spent.method === 'email' || (await isStrongMethod(tx, userId, spent.method)) ? spent.method : 'email';
     const userHandle = randomBytes(32);
-    await tx.$executeRaw`UPDATE passkey_ceremonies SET user_id = ${userId}, kind = 'first', registration_method = ${spent.method},
+    await tx.$executeRaw`UPDATE passkey_ceremonies SET user_id = ${userId}, kind = 'first', registration_method = ${registeredBy},
         sign_in_browser_hash = ${input.signInBrowserHash}, user_handle = ${userHandle}
       WHERE id = ${input.ceremonyId}`;
     return { userId, handle: user.handle, userHandle, excludeCredentialIds: [] };

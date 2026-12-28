@@ -100,7 +100,8 @@ export async function confirmFreshSignIn(
  * Spend one confirmed fresh sign-in, in the CALLER's transaction. The caller has already taken the user authority
  * anchor for `actingUserId` and rechecked the live user; this takes no anchor and starts no transaction. It spends
  * the newest qualifying row: same browser, the acting user's own (Ruth's §10 condition 4), confirmed, unspent, at
- * most 10 minutes after its identity proof by the database clock now. A magic link never counts for `revoke`. For
+ * most 10 minutes after its identity proof by the database clock now. A magic link never counts for `revoke`; for `revoke`
+ * and `end-window` a provider counts only when it is in `strong` (the strong ones, #9067). For
  * connecting or removing a sign-in, `strong` is the account's strong sign-ins, read by the caller under the
  * anchor: only those qualify, or any method when it is empty; unread (absent), a magic link does not qualify. Null is
  * the one uniform refusal; the caller must not distinguish its causes to the client.
@@ -112,9 +113,15 @@ export async function consumeFreshSignIn(
   if (!HEX64.test(input.browserNonceHash)) return null;
   const providers: readonly FreshSignInMethod[] = ['github', 'google', 'apple'];
   const any: readonly FreshSignInMethod[] = [...providers, 'email'];
-  const allowed = input.purpose === 'register' || input.purpose === 'end-window' ? any
-    : input.purpose === 'revoke' || input.strong === undefined ? providers
-      : input.strong.length === 0 ? any : input.strong;
+  // amalit-server#9067: the passkey steps take a provider only if it is strong, and the caller says which are: `strong` is
+  // the account's strong provider sign-ins (never an empty list read as "any"). Unread, none qualifies, so a caller that
+  // forgets cannot spend a weak sign-in. Ending a waiting period also takes an emailed link (a different method than a
+  // provider registration); removing a passkey never does.
+  const allowed = input.purpose === 'register' ? any
+    : input.purpose === 'revoke' ? (input.strong ?? [])
+      : input.purpose === 'end-window' ? [...(input.strong ?? []), 'email' as const]
+        : input.strong === undefined ? providers
+          : input.strong.length === 0 ? any : input.strong;
   const rows = await tx.$queryRaw<Array<{ id: string; method: FreshSignInMethod }>>`UPDATE fresh_sign_ins
      SET consumed_at = clock_timestamp() AT TIME ZONE 'UTC', consumed_for = ${input.purpose}
    WHERE id = (
