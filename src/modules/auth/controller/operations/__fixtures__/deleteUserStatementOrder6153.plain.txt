@@ -50,5 +50,7 @@ $executeRaw {"sql":"UPDATE grants SET issuer_user_id = NULL WHERE issuer_user_id
 $executeRaw {"sql":"UPDATE grants SET requested_by_user_id = NULL WHERE requested_by_user_id = ?","values":["<ANA>"]}
 $executeRaw {"sql":"UPDATE passkey_credentials SET label = 'Erased passkey', cancel_ip = CASE WHEN cancelled_at IS NOT NULL THEN '' END, cancel_user_agent = CASE WHEN cancelled_at IS NOT NULL THEN '' END WHERE owner_id = ?","values":["<ANA>"]}
 FreshSignIn.deleteMany {"where":{"userId":"<ANA>"}}
+ProviderSignInRecord.deleteMany {"where":{"provider":{"in":["apple","github","google"]},"userId":"<ANA>"}}
+ProviderLinkLeg.deleteMany {"where":{"userId":"<ANA>"}}
 PasskeyCeremony.deleteMany {"where":{"userId":"<ANA>"}}
 PasskeyRegistrationNotice.updateMany {"data":{"cancelTokenEnc":null,"claimToken":null,"failedAt":"<date>","leaseUntil":null},"where":{"failedAt":null,"sentAt":null,"userId":"<ANA>"}}

@@ -8,13 +8,15 @@
  */
 import { buildCommit, getDeploymentInfo, mayReadBuildCommit } from '../../../mcp/deploymentInfo.js';
 import { CEREMONY_NEXT_PAGES } from '../../../../modules/auth/api/freshSignInRoutes.js';
+import { signInPages } from '../../../../modules/auth/api/signInLinkRoutes.js';
 import { serverInfoFieldPresence } from '../../../../modules/auth/lib/signing/surface.js';
 import type { Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 export const serverInfoQueries = {
   serverInfo: async (_: unknown, __: unknown, ctx: Context) => {
     // #5961: the build commit for a signed-in caller (a person or a key) only; anonymous reads null.
-    const info = { ...getDeploymentInfo(), commit: mayReadBuildCommit(ctx) ? buildCommit() : null };
+    const deployment = getDeploymentInfo();
+    const info = { ...deployment, commit: mayReadBuildCommit(ctx) ? buildCommit() : null, signInPages: signInPages(deployment.baseUrl) };
     // #4051: on-only, like passkeyRegistration (the field is removed from the schema while off). One origin: this same
     // response's baseUrl, never the request's Host; the path is the revoke page's own constant.
     return serverInfoFieldPresence().passkeyRevokeUrl

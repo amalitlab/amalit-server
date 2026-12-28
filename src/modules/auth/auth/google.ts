@@ -21,6 +21,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Google ID token. */
 export interface GoogleIdentity {
@@ -191,13 +192,17 @@ export async function resolveGoogleUser(identity: GoogleIdentity) {
     // Fall through to (c), which creates a fresh, email-less user (the email
     // stays on — and unique to — the originally linked row).
     if (byEmail && byEmail.googleId === null) {
-      return db.user.update({
-        where: { id: byEmail.id },
-        data: {
-          googleId: identity.sub,
-          name: byEmail.name ?? identity.name,
-          avatarUrl: byEmail.avatarUrl ?? identity.picture,
-        },
+      return db.$transaction(async (tx) => {
+        const linked = await tx.user.update({
+          where: { id: byEmail.id },
+          data: {
+            googleId: identity.sub,
+            name: byEmail.name ?? identity.name,
+            avatarUrl: byEmail.avatarUrl ?? identity.picture,
+          },
+        });
+        await recordSignIn(tx, { userId: linked.id, provider: 'google', via: 'email_match' });
+        return linked;
       });
     }
     if (byEmail) {
@@ -237,6 +242,7 @@ async function createFreshUser(identity: GoogleIdentity) {
           },
         });
         await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'google', via: 'signup' });
         return user;
       });
     } catch (err: any) {

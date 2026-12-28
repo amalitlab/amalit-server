@@ -27,6 +27,8 @@ const pad = (n: number) => Array.from({ length: n }, (_, i) => `absent-${i}`);
 // Two tests here seed tens of thousands of rows, and clearing them outlasts the 10 s default hook timeout on a CI
 // runner: both the next test's cleanup and the one that leaves the worker's database empty for the next file get longer.
 const CLEANUP_TIMEOUT = 120_000;
+// The move transaction's limit in the one test that rebases 16,500 edges (see there); the move's own is 120 s.
+const LOADED_MOVE_LIMIT = 300_000;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -122,9 +124,19 @@ describe('the edge-slot lookup at any size', () => {
     // A soft-deleted edge already holds one landing slot in the LAST chunk: its mover takes the numbered suffix.
     const heldBase = deriveEdgeLoc('moved', 'n16499', 'moved:c');
     await db.edge.create({ data: { id: generateId(), memoryId: src.id, sourceId: child.id, targetId: root.id, loc: heldBase, name: 'held', deletedAt: new Date() } });
-    // One move transaction of about a minute on a CI runner (#8569: no longer under the retired #6101 gate).
+    // One move transaction of about a minute on a CI runner (#8569: no longer under the retired #6101 gate). The move's own 120 s limit
+    // is product behaviour, pinned by the expiry tests below; this test is about the rebase, so on a loaded runner (amalit-server#9129:
+    // 124 s, rolled back) its transaction gets a roomier limit, and the test's own timeout above still bounds the run.
+    const transaction = db.$transaction.bind(db);
+    const limits: unknown[] = [];
+    vi.spyOn(db, '$transaction').mockImplementation(((work: any, options: any) => {
+      if (typeof work !== 'function' || !(options?.timeout > 100_000)) return transaction(work, options);
+      limits.push(options.timeout);
+      return transaction(work, { ...options, timeout: LOADED_MOVE_LIMIT });
+    }) as never);
     await M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx());
     const rows = await db.edge.findMany({ where: { sourceId: root.id }, select: { name: true, loc: true } });
+    expect(limits).toHaveLength(1); // the spy took the move's transaction
     expect(rows).toHaveLength(16_500);
     const wrong = rows.filter((r) => r.loc !== deriveEdgeLoc('moved', r.name!, 'moved:c') + (r.name === 'n16499' ? ':2' : ''));
     expect(wrong).toEqual([]);
