@@ -15,6 +15,7 @@ import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootProm
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { canReadScope, readableScopesWhere } from '../../modules/core/lib/scopes.js';
 import { provideAuthNeeds } from '../hooks.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
@@ -199,5 +200,23 @@ describe('hadron-internal#213: the organization arm of the scope reads is bounde
 
   it('a caller without the credential is unchanged: a member reads the scopes of each of their organizations', async () => {
     for (const id of [homeScopes.org, awayScopes.org]) expect(await graphql(key, SCOPE, { r: id })).toBe(found(id));
+  }, 60_000);
+  it('a credential whose App is gone reads no organization scope: a soft-deleted App answers nothing, never the scope', async () => {
+    await db.app.update({ where: { id: home.appId }, data: { deletedAt: new Date() } });
+    for (const id of [homeScopes.org, awayScopes.org]) {
+      expect(await graphql(cred, SCOPE, { r: id })).not.toBe(found(id));
+      expect(await graphql(cred, EXPLAIN, { r: id })).not.toContain(`"id":"${id}"`);
+    }
+    expect(ids(await graphql(cred, SCOPES))).not.toContain(homeScopes.org);
+  }, 60_000);
+
+  it('impersonation is unchanged (no credential): a support view of "away" reads its organization scope on the point read and the list', async () => {
+    const ctx = { db, userId: holder, roles: ['READER'], impersonation: { sessionId: generateId(), actorUserId: holder, orgId: away.orgId } } as unknown as Context;
+    expect(await canReadScope(ctx, { organizationId: away.orgId, appId: null, agentId: null } as never)).toBe(true);
+    const where = await readableScopesWhere(ctx, [away.orgId]);
+    expect((await db.scope.findMany({ where, select: { id: true } })).map((r) => r.id)).toContain(awayScopes.org);
+    const plain = { db, userId: holder, roles: ['READER'] } as unknown as Context;
+    expect(await canReadScope(plain, { organizationId: away.orgId, appId: null, agentId: null } as never)).toBe(true);
+    expect((await db.scope.findMany({ where: await readableScopesWhere(plain, [home.orgId, away.orgId]), select: { id: true } })).map((r) => r.id)).toEqual(expect.arrayContaining([homeScopes.org, awayScopes.org]));
   }, 60_000);
 });
