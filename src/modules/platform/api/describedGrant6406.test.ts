@@ -25,7 +25,6 @@ import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw } from '..
 import { seedTriggerWorld, triggerGrant, workerOf, type TriggerWorld } from '../test/triggerGrantFixtures3483.js';
 import { appRunMutations } from './graphql/schema/resolvers.appRun.js';
 
-
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const ORIGIN = 'https://sign.example.test';
