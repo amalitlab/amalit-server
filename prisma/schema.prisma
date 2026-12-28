@@ -1030,7 +1030,7 @@ model Memory {
   /// Whether the memory's contents (including asset bytes) are
   /// encrypted at rest using AES-256-GCM under AMALIT_ENCRYPTION_KEY.
   isEncrypted          Boolean           @default(false) @map("is_encrypted")
-  /// #9155 (cor:dmo:060:01, QAKO = memory): whether authored remote images in this memory's content are shown as images
+  /// #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01, QAKO = memory): whether authored remote images in this memory's content are shown as images
   /// (TRUE) or as the text written (FALSE). NULL = nobody has set it, and the class default decides (the ONE place:
   /// `src/modules/core/lib/memory/authoredRemoteImages.ts`). Never carries a secret. A clone starts NULL.
   authoredRemoteImages Boolean?          @map("authored_remote_images")
@@ -11056,7 +11056,7 @@ model AssetPublicLinkAudit {
   @@map("asset_public_link_audits")
 }
 
-/// #9155 (cor:dmo:060:01): one row per change of `Memory.authoredRemoteImages`, in the transaction that writes it: who
+/// #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): one row per change of `Memory.authoredRemoteImages`, in the transaction that writes it: who
 /// changed it, when, and the old and new STORED values (NULL = unset, the class default decides).
 ///
 /// Relationships: none by foreign key; `memoryId` and `actorUserId` are plain values, so the record outlives the memory

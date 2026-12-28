@@ -23,10 +23,10 @@ import { loadReadableMemoryRecord, requireCallerIdentity, type Context } from '.
 import { managedMemory, reassertManage } from './resolvers.memoryConfig.js';
 
 /** Only a person acting as themselves: no user, an impersonation, a run, a worker session, or an App key is refused. */
-async function requireInPerson(ctx: Context): Promise<string> {
+async function requireInPerson(ctx: Context, db: Parameters<typeof requirePersonAsThemselves>[0]['db'] = ctx.db): Promise<string> {
   const refuse = () => forbiddenError('Only a person acting as themselves can change this setting.');
   if (ctx.appKeyId) throw refuse();
-  return requirePersonAsThemselves(ctx, refuse);
+  return requirePersonAsThemselves({ ...ctx, db }, refuse);
 }
 
 type Parent = { id: string } & Partial<Record<keyof typeof REMOTE_IMAGES_SELECT, unknown>>;
@@ -52,7 +52,7 @@ export const memoryRemoteImagesMutations = {
       const value = args.enabled ?? null;
       return ctx.db.$transaction(async (tx) => {
         await reassertManage(ctx, tx, memory.id, () => new MemoryNotFoundError(ref));
-        await requireInPerson({ ...ctx, db: tx } as Context);
+        await requireInPerson(ctx, tx);
         const before = await tx.memory.findFirst({ where: { id: memory.id, deletedAt: null }, select: { id: true, ...REMOTE_IMAGES_SELECT } });
         if (!before) throw new MemoryNotFoundError(ref);
         if (before.authoredRemoteImages === value) return tx.memory.findUniqueOrThrow({ where: { id: memory.id } });
