@@ -100,6 +100,22 @@ describe('#9068 approving a merge: an account with a strong sign-in approves wit
       await p.nothingMoved();
     });
 
+    it(`refused when the merge runs, the ${side} approves again with its strong sign-in and the same proof merges (BLIND F1)`, async () => {
+      const p = await pair(...signs({ identityProvider: 'GOOGLE', googleId: null }, EMAIL_MADE));
+      await p.approve(side, 'email');
+      await p.approve(other, 'email');
+      await db.user.update({ where: { id: side === 'target' ? p.t.id : p.s.id }, data: { googleId: `g-reapprove-${side}` } });
+      await expect(p.execute()).rejects.toMatchObject(refused);
+      // A sealed approval that is still enough is not replaced, and a weak one never replaces a sealed approval.
+      await p.approve(other, 'google').catch(() => undefined);
+      expect((await p.consent())[side === 'target' ? 'sourceLoginMethod' : 'targetLoginMethod']).toBe('email');
+      await expect(p.approve(side, 'email')).rejects.toMatchObject(refused);
+      await p.approve(side, 'google');
+      expect((await p.consent())[side === 'target' ? 'targetLoginMethod' : 'sourceLoginMethod']).toBe('google');
+      await p.execute();
+      await p.merged();
+    });
+
     it(`the ${side}'s approving strong sign-in is gone by the time the merge runs: refused, nothing moves`, async () => {
       const p = await pair(...signs({ ...GOOGLE_MADE(`gone-${side}`), appleId: `a-gone-${side}` }, EMAIL_MADE));
       await p.approve(side, 'google');

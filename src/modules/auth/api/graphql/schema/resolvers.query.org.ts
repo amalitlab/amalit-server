@@ -62,6 +62,8 @@ export const orgQueries = {
                  (SELECT count(*)::int FROM auth_handoff_codes WHERE ${droppedCodesWhere(sourceId)}) AS "handoffCodes"`,
       ]);
       // #9068: the refusal the merge would give for an approval no longer enough, shown before it runs; count 1, naming no side.
+      // `consent` carries both stored methods (readApprovedUserMergeConsent). Read without locks, so advisory like the rest of
+      // the preview: mergeUsers judges again under its locks.
       const approvalsEnough = await mergeApprovalsStillEnough(ctx.db, source, target, consent);
       const blockers = [
         ...(approvalsEnough ? [] : [{ code: MERGE_STRONG_SIGN_IN_REQUIRED, count: 1 }]),

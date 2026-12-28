@@ -237,10 +237,17 @@ export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, s
     if (!consent || consent.sourceUserId !== sourceId || consent.targetUserId !== targetId || accounts.length !== 2 || consent.consumedAt || consent.scope !== SCOPE ||
       consent.expiresAt <= now || login.at < consent.createdAt.getTime() || login.at > now.getTime()) throw denied();
     const source = userId === consent.sourceUserId;
-    // First approval is sealed; a later call cannot replace its identity/time.
-    if (source ? consent.sourceLoginAt : consent.targetLoginAt) return true;
+    const approver = accounts.find(a => a.id === userId);
+    if (!approver) throw denied();
+    // First approval is sealed; a later call cannot replace its identity/time. #9068 (BLIND F1): unless the sealed
+    // approval is no longer enough for the account as it is now (it gained a strong sign-in, or the approving one is gone
+    // or no longer strong), which is the case where the merge refuses and that account approves again: only then may a
+    // new approval that is enough replace it.
+    const sealedMethod = source ? consent.sourceLoginMethod : consent.targetLoginMethod;
+    if (source ? consent.sourceLoginAt : consent.targetLoginAt) {
+      if (isLoginMethod(sealedMethod) && await signInIsEnough(tx, approver, sealedMethod)) return true;
+    }
     // #9068: an account with a strong sign-in approves with a strong one; judged on the row held above, before any write.
-    const approver = accounts.find(a => a.id === userId)!;
     if (!(await signInIsEnough(tx, approver, login.method))) throw strongSignInRequired();
     await tx.userMergeConsent.update({ where: { id: consent.id }, data: source
       ? { sourceLoginAt: new Date(login.at), sourceLoginMethod: login.method }
