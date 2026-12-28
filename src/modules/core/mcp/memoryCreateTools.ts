@@ -46,6 +46,7 @@ export function registerMemoryCreateTools(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       };
       try {
         const created = await memoryMutations.createMemory(

@@ -2247,6 +2247,7 @@ export function createMcpServerInstance(
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       } satisfies Context;
       try {
         const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
@@ -2277,6 +2278,7 @@ export function createMcpServerInstance(
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       } satisfies Context;
       let r: Awaited<ReturnType<typeof resolvers.Mutation.resumeSession>>;
       try {
