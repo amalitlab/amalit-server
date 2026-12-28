@@ -28,6 +28,7 @@ import { grantSelectionPayloadBytes, sortedSelectionItems } from '../lib/signing
 import { signatureChallenge } from '../../auth/lib/signing/challenge.js';
 import { loadGrantSignatureStatuses } from '../lib/signing/grantStatus.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
+import { judgedSpend } from '../lib/signing/grantCeremony.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
 import { grantSignatureRecordVerifies } from '../lib/signing/grantRecordVerify.js';
@@ -509,6 +510,22 @@ describe('P11: a first passkey in its cooling-off window cannot sign a selection
     const again = await prove(sel.id, admin);
     const ok = await post(sel.id, 'complete', await signingBody(again, admin), again.cookie);
     expect(ok.status).toBe(200);
+  });
+
+  it('#9224 BLIND P2-1: a spend that fails never replaces the whole-call refusal; the ceremony stays live and the failure is logged', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
+    const write = vi.spyOn(judgedSpend, 'write').mockRejectedValueOnce(new Error('spend-write-canary'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const r = await post(sel.id, 'complete', body, p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('grant.signing.judged_ceremony_spend_failed');
+    expect(await unconsumed(admin.id)).toBe(1);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
   });
 });
 

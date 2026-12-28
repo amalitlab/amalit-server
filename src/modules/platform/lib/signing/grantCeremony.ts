@@ -93,8 +93,24 @@ function grantSigningChallenge(r: RequestPins, ceremonyId: string): Buffer {
  * or spent ceremony) spends nothing. Also the selection completion's (`grantSelectionCeremony.ts`).
  */
 export async function spendJudgedCeremony(db: PrismaClient, c: { id: string; browserNonceHash: string; purpose: 'GRANT_SIGN' | 'GRANT_SELECTION_SIGN' }): Promise<void> {
-  await db.$transaction((tx) => consumeCeremony(tx, c));
+  // #9224 BLIND P2-1: the caller rethrows the typed refusal it caught, so this never throws in its place. A failed spend leaves the
+  // ceremony live until its short expiry (the rule before #8365), and says so in the log.
+  try {
+    await judgedSpend.write(db, c);
+  } catch {
+    console.warn('grant.signing.judged_ceremony_spend_failed');
+  }
 }
+
+/** The spend's one write, bounded like the other writes after a refusal. An object so a test can make it fail. */
+export const judgedSpend = {
+  write: (db: PrismaClient, c: { id: string; browserNonceHash: string; purpose: 'GRANT_SIGN' | 'GRANT_SELECTION_SIGN' }) =>
+    db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL lock_timeout = '750ms'`;
+      await tx.$executeRaw`SET LOCAL statement_timeout = '1000ms'`;
+      await consumeCeremony(tx, c);
+    }, { maxWait: 1000, timeout: 1500 }),
+};
 
 /** Open a proof ceremony for the browser. Reads nothing about the request: the same answer for every id. */
 export async function openGrantProofCeremony(

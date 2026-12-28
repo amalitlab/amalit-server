@@ -5,12 +5,27 @@
 -- expand-safe: the previous image runs against this schema. The column is nullable with no default (no table rewrite); the old
 -- image never reads it and writes only v1 records, which the CHECK requires to have no nonce. The two CHECKs only widen for v2 and
 -- add the nonce rule, so no stored row fails them (every stored record is v1 with no nonce) and no backfill runs. Validating them
--- scans each table once.
+-- scans each table once, under the lock taken below.
 -- Only the two CHECKs are carried, each byte-identical to its block in prisma/grant-signing-invariants.sql (pinned by
 -- src/modules/platform/test/integration/grantSigning3649.test.ts). The file's functions and triggers are NOT re-applied.
 --
 -- NOT here: ending open v1 requests stale (#8365 data step). It waits on QALP (Holger) and, if built, runs only after every
 -- image that creates v1 requests has stopped (contract: depends on the deploy that ships this migration).
+
+-- HDPRF refusal (#3770): only while either table is busy (lock_timeout 10s; #9224 BLIND P2-3). Both locks are taken first, in one
+-- statement, so the column and the two CHECKs (which validate under ACCESS EXCLUSIVE) never queue other work behind a long wait;
+-- boot then marks this migration rolled back and serves the schema that exists, and the next boot retries (#6834).
+SET LOCAL lock_timeout = '10s';
+
+DO $$
+BEGIN
+  LOCK TABLE grant_signing_requests, grant_signatures IN ACCESS EXCLUSIVE MODE;
+EXCEPTION
+  WHEN lock_not_available OR deadlock_detected THEN
+    RAISE EXCEPTION 'refusing the grant signature attempt expand (#8365): grant_signing_requests or grant_signatures is busy (%)', SQLSTATE
+      USING ERRCODE = 'HDPRF',
+            HINT = 'The next boot retries (#6834); nothing was applied.';
+END $$;
 
 ALTER TABLE grant_signatures ADD COLUMN IF NOT EXISTS attempt_nonce text;
 

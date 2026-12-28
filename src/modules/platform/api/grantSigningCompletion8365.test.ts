@@ -26,6 +26,7 @@ import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
+import { judgedSpend } from '../lib/signing/grantCeremony.js';
 import { lockAppManagerMemberships } from '../lib/auth/appManagement.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { leaveApp } from '../controller/operations/leaveApp.js';
@@ -748,6 +749,23 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     const ok = await post(req.id, 'complete', signingBody(again, fresh, 4), again.cookie);
     expect(ok.status).toBe(200);
     expect(await activatedAt(g)).not.toBeNull();
+  });
+
+  it('#9224 BLIND P2-1: a spend that fails never replaces the typed refusal; the ceremony stays live and the failure is logged', async () => {
+    const fresh = await person('gc-spendfail', 'CONTRIBUTOR', { firstWindow: true });
+    await db.appMember.create({ data: { appId, userId: fresh.id, role: 'owner' } });
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, fresh);
+    const write = vi.spyOn(judgedSpend, 'write').mockRejectedValueOnce(new Error('spend-write-canary'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const refused = await post(req.id, 'complete', signingBody(p, fresh), p.cookie);
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([409, 'PASSKEY_COOLING_OFF']);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('grant.signing.judged_ceremony_spend_failed');
+    expect(await ceremonySpent(p.json.signing.ceremonyId)).toBe(false);
+    expect(await activatedAt(g)).toBeNull();
+    expect(await requestState(req.id)).toBe('open');
   });
 
   it('SIGNER_NOT_ELIGIBLE spends the ceremony: restored access does not revive the refused assertion; a fresh proof signs', async () => {
