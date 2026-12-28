@@ -22,17 +22,16 @@
  * - The doors that add no row (the bulk node edit, `compileBootPrompt`, `retireSpec`, an update of an existing node) take only
  *   the node's own key or none: they change a row that exists. The delete judges that row under its row lock (#8860).
  * - The context-reset checkpoint writer (`registerContextResetRecovery`, `contextReset.ts`, loc `sheds:auto-<stamp>` in the
- *   worker's own working memory) takes the per-worker lock and no structure or address key, and joins like the comment door.
- *   Probed by E004: it committed while another transaction held the delete's keys on `sheds`. Like a late comment, its row
- *   stays live under the deleted root (a delete removes only the ids it judged). Whether it should take its ancestors' keys
- *   is a lock-order decision under the per-worker lock, not made here (#9023).
+ *   worker's own working memory) took the per-worker lock and no address key, and joined like the comment door (E004's
+ *   probe). Since #9023 it takes its ancestors' address keys after the per-worker lock, so it waits for the delete and
+ *   writes after it (`checkpointLockOrder9023.test.ts`).
  *
  * This inventory is pinned (#8985 item 5): the last describe of this file fails when a door above stops calling the key helpers
- * named here, or when the checkpoint writer starts to; change the table there with this header.
+ * named here, or when the checkpoint writer stops taking its ancestors' keys; change the table there with this header.
  * Probed after a committed recursive delete of the root, soft and hard: a create at `root:x:late`, a create at `root:late2`
  * and a move to `root:x:moved` succeed (the address is free again; the row is a new node written after the delete, not a row
  * the delete left behind), and a restore of a tombstone under the deleted root is refused (`NODE_PARENT_DELETED`, or
- * `NODE_NOT_FOUND` once hard-deleted). Doors that take no address key and join: the comment door and the checkpoint writer (#8905 keeps a late row
+ * `NODE_NOT_FOUND` once hard-deleted). Doors that take no address key and join: the comment door (#8905 keeps a late row
  * from being removed unjudged; the row stays live). The question family takes ancestor keys and does not join (#8896 step 1).
  */
 import { readFileSync } from 'node:fs';
@@ -162,8 +161,8 @@ describe('#8896: a recursive delete removes only the rows it judged', () => {
 /**
  * #8985 item 5: the lock inventory in the header above is a claim about source files, and nothing failed when a door changed
  * its keys. Each row names a door's file and the key helpers it must CALL (comments stripped, so a mention is not a call);
- * the checkpoint writer's row says it calls none (#9023: when it takes its ancestors' keys, this row and the header change
- * together). A door that moves to another file, or drops a key, fails here and sends its author to the header.
+ * the checkpoint writer's row says it takes its ancestors' address keys through `acquireLockSet` (#9023; it took none before).
+ * A door that moves to another file, or drops a key, fails here and sends its author to the header.
  */
 describe('the lock inventory in the header holds in the doors', () => {
   /** The helpers a file calls; with `resolver`, only inside that resolver (from its key to the next resolver key in the same map). */
@@ -200,8 +199,11 @@ describe('the lock inventory in the header holds in the doors', () => {
     for (const h of helpers) expect(calls.has(h), `${path} no longer calls ${h}: the header of this file says it does`).toBe(true);
   });
 
-  it('the checkpoint writer calls no structure or address key helper (the header says it joins like the comment door)', () => {
-    const calls = callsIn('src/modules/team/lib/contextReset/contextReset.ts');
-    expect(KEY_HELPERS.filter((h) => calls.has(h)), 'the header says the writer takes none (#9023); change both together').toEqual([]);
+  it('the checkpoint writer takes its ancestors\' address keys and no structure key (#9023, the header)', () => {
+    const path = 'src/modules/team/lib/contextReset/contextReset.ts';
+    const text = readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(text, `${path} no longer takes the checkpoint's ancestor keys: the header says it does (#9023)`).toMatch(/\bacquireLockSet\(\s*tx,\s*ancestorLocs\(/);
+    const calls = callsIn(path);
+    expect(KEY_HELPERS.filter((h) => calls.has(h)), 'the header says the writer takes no structure key (#9023); change both together').toEqual([]);
   });
 });
