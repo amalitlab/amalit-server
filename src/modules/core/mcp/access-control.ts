@@ -44,7 +44,7 @@ import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { callerSessionAppId } from '../../../shared/lib/callSessionApp.js';
-import { refusedBySessionApp, withoutOtherAppOwnMemories } from '../lib/auth/sessionAppRefusal.js';
+import { refusedBySessionApp } from '../lib/auth/sessionAppRefusal.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
 import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
@@ -1168,12 +1168,11 @@ export async function getAccessibleMemoryIds(
   // included), so a share is findable wherever it is readable, as GraphQL's node gate already lists it. #6958: the
   // personal key's reach is read once here and passed on.
   const personalKeyIds = await memoryAccessRules().personalKeyReach.reach({ db, caller: auth });
-  const ids = [...new Set([
+  return [...new Set([
     ...access.keys(),
     ...personalKeyIds,
     ...await readableSharedMemoryIds(db, auth, { access, personalAppKeyIds: new Set(personalKeyIds) }),
   ])];
-  return withoutOtherAppOwnMemories(db, auth, ids); // #9074: the person's own memory of another App than their session's
 }
 
 /**

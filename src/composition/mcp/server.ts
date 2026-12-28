@@ -786,9 +786,14 @@ export function createMcpServerInstance(
       // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
       // never outlives the call that built it.
       // #9074: and its own session-App holder, so a call in a batch never reads a sibling's.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => withCallSessionApp(() => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
-        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs)));
+      // The request's own session App is bound here, for EVERY tool, before any wrapper runs (a fail-safe default: a tool that
+      // reaches the gates by some other path still sees the session the request is in); the wrappers refine it for a session the call names.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withCallSessionApp(async () => {
+        await attachCallSessionApp();
+        return withMemoryAccessMemo(() => auth.appKeyId && auth.appId
+          ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
+          : guarded(...callArgs));
+      });
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {

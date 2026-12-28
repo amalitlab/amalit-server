@@ -915,8 +915,6 @@ export async function canReadMemoryRecord(
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
     // #9041 (QGV = A): a user's session of App B does not reach the person's own personal or private memory of App A.
     if (await outsideSessionApp(ctx, memory)) return false;
-    // #9074: and over MCP, with no App selected (the case above does not see), the same refusal from the call's own session App.
-    if (isStrictOwner(ctx, memory.userId) && refusedBySessionApp(ctx, memory)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
     if (memory.class === 'personal' && (await (batch
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
