@@ -13,6 +13,7 @@
  * row locked (an ownership transfer cannot commit between the check and the write). One audit row (who, when, old, new)
  * is written in the same transaction when the stored value changes.
  */
+import { GraphQLError } from 'graphql';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
@@ -41,11 +42,14 @@ export const memoryRemoteImagesFieldResolvers = {
 };
 
 export const memoryRemoteImagesMutations = {
-    setMemoryAuthoredRemoteImages: async (_: unknown, { ref, enabled }: { ref: string; enabled?: boolean | null }, ctx: Context) => {
+    setMemoryAuthoredRemoteImages: async (_: unknown, args: { ref: string; enabled?: boolean | null }, ctx: Context) => {
       requireCallerIdentity(ctx);
+      const { ref } = args;
+      // An omitted `enabled` is not a reset: only an explicit null puts the class default back (a client that forgets the argument clears nothing).
+      if (!('enabled' in args)) throw new GraphQLError('enabled is required: true, false, or null to put the class default back.', { extensions: { code: 'BAD_USER_INPUT' } });
       const memory = await managedMemory(ctx, ref);
       const actor = await requireInPerson(ctx);
-      const value = enabled ?? null;
+      const value = args.enabled ?? null;
       return ctx.db.$transaction(async (tx) => {
         await reassertManage(ctx, tx, memory.id, () => new MemoryNotFoundError(ref));
         await requireInPerson({ ...ctx, db: tx } as Context);

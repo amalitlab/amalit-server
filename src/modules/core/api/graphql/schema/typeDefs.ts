@@ -4719,7 +4719,7 @@ export const coreTypeDefs = `#graphql
 
     """
     #9155 (cor:dmo:060:01): set whether authored remote images in a memory's content are shown as images (true) or as the
-    text written (false); null puts the class default back. Whoever manages the memory, as a person acting as themselves:
+    text written (false); an explicit null puts the class default back (leaving enabled out is refused, not a reset). Whoever manages the memory, as a person acting as themselves:
     a worker or agent session, an App key, a run and an impersonation are refused, and someone who cannot manage the
     memory is told it is not found. Writes one audit record (who, when, old, new) when the stored value changes.
     """

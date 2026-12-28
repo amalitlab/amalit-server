@@ -100,31 +100,92 @@ describe('#9155 setting it', () => {
     expect(rows.map((r) => [r.actorUserId, r.previousValue, r.newValue])).toEqual([[owner.id, null, true], [owner.id, true, null]]);
   });
 
-  it('a reader without manage rights can read the setting and cannot change it: not found, nothing written', async () => {
+  it('a reader without manage rights can read the setting (through Query.memory) and cannot change it: not found, nothing written', async () => {
     const mem = await make('knowledge');
     await set(mem.id, true);
-    expect(await view(mem.id, ctxOf(reader.id))).toEqual({ enabled: true, isSet: true });
-    await expect(set(mem.id, false, ctxOf(reader.id))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
-    await expect(set(mem.id, false, ctxOf(other.id))).rejects.toBeTruthy();
+    const asReader = ctxOf(reader.id);
+    expect(await R.Memory.authoredRemoteImages(await R.Query.memory(null, { ref: mem.id }, asReader), {}, asReader)).toEqual({ enabled: true, isSet: true });
+    await expect(set(mem.id, false, asReader)).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+    await expect(set(mem.id, false, ctxOf(other.id))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
     expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
     expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(1);
   });
 
-  it('only a person acting as themselves: a worker session, an App key, an impersonation and a run are refused, the owner in person is not', async () => {
+  it('the field reads through the record gate when its parent lacks the columns: a reader sees the setting, a non-reader sees null', async () => {
+    const mem = await make('knowledge');
+    await set(mem.id, true);
+    expect(await R.Memory.authoredRemoteImages({ id: mem.id }, {}, ctxOf(reader.id))).toEqual({ enabled: true, isSet: true });
+    expect(await R.Memory.authoredRemoteImages({ id: mem.id }, {}, ctxOf(other.id))).toBeNull();
+  });
+
+  it('a memory admin who is not the owner may change an org memory, and may not change a person\'s private memory', async () => {
+    const admin = await db.user.create({ data: { githubId: 915504, githubUsername: 'admin-9155', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+    const shared = await make('knowledge');
+    await set(shared.id, true, ctxOf(admin.id));
+    expect(await view(shared.id)).toEqual({ enabled: true, isSet: true });
+    const priv = await make('private');
+    await expect(set(priv.id, false, ctxOf(admin.id))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+    expect(await view(priv.id)).toEqual({ enabled: true, isSet: false });
+  });
+
+  it('only a person acting as themselves: a worker session, an App key and a run are refused with FORBIDDEN (the manage gate passing); an impersonation is refused as not found by the manage gate; the owner in person is not', async () => {
     const mem = await make('private');
     const refused: Array<[string, Partial<Context>]> = [
       ['worker session', { workerCredential: { workerId: 'w' } } as never],
       ['App key', { appKeyId: generateId() } as never],
-      ['impersonation', { impersonation: { actorUserId: other.id } } as never],
       ['run', { clientId: 'run:abc' } as never],
     ];
     for (const [label, extra] of refused) {
-      await expect(set(mem.id, false, ctxOf(owner.id, extra)), label).rejects.toBeTruthy();
+      await expect(set(mem.id, false, ctxOf(owner.id, extra)), label).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     }
+    await expect(set(mem.id, false, ctxOf(owner.id, { impersonation: { actorUserId: other.id } } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
     expect(await view(mem.id)).toEqual({ enabled: true, isSet: false });
     expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
     await set(mem.id, false);
     expect(await view(mem.id)).toEqual({ enabled: false, isSet: true });
+  });
+
+  it('omitting `enabled` is refused and clears nothing; an explicit null is the reset', async () => {
+    const mem = await make('knowledge');
+    await set(mem.id, true);
+    await expect(R.Mutation.setMemoryAuthoredRemoteImages(null, { ref: mem.id }, ctxOf(owner.id))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
+    await set(mem.id, null);
+    expect(await view(mem.id)).toEqual({ enabled: false, isSet: false });
+  });
+
+  describe('the checks asked again inside the write transaction', () => {
+    /** A db whose transaction first runs `before` (the world changing after the outer gate), and whose tx may answer its session reads. */
+    const racing = (before: () => Promise<void>, session?: { id: string } | null): Context['db'] => new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== '$transaction') return Reflect.get(target, key, receiver);
+        return async (fn: (tx: unknown) => unknown, options?: unknown) => {
+          await before();
+          return (target.$transaction as (f: unknown, o?: unknown) => Promise<unknown>)((tx: object) => fn(session === undefined ? tx : new Proxy(tx, {
+            get(t, k, r) { return k === 'session' ? { findFirst: async () => session } : Reflect.get(t, k, r); },
+          })), options);
+        };
+      },
+    }) as never;
+
+    it('a manage right lost after the outer gate refuses the write: not found, nothing written', async () => {
+      const mem = await make('knowledge');
+      const admin = await db.user.create({ data: { githubId: 915505, githubUsername: 'late-9155', roles: ['READER'] } });
+      await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+      const c = { ...ctxOf(admin.id), db: racing(async () => { await db.orgMember.update({ where: { organizationId_userId: { organizationId: org.id, userId: admin.id } }, data: { role: 'READER' } }); }) } as Context;
+      await expect(set(mem.id, true, c)).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+      expect(await view(mem.id)).toEqual({ enabled: false, isSet: false });
+      expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
+    });
+
+    it('a session found to be worker-bound inside the write transaction refuses it: FORBIDDEN, nothing written', async () => {
+      const mem = await make('knowledge');
+      const c = { ...ctxOf(owner.id, { sessionId: generateId() } as never), db: racing(async () => undefined, { id: 'bound' }) } as Context;
+      await expect(set(mem.id, true, c)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      expect(await view(mem.id)).toEqual({ enabled: false, isSet: false });
+      expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
+    });
   });
 
   it('a cloned memory starts empty and takes its own class default', async () => {
