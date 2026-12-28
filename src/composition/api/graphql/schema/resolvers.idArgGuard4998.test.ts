@@ -59,6 +59,8 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.assetDownloadUrl.assetId': 'Asset: no ref resolver (#775 N/A)',
   'Mutation.setAutomationTeamSnapshotGrant.triggerId': 'a schedule or webhook id (by triggerKind); neither has a ref resolver',
   'Mutation.revokeAutomationTeamSnapshotGrant.id': 'an automation team-snapshot grant row; no URN or resolver (not the grants table resolveGrantRef reads)',
+  'Mutation.updateChannelMember.memberId': 'a Channel member row (#8888); no URN or resolver, the row is read and authorized by its Channel',
+  'Mutation.removeChannelMember.memberId': 'a Channel member row (#8888); no URN or resolver, the row is read and authorized by its Channel',
   'Mutation.updateAgentTickerTemplate.id': 'a ticker template; no URN or resolver (resolveTickerRef addresses tickers, not templates)',
   'Mutation.deleteAgentTickerTemplate.id': 'a ticker template; no URN or resolver (resolveTickerRef addresses tickers, not templates)',
   'Mutation.liftTeamStopSignal.id': 'a team stop signal; no URN or resolver',
