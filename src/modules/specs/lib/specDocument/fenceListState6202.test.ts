@@ -328,10 +328,13 @@ describe('#6204 hash line between list and fence', () => {
   it.each([
     '- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~',
     '- a\n> q\n#x\n  ~~~',
-    '- a\n***\n#x\n  ~~~',
     '- z\n  ```\n  c\n  ```\n- a\n> q\n#x\n  ~~~',
   ])('leaves %j byte for byte', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #7767: the break ends the item, so the fence after the `#x` paragraph is a top-level one and gets its closer (it left the anchor lost in all three readers before).
+  it('closes the top-level fence after a thematic break and a hash line', () => {
+    expect(neutraliseBodyEnd('- a\n***\n#x\n  ~~~')).toBe('- a\n***\n#x\n  ~~~\n~~~');
   });
   // #7593: the item's fence on a continuation line ends with the item, so the bare run after it opens a fence the closer then ends; it lost the anchor in all three readers before.
   it('closes the fence the bare run opens after an item\'s two-space fence', () => {
