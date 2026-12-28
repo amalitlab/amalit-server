@@ -278,6 +278,7 @@ describe('#2181 the mark fence', () => {
     await recreate();
     await post('three');
     await db.channelReadState.updateMany({ where: { workerId: worker.id, channelId: channel.id }, data: { channelIncarnation: 1 } });
+    await db.channelMember.updateMany({ where: { workerId: worker.id, channelId: channel.id }, data: { channelIncarnation: 1 } }); // #8886: the label the readers read
     expect(await mark(2, 2)).toMatchObject({ lastSeenSeq: 2, channelIncarnation: 2, cursorIncarnation: 1 });
   });
 
