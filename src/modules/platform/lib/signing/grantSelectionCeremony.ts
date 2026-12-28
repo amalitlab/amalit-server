@@ -48,7 +48,7 @@ import {
 } from './grantSelectionPayload.js';
 import {
   GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, ENDED_REASON, endedAnswer, unsignableReasonOf, workerAskedForPerson, grantNotSignable, personHolderOutsideApp,
-  personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
+  personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, signerCanReadSummary, spendJudgedCeremony, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
 export { CeremonyRefused };
@@ -355,7 +355,11 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
   const loc = await locate(db, a, { issuerRows: true });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   let outcomes: GrantSelectionCompletion['outcomes'] = [];
+  // #8365 item 2 (QAAP = B): set once the ceremony is judged; a refusal after that spends it after the rollback (spendJudgedCeremony).
+  let judged = false;
+  try {
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
+    judged = false;
     const { cer, grants, pre } = await lockPrefix(tx, loc, a, { issuerRows: true });
     await tx.$queryRaw`SELECT id FROM grant_signing_selections WHERE id = ${a.selectionId} FOR UPDATE`;
     const [sel] = await tx.$queryRaw<Array<{ id: string; app_id: string; payload_version: string; state: string; expires_at: Date }>>`
@@ -382,6 +386,7 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
         || cer.challenge_hash !== sha256Hex(challenge)) {
       throw new CeremonyRefused();
     }
+    judged = true;
     const selState = effectiveRequestState({ state: sel.state, expiresAt: sel.expires_at }, now);
     if (selState !== 'open') throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This signing request has ended.', { state: selState.toUpperCase() });
     const rpId = passkeyRpId();
@@ -405,6 +410,8 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
       else if (!sameIssuerInputs(pre.get(item.grantId)!, g)) outcome = 'STALE';
       else if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) outcome = 'SIGNER_NOT_ELIGIBLE';
       else if (await grantNotSignable(tx, g)) outcome = 'SIGNER_NOT_ELIGIBLE'; // hadron-internal#121, #248
+      // #8365 item 1 (cor:acl:140:07; #9224 QA F1): the signer must still read what this item names, judged again at completion.
+      else if (!(await signerCanReadSummary(tx, loc.signerId, g))) outcome = 'SIGNER_NOT_ELIGIBLE';
       else {
         try {
           if (g.action === 'secret.reveal') {
@@ -482,6 +489,12 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
     await tx.$executeRaw`UPDATE grant_signing_selections SET state = 'completed' WHERE id = ${sel.id} AND state = 'open'`;
     outcomes = verdicts.map((v) => ({ grantId: v.item.grantId, outcome: v.outcome }));
   }, { lockMode: 'shared' });
+  } catch (e) {
+    if (judged && e instanceof GrantSigningRefusal) {
+      await spendJudgedCeremony(db, { id: a.ceremonyId, browserNonceHash: a.browserNonceHash, purpose: 'GRANT_SELECTION_SIGN' });
+    }
+    throw e;
+  }
   return { outcomes };
 }
 
