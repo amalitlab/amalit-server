@@ -11,7 +11,7 @@
  * Judged on the answer and, for a write, on the database. The controls are the same call with no session, a session of no App,
  * and a GraphQL call in a session (the session's App is read over MCP only).
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -156,5 +156,21 @@ describe('#9074 the registry: every tool served to a person has a row or a reaso
     const known = new Set([...NAMED, ...Object.keys(JUSTIFIED)]);
     expect(served.filter((n) => !known.has(n)), 'served tools with no row or reason').toEqual([]);
     expect([...known].filter((n) => !served.includes(n)), 'listed tools that are not served').toEqual([]);
+  });
+});
+
+describe('#9074 pins: a fault reading the session App stays inside the tool error boundary', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  it('a failing session read answers the generic internal error, never the fault\'s own text (a tool with and without a named session)', async () => {
+    const secret = 'connection-refused-secret-9074';
+    vi.spyOn(db.session, 'findUnique').mockRejectedValue(new Error(secret));
+    for (const call of [
+      () => inB().callToolText('amalit_whoami', {} as never),
+      () => inB().callToolText('amalit_list_comments', { targetRef: 'hrn:node:org-9074.example:none:x' } as never),
+    ]) {
+      const text = await call();
+      expect(text).not.toContain(secret);
+      expect(text).toContain('INTERNAL_SERVER_ERROR');
+    }
   });
 });

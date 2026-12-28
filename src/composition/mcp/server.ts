@@ -773,6 +773,8 @@ export function createMcpServerInstance(
       // session is its own by either spelling and any other session's handle still resolves to another id and is refused.
       // Only a credential's call pays the read; the handler still gets the input as sent.
       const guarded = withToolErrorBoundary(toolName, async (input, extra) => {
+        // #9074: inside the error boundary, so a fault reading the session answers the generic internal error, never its raw text.
+        await attachCallSessionApp();
         let judged = input;
         if (auth.workerCredential) {
           judged = await canonicalSessionArgument(judged, 'session');
@@ -789,7 +791,6 @@ export function createMcpServerInstance(
       // The request's own session App is bound here, for EVERY tool, before any wrapper runs (a fail-safe default: a tool that
       // reaches the gates by some other path still sees the session the request is in); the wrappers refine it for a session the call names.
       args[cbIndex] = (...callArgs: [unknown, unknown]) => withCallSessionApp(async () => {
-        await attachCallSessionApp();
         return withMemoryAccessMemo(() => auth.appKeyId && auth.appId
           ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
           : guarded(...callArgs));
