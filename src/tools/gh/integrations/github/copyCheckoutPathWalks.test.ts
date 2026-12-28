@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync, closeSync, linkSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { copyCheckoutPath, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 
@@ -204,12 +205,41 @@ pipeIt('refuses a destination leaf that became a pipe after the up-front check',
   } finally { release(); }
 });
 
+/**
+ * The destination open must be O_NONBLOCK: a pipe with no reader makes a blocking open wait for ever, and that wait is a synchronous
+ * system call, so no timer in this process (a vitest timeout included) can end it. The case therefore runs in a child process with a
+ * hard timeout and SIGKILL, and a timeout is the failure (amalit-server#9066).
+ */
+const NO_READER_CHILD = (modulePath: string) => `
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { execFileSync } from 'node:child_process';
+const { copyCheckoutPath, withConfiguredCheckoutAnchor } = await import(${JSON.stringify(modulePath)});
+const [root, source, dst] = process.argv.slice(2);
+const real = fs.openSync; let ran = false;
+// Once, just before the copy opens the destination: after every earlier check of it, make the leaf a pipe nobody reads.
+fs.openSync = (...args) => { if (!ran && String(args[0]) === dst) { ran = true; execFileSync('mkfifo', [dst]); } return real(...args); };
+syncBuiltinESMExports();
+let refusal = null;
+try { withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, source, dst)); } catch (e) { refusal = String(e && e.message); }
+console.log(JSON.stringify({ ran, refusal }));
+`;
+
 pipeIt('a destination leaf that became a pipe with no reader is refused, not waited on', () => {
   const root = tmp(); const top = chain(root, 1);
   const dst = join(root, 'dst');
-  const hook = lateBeforeOpen(dst, () => execFileSync('mkfifo', [dst]));
-  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
-  expect(hook.ran()).toBe(true);
+  const script = join(root, 'noReaderChild.mjs');
+  writeFileSync(script, NO_READER_CHILD(fileURLToPath(new URL('../localFs/confinedCheckoutPath.ts', import.meta.url))));
+  let out: string;
+  try {
+    out = execFileSync(process.execPath, ['--import', 'tsx', script, root, join(top, 'f0.md'), dst], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ETIMEDOUT') throw new Error('the copy waited on a pipe with no reader (the destination open lost O_NONBLOCK?): killed after 30 s');
+    throw e;
+  }
+  const result = JSON.parse(out.trim().split('\n').pop() ?? '{}') as { ran: boolean; refusal: string | null };
+  expect(result.ran).toBe(true);
+  expect(result.refusal).toContain('Checkout path refused');
 });
 
 it('refuses a destination that is hard-linked elsewhere, and leaves the other link untouched', () => {
