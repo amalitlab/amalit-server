@@ -25,6 +25,15 @@ for (const [job, def] of Object.entries(wf.jobs)) {
 
 /** The commands of a loop body that print the load: its `;`-separated parts that name /proc/loadavg or vmstat. */
 const loadPart = (line) => line.split('; ').filter((part) => /loadavg|vmstat/.test(part)).join('; ');
+/** #9168: every `; `-separated part of the loop body, whole. The public CI log prints what each one prints, so the list is closed. */
+const ALLOWED_PARTS = [
+  'echo "[sampler] $(date -u +%FT%TZ)"',
+  'free -m',
+  'df -h /',
+  'ps -eo rss,comm --sort=-rss | head -5',
+  'cat /proc/loadavg',
+  'vmstat 1 2 | tail -n 3',
+];
 const run = (command) => spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 25_000 });
 
 test('the samplers this file judges are the two test lanes', () => {
@@ -36,6 +45,14 @@ test('each sampler loop prints /proc/loadavg and a vmstat, and keeps its memory,
     expect(line, `${job}: loadavg`).toMatch(/cat \/proc\/loadavg/);
     expect(line, `${job}: vmstat`).toMatch(/vmstat 1 2/);
     expect(line, `${job}: the lines it always had`).toMatch(/free -m; df -h \/; ps -eo rss,comm --sort=-rss \| head -5/);
+  }
+});
+
+test('each sampler line holds only allowlisted parts (nothing else reaches the public log)', () => {
+  for (const { job, line } of samplers) {
+    for (const part of line.split('; ')) {
+      expect(ALLOWED_PARTS, `${job}: part not in the allowlist: ${part}`).toContain(part);
+    }
   }
 });
 
