@@ -83,7 +83,7 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { normalizeAvailability, type AvailabilityInput } from '../../../../proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
 import { noteRelaunchReports, type StoredRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
-import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput, type WorkerTerminal } from '../../../lib/workerTerminal.js';
+import { buildWorkerTerminal, lockedSinceAfter, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput, type WorkerTerminal } from '../../../lib/workerTerminal.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   authorizeContextResetStop,
@@ -618,8 +618,8 @@ export const hostOperationMutations = {
         const twice = [...byId.values()].find((list) => list.length > 1) ?? [];
         throw badInput(`Worker ${twice.map((r) => `"${r}"`).join(' and ')} is reported at most once per call.`);
       }
-      const locked = await tx.$queryRaw<{ id: string; appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }[]>`
-        SELECT id, app_id AS "appId", retired_at AS "retiredAt", slug, terminal
+      const locked = await tx.$queryRaw<{ id: string; appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null; lockedSince: Date | null }[]>`
+        SELECT id, app_id AS "appId", retired_at AS "retiredAt", slug, terminal, terminal_locked_since AS "lockedSince"
         FROM workers WHERE id = ANY(${named}::text[]) ORDER BY id FOR UPDATE`;
       const rows = new Map(locked.map((w) => [w.id, w]));
       const [reg] = await tx.$queryRaw<{ id: string; label: string }[]>`
@@ -631,7 +631,7 @@ export const hostOperationMutations = {
       );
       const stored: { id: string; urn: string }[] = [];
       const refused: { worker: string; code: string }[] = [];
-      const writes: { id: string; terminal: WorkerTerminal }[] = [];
+      const writes: { id: string; terminal: WorkerTerminal; lockedSince: Date | null }[] = [];
       const notes: { workerId: string; report: StoredRelaunchReport }[] = [];
       for (const r of checked.reports) {
         const id = refs.get(r.worker) ?? null;
@@ -650,7 +650,11 @@ export const hostOperationMutations = {
           refused.push({ worker: r.worker, code: refusal });
           continue;
         }
-        writes.push({ id, terminal: buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now) });
+        writes.push({
+          id,
+          terminal: buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now),
+          lockedSince: lockedSinceAfter(w.terminal, w.lockedSince, r, now),
+        });
         notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
       }

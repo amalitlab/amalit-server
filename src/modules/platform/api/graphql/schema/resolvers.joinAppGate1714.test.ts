@@ -55,12 +55,14 @@ beforeEach(async () => {
 });
 
 describe('#1714: self-join is closed by default', () => {
+  // cor:api:140:02 r10 (QAAR A): `stranger` cannot reach the App, so a closed App answers them as an unknown one does; the
+  // policy decision itself is still `resolveSelfJoinRole` (its typed refusal to a caller who can read the App: #4490).
   it("a stranger's join to a schema-default (owner-first) App is refused and creates no row", async () => {
     const policy = (await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).installationPolicy;
     expect(policy).toMatchObject({ memberRoles: ['owner'] });
     for (const ref of [app.id, app.urn]) {
       await expect(M.joinApp(null, { appRef: ref }, ctxFor(stranger.id)))
-        .rejects.toMatchObject({ extensions: { code: 'SelfJoinNotAllowedError' } });
+        .rejects.toMatchObject({ extensions: { code: 'AppNotFoundError' } });
     }
     expect(await member(stranger.id)).toBeNull();
     expect(await db.appMember.count({ where: { appId: app.id } })).toBe(0);
@@ -74,7 +76,7 @@ describe('#1714: self-join is closed by default', () => {
   ])('refuses when selfJoinRole %s', async (_label, policy) => {
     await setPolicy(policy);
     await expect(M.joinApp(null, { appRef: app.id }, ctxFor(stranger.id)))
-      .rejects.toMatchObject({ extensions: { code: 'SelfJoinNotAllowedError' } });
+      .rejects.toMatchObject({ extensions: { code: 'AppNotFoundError' } });
     expect(await member(stranger.id)).toBeNull();
   });
 
@@ -82,13 +84,13 @@ describe('#1714: self-join is closed by default', () => {
     await setPolicy({ maxMembers: 1, memberRoles: ['member'] });
     await db.appMember.create({ data: { appId: app.id, userId: orgAdmin.id, role: 'member' } });
     await expect(M.joinApp(null, { appRef: app.id }, ctxFor(stranger.id)))
-      .rejects.toMatchObject({ extensions: { code: 'SelfJoinNotAllowedError' } });
+      .rejects.toMatchObject({ extensions: { code: 'AppNotFoundError' } });
   });
 
   it('refuses an App with no installed Agent with the gate, not OrphanAppError', async () => {
     await db.appAgent.deleteMany({ where: { appId: app.id } });
     await expect(M.joinApp(null, { appRef: app.id }, ctxFor(stranger.id)))
-      .rejects.toMatchObject({ extensions: { code: 'SelfJoinNotAllowedError' } });
+      .rejects.toMatchObject({ extensions: { code: 'AppNotFoundError' } });
   });
 
   it('an existing member re-joining a closed App is still a no-op that returns their row', async () => {

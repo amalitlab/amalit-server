@@ -182,15 +182,15 @@ describe('#5978 per door: allowed before the soft delete, refused like a strange
     expect(await audience(platformAdmin, ['ADMIN'])).toMatchObject({ record: true, delete: true });
   });
 
-  it('leaving is untouched by this fix: the self-only arm still works on a live App, and on a deleted organization\'s App the org anchor refuses the removal for everyone (pre-existing, authorizedTx.ts)', async () => {
+  it('leaving: the self-only arm still works on a live App; on a deleted organization\'s App the member no longer reaches it (cor:api:140:02 r10) and the org anchor refuses the administrator, and nothing is removed', async () => {
     const guide = (await db.user.create({ data: { handle: `g5978-${generateId().slice(-10)}`, roles: ['READER'] } })).id;
     await db.appMember.create({ data: { appId: otherOrgAppId, userId: guide, role: 'guide' } });
     expect(await M.removeAppMember({}, { appRef: otherOrgAppId, userRef: guide }, ctx(guide))).toBe(true);
     await deleteOrg();
     const leave = await outcome(() => M.removeAppMember({}, { appRef: appId, userRef: member }, ctx(member)));
     const byAdmin = await outcome(() => M.removeAppMember({}, { appRef: appId, userRef: member }, ctx(platformAdmin, ['ADMIN'])));
-    expect(leave).not.toHaveProperty('ok');
-    expect(leave).toEqual(byAdmin);
+    expect(leave).toEqual({ code: 'NOT_FOUND' });
+    expect(byAdmin).not.toHaveProperty('ok');
     expect(await db.appMember.findUnique({ where: { appId_userId: { appId, userId: member } } })).not.toBeNull();
   });
 });

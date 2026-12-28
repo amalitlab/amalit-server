@@ -3635,6 +3635,15 @@ const restTypeDefs = `#graphql
   }
 
   """
+  #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice a worker's boot-prompt pointer is. OWN: a person
+  set it on that worker. APP: the App-level pointer, written to every worker of the App and Agent whose source is not OWN.
+  """
+  enum BootPromptSource {
+    OWN
+    APP
+  }
+
+  """
   #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: one entry of a served revision's provenance. Ids, revisions and hashes only: never a loc, a
   title, a node or text, so reading provenance hands the caller no included part. pruned is true when that revision is
   no longer retained.
@@ -4203,9 +4212,9 @@ const restTypeDefs = `#graphql
     """
     signatureLint(first: Int = 50, after: String): LintWarningPage
     """
-    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now
-    (set for customised workers only). Null when no pointer is set OR when the caller may not see it (WORKING-STATE
-    field, behind the worker read gate): null is not proof that no pointer exists.
+    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now: its own, or (#8881) the App's
+    pointer an App-level compile wrote to it (see bootPromptSource). Null when no pointer is set OR when the caller may not
+    see it (WORKING-STATE field, behind the worker read gate): null is not proof that no pointer exists.
     """
     bootPromptRef: String
     """
@@ -4214,8 +4223,15 @@ const restTypeDefs = `#graphql
     """
     bootPromptTargetDeleted: Boolean
     """
+    #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice this worker's pointer is: OWN (a person set it on
+    this worker; an App-level compile keeps it) or APP (the App-level pointer, which every App-level compile and
+    setAppAgentBootPrompt write to each worker of the App and Agent whose source is not OWN). Null when no pointer is set
+    or the caller may not see it. Same gate as bootPromptRef.
+    """
+    bootPromptSource: BootPromptSource
+    """
     #2708 — what this worker's NEXT bind would be served now (hrn:node:hadronmemory.com:specs:cor:agt:040:10): its own
-    pointer, else the install's, else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
+    pointer, else the App's (held by its workers since #8881), else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
     exactly when refusal is set and records exactly the revision served names. Only the boot prompt is judged: a bind
     can still be refused for other reasons (a retired worker, a held worker). Null when the caller may not see it (same
     gate as bootPromptRef, WORKING-STATE), which is judged before anything is resolved.
@@ -14908,8 +14924,9 @@ const restTypeDefs = `#graphql
     answer to the call that set it). When the worker is marked and the "at" of its mark is another, the clear is refused with
     WORKER_LEAVE_ALONE_CHANGED and nothing changes. A worker already unmarked answers unchanged. Omitted, a clear
     removes whatever mark is there; an explicit null is the same as omitting it. Sent with leaveAlone: true it is
-    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, so
-    a mark, a clear and a new mark inside one millisecond share an "at", and a clear naming the first removes the last.
+    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, and
+    clearing resets it, so a later mark can reuse an earlier "at" within the same millisecond or after a clock step back.
+    A same-millisecond sequence may also yield different values. A stale clear removes the new mark when the values match.
     """
     expectedLeaveAloneAt: DateTime
   }
@@ -15529,7 +15546,7 @@ const restTypeDefs = `#graphql
     hidden, and an owner may still acknowledge it.
     """
     escalationEndedAt: DateTime
-    "A dark-worker alarm's payload carries its reason (overdue, wake-unacked) and window for every reader; its evidence (lastCheckedAt, oldestWakeAgeSeconds) only for a reader of the worker's internals."
+    "A dark-worker alarm's payload carries its reason (overdue, wake-unacked or terminal-locked: the terminal has been reported locked past the window) and window for every reader; its evidence (lastCheckedAt, oldestWakeAgeSeconds, and for terminal-locked the coded terminalReason and lockedSince) only for a reader of the worker's internals."
     payload: JSON!
     createdAt: DateTime!
     """
@@ -16310,6 +16327,14 @@ const restTypeDefs = `#graphql
     draft_held
     "#6513 (hadron-cli#3880): the host is holding delivery to a Claude Code session held in plan mode. This is a hold, not a fault: the roster shows why the worker is not getting messages, and nothing alarms. Like every reason, it is accepted with locked or dark."
     plan_mode
+    "#9208: the session belongs to another account and the terminal shows that dialog. Reported with status locked, it counts towards the dark-worker alarm (terminal-locked), as do login_required, permission_prompt, trust_folder, menu_or_question, and unrecognized with prompt unknown."
+    account_mismatch
+    "#9208: the agent is at a login dialog."
+    login_required
+    "#9208: the agent waits at a permission prompt."
+    permission_prompt
+    "#9208: the agent asks whether to trust the folder."
+    trust_folder
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."
