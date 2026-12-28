@@ -25,12 +25,6 @@ import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw } from '..
 import { seedTriggerWorld, triggerGrant, workerOf, type TriggerWorld } from '../test/triggerGrantFixtures3483.js';
 import { appRunMutations } from './graphql/schema/resolvers.appRun.js';
 
-/** #8368: the page's own `held` helper, taken from the served script and run, so the test reads the text the signer sees. */
-function heldOf(js: string): (h: { kind: string; id: string; name: string | null }) => string {
-  const m = /const held=(\(h\)=>[^;]+);/.exec(js);
-  if (!m) throw new Error('the served script has no held helper');
-  return new Function(`return ${m[1]};`)() as (h: { kind: string; id: string; name: string | null }) => string;
-}
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -223,10 +217,8 @@ describe('acceptance 1 and 5: asked for, read, signed and used', () => {
     const shown = await proof.json() as any;
     expect(shown, JSON.stringify(shown)).toMatchObject({ outcome: 'open', canSign: true });
     // #8368: every item names its holder by id, the value the signature binds, beside its changeable name
-    expect(shown.view.items.map((i: { holder: unknown }) => i.holder)).toEqual([0, 1].map(() => ({ kind: 'worker', id: w.workerId, name: expect.any(String) })));
-    const js = await (await fetch(`${base}/${PAGE}/ceremony.js`)).text();
-    expect(js).toContain("row(dl,'Held by',held(it.holder));");
-    expect(heldOf(js)({ kind: 'agent', id: 'a-1', name: null })).toBe('(unnamed) (agent, id a-1)');
+    const workerName = (await db.worker.findUniqueOrThrow({ where: { id: w.workerId }, select: { name: true } })).name;
+    expect(shown.view.items.map((i: { holder: unknown }) => i.holder)).toEqual([0, 1].map(() => ({ kind: 'worker', id: w.workerId, name: workerName })));
     expect(shown.view.items.map((i: { summary: string }) => i.summary).sort()).toEqual([`${BEFORE()}${QUOTED}`, `${BEFORE()}"Restart the staging mail relay."`].sort());
     const s = await (await post(id, 'challenge', { grantIds: shown.offered }, cookie, PAGE)).json() as { ceremonyId: string; challenge: string };
     const done = await post(id, 'complete', { ...assertion(s.ceremonyId, s.challenge, manager.passkey, ++counter), grantIds: shown.offered }, cookie, PAGE);

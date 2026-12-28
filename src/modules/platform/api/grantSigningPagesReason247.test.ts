@@ -94,6 +94,14 @@ describe('the one-grant page', () => {
     expect(p.text()).toContain('Held bymax (user, id u-max-01)');
   });
 
+  it('#8368 a holder whose name is gone still shows its id; an id or name that looks like markup is shown as text', async () => {
+    const gone = await open('one', { outcome: 'open', canSign: false, view: { ...oneView(null), holder: { kind: 'app', id: 'a-7', name: null } } });
+    expect(gone.text()).toContain('Held by(unnamed) (app, id a-7)');
+    const marked = await open('one', { outcome: 'open', canSign: false, view: { ...oneView(null), holder: { kind: 'agent', id: '<b>x</b>', name: '<i>n</i>' } } });
+    expect(marked.text()).toContain('Held by<i>n</i> (agent, id <b>x</b>)');
+    expect(marked.document.querySelector('#view b, #view i')).toBeNull();
+  });
+
   it('shows no reason on a grant that can be signed', async () => {
     const p = await open('one', { outcome: 'open', canSign: true, sessionNonce: undefined, view: oneView(null) });
     expect(p.buttons()).toContain('Sign with passkey');
@@ -125,6 +133,12 @@ describe('the selection page', () => {
   it('#8368 each item\'s "Held by" row names the holder by its id beside its name', async () => {
     const p = await open('selection', { outcome: 'open', canSign: true, offered: ['g1'], view: selView([item('g1', 'OFFERED', { unsignableReason: null })]) });
     expect(p.text()).toContain('Held bymax (user, id u-max-01)');
+  });
+
+  it('#8368 an item whose holder name is gone still shows its id, and markup in it is text', async () => {
+    const p = await open('selection', { outcome: 'open', canSign: true, offered: ['g1'], view: selView([item('g1', 'OFFERED', { unsignableReason: null, holder: { kind: 'worker', id: '<b>w</b>', name: null } })]) });
+    expect(p.text()).toContain('Held by(unnamed) (worker, id <b>w</b>)');
+    expect(p.document.querySelector('#view b')).toBeNull();
   });
 
   it('falls back to the page\'s own note for an item with no reason', async () => {

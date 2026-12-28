@@ -26,6 +26,7 @@ import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
 import { ceremonyShell } from '../../auth/api/ceremonyShell.js';
 import { brandNameJs } from '../../../shared/lib/brandName.js';
+import { HOLDER_LINE_JS } from './grantSigningHolderLine.js';
 import { GRANT_SIGN_TTL_SECONDS } from '../lib/signing/grantCeremony.js';
 import {
   completeGrantSelectionSigning, currentGrantSelectionSigningChallenge, declineGrantSelectionSigning,
@@ -99,8 +100,7 @@ const reasonOf=(r)=>typeof r==='string'&&r!==''?r:null;
 function ended(state,reason){const w={COMPLETED:'These grants were already signed.',DECLINED:'This request was declined.',EXPIRED:'This request has expired.',STALE:'The grants changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
  const why=reasonOf(reason);finish('This request has ended',why!==null?why:(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
 function row(dl,k,v){dl.appendChild(el('dt',k));dl.appendChild(el('dd',v));}
-// #8368: the holder by its id, which the signature binds, beside its name, which can change.
-const held=(h)=>(h.name||'(unnamed)')+' ('+h.kind+', id '+h.id+')';
+${HOLDER_LINE_JS}
 const OUT={ACTIVATED:'signed and now active',STALE:'not signed: it changed or ended after this was requested',EXPIRED:'not signed: it has expired',SIGNER_NOT_ELIGIBLE:'not signed: you can no longer issue it',SECRET_AUTO_DELETE_NEEDS_LIMIT:'not signed: a secret grant that deletes its secret needs a limit',SECRET_PROTECTED_TWO_PERSON_REQUIRED:'not signed: a protected secret needs a different person to hold it'};
 function render(out){
  view.replaceChildren();start.hidden=true;view.hidden=false;setTitle('Review and sign grants');
@@ -114,7 +114,7 @@ function render(out){
   const note=it.status==='OFFERED'?null:reasonOf(it.unsignableReason)!==null?reasonOf(it.unsignableReason):it.status==='ENDED'?'This grant can no longer be signed ('+(it.endedState||'ended')+').':'This grant is not shown and will not be signed: you cannot read everything it refers to, or its text cannot be written from its values.';
   sec.appendChild(el('p',it.status==='OFFERED'?it.summary:(note),'terms'));
   const dl=el('dl');
-  row(dl,'Held by',held(it.holder));
+  row(dl,'Held by',holderLine(it.holder));
   row(dl,'Starts',it.startsAt?stamp(new Date(it.startsAt)):'When signed');
   row(dl,'Ends',it.expiresAt?stamp(new Date(it.expiresAt)):'No end date');
   row(dl,'Uses',it.maxUses===null?'No limit':String(it.maxUses));
