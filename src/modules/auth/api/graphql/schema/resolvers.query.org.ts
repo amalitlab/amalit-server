@@ -1,6 +1,6 @@
 import { authNeeds } from '../../../needs.js';
 import { requireRole } from '../../../lib/auth/platformRole.js';
-import { readApprovedUserMergeConsent, mergeConsentRequired } from '../../../lib/userMergeConsent.js';
+import { readApprovedUserMergeConsent, mergeConsentRequired, mergeApprovalsStillEnough, MERGE_STRONG_SIGN_IN_REQUIRED } from '../../../lib/userMergeConsent.js';
 import { planUserMerge } from '../../../controller/operations/mergeUsersPlan.js';
 import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openSignInsWhere } from '../../../lib/userMergeEffects.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
@@ -61,7 +61,10 @@ export const orgQueries = {
                  (SELECT count(*)::int FROM auth_codes WHERE ${droppedCodesWhere(sourceId)}) AS "authCodes",
                  (SELECT count(*)::int FROM auth_handoff_codes WHERE ${droppedCodesWhere(sourceId)}) AS "handoffCodes"`,
       ]);
+      // #9068: the refusal the merge would give for an approval no longer enough, shown before it runs; count 1, naming no side.
+      const approvalsEnough = await mergeApprovalsStillEnough(ctx.db, source, target, consent);
       const blockers = [
+        ...(approvalsEnough ? [] : [{ code: MERGE_STRONG_SIGN_IN_REQUIRED, count: 1 }]),
         ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
         ...(alarmCount ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarmCount }] : []),
       ];

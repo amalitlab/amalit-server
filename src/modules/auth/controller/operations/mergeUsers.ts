@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
-import { consumeUserMergeConsent, mayStartUserMerge, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
+import { consumeUserMergeConsent, mayStartUserMerge, mergeApprovalsStillEnough, mergeConsentAlreadyApplied, strongSignInRequired } from '../../lib/userMergeConsent.js';
 import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChainCount, openSignInsWhere } from '../../lib/userMergeEffects.js';
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
@@ -569,6 +569,10 @@ async function runMergeTxn(
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
     await assertDashboardTilesFresh(tx, db, sourceUserId, targetUserId);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
+    // #9068 (cor:api:010:02, Proposed: build as stated): each approval judged again against its account as it is now,
+    // on the rows held FOR UPDATE above. A refusal rolls the whole transaction back, the spent proof included, so
+    // nothing moves and the account approves again.
+    if (!(await mergeApprovalsStillEnough(tx, source, target, consent.consentReceipt))) throw strongSignInRequired();
     await refuseUsersInOpenAlarmChains(tx, sourceUserId, targetUserId);
 
     const plan = planUserMerge(source, target);
