@@ -14,19 +14,19 @@
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { computeDueWakes } from '../../team/lib/tickers/dueWakes.js';
-import { appendChatMessage } from './chatRoot.js';
-import { ensureChannelWithRoot } from './channels.js';
-import { advanceReadState, readStateIncarnations, readStatesFor, stampChannelCheck, stampChannelResponse } from './channelReadState.js';
-import { loadWorkerCheckStatuses } from './workerCheckStatus.js';
-import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { computeDueWakes } from './dueWakes.js';
+import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { advanceReadState, readStateIncarnations, readStatesFor, stampChannelCheck, stampChannelResponse } from '../../../platform/lib/channelReadState.js';
+import { loadWorkerCheckStatuses } from '../../../platform/lib/workerCheckStatus.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 
-vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
@@ -203,7 +203,7 @@ describe('#8886 an Agent-in-App cursor goes to the member row of the Agent\'s fi
 });
 
 describe('#8886 the migration copies what is there, and the dry run names what it drops', () => {
-  const read = (p: string) => readFileSync(new URL(`../../../../prisma/${p}`, import.meta.url), 'utf8');
+  const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
   const MIGRATION = 'migrations/20261228120000_channel_member_marks/migration.sql';
   const run = async (sql: string) => {
     const c = new Client({ connectionString: process.env.DATABASE_URL });

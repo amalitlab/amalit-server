@@ -1,5 +1,5 @@
 -- amalit-server#8886 (#6382 piece 2, slice C3a): the read mark lives on the Channel member row (plan B1, B6). One source, shipped verbatim
--- by migration 20261228120000_channel_member_marks (pinned by src/modules/platform/lib/channelMemberMarks8886.test.ts). Every statement is
+-- by migration 20261228120000_channel_member_marks (pinned by src/modules/team/lib/tickers/channelMemberMarks8886.test.ts). Every statement is
 -- idempotent. After channel-member-invariants.sql.
 --
 -- Until the contract slice (C8) both homes are written: `channel_read_states` stays current as the backup a rollback needs, and
@@ -13,7 +13,7 @@
 -- an Agent with no such Worker writes no member row.
 
 CREATE OR REPLACE FUNCTION channel_member_mark_from_read_state(rs channel_read_states)
-RETURNS void LANGUAGE plpgsql AS $$
+RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE target text;
 BEGIN
   IF rs.worker_id IS NOT NULL THEN
@@ -47,7 +47,7 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION channel_member_mark_trigger_8886()
-RETURNS trigger LANGUAGE plpgsql AS $$
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   PERFORM channel_member_mark_from_read_state(NEW);
   RETURN NULL;
