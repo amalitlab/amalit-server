@@ -31,11 +31,18 @@ describe('detach-transferred-triggers: option guards', { timeout: 120_000 }, () 
   const stillOpen = async () => (await db.triggerDetachment.findUniqueOrThrow({ where: { id: recordId } })).reattachedAt === null;
 
   it.each([
-    [['reattach', '--actor', 'x', '--apply', '--id'], '--id needs a value'],
-    [['reattach', '--actor', 'x', '--apply', '--id', '--apply'], '--id needs a value'],
-    [['detach', '--actor', '--apply'], '--actor needs a value'],
+    [['reattach', '--actor', 'x', '--apply', '--id'], 'argument missing'],
+    [['reattach', '--actor', 'x', '--apply', '--id', '--apply'], 'ambiguous'],
+    [['detach', '--actor', '--apply'], 'ambiguous'],
+    [['reattach', '--actor', 'x', '--apply', '--ids', 'whatever'], "Unknown option '--ids'"], // a mistyped filter is not "no filter"
+    [['reattach', '--actor', 'x', '--apply', '--id=whatever'], 'no open detachment record: whatever'],
+    [['reattach', '--actor', 'x', '--apply', '--actr', 'x'], "Unknown option '--actr'"],
+    [['reattach', '--actor', 'x', '--apply'], 'needs --id <detachmentId> (repeatable) or --all'], // nothing is re-attached by default
+    [['reattach', '--actor', 'x', '--apply', '--all', '--id', 'a'], 'do not go together'],
     [['reattach', '--actor', 'x', '--apply', '--id', 'no-such-record'], 'no open detachment record: no-such-record'],
-    [['reattach', '--apply'], '--actor <who> is required'],
+    [['detach', '--actor', 'x', '--apply', '--id', 'a'], 'detach takes --actor and --apply only'],
+    [['list', '--apply'], 'list takes no options'],
+    [['reattach', '--apply', '--all'], '--actor <who> is required'],
   ])('%j is refused (%s) and re-attaches nothing', (args, message) => {
     const r = run(args);
     expect(r.code).toBe(1);
@@ -43,7 +50,7 @@ describe('detach-transferred-triggers: option guards', { timeout: 120_000 }, () 
   });
 
   it('after every refusal the open record is still open', async () => {
-    run(['reattach', '--actor', 'x', '--apply', '--id']);
+    for (const args of [['--id'], ['--ids', 'x'], ['--id=x'], []]) run(['reattach', '--actor', 'x', '--apply', ...args]);
     expect(await stillOpen()).toBe(true);
   });
 });

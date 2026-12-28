@@ -262,7 +262,7 @@ describe('(b) the re-attach', () => {
     await seed();
     const before = await triggerRows();
     await detachLeftBehindTriggers(db, opts);
-    const report = await reattachDetachedTriggers(db, { actor: 'op:undo', now: new Date('2026-12-31T00:00:00Z') });
+    const report = await reattachDetachedTriggers(db, { allowMemoryElsewhere: true, actor: 'op:undo', now: new Date('2026-12-31T00:00:00Z') });
     expect(report.results.map((r) => r.note)).toEqual(Array(6).fill('restored'));
     const strip = (rows: ReturnType<typeof JSON.parse>) => JSON.parse(JSON.stringify(rows, (k, v) => (k === 'updatedAt' || k === 'updatedBy' ? undefined : v)));
     expect(strip(await triggerRows())).toEqual(strip(before));
@@ -273,9 +273,9 @@ describe('(b) the re-attach', () => {
   it('a second re-attach is a no-op, and a later detach opens a fresh record', async () => {
     await seed();
     await detachLeftBehindTriggers(db, opts);
-    await reattachDetachedTriggers(db, { actor: 'op:undo' });
+    await reattachDetachedTriggers(db, { allowMemoryElsewhere: true, actor: 'op:undo' });
     const after = [await triggerRows(), await db.triggerDetachment.findMany({ orderBy: { id: 'asc' } })];
-    expect((await reattachDetachedTriggers(db, { actor: 'op:undo' })).results).toEqual([]);
+    expect((await reattachDetachedTriggers(db, { allowMemoryElsewhere: true, actor: 'op:undo' })).results).toEqual([]);
     expect([await triggerRows(), await db.triggerDetachment.findMany({ orderBy: { id: 'asc' } })]).toEqual(after);
     expect((await detachLeftBehindTriggers(db, opts)).detached).toHaveLength(6);
     expect(await db.triggerDetachment.count()).toBe(12);
@@ -288,7 +288,7 @@ describe('(b) the re-attach', () => {
     await db.webFetchPollBinding.update({ where: { jobId: s.poll.jobId }, data: { cancelledAt: laterCancel } });
     await db.agentSchedule.update({ where: { id: s.byId.id }, data: { deletedAt: new Date() } });
     await db.agentSchedule.update({ where: { id: s.disabled.id }, data: { enabled: true } }); // prior state false: not ours to change
-    const report = await reattachDetachedTriggers(db, { actor: 'op:undo' });
+    const report = await reattachDetachedTriggers(db, { allowMemoryElsewhere: true, actor: 'op:undo' });
     const note = (kind: string, id: string) => report.results.find((r) => r.kind === kind && r.triggerId === id)?.note;
     expect(note('poll', s.poll.jobId)).toBe('changed-since-detach');
     expect(note('schedule', s.byId.id)).toBe('trigger-gone');
@@ -305,7 +305,7 @@ describe('(b) the re-attach', () => {
     await db.agentSchedule.update({ where: { id: s.byUrn.id }, data: { enabled: true } });
     await db.agentSchedule.update({ where: { id: s.byUrn.id }, data: { enabled: false } });
     await db.agentWebhook.update({ where: { id: s.hook.id }, data: { name: 'renamed since' } }); // any write since the detach
-    const report = await reattachDetachedTriggers(db, { actor: 'op:undo' });
+    const report = await reattachDetachedTriggers(db, { allowMemoryElsewhere: true, actor: 'op:undo' });
     const note = (kind: string, id: string) => report.results.find((r) => r.kind === kind && r.triggerId === id)?.note;
     expect(note('schedule', s.byUrn.id)).toBe('changed-since-detach');
     expect(note('webhook', s.hook.id)).toBe('changed-since-detach');
@@ -313,11 +313,25 @@ describe('(b) the re-attach', () => {
     expect(note('schedule', s.byId.id)).toBe('restored');
   });
 
+  it('by default puts nothing back while the Memory is with another organization, and does once it is back', async () => {
+    const s = await seed();
+    await detachLeftBehindTriggers(db, opts);
+    const before = [await triggerRows(), await db.triggerDetachment.findMany({ orderBy: { id: 'asc' } })];
+    const refused = await reattachDetachedTriggers(db, { actor: 'op:undo' });
+    expect(refused.results.map((r) => r.note)).toEqual(Array(6).fill('memory-still-elsewhere'));
+    expect([await triggerRows(), await db.triggerDetachment.findMany({ orderBy: { id: 'asc' } })]).toEqual(before); // nothing changed, records still open
+    await db.agentSchedule.deleteMany({ where: { organizationId: dest.id } });
+    expect((await transfer(src.id)).applied).toBe(true); // the Memory is back with the organization
+    const done = await reattachDetachedTriggers(db, { actor: 'op:undo' });
+    expect(done.results.map((r) => r.note)).toEqual(Array(6).fill('restored'));
+    expect((await db.agentWebhook.findUniqueOrThrow({ where: { id: s.hook.id } })).enabled).toBe(true);
+  });
+
   it('re-attaches only the records named', async () => {
     const s = await seed();
     await detachLeftBehindTriggers(db, opts);
     const one = await db.triggerDetachment.findFirstOrThrow({ where: { kind: 'webhook', triggerId: s.hook.id } });
-    const report = await reattachDetachedTriggers(db, { actor: 'op:undo', detachmentIds: [one.id] });
+    const report = await reattachDetachedTriggers(db, { allowMemoryElsewhere: true, actor: 'op:undo', detachmentIds: [one.id] });
     expect(report.results).toHaveLength(1);
     expect((await db.agentWebhook.findUniqueOrThrow({ where: { id: s.hook.id } })).enabled).toBe(true);
     expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: s.byUrn.id } })).enabled).toBe(false);

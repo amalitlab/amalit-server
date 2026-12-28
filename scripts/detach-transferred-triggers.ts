@@ -3,7 +3,7 @@
  *
  *   pnpm tsx scripts/detach-transferred-triggers.ts list
  *   pnpm tsx scripts/detach-transferred-triggers.ts detach   --actor <who> [--apply]
- *   pnpm tsx scripts/detach-transferred-triggers.ts reattach --actor <who> [--apply] [--id <detachmentId> ...]
+ *   pnpm tsx scripts/detach-transferred-triggers.ts reattach --actor <who> (--all | --id <detachmentId> ...) [--allow-memory-elsewhere] [--apply]
  *
  * `list` reads and writes nothing. `detach` and `reattach` are a dry run (they print what they would do) until `--apply`.
  * It runs against the DATABASE_URL it is given: this file authorizes no production run. A production read and a production
@@ -11,6 +11,7 @@
  * Output names organizations, Apps and triggers of the source organizations: keep it inside the operator's own tooling.
  */
 import '../src/composition/hooks.js';
+import { parseArgs } from 'node:util';
 import { db } from '../src/shared/integrations/db/client.js';
 import { isEmailSenderConfigured } from '../src/modules/auth/auth/email.js';
 import { tellOwnersByEmail } from '../src/modules/platform/lib/triggers/detachNotice.js';
@@ -18,38 +19,33 @@ import {
   detachLeftBehindTriggers, listLeftBehindTriggers, reattachDetachedTriggers,
 } from '../src/modules/platform/lib/triggers/transferredTriggers.js';
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  if (i < 0) return undefined;
-  const value = process.argv[i + 1];
-  if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`); // `--actor --apply` is not the actor "--apply"
-  return value;
-}
-/** Every value of a repeatable option; an option with no value (or one that starts with --) is an error, never "no filter". */
-function all(name: string): string[] {
-  const values: string[] = [];
-  process.argv.forEach((a, i) => {
-    if (a !== `--${name}`) return;
-    const value = process.argv[i + 1];
-    if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`);
-    values.push(value);
-  });
-  return values;
-}
+// A strict parser: an option it does not know (`--ids`, `--id=x`, `--actr`), a value that looks like an option (`--actor --apply`)
+// and a missing value are errors, never "no filter". Nothing is re-attached by default: name `--id` records, or say `--all`.
+const parse = () => parseArgs({
+  args: process.argv.slice(2), allowPositionals: true, strict: true,
+  options: {
+    actor: { type: 'string' }, apply: { type: 'boolean' }, all: { type: 'boolean' }, id: { type: 'string', multiple: true },
+    'allow-memory-elsewhere': { type: 'boolean' },
+  },
+});
 
 async function main(): Promise<void> {
-  const mode = process.argv[2];
-  const apply = process.argv.includes('--apply');
+  const { values: opts, positionals } = parse();
+  const mode = positionals[0];
+  const apply = opts.apply === true;
+  if (positionals.length > 1) throw new Error(`unexpected argument: ${positionals.slice(1).join(' ')}`);
   if (mode === 'list') {
+    if (opts.actor || opts.apply || opts.all || opts.id || opts['allow-memory-elsewhere']) throw new Error('list takes no options');
     const rows = await listLeftBehindTriggers(db);
     console.log(JSON.stringify(rows, null, 2));
     console.error(`${rows.length} trigger(s) left on a source organization (${rows.filter((r) => r.detached).length} already detached)`);
     return;
   }
-  if (mode !== 'detach' && mode !== 'reattach') throw new Error('usage: list | detach --actor <who> [--apply] | reattach --actor <who> [--apply] [--id <detachmentId>]');
-  const actor = arg('actor');
+  if (mode !== 'detach' && mode !== 'reattach') throw new Error('usage: list | detach --actor <who> [--apply] | reattach --actor <who> (--all | --id <detachmentId> ...) [--allow-memory-elsewhere] [--apply]');
+  const actor = opts.actor;
   if (!actor) throw new Error('--actor <who> is required: it is recorded with every change');
   if (mode === 'detach') {
+    if (opts.id || opts.all || opts['allow-memory-elsewhere']) throw new Error('detach takes --actor and --apply only');
     if (apply && !isEmailSenderConfigured()) console.error('No mail sender is configured: the owners are told in the App log only.');
     const report = await detachLeftBehindTriggers(db, {
       actor, dryRun: !apply, notifyOwners: apply && isEmailSenderConfigured() ? tellOwnersByEmail(db) : undefined,
@@ -62,7 +58,9 @@ async function main(): Promise<void> {
     }
     return;
   }
-  const ids = all('id');
+  const ids = opts.id ?? [];
+  if (ids.length === 0 && !opts.all) throw new Error('reattach needs --id <detachmentId> (repeatable) or --all');
+  if (ids.length > 0 && opts.all) throw new Error('--id and --all do not go together');
   if (ids.length > 0) {
     const open = new Set((await db.triggerDetachment.findMany({ where: { id: { in: ids }, reattachedAt: null }, select: { id: true } })).map((r) => r.id));
     const unknown = ids.filter((id) => !open.has(id));
@@ -77,7 +75,7 @@ async function main(): Promise<void> {
     console.error(`would re-attach ${open.length}`);
     return;
   }
-  const { results } = await reattachDetachedTriggers(db, { actor, detachmentIds: ids.length ? ids : undefined });
+  const { results } = await reattachDetachedTriggers(db, { actor, detachmentIds: ids.length ? ids : undefined, allowMemoryElsewhere: opts['allow-memory-elsewhere'] === true });
   console.log(JSON.stringify(results, null, 2));
   console.error(`re-attached ${results.length}`);
 }

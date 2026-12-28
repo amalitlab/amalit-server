@@ -149,6 +149,13 @@ export interface DetachReport {
   orgsWithoutOwners: string[];
 }
 
+/** The table of a Schedule or a Webhook; anything else is a bug, not a webhook. */
+function triggerTable(kind: string): 'agent_schedules' | 'agent_webhooks' {
+  if (kind === 'schedule') return 'agent_schedules';
+  if (kind === 'webhook') return 'agent_webhooks';
+  throw new Error(`no trigger table for kind ${kind}`);
+}
+
 const isUniqueViolation = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002';
 
 async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o: Required<Pick<DetachOptions, 'actor' | 'now'>>): Promise<string | null> {
@@ -159,7 +166,7 @@ async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o
     if (r.length === 0) return 'gone';
     prior = { cancelledAt: null };
   } else {
-    const table = row.kind === 'schedule' ? 'agent_schedules' : 'agent_webhooks';
+    const table = triggerTable(row.kind);
     const r = await tx.$queryRawUnsafe<Array<{ enabled: boolean }>>(
       `SELECT enabled FROM ${table} WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL FOR UPDATE`, row.id, row.organizationId);
     if (r.length === 0) return 'gone';
@@ -225,16 +232,23 @@ export async function detachLeftBehindTriggers(db: PrismaClient, options: Detach
   return report;
 }
 
-export interface ReattachResult { detachmentId: string; kind: TriggerKind; triggerId: string; note: 'restored' | 'trigger-gone' | 'changed-since-detach' }
+export interface ReattachResult {
+  detachmentId: string; kind: TriggerKind; triggerId: string;
+  /** `memory-still-elsewhere`: nothing was changed and the record stays open. */
+  note: 'restored' | 'trigger-gone' | 'changed-since-detach' | 'memory-still-elsewhere';
+}
 
 /**
  * Put the prior state back for every open detachment (or the ones named). Only where the trigger still holds what the
  * detach set: a trigger the source organization has since enabled, cancelled or deleted is left as it is and the record
  * says why. A Schedule keeps its stored next run, so an overdue one runs once, as after any pause.
+ *
+ * A trigger whose Memory is still with another organization is NOT put back (`memory-still-elsewhere`, the record stays open):
+ * putting it back re-creates the run the detach removed. `allowMemoryElsewhere` is the operator's explicit undo of that.
  */
 export async function reattachDetachedTriggers(
   db: PrismaClient,
-  options: { actor: string; now?: Date; detachmentIds?: string[] },
+  options: { actor: string; now?: Date; detachmentIds?: string[]; allowMemoryElsewhere?: boolean },
 ): Promise<{ results: ReattachResult[] }> {
   const now = options.now ?? new Date();
   const open = await db.triggerDetachment.findMany({
@@ -243,6 +257,10 @@ export async function reattachDetachedTriggers(
   const results: ReattachResult[] = [];
   for (const rec of open) {
     const note = await db.$transaction(async (tx): Promise<ReattachResult['note'] | null> => {
+      if (!options.allowMemoryElsewhere) {
+        const memory = await tx.memory.findUnique({ where: { id: rec.memoryId }, select: { organizationId: true } });
+        if (!memory || memory.organizationId !== rec.organizationId) return 'memory-still-elsewhere';
+      }
       // Claim the record first: a concurrent re-attach finds it closed.
       const claim = await tx.triggerDetachment.updateMany({
         where: { id: rec.id, reattachedAt: null }, data: { reattachedAt: now, reattachedBy: options.actor, reattachNote: 'pending' },
@@ -259,7 +277,7 @@ export async function reattachDetachedTriggers(
           outcome = 'restored';
         } else outcome = 'changed-since-detach';
       } else {
-        const table = rec.kind === 'schedule' ? 'agent_schedules' : 'agent_webhooks';
+        const table = triggerTable(rec.kind);
         const rows = await tx.$queryRawUnsafe<Array<{ enabled: boolean; updated_at: Date | null }>>(
           `SELECT enabled, updated_at FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, rec.triggerId);
         // Untouched since the detach: switched off AND last written by it. `enabled` alone cannot tell an organization's own
