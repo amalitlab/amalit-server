@@ -25,6 +25,24 @@ const candidateWhere: Prisma.WorkerWhereInput = {
   OR: [{ name: null }, { strandedAt: null, retiredAt: null }],
 };
 
+/** {@link hiddenAmongWorkers} reads id, agentId, name, viaImportOfAgentId, strandedAt and retiredAt: a caller that selects its App's Workers anyway adds them (one query less). */
+
+/** {@link candidateWhere} as a predicate on a row already read. */
+function isCandidate(w: { name: string | null; viaImportOfAgentId: string | null; strandedAt: Date | null; retiredAt: Date | null }): boolean {
+  return w.viaImportOfAgentId !== null && (w.name === null || (w.strandedAt === null && w.retiredAt === null));
+}
+
+/** The ids among Workers of one App the caller already read (with {@link licenceCandidateSelect}) that an ordinary reader must not see. */
+export async function hiddenAmongWorkers(
+  db: Db, appId: string,
+  workers: ReadonlyArray<{ id: string; agentId: string; name: string | null; viaImportOfAgentId: string | null; strandedAt: Date | null; retiredAt: Date | null }>,
+): Promise<Set<string>> {
+  const candidates = workers.filter(isCandidate);
+  if (candidates.length === 0) return new Set();
+  const usable = new Set((await listAppInstallations(db, appId)).map((i) => i.agentId));
+  return new Set(candidates.filter((w) => !usable.has(w.agentId)).map((w) => w.id));
+}
+
 /** The ids among an App's Workers that an ordinary reader must not see (see the file comment). */
 export async function unlicensedDerivedWorkerIds(db: Db, appId: string): Promise<Set<string>> {
   const candidates: Candidate[] = await db.worker.findMany({ where: { appId, ...candidateWhere }, select: { id: true, appId: true, agentId: true } });
