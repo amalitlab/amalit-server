@@ -30,38 +30,27 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
     : { channelId_workerId: { channelId, workerId: who.workerId! } };
 }
 
-/** #6382 open question 17 (recommended No, built fail-closed while Holger answers): a self-join met a removal by someone else. */
-export class RemovedBySomeoneElseError extends Error {
-  constructor() {
-    super('CHANNEL_MEMBER_REMOVED');
-    this.name = 'RemovedBySomeoneElseError';
-  }
-}
-
 /**
  * Make `who` an active member of the Channel, or return their row when they already are. A row left by leaving or a
  * removal comes back with `removedAt` cleared and its read mark kept; `settings` apply to a new or returning row only.
  *
- * `selfJoin` (the person joining by themself): a row removed by someone else does not come back
- * ({@link RemovedBySomeoneElseError}); only a writer's add restores it. A row the person left themself does. The test
- * is part of the restoring write, so a removal that lands between the read and the write is honoured too.
+ * Coming back after a removal (QAMC = no, Holger 2026-12-28, amalit-server#9244): anyone whose row was removed may come
+ * back, by themself or by a writer's add, whoever removed them. DEFERRED, not a bug: Holger will rule on how a person is
+ * blocked; a block belongs in the restoring write below, so a removal racing the return is judged in the same statement.
  */
 export async function ensureChannelMember(
   db: DbClient,
   head: ChannelHead,
   who: Participant,
-  settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null; selfJoin?: boolean },
+  settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
 ): Promise<ChannelMember> {
   const where = participantWhere(head.channelId, who);
   const existing = await db.channelMember.findUnique({ where });
   if (existing && !existing.removedAt) return existing;
   if (existing) {
-    const selfOnly: Prisma.ChannelMemberWhereInput = settings.selfJoin && who.userId
-      ? { OR: [{ removedBy: null }, { removedBy: who.userId }] }
-      : {};
     // Only the row that is still removed comes back: a concurrent return finds it already active and is the no-op.
-    const { count } = await db.channelMember.updateMany({
-      where: { id: existing.id, removedAt: { not: null }, ...selfOnly },
+    await db.channelMember.updateMany({
+      where: { id: existing.id, removedAt: { not: null } },
       data: {
         removedAt: null,
         removedBy: null,
@@ -71,10 +60,7 @@ export async function ensureChannelMember(
         addedBy: settings.addedBy,
       },
     });
-    const row = await db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
-    // Nothing restored and the row is still removed: the self-join met someone else's removal.
-    if (count === 0 && row.removedAt) throw new RemovedBySomeoneElseError();
-    return row;
+    return db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
   }
   try {
     return await db.channelMember.create({
