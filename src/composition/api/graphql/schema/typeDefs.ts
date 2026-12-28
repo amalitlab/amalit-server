@@ -245,7 +245,7 @@ const restTypeDefs = `#graphql
 
   """
   #8888 (#6382 C4): one participant of one Channel, a person or a Worker. Membership never grants reading or
-  writing: the host memory's gates still decide both (cor:acl:030:01). \`canPost\` is false for a person who could
+  writing: the host memory's gates still decide both. \`canPost\` is false for a person who could
   only read the host memory when they joined or were added; a post needs an active membership AND the memory's
   write gate. \`active\` false is a paused member.
   """
@@ -12324,7 +12324,7 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join (QAGQ = A). A person who
+    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
     can only read it joins with \`canPost\` false. A Worker never joins by itself
     (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
     returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else

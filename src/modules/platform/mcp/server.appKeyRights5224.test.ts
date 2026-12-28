@@ -357,6 +357,9 @@ const READ_DOORS: Door[] = [
   // #5614: the doors that name a log, channel or chat by an argument named for it (not memory, node or a bare ref).
   g('questions(logRef)', 'query($r: ID) { questions(logRef: $r) { total items { id title } } }', (t) => ({ r: node(t, 'questions') })),
   g('channelMessages', 'query($r: ID!) { channelMessages(channelRef: $r) { total items { seq body } } }', (t) => ({ r: t.channelId })),
+  // #8888: the caller's own member row; the owner reaches her Channel (her row, or null), a stranger gets the no-match answer.
+  g('myChannelMembership', 'query($r: ID!) { myChannelMembership(channelRef: $r) { id } }', (t) => ({ r: t.channelId }),
+    { reach: (out) => /"myChannelMembership":(null|\{"id")/.test(out) }),
   g('channelMessageSearch', 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', (t) => ({ r: t.channelId }),
     { reach: (out) => out.includes('"nodeId"') }),
   g('chatHistory', 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', (t) => ({ r: t.chatId })),
