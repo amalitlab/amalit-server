@@ -252,10 +252,10 @@ export async function installAgentIntoAppCore(
       // #8876 (#6382 W3, plan 4.2): the install makes the pair's default Worker, or revives the ones its last uninstall retired,
       // under the install lock and the pair lock, before the grant requests (whose rows are the last locks this act takes).
       await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
-      // #8920 E003 P2: the agents this one imports are installed here by derivation again (or still), so their Workers record it
-      // and a strand a previous uninstall of this parent left is cleared. Marker and strand only: W5 (#8878) makes derived Workers.
+      // #8878 (#6382 W5) and #8920 E003 P2: the agents this one imports are installed here by derivation now, so each has a Worker:
+      // made when it has none, its marker recording the importer, and a strand a previous uninstall of this parent left cleared.
       for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
-        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'strand' });
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
       }
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
       fullReport = await writeInstallGrantRequests(tx, {
