@@ -7,7 +7,7 @@
  * 1. the tool list: exactly `core`'s 54 tools (51 with `PASSKEY_SIGNING_ENABLED` off), named here, both ways; every name is one
  *    the full server lists, with the same description and input schema; the full server still lists what this one lacks;
  * 2. no tool of an absent module, and none the full server registers outside `core`'s manifest: a call answers as an unknown
- *    tool does on the full server; a former name (`hadron_find_nodes`) is served as the current one;
+ *    tool does on the full server; a former name is served as the current one;
  * 3. the work, through `/mcp` with a user API key on an empty database: create a memory, create a node, read it, find it; each
  *    answer matches the full server's for the same calls;
  * 4. the same refusals as the full server (cor:api:260:01): no credential, an unknown, a revoked and an App key, a BILLING-only
@@ -237,7 +237,7 @@ describe('#6899 PR 5: no tool of an absent module', () => {
 
   it('serves a former name as the current one, as the full server does', async () => {
     for (const base of [fullUrl, on.url]) {
-      const former = await toolAnswer(base, tokens.key, 'hadron_list_memories');
+      const former = await toolAnswer(base, tokens.key, 'hadron_list_memories'); // rename:keep
       const current = await toolAnswer(base, tokens.key, 'amalit_list_memories');
       expect(former, base).toEqual(current);
       expect(current).toMatchObject({ text: expect.stringContaining('memories') });
