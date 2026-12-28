@@ -170,11 +170,36 @@ export function readCheckoutFile(root: string, path: string): string {
   }
 }
 
+/**
+ * The one way a checkout file is opened to be overwritten (`writeCheckoutFile`, `copyCheckoutPath`). It is opened without O_TRUNC and
+ * checked on the descriptor (a regular file with one link) before it is cut, so a destination that is hard-linked elsewhere is refused
+ * with the typed refusal and the other link is left as it was. Non-blocking: a leaf swapped for a pipe after an up-front check is
+ * refused (ENXIO with no reader, the descriptor check with one), never waited on. The caller closes the descriptor it gets back.
+ */
+function openForOverwrite(target: string, mode: number): number {
+  let fd: number;
+  try {
+    fd = openNoFollow(target, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, mode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENXIO') throw new UnsafeCheckoutPathError();
+    throw err;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink > 1) throw new UnsafeCheckoutPathError();
+    ftruncateSync(fd, 0);
+  } catch (err) {
+    closeSync(fd);
+    throw err;
+  }
+  return fd;
+}
+
 export function writeCheckoutFile(root: string, path: string, content: string): void {
   requireNoFollow();
   confinedCheckoutPath(root, path);
   ensureCheckoutDirectory(root, dirname(path));
-  const fd = openNoFollow(confinedCheckoutPath(root, path), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o666);
+  const fd = openForOverwrite(confinedCheckoutPath(root, path), 0o666);
   try {
     writeFileSync(fd, content, 'utf8');
   } finally {
@@ -243,21 +268,8 @@ function copyValidatedEntry(root: string, source: string, destination: string): 
     if (!fstatSync(input).isFile()) throw new UnsafeCheckoutPathError();
     ensureCheckoutDirectory(root, dirname(destination));
     confinedCheckoutPath(root, destination);
-    // Non-blocking, like the source: a leaf swapped for a pipe after the up-front check is refused (ENXIO with no reader, the
-    // descriptor check with one), never waited on.
-    let output: number;
+    const output = openForOverwrite(confinedCheckoutPath(root, destination), stat.mode & 0o777);
     try {
-      output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, stat.mode & 0o777);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENXIO') throw new UnsafeCheckoutPathError();
-      throw err;
-    }
-    try {
-      // Opened without O_TRUNC: a destination with another hard link would be written through to that link's file, which may
-      // sit outside the checkout. Refuse it before anything is cut, then truncate the descriptor we checked.
-      const outStat = fstatSync(output);
-      if (!outStat.isFile() || outStat.nlink > 1) throw new UnsafeCheckoutPathError();
-      ftruncateSync(output, 0);
       writeFileSync(output, readFileSync(input));
     } finally {
       closeSync(output);

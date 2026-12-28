@@ -61,6 +61,7 @@ import {
   sendMagicLink,
   TOKEN_EXPIRY_MINUTES,
 } from './email.js';
+import { buildReviewCodeRateLimit, isReviewDemoEmail, reviewDemoUserFor } from './reviewDemo.js';
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
@@ -81,7 +82,6 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
-import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
@@ -1695,64 +1695,6 @@ function sendCodePage(res: Response, shown: { kind: 'code' | 'address'; value: s
  */
 
 /**
- * App Review demo bypass (approved by Holger 2026-07-27: a curated,
- * trackable reviewer account for a password-less platform — Apple's
- * reviewers cannot read a demo inbox, so the magic link alone can't
- * give them access). ACTIVE ONLY when BOTH env vars are set:
- *
- *   - `REVIEW_DEMO_EMAIL` — the one address the bypass applies to.
- *   - `REVIEW_DEMO_CODE`  — the fixed code from the App Review notes.
- *
- * When the email-entry form receives exactly that address, no mail is
- * sent; a code-entry page renders instead, and the correct code signs
- * into the EXISTING user with that email (never auto-creates). Scope
- * is deliberately minimal: one account, static secret in the
- * deployment env, normal session semantics, failures indistinguishable
- * from a wrong code. Unset either var and the path does not exist.
- */
-function reviewDemoConfig(): { email: string; code: string } | null {
-  const email = process.env.REVIEW_DEMO_EMAIL?.trim();
-  const code = process.env.REVIEW_DEMO_CODE?.trim();
-  if (!email || !code) return null;
-  return { email, code };
-}
-
-/** Case-insensitive match against the configured demo address. */
-function isReviewDemoEmail(email: string): boolean {
-  const config = reviewDemoConfig();
-  return config !== null && email.toLowerCase() === config.email.toLowerCase();
-}
-
-/**
- * Constant-time code comparison. Both sides are hashed first so length
- * differences neither throw (timingSafeEqual requires equal lengths)
- * nor leak.
- */
-function reviewCodeMatches(submitted: string): boolean {
-  const config = reviewDemoConfig();
-  if (!config) return false;
-  const a = createHash('sha256').update(submitted).digest();
-  const b = createHash('sha256').update(config.code).digest();
-  return timingSafeEqual(a, b);
-}
-
-/**
- * Per-IP limiter for demo-code attempts. Unlike the send limiter this
- * COUNTS failures (`skipFailedRequests: false` default) — it exists to
- * brake code guessing, so failed guesses are exactly what must burn
- * the budget.
- */
-export function buildAuthorizeEmailCodeRateLimit() {
-  return rateLimit({
-    windowMs: 15 * 60_000,
-    limit: 10,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: RATE_LIMITED_BODY,
-  });
-}
-
-/**
  * `POST /oauth/authorize/email` — the email-entry form target (#804).
  * CSRF middleware has already validated `_csrf` (or rejected with 403).
  *
@@ -1816,7 +1758,7 @@ function buildValidateAuthorizeEmailSend(csrf: DoubleCsrfUtilities) {
     }
 
     // App Review demo bypass: the configured demo address gets a
-    // code-entry page instead of an emailed link (see reviewDemoConfig).
+    // code-entry page instead of an emailed link (see reviewDemo.ts).
     // It sends NO mail, so it must terminate here rather than downstream of
     // the recipient limiter — otherwise it spends a budget it never uses.
     if (isReviewDemoEmail(email)) {
@@ -1892,18 +1834,11 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   }
 
   const fail = () => res.status(400).json({ error: 'Sign-in failed' });
-  if (!isReviewDemoEmail(email) || code.length === 0 || !reviewCodeMatches(code)) {
-    fail();
-    return;
-  }
 
   // Express 4 does not catch async rejections — a transient DB/pool
   // failure here must become a 500, not an unhandled rejection.
   try {
-    const config = reviewDemoConfig()!;
-    const user = await db.user.findFirst({
-      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
-    });
+    const user = await reviewDemoUserFor(email, code);
     if (!user) {
       fail();
       return;
@@ -2304,6 +2239,8 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
 export interface OAuthRouteOptions {
   emailSendPerIpRateLimit?: RequestHandler;
   emailRecipientRateLimit?: RequestHandler;
+  /** Shared with the portal's code form (`../api/emailSignInRoutes.ts`), so two doors are not two guess budgets. */
+  reviewCodeRateLimit?: RequestHandler;
 }
 
 export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
@@ -2382,7 +2319,7 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   // count admitted mail attempts, including provider failures and aborts.
   router.post(
     '/oauth/authorize/email/code',
-    buildAuthorizeEmailCodeRateLimit(),
+    opts.reviewCodeRateLimit ?? buildReviewCodeRateLimit(),
     express.urlencoded({ extended: false }),
     csrf.doubleCsrfProtection,
     handleAuthorizeEmailCodePost,
