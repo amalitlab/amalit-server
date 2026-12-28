@@ -674,9 +674,11 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'You can no longer issue this grant.');
   // hadron-internal#121, #248: nobody signs it (the proof already showed it as not signable).
   if (await grantNotSignable(tx, g)) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
-  // #8365 item 1 (QAAH = A, cor:acl:140:07): the signer must still be able to read the summary, judged again here under the
-  // completion's locks (the issuer rule's rows, the named nodes and memories among them, are held: lockIssuerRuleRows), as a
-  // selection's completion judges it. Same answer as the other grants nobody signs: no node, holder or term is named.
+  // #8365 item 1 (QAAH = A, cor:acl:140:07): the signer must still be able to read the summary, judged again here, inside the
+  // completion's transaction and after its locks, as a selection's completion judges it. The issuer rule's rows are held
+  // (lockIssuerRuleRows); a node the summary names only as `entryNode` or `compiledNode` is read, not locked, so a loss of access
+  // that commits between this read and the commit is not seen (#9224 SECURITY P3-1). Same answer as the other grants nobody
+  // signs: no node, holder or term is named.
   if (!(await signerCanReadSummary(tx, loc.signerId, g))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
   // #4001/#4594: historical pending rows must also obey the finite deletion rule at activation. Judged only here, after the ceremony's
   // binding to this request, the request state and the issuer check: the typed answer (#4635) must not tell a caller who is not the proven

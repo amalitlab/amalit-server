@@ -721,6 +721,11 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     expect(await grantSignatureRecordVerifies(kept, verifier, RP)).toBe(true);
     // Another attempt's nonce: the same assertion does not verify.
     expect(await grantSignatureRecordVerifies({ ...kept, id: `${kept.id}-x`, attempt: 'A'.repeat(43) }, verifier, RP)).toBe(false);
+    // #9224 SECURITY P3-2: the status read re-verifies the v2 record from what it keeps, its attempt included.
+    const { loadGrantSignatureStatuses } = await import('../lib/signing/grantStatus.js');
+    const status = (await loadGrantSignatureStatuses(db, [g])).get(g)!;
+    expect(status.integrityProblems).toBe(0);
+    expect(status.signatures.map((v) => v.payloadVersion)).toEqual([V2]);
   });
 
   it('this release: a new request still pins amalit v1 and completes on v1 bytes; its record keeps no attempt', async () => {
