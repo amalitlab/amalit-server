@@ -315,10 +315,15 @@ describe('#8888 the reads', () => {
     expect(a.userId).toBe(stranger.id);
   });
 
-  it('myChannels runs every row through the Channel read gate (Jimmy BLIND P2 3): an App key alone lists nothing', async () => {
-    await join(reader);
-    expect((await Q.myChannels({}, {}, ctx(undefined, { appId: app.id } as Partial<Context>))).items).toEqual([]);
-    expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toHaveLength(1);
+  it('myChannels runs every row through the Channel read gate (Jimmy BLIND P2 3): a lapsed org membership hides it', async () => {
+    // The caller keeps their row and their memory share; only the org membership the share depends on lapses, so the
+    // row is dropped by the per-row read gate and by nothing earlier (Jimmy's BLIND delta P2).
+    const row = await join(reader);
+    expect((await Q.myChannels({}, {}, ctx(reader.id))).items.map((m: Row) => m.id)).toEqual([row.id]);
+    await db.orgMember.updateMany({ where: { organizationId: org.id, userId: reader.id }, data: { deletedAt: new Date() } });
+    expect(await db.channelMember.count({ where: { userId: reader.id, removedAt: null } })).toBe(1);
+    expect(await db.memoryShare.count({ where: { granteeId: reader.id } })).toBe(1);
+    expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toEqual([]);
   });
 
   it('Channel.members is nullable, so a refused member list does not fail a list of Channels (Jimmy BLIND P2 4)', () => {
