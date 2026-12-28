@@ -156,14 +156,19 @@ describe('(a) the triggers left on the source organization', () => {
     expect(await listLeftBehindTriggers(db)).toEqual([]);
   });
 
-  it('does not list a trigger written against an address the Memory used to have and another live Memory holds now (a live URN wins)', async () => {
+  it('an address the Memory used to have, held by another live Memory now: the holder wins only where it has a live node at that loc (as the node resolver decides)', async () => {
     await seed();
-    const reused = await db.memory.create({ data: { id: generateId(), organizationId: src.id, urn: `${SRC}:specs`, name: 'New specs', class: 'knowledge', visibility: 'ORGANIZATION' } });
-    const mine = await addSchedule(LEGACY_ENTRY); // by URN: now the new Memory's address, not the transferred one's
-    const ids = new Set((await listLeftBehindTriggers(db)).map((r) => r.id));
-    expect(ids.has(mine.id)).toBe(false);
-    await db.memory.update({ where: { id: reused.id }, data: { deletedAt: new Date() } });
-    expect(new Set((await listLeftBehindTriggers(db)).map((r) => r.id)).has(mine.id)).toBe(true); // CONTROL: once that Memory is gone it is listed
+    const holder = await db.memory.create({ data: { id: generateId(), organizationId: src.id, urn: `${SRC}:specs`, name: 'New specs', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    const mine = await addSchedule(LEGACY_ENTRY); // by URN only
+    const listed = async () => new Set((await listLeftBehindTriggers(db)).map((r) => r.id)).has(mine.id);
+    expect(await listed()).toBe(true); // the holder has no node at the loc: the address still reaches the transferred Memory through its alias
+    const node = await db.node.create({ data: { id: generateId(), memoryId: holder.id, loc: LOC, name: 'new daily', nodeType: 'record' } });
+    expect(await listed()).toBe(false); // the holder has a live node there: its trigger is the holder's own
+    await db.node.update({ where: { id: node.id }, data: { deletedAt: new Date() } });
+    expect(await listed()).toBe(true); // CONTROL: a deleted node does not win
+    await db.node.update({ where: { id: node.id }, data: { deletedAt: null } });
+    await db.memory.update({ where: { id: holder.id }, data: { deletedAt: new Date() } });
+    expect(await listed()).toBe(true); // CONTROL: nor does a deleted Memory
   });
 
   it('writes nothing: the three trigger tables, the detachment records and the logs are unchanged', async () => {
@@ -480,6 +485,17 @@ describe('the script\'s logic (runDetachCli)', () => {
     expect(forced.code).toBe(0);
     expect(forced.err).toContain('re-attached 6 of 6');
     expect(await db.triggerDetachment.count({ where: { reattachedAt: null } })).toBe(0);
+  });
+
+  it('exits 2 for a row that failed, in a detach and in a re-attach', async () => {
+    await seed();
+    const detach = await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], failingFirst(1), env);
+    expect(detach.code).toBe(2);
+    expect(detach.err).toContain('a row failed');
+    await runDetachCli(['detach', '--actor', 'op:cli', '--apply'], db, env);
+    const reattach = await runDetachCli(['reattach', '--actor', 'op:cli', '--all', '--apply', '--allow-memory-elsewhere'], failingFirst(1), env);
+    expect(reattach.code).toBe(2);
+    expect(reattach.err).toContain('1 failed');
   });
 
   it('refuses a blank actor, an unknown option and a re-attach with no records named', async () => {

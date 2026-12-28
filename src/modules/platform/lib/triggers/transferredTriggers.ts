@@ -90,15 +90,25 @@ export async function listLeftBehindTriggers(db: Db): Promise<LeftBehindTrigger[
     const owners = formerOwners.get(memory.id)!;
     const sources = [...owners.keys()].filter((org) => org !== memory.organizationId);
     if (sources.length === 0) continue;
-    // A live URN wins over an alias (cor:urn:030): an address the Memory used to have, and that another live Memory holds now, is
-    // that Memory's, so a trigger written against it is not this one's and is not listed under this one.
-    const candidates = [memory.urn, memory.legacyUrn, ...aliases.filter((a) => a.entityId === memory.id).map((a) => a.urn)]
+    const urns = [memory.urn, memory.legacyUrn, ...aliases.filter((a) => a.entityId === memory.id).map((a) => a.urn)]
       .filter((u): u is string => !!u);
-    const heldByAnother = new Set((await db.memory.findMany({
-      where: { urn: { in: candidates }, id: { not: memory.id }, deletedAt: null }, select: { urn: true },
-    })).map((m) => m.urn));
-    const urns = candidates.filter((u) => !heldByAnother.has(u));
     const urnRef = { OR: memoryEntryNodePrefixes(urns).map((p) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(p) } })) };
+    // An address the Memory used to have may be held by another live Memory now (cor:urn:030). The node resolver lets that holder
+    // win only where it has a LIVE NODE at the same loc; where it has none, the address still reaches this Memory through its alias.
+    // So a URN-matched trigger is dropped only when a holder has a live node at the loc its entry names.
+    const holders = new Map((await db.memory.findMany({
+      where: { urn: { in: urns }, id: { not: memory.id }, deletedAt: null }, select: { id: true, urn: true },
+    })).map((m) => [m.urn, m.id]));
+    const holderWins = async (entryNodeUrn: string): Promise<boolean> => {
+      for (const [holderUrn, holderId] of holders) {
+        for (const prefix of memoryEntryNodePrefixes([holderUrn])) {
+          if (!entryNodeUrn.startsWith(prefix)) continue;
+          const node = await db.node.findFirst({ where: { memoryId: holderId, loc: entryNodeUrn.slice(prefix.length), deletedAt: null }, select: { id: true } });
+          if (node) return true;
+        }
+      }
+      return false;
+    };
     const base = (org: string, kind: TriggerKind) => ({ kind, organizationId: org, memoryId: memory.id, transferredAt: owners.get(org)! });
 
     type IdRow = { id: string; organizationId: string; appId: string; label: string; entryNodeUrn: string; enabled: boolean };
@@ -116,13 +126,16 @@ export async function listLeftBehindTriggers(db: Db): Promise<LeftBehindTrigger[
 
     // By the URN, only where there is no stored id (an id that names another Memory decides against it).
     for (const r of await db.agentSchedule.findMany({ where: { ...urnRef, organizationId: { in: sources }, deletedAt: null, entryNodeId: null } })) {
+      if (await holderWins(r.entryNodeUrn)) continue;
       put({ ...base(r.organizationId, 'schedule'), id: r.id, appId: r.appId, label: r.name, entryNodeUrn: r.entryNodeUrn, matchedBy: 'urn', enabled: r.enabled });
     }
     for (const r of await db.agentWebhook.findMany({ where: { ...urnRef, organizationId: { in: sources }, deletedAt: null, entryNodeId: null } })) {
+      if (await holderWins(r.entryNodeUrn)) continue;
       put({ ...base(r.organizationId, 'webhook'), id: r.id, appId: r.appId, label: r.name, entryNodeUrn: r.entryNodeUrn, matchedBy: 'urn', enabled: r.enabled });
     }
     // A poll binding stores no node id: its URN is all there is.
     for (const r of await db.webFetchPollBinding.findMany({ where: { ...urnRef, organizationId: { in: sources }, cancelledAt: null } })) {
+      if (await holderWins(r.entryNodeUrn)) continue;
       put({ ...base(r.organizationId, 'poll'), id: r.jobId, appId: r.appId, label: r.url, entryNodeUrn: r.entryNodeUrn, matchedBy: 'urn', enabled: null });
     }
   }
