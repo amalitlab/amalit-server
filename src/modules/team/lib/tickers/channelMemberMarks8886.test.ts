@@ -148,6 +148,40 @@ describe('#8886 the dual write and its winner', () => {
   });
 });
 
+describe('#8886 security: a row a mark makes is not a membership', () => {
+  it('a Worker\'s own mark and an Agent cursor both make rows that are inactive, cannot post and notify NONE; a later raise leaves those columns alone', async () => {
+    await advanceReadState(db, { workerId: kit.id }, channel.id, 2);
+    await advanceReadState(db, { workerId: rook.id }, channel.id, 1);
+    await advanceReadState(db, { agentId, appId: app.id }, channel.id, 5); // lands on Kit, the oldest
+    for (const w of [kit, rook]) expect(await memberOf(w.id)).toMatchObject({ active: false, canPost: false, notify: 'NONE', addedBy: null });
+    expect((await memberOf(kit.id))?.lastSeenSeq).toBe(5);
+    // a deliberate writer's choice survives a later mark
+    await db.channelMember.updateMany({ where: { workerId: kit.id }, data: { active: true, canPost: true, notify: 'ALL' } });
+    await advanceReadState(db, { workerId: kit.id }, channel.id, 9);
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 9, active: true, canPost: true, notify: 'ALL' });
+  });
+
+  it('the migration\'s copy makes the same not-yet-member rows', async () => {
+    await db.$executeRawUnsafe('ALTER TABLE channel_read_states DISABLE TRIGGER USER');
+    try {
+      await db.channelReadState.create({ data: { id: generateId(), workerId: rook.id, channelId: channel.id, lastSeenSeq: 3 } });
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE channel_read_states ENABLE TRIGGER USER');
+    }
+    await db.$executeRawUnsafe('SELECT channel_member_mark_from_read_state(rs) FROM channel_read_states rs');
+    expect(await memberOf(rook.id)).toMatchObject({ lastSeenSeq: 3, active: false, canPost: false, notify: 'NONE' });
+  });
+
+  it('an equal mark under a newer incarnation does not relabel, and a Worker whose mark an Agent cursor raised is told the larger mark', async () => {
+    await advanceReadState(db, { workerId: kit.id }, channel.id, 4);
+    await db.channel.update({ where: { id: channel.id }, data: { incarnation: 2 } });
+    expect(await advanceReadState(db, { workerId: kit.id }, channel.id, 4)).toBe(4);
+    expect((await memberOf(kit.id))?.channelIncarnation).toBe(1);
+    await advanceReadState(db, { agentId, appId: app.id }, channel.id, 11);
+    expect(await advanceReadState(db, { workerId: kit.id }, channel.id, 6)).toBe(11);
+  });
+});
+
 describe('#8886 the check and response stamps, and the readers of them', () => {
   it('a check stamps the member row (made at 0 when there is none); a response stamps only its response time', async () => {
     expect(await stampChannelCheck(db, kit.id, channel.id)).toBe(true);

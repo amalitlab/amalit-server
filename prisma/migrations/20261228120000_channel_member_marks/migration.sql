@@ -32,12 +32,14 @@ BEGIN
     IF target IS NULL THEN RETURN; END IF;
   END IF;
   INSERT INTO channel_members AS cm
-    (id, channel_id, worker_id, last_seen_seq, channel_incarnation, last_checked_at, last_responded_at, updated_at)
+    (id, channel_id, worker_id, last_seen_seq, channel_incarnation, last_checked_at, last_responded_at, updated_at, active, can_post, notify)
   VALUES (
     gen_random_uuid()::text, rs.channel_id, target, rs.last_seen_seq, rs.channel_incarnation,
     CASE WHEN rs.worker_id IS NOT NULL THEN rs.last_checked_at END,
     CASE WHEN rs.worker_id IS NOT NULL THEN rs.last_responded_at END,
-    rs.updated_at)
+    rs.updated_at,
+    -- A row a mark makes is NOT a membership (security P2-1): a deliberate writer (C3b/C4) sets these, and the conflict arm below never touches them.
+    false, false, 'NONE')
   ON CONFLICT (channel_id, worker_id) DO UPDATE SET
     -- the label follows the mark: a raise records the incarnation it was raised under, an equal or lower mark never relabels it
     channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > cm.last_seen_seq THEN EXCLUDED.channel_incarnation ELSE cm.channel_incarnation END,
