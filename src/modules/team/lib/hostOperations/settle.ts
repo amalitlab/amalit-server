@@ -18,6 +18,7 @@
  * setter of the timeout takes EXCLUSIVE: a timeout cannot fire under a value a manager has just raised.
  */
 
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendHostOperationEvent } from '../../../platform/lib/agentTasks/events.js';
@@ -105,7 +106,7 @@ export async function sweepUnreportedHostOperations(db: PrismaClient, now = new 
     try {
       if (await settleOne(db, c, now)) settled += 1;
     } catch (err) {
-      console.error('[host-ops] settling an unreported operation failed:', c.id, err);
+      console.error('[host-ops] settling an unreported operation failed:', c.id, ...hostKeyErrorDiagnostic(err));
     }
   }
   return settled;
