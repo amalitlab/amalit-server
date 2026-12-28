@@ -200,7 +200,7 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
     const c = await connect();
     try { await check(c); } finally { await c.end(); }
   };
-  const crossedLocks = async (ctx: TestContext, readerDeadlockTimeout: string, assertOutcome: (o: Outcome) => Promise<void>) => {
+  const crossedLocks = async (ctx: TestContext, readerDeadlockTimeout: string, assertOutcome: (o: Outcome) => Promise<void>, startDelayMs = 0) => {
     const a = await connect();
     const b = await connect();
     try {
@@ -223,7 +223,8 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       const bPid = (await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
       await a.query('BEGIN');
       await a.query('SELECT 1 FROM memories LIMIT 0');
-      const migration = b.query(sql).then(() => null, (e: { code?: string }) => e);
+      // `startDelayMs` stages a migration whose backend is late to start (a stalled runner, #9149): the wait below must cover it.
+      const migration = (startDelayMs > 0 ? new Promise((r) => setTimeout(r, startDelayMs)) : Promise.resolve()).then(() => b.query(sql)).then(() => null, (e: { code?: string }) => e);
       // Wait until the migration is blocked on memories (it then holds apps).
       for (let i = 0; i < 100; i++) {
         const w = await a.query<{ n: number }>(
@@ -246,6 +247,15 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       await b.end();
     }
   };
+
+  it('a migration that starts 6 s late is still waited for: the order is set up, then the migration is refused with HDPRF (#9149)', async (ctx) => {
+    // A runner that stalls between starting the migration and the first look at pg_locks must not fail the CONTROL below it.
+    await crossedLocks(ctx, '30s', async ({ migrationErr, readerErr }) => {
+      expect(migrationErr).toMatchObject({ code: 'HDPRF' });
+      expect(readerErr).toBeNull();
+      await afterwards(async (c) => { expect(await present(c)).toBe(4); });
+    }, 6_000);
+  }, 120_000);
 
   it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async (ctx) => {
     // The reader checks for a cycle 30 s after it waits, so the migration (1 s) is the victim however slow the runner is.
