@@ -202,7 +202,7 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
     const c = await connect();
     try { await check(c); } finally { await c.end(); }
   };
-  const crossedLocks = async (ctx: TestContext, readerDeadlockTimeout: string, assertOutcome: (o: Outcome) => Promise<void>, startDelayMs = 0) => {
+  const crossedLocks = async (ctx: TestContext, readerDeadlockTimeout: string, assertOutcome: (o: Outcome) => Promise<void>, startDelayMs = 0, stallBeforePollMs = 0) => {
     const a = await connect();
     const b = await connect();
     try {
@@ -226,7 +226,10 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       await a.query('BEGIN');
       await a.query('SELECT 1 FROM memories LIMIT 0');
       // `startDelayMs` stages a migration whose backend is late to start (a stalled runner, #9149): the wait below must cover it.
-      const migration = (startDelayMs > 0 ? new Promise((r) => setTimeout(r, startDelayMs)) : Promise.resolve()).then(() => b.query(sql)).then(() => null, (e: { code?: string }) => e);
+      let migrationSettled: { code?: string } | null | undefined;
+      const migration = (startDelayMs > 0 ? new Promise((r) => setTimeout(r, startDelayMs)) : Promise.resolve()).then(() => b.query(sql)).then(() => null, (e: { code?: string }) => e).then((r) => { migrationSettled = r; return r; });
+      // `stallBeforePollMs` stages the test process itself stalling before its first look (#9149): the migration's own 5 s lock timeout then refuses it first.
+      if (stallBeforePollMs > 0) await new Promise((r) => setTimeout(r, stallBeforePollMs));
       // Wait until the migration is blocked on memories (it then holds apps).
       // #9149: until it is OBSERVED waiting, however long a stalled runner takes (not a fixed number of tries: 100 x 50 ms gave up after
       // about 5 s and the control below then failed with "expected 0 to be 1"). The deadline is generous and says what it waited for.
@@ -235,6 +238,7 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
         const w = await a.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'memories'::regclass AND pid = $1`, [bPid]);
         if (w.rows[0].n > 0) break;
+        if (migrationSettled !== undefined) throw new Error(`the migration (backend ${bPid}) was refused or finished before it was observed waiting (${migrationSettled?.code ?? 'no error'}): the test process stalled past the migration's own 5 s lock timeout, so the cycle could not be set up`);
         if (Date.now() > waitDeadline) throw new Error(`the migration (backend ${bPid}) was not observed waiting for a lock on memories in pg_locks within ${MIGRATION_WAIT_OBSERVED_MS} ms`);
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -261,6 +265,10 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       expect(readerErr).toBeNull();
       await afterwards(async (c) => { expect(await present(c)).toBe(4); });
     }, 6_000);
+  }, 120_000);
+
+  it('a test process that stalls past the migration\'s own 5 s lock timeout fails by saying so, not at the control (#9149)', async (ctx) => {
+    await expect(crossedLocks(ctx, '30s', async () => undefined, 0, 6_000)).rejects.toThrow(/refused or finished before it was observed waiting \(HDPRF\)/);
   }, 120_000);
 
   it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async (ctx) => {
