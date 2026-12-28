@@ -1305,6 +1305,10 @@ COMMIT;
 -- verbatim with migration 20261228040000_channel_member. After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir channel-member-invariants.sql
 
+-- amalit-server#8886 (#6382 C3a): the read mark on the member row, dual-written from channel_read_states until C8. One source, shared
+-- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
+\ir channel-member-marks-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql

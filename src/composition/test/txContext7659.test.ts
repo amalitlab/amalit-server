@@ -243,7 +243,8 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
   }, 60_000);
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {
-    const text = readFileSync(join(__dirname, '..', 'mcp', 'server.ts'), 'utf8');
+    // #46 slice 4: the monitor acknowledgement lives in teamChatTools.ts (it was in server.ts).
+    const text = readFileSync(join(__dirname, '..', 'mcp', 'teamChatTools.ts'), 'utf8');
     const at = text.indexOf('readStateMutations.advanceChannelReadState(');
     expect(at).toBeGreaterThan(0);
     const around = text.slice(at - 600, at);

@@ -174,6 +174,22 @@ describe('#7802 a team chat post takes its anchors before the chat-root lock', (
     }
   }, 20_000);
 
+  it('a post on a Channel with no App takes no anchor: it posts while the caller\'s anchor is held exclusively', async () => {
+    // A free-standing personal memory has no App (`app_id` NULL), so its Channel resolves with `app: null` (#1196).
+    const personal = await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:own-notes`, name: 'own-notes', class: 'personal', userId: manager.id, visibility: null },
+    });
+    const { channel } = await ensureChannelWithRoot(db, { memoryId: personal.id, loc: 'chats:journal', name: 'journal', createdBy: manager.id });
+    const dl = deadline(10_000);
+    const held = await holdAnchor('user', manager.id, 'exclusive');
+    try {
+      const r = await within(dl, 'the App-less post', settle(teamChatMutations.createChannelMessage({}, { channelRef: channel.id, body: 'a note to myself' }, ctx(manager.id))));
+      expect('error' in r ? r.error : null).toBeNull();
+    } finally {
+      await held.release();
+    }
+  }, 20_000);
+
   it('P5c: an effect holding the org anchor, a post and deleteApp do not deadlock', async () => {
     const dl = deadline(25_000);
     // The effect (slice 2) stands in through the shared helpers it will use: the org anchor shared, then the chat's path.

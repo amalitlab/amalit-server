@@ -143,11 +143,12 @@ describe('#5688 per-caller deletion capability', () => {
     expect(response.body.singleResult.errors).toBeUndefined();
     expect(response.body.singleResult.data).toEqual({ memory: { canDelete: true }, app: { canDelete: true } });
   });
-  it('a live channel still prevents deletion after canDelete admits the gate', async () => {
+  it('a live channel no longer prevents deletion: canDelete admits, and the delete takes the channel with it (#8892)', async () => {
     const mutation = resolvers.Mutation as any;
-    await mutation.createChannel({}, { input: { memoryRef: shared.id, loc: 'team', name: 'Team' } }, context(users.admin.id));
-    await expect(mutation.deleteMemory({}, { ref: shared.id }, context(users.admin.id))).rejects.toMatchObject({ extensions: { code: 'MEMORY_HOSTS_CHANNEL' } });
+    const channel = await mutation.createChannel({}, { input: { memoryRef: shared.id, loc: 'team', name: 'Team' } }, context(users.admin.id));
     expect(await mem(shared, 'admin')).toBe(true);
+    await expect(mutation.deleteMemory({}, { ref: shared.id }, context(users.admin.id))).resolves.toBe(true);
+    expect((await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).deletedAt).not.toBeNull();
   });
   it('a question log still prevents deletion after canDelete admits the gate', async () => {
     const mutation = resolvers.Mutation as any;

@@ -181,7 +181,7 @@ import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
-import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -1267,13 +1267,18 @@ async function writeNodeCoreRaw(
       ): Promise<T> {
         writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
-          const stored = { storedPlaintext };
+          const stored = { storedPlaintext, rowIsWritten: true as const };
           const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
           await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, stored);
           includeWarningContentSaved = true;
           includeWarningStoredContent = storedPlaintext;
           return result;
+        }
+        // #9105 (BLIND F4): a page retyped to a literal, or stamped by a run, with no new text. A literal node makes no
+        // derived include edge, so the ones it had as a page go. Only a write that can flip the literal status looks.
+        if (input.nodeType !== undefined || input.data !== undefined) {
+          await dropIncludeEdgesIfLiteral(tx, writtenNode);
         }
         return replaceInlineEdges(tx, writtenNode);
       }
@@ -4039,7 +4044,7 @@ export const nodeMutations = {
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(txCtx) : null;
-            const stored = { storedPlaintext: p.storedContent };
+            const stored = { storedPlaintext: p.storedContent, rowIsWritten: true as const };
             const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
@@ -5369,7 +5374,7 @@ export const nodeMutations = {
             // The target's text before the fold: tgtPt, revalidated against the
             // locked row above (revisionStateMatches), so only the source's tags
             // and any the fold changes count as added (#2041 S2b).
-            const stored = { storedPlaintext: tgtPt.content ?? null };
+            const stored = { storedPlaintext: tgtPt.content ?? null, rowIsWritten: true as const };
             const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
             await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
@@ -5924,7 +5929,7 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null };
+          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null, rowIsWritten: true as const };
           const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
           await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }

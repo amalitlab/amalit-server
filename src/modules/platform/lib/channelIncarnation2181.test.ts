@@ -113,6 +113,7 @@ beforeEach(async () => {
   channel = { id: made.channel.id, memoryId: memory.id, loc: 'chats:team', chatRootNodeId: made.rootId };
   // These fence tests exercise legacy attendees with no cursor; #6398 seeds new attendance.
   await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
+  await db.channelMember.deleteMany({ where: { workerId: worker.id, channelId: channel.id } }); // #8886: the mark's other home goes too
   await db.registerEntry.create({
     data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: worker.id, role: 'BOTH' },
   });
@@ -277,6 +278,7 @@ describe('#2181 the mark fence', () => {
     await recreate();
     await post('three');
     await db.channelReadState.updateMany({ where: { workerId: worker.id, channelId: channel.id }, data: { channelIncarnation: 1 } });
+    await db.channelMember.updateMany({ where: { workerId: worker.id, channelId: channel.id }, data: { channelIncarnation: 1 } }); // #8886: the label the readers read
     expect(await mark(2, 2)).toMatchObject({ lastSeenSeq: 2, channelIncarnation: 2, cursorIncarnation: 1 });
   });
 
@@ -375,6 +377,7 @@ describe('#2181 the pinned read', () => {
     expect(await readPinned(1)).toMatchObject({ total: 1, channelId: channel.id, channelIncarnation: 1 });
     expect(await readState()).toMatchObject({ lastSeenSeq: 1, channelIncarnation: 1 });
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
     await recreate();
     await expect(readPinned(1)).rejects.toMatchObject(changed(2));
     expect(await readState()).toBeNull();
@@ -469,6 +472,7 @@ describe('#2181 the pinned read', () => {
     expect(await readState()).toMatchObject({ lastSeenSeq: 0 });
     expect((await readState())?.lastCheckedAt).not.toBeNull();
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
     await recreate();
     await expect(readPinned(1, { advanceReadState: false })).rejects.toMatchObject(changed(2));
     expect(await readState()).toBeNull();

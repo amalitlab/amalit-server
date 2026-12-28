@@ -1755,7 +1755,7 @@ export const coreTypeDefs = `#graphql
   An Amalit memory (git repo + branch settings).
   """
   type Memory {
-    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
+    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Question records can still prevent deletion (a memory's Channels are deleted with it, #8892). Null if the Memory is unreadable or evaluation fails."
     canDelete: Boolean
     id: ID!
     organizationId: String
@@ -4780,6 +4780,9 @@ export const coreTypeDefs = `#graphql
     organization), these moves are refused FORBIDDEN, also by dryRun: a move to themselves; a move to an organization they
     are a current member of, at any role; and a move that leaves the memory a group memory, including a group memory
     moved with no targetClass. Moving a memory for someone else works as before.
+    #9197 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): a transfer turns the memory's authored remote images OFF, whatever
+    their old value and the target class (the new manager can turn them on again); dryRun lists it as the dependent
+    "Remote images" (handling REMOVE; count 0 when the stored value is already off, 1 otherwise, a never-set memory included).
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 

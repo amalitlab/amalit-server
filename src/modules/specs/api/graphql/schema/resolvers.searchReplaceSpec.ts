@@ -455,7 +455,7 @@ export async function searchReplaceInSpecNodes(
       if (node.contentChanged) {
         const text = node.plaintext.content;
         readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-        const stored = { storedPlaintext: node.storedContent };
+        const stored = { storedPlaintext: node.storedContent, rowIsWritten: true as const }; // #9105: judged on the row as written
         const tags = await assertIncludesWritable(tx, node.raw, text, readableForIncludes, undefined, stored);
         await syncDerivedIncludesEdges(tx, node.raw, tags, readableForIncludes, stored);
       }

@@ -123,7 +123,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   const watching = named.filter((w) => channelIdsOf.get(w.id)!.length > 0).map((w) => w.id);
   const [channelRows, seenRows, deliveredRows] = allChannelIds.length === 0 ? [[], [], []] : await Promise.all([
     policyChannels(db, allChannelIds),
-    db.channelReadState.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } }, select: { workerId: true, channelId: true, lastSeenSeq: true } }),
+    db.channelMember.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } }, select: { workerId: true, channelId: true, lastSeenSeq: true } }),
     db.workerDeliveryChannel.findMany({ where: { workerId: { in: watching }, channelId: { in: allChannelIds } } }),
   ]);
   const seenOf = new Map(seenRows.map((r) => [`${r.workerId}:${r.channelId}`, r.lastSeenSeq]));

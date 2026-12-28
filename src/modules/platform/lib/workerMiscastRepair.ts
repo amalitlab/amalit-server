@@ -233,7 +233,8 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
     // `stampChannelCheck`) and (b) it was last written within seconds of the casting (10 s: the cast transaction): `advanceReadState` raises a worker's
     // position without stamping a check, and such a later write is not the cast's. The FK cascades the row with the worker.
     // The clause names the rows that STILL COUNT: a checked position, or one written after the casting window.
-    const countedPosition = ref.table === 'channel_read_states'
+    // #8886: the member row carries the same position (the trigger writes it from the read-state row), so the same clause covers it.
+    const countedPosition = ref.table === 'channel_read_states' || ref.table === 'channel_members'
       ? Prisma.sql` AND (last_checked_at IS NOT NULL OR updated_at > (SELECT w.created_at + INTERVAL '10 seconds' FROM workers w WHERE w.id = ${worker.id}))`
       : Prisma.empty;
     // #2766: the staffing acts' own events are bookkeeping, not use (see `selfBookkeeping`).

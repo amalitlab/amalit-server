@@ -44,7 +44,7 @@ import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js'
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { collectRegisterRows, initializeNewRegisterHeads, resolveRegister, toGqlRegisterRows, type RegisterAttendee } from '../../../../platform/lib/resolveRegister.js';
-import { advanceReadState, readStateIncarnations } from '../../../../platform/lib/channelReadState.js';
+import { advanceReadState, markWorkerOf, readStateIncarnations } from '../../../../platform/lib/channelReadState.js';
 import { OPEN_SESSION_SCAN_CAP, isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from '../../../../platform/lib/sessionActivity.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -297,9 +297,9 @@ async function registeredChannel(
 }
 
 async function readStateRow(ctx: ContextBase, attendee: RegisterAttendee, channelId: string) {
-  const row = await ctx.db.channelReadState.findFirst({
-    where: { channelId, ...('workerId' in attendee ? { workerId: attendee.workerId } : { agentId: attendee.agentId, appId: attendee.appId }) },
-  });
+  // #8886: the mark is on the member row (an Agent-in-App cursor is its first Worker's row); the backup is not read.
+  const markWorker = await markWorkerOf(ctx.db, attendee);
+  const row = markWorker ? await ctx.db.channelMember.findFirst({ where: { channelId, workerId: markWorker }, select: { lastSeenSeq: true, updatedAt: true } }) : null;
   // Only the attendee URN is needed here; no access fields are projected.
   const view = await resolveRegister(ctx.db, { attendee, rows: [] });
   const incarnations = await readStateIncarnations(ctx.db, attendee, channelId);

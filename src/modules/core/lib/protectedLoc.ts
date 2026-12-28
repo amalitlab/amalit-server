@@ -242,6 +242,17 @@ function deadReservationCovers(entry: ProtectedLoc, loc: string): boolean {
 }
 
 /**
+ * #8892 — does a protected address hold the node AT `loc` itself, for a writer that moves or folds one row and nothing
+ * under it (a merge page)? The address and its subtree, never an ancestor: relocating or folding a `chats` row leaves
+ * `chats:team` where it is, so it touches no Channel. A dead Channel under a cleanup op keeps only its own address, as in
+ * {@link protectedCoversForOp}.
+ */
+export function protectedHoldsRow(entry: ProtectedLoc, loc: string, op: string): boolean {
+  if (releasesDeadChannelDescendants(entry, op)) return loc === entry.loc;
+  return loc === entry.loc || loc.startsWith(`${entry.loc}:`);
+}
+
+/**
  * THE predicate — does `entry` protect `loc` against `op`? Use this, never
  * `protectedLocCovers` plus a liveness test of your own.
  *

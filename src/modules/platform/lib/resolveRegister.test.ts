@@ -358,6 +358,7 @@ describe('#6398 new worker channel positions', () => {
   it('initializes an existing worker when its install default first starts attendance', async () => {
     await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
     await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { workerId: worker.id, channelId: channel.id } }); // #8886: the mark's other home goes too
     await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
     await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
     expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: channel.id } })).lastSeenSeq).toBe(11);
@@ -518,6 +519,7 @@ describe('#6398 new worker channel positions', () => {
     const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: otherAgent.id, name: 'Other', slug: 'other-p5' } });
     await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
     await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
     await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
     // Every worker of the App, so a third one cannot slip past: the seeded set is exactly the set the register says attends.
