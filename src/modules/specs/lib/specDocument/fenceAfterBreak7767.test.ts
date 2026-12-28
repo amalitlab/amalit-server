@@ -52,6 +52,18 @@ describe('#7767 controls that already hold', () => {
   });
 });
 
+describe('#7767 a break that is code of an earlier fence is not read as a break', () => {
+  it.each([
+    ['a spaced break, a fence, a break one space in, an open fence', '- - -\n~~~\n ---\n  ```'],
+    ['a column-0 break in the fence', '- - -\n~~~\n---\n  ```'],
+    ['stars', '- - -\n~~~\n ***\n  ```'],
+  ])('%s', (_name, body) => {
+    const once = neutraliseBodyEnd(body);
+    expect(losers(once)).toEqual([]);
+    expect(neutraliseBodyEnd(once)).toBe(once);
+  });
+});
+
 describe('#7767 a break that stays inside the item leaves its fence alone', () => {
   it.each([
     ['--- indented to the item\'s content is its setext underline', '- a\n  ---\n\n  ```'],

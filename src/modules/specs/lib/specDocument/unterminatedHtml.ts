@@ -784,9 +784,9 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
 }
 /** #6427 — a line that starts a list item: a marker and a blank or the line's end. */
 const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
-/** #7716 — a thematic break with blanks after its first character (`- - -`, `* * *`): it looks like a list marker and is none (CommonMark 4.1). */
 /** #7767: a thematic break of one character run (`---`, `***`, `___`, `_ _ _`): no list marker, so the item test does not see it. */
 const SOLID_BREAK_LINE = /^( {0,3})([-*_])(?:[ \t]*\2){2,}[ \t]*\r?$/;
+/** #7716 — a thematic break with blanks after its first character (`- - -`, `* * *`): it looks like a list marker and is none (CommonMark 4.1). */
 const SPACED_BREAK_LINE = /^( {0,3})([-*])[ \t]+\2[ \t]*\2(?:[ \t]*\2)*[ \t]*\r?$/;
 /** HTML blocks of types 1 to 5 (CommonMark): the line start that opens one, where its closer is searched from, the closer, and whether marked keeps the rest of the closer's line in the block. */
 // The `close` patterns are global for a positioned `exec`: their one user sets `lastIndex` before each call (#5388 BLIND P3).
@@ -2835,6 +2835,8 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     // the item above (it interrupts the paragraph), one indented less than the item's content stands outside it. It was read past as paragraph text.
     let spacedBreak = spacedBreaks ? (item ? SPACED_BREAK_LINE.exec(above) : SOLID_BREAK_LINE.exec(above)) : null;
     if (spacedBreak && htmlMayBeOpenAt(j)) spacedBreak = null; // asked only of a line that is a spaced break
+    // #7767 (QA, Cedric): a break with no marker that may be code of an earlier fence keeps the old reading (the line is skipped), not the conservative answer a spaced one gets.
+    if (spacedBreak && !item && (itemFenceUnsettledAt(j) || fenceMayBeOpenAt(lines, fenceLine, j, true))) spacedBreak = null;
     if (spacedBreak) {
       const breakCol = spacedBreak[1]!.length;
       if (breakCol >= breakIndent) continue;
