@@ -25,6 +25,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Apple ID token. */
 export interface AppleIdentity {
@@ -224,12 +225,16 @@ export async function resolveAppleUser(identity: AppleIdentity, name: string | n
     // (recycled-email takeover; sub is the identity, email is not). Refused
     // links fall through to (c), which creates a fresh, email-less user.
     if (byEmail && byEmail.appleId === null) {
-      return db.user.update({
-        where: { id: byEmail.id },
-        data: {
-          appleId: identity.sub,
-          name: byEmail.name ?? name,
-        },
+      return db.$transaction(async (tx) => {
+        const linked = await tx.user.update({
+          where: { id: byEmail.id },
+          data: {
+            appleId: identity.sub,
+            name: byEmail.name ?? name,
+          },
+        });
+        await recordSignIn(tx, { userId: linked.id, provider: 'apple', via: 'email_match' });
+        return linked;
       });
     }
     if (byEmail) {
@@ -268,6 +273,7 @@ async function createFreshUser(identity: AppleIdentity, name: string | null) {
           },
         });
         await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'apple', via: 'signup' });
         return user;
       });
     } catch (err: any) {

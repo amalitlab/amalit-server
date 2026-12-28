@@ -2703,6 +2703,18 @@
       "audience": "Only signing requests of the already readable Node; no authorization widening.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.signing.ts::signingRequestsPage",
       "target": "SigningRequest"
+    },
+    "MySignIns.signIns": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mySignIns, to the signed-in person about their own account; each row describes one of their own provider sign-ins",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.signIns.ts::mySignIns",
+      "target": "MySignIn"
+    },
+    "ServerInfo.signInPages": {
+      "class": "parent-implies-child",
+      "audience": "any caller, as the rest of serverInfo: the fixed addresses of the pages this deployment serves, which grant nothing and name no user",
+      "resolver": "src/composition/api/graphql/schema/resolvers.serverInfo.ts::serverInfo",
+      "target": "SignInPages"
     }
   }
 }
