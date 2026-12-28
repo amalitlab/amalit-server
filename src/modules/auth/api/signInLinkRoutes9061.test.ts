@@ -54,6 +54,10 @@ beforeEach(async () => {
       .setIssuer('https://accounts.google.com').setAudience('google-client').setIssuedAt().setExpirationTime('5m').sign(google.key);
     return Response.json({ id_token: idToken });
   });
+  await boot();
+});
+/** The routes read their switches at mount. */
+async function boot() {
   const app = express();
   app.use(cookieParser());
   mountProviderSignInRoutes(app);
@@ -61,7 +65,7 @@ beforeEach(async () => {
   server = httpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
+}
 afterEach(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -188,6 +192,23 @@ describe('connect', () => {
     expect((await db.user.findUniqueOrThrow({ where: { id } })).githubId).toBeNull();
     expect((await me.send('POST', `${page}/confirm`)).text).toContain('signIn=connected&amp;provider=github');
     expect(await db.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ githubId: 4242, githubUsername: 'octo-route' });
+  });
+
+  // amalit-server#9063: these are not passkey steps, so the legs' own switch serves them with passkey registration off.
+  it('serves connect and disconnect, and leads back to them, with passkey registration off and the fresh sign-in on', async () => {
+    vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+    vi.stubEnv('FRESH_SIGN_IN_ENABLED', 'true');
+    await new Promise((resolve) => server.close(resolve));
+    await boot();
+    const id = await user('ana', { appleId: 'a-1' });
+    const page = '/passkeys/sign-ins/connect/github';
+    const me = new Browser();
+    expect((await me.send('GET', `${page}?account=${id}`)).text).toContain('value="connect-github"');
+    await me.confirm(id);
+    const start = await me.send('POST', page);
+    await me.send('GET', `/auth/github/callback?code=c&state=${new URL(start.location!).searchParams.get('state')}`);
+    expect((await me.send('POST', `${page}/confirm`)).text).toContain('signIn=connected&amp;provider=github');
+    expect(signInPages(base).map((p) => p.connectUrl !== null)).toContain(true);
   });
 
   it('serves a connect page only for a configured provider, and publishes only the addresses it serves', async () => {
