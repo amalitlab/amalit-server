@@ -17,6 +17,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { composeWorkerPrompt } from './resolvers.worker.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
+import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -159,8 +160,9 @@ describe('#2971 parity: every item of the page equals its single read', () => {
     const other = await M.createAgent({}, { orgRef: org.id, name: 'Other', personaRole: 'other' }, adminCtx());
     const custom = await serveAgentBootPrompt(db, other.id, 'CUSTOM {{worker.name}}');
     const installNode = await serveAgentBootPrompt(db, other.id, 'INSTALL {{worker.name}}');
-    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: { bootPromptNodeId: installNode, bootPromptUrn: `test:${installNode}` } });
-    await db.worker.update({ where: { id: ada.id }, data: { bootPromptNodeId: custom, bootPromptUrn: `test:${custom}` } });
+    // #8881: the App-level pointer lives on the pair's Workers (source APP); Ada's own is source OWN.
+    await setAppBootPromptPointer(db, app.id, agent.id, installNode);
+    await db.worker.update({ where: { id: ada.id }, data: { bootPromptNodeId: custom, bootPromptUrn: `test:${custom}`, bootPromptSource: 'OWN' } });
     await db.node.delete({ where: { id: installNode } });
     const got = await expectParity(adminCtx());
     expect(got.Ada?.text).toContain('CUSTOM Ada');

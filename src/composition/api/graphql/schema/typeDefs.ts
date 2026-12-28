@@ -3635,6 +3635,15 @@ const restTypeDefs = `#graphql
   }
 
   """
+  #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice a worker's boot-prompt pointer is. OWN: a person
+  set it on that worker. APP: the App-level pointer, written to every worker of the App and Agent whose source is not OWN.
+  """
+  enum BootPromptSource {
+    OWN
+    APP
+  }
+
+  """
   #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: one entry of a served revision's provenance. Ids, revisions and hashes only: never a loc, a
   title, a node or text, so reading provenance hands the caller no included part. pruned is true when that revision is
   no longer retained.
@@ -4203,9 +4212,9 @@ const restTypeDefs = `#graphql
     """
     signatureLint(first: Int = 50, after: String): LintWarningPage
     """
-    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now
-    (set for customised workers only). Null when no pointer is set OR when the caller may not see it (WORKING-STATE
-    field, behind the worker read gate): null is not proof that no pointer exists.
+    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now: its own, or (#8881) the App's
+    pointer an App-level compile wrote to it (see bootPromptSource). Null when no pointer is set OR when the caller may not
+    see it (WORKING-STATE field, behind the worker read gate): null is not proof that no pointer exists.
     """
     bootPromptRef: String
     """
@@ -4214,8 +4223,15 @@ const restTypeDefs = `#graphql
     """
     bootPromptTargetDeleted: Boolean
     """
+    #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice this worker's pointer is: OWN (a person set it on
+    this worker; an App-level compile keeps it) or APP (the App-level pointer, which every App-level compile and
+    setAppAgentBootPrompt write to each worker of the App and Agent whose source is not OWN). Null when no pointer is set
+    or the caller may not see it. Same gate as bootPromptRef.
+    """
+    bootPromptSource: BootPromptSource
+    """
     #2708 — what this worker's NEXT bind would be served now (hrn:node:hadronmemory.com:specs:cor:agt:040:10): its own
-    pointer, else the install's, else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
+    pointer, else the App's (held by its workers since #8881), else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
     exactly when refusal is set and records exactly the revision served names. Only the boot prompt is judged: a bind
     can still be refused for other reasons (a retired worker, a held worker). Null when the caller may not see it (same
     gate as bootPromptRef, WORKING-STATE), which is judged before anything is resolved.
