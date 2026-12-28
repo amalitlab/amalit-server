@@ -1299,6 +1299,10 @@ COMMIT;
 -- write-once guard). One source, shared verbatim with migration 20261227120000_host_launch_consent.
 \ir host-launch-consent-invariants.sql
 
+-- amalit-server#8885 (#6382 C1): a participant's membership of a Channel (its two CHECKs and the Worker fence). One source, shared
+-- verbatim with migration 20261228040000_channel_member. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir channel-member-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql

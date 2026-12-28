@@ -383,6 +383,7 @@ enum AssetScanStatus {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:01.
 model User {
+  channelMembers ChannelMember[]
   secretChangeRequests SecretChangeRequest[]
   actConfirmationRequests ActConfirmationRequest[]
   chatTurns ChatTurn[]
@@ -4906,6 +4907,7 @@ enum WorkerRetiredReason {
 /// #991, #1050, #1726, #2045, #2771, #4041, #4224, #4291.
 model Worker {
   id                String    @id @default(cuid())
+  channelMembers    ChannelMember[]
   darkWorkerEpisodes DarkWorkerEpisode[]
   cadenceEpisodes    LeadCadenceEpisode[]
   cadenceClock       LeadCadenceClock?
@@ -7419,6 +7421,7 @@ model Channel {
   defaultOfApps   App[]              @relation("AppDefaultChannel")
   registerEntries RegisterEntry[]
   readStates      ChannelReadState[]
+  members         ChannelMember[]
 
   /// One Channel per address.
   @@unique([memoryId, loc])
@@ -9641,6 +9644,69 @@ model LaunchGrant {
 
   @@index([operationId])
   @@map("launch_grants")
+}
+
+/// How a member wants to be told about a Channel's messages. ALL: every message. MENTIONS: only messages that mention
+/// them. NONE: no wake at all (the member still reads and posts).
+enum ChannelNotify {
+  ALL
+  MENTIONS
+  NONE
+}
+
+/// One participant's membership of one Channel: the row that replaces the register rule, the read state, the chat
+/// counter and the chat engine state (hadron-server#6382 piece 2, slice C1, #8885; D-2026-12-11-003). A participant is
+/// a person (`userId`) or a Worker (`workerId`), never both and never neither.
+///
+/// Relationships: belongs to a Channel and is deleted with it. `userId` is the person (a plain FK: an account's
+/// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
+/// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
+/// `worker_reference_fence_1162`. `addedBy` and `removedBy` are plain User ids (audit stamps; a merge moves them to the
+/// survivor).
+///
+/// Behaviour:
+/// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.
+/// - One row per participant per Channel: `(channelId, userId)` and `(channelId, workerId)` are unique (NULLs are
+///   distinct, so each constrains only its own participant kind). The two uniques carry correctness.
+/// - `removedAt` keeps the row for the read mark and history; a re-join clears it and keeps `lastSeenSeq`.
+/// - Erased with the account (Q15, Proposed in the plan: built as the plan states it). A merge maps the source's row to
+///   the target and, where both have one, keeps the further read mark.
+/// - This slice adds the table and nothing reads or writes it yet: C3a, C3b and C4 build on it.
+///
+/// Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge section 5.1. Background:
+/// #6382, #8885.
+model ChannelMember {
+  id                 String        @id @default(cuid())
+  channelId          String        @map("channel_id")
+  userId             String?       @map("user_id")
+  workerId           String?       @map("worker_id")
+  notify             ChannelNotify @default(ALL)
+  canPost            Boolean       @default(true) @map("can_post")
+  active             Boolean       @default(true)
+  /// The read mark: the highest sequence number this member has seen in the Channel.
+  lastSeenSeq        Int           @default(0) @map("last_seen_seq")
+  channelIncarnation Int?          @map("channel_incarnation")
+  lastCheckedAt      DateTime?     @map("last_checked_at")
+  lastRespondedAt    DateTime?     @map("last_responded_at")
+  /// A scripted Worker's state; sealed when the memory is encrypted. Only a Worker's row carries one (CHECK).
+  scriptState        Json?         @map("script_state")
+  /// The script revision the state started with (plan Q11).
+  scriptRevisionId   String?       @map("script_revision_id")
+  addedBy            String?       @map("added_by")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  removedAt          DateTime?     @map("removed_at")
+  removedBy          String?       @map("removed_by")
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  worker  Worker? @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@unique([channelId, workerId])
+  @@index([userId])
+  @@index([workerId])
+  @@map("channel_members")
 }
 
 /// A person's standing permission for one host of one App to start the workers they hold, with no personal token on
