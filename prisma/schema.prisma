@@ -11834,6 +11834,9 @@ model GrantSignature {
   holderKind          String   @map("holder_kind")
   holderId            String   @map("holder_id")
   payloadVersion      String   @map("payload_version")
+  /// #8365 (cor:acl:140:09 v2): the attempt's nonce, the GRANT_SIGN ceremony's id, signed in the payload's `attempt` line. Set exactly
+  /// on a `amalit-grant-signature-v2` record (CHECK chk_grant_signature_shape); a verifier rebuilds the bytes from it.
+  attemptNonce        String?  @map("attempt_nonce")
   /// The WebAuthn RP ID the signature was made under (re-verification uses it, never the current config).
   rpId                String   @map("rp_id")
   authenticatorData   Bytes    @map("authenticator_data")

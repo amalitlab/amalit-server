@@ -675,8 +675,7 @@ describe('#8365 item 1 (QAAH = A, cor:acl:140:07): completion re-judges that the
     expect(p.json.canSign).toBe(true);
     await makeUnreadable(nodeId);
     const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
-    expect(r.status).toBe(409);
-    expect(await r.json()).toMatchObject({ error: 'SIGNER_NOT_ELIGIBLE' });
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
     expect(await activatedAt(grantId)).toBeNull();
     expect(await db.grantSignature.count({ where: { grantId } })).toBe(0);
     expect(await requestState(req.id)).toBe('open');
@@ -709,8 +708,18 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
 
   it('a request opened on v1 before the deploy still completes on v1 bytes (mid-flight); its record keeps no attempt', async () => {
     const g = await insertGrant();
-    const req = await openRequest(g);
-    await db.$executeRawUnsafe(`UPDATE grant_signing_requests SET payload_version = 'amalit-grant-signature-v1' WHERE id = $1`, req.id);
+    // A request is never updated (its guard), so the v1 request an old image made is inserted as that image wrote it.
+    const { grantTermsFromRow, grantTermsHashForPayload } = await import('../lib/grants/terms.js');
+    const [row] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT * FROM grants WHERE id = $1', g);
+    const terms = grantTermsHashForPayload(grantTermsFromRow({
+      appId: row!.app_id as string, userId: null, agentId: null, workerId: row!.worker_id as string, granteeAppId: null,
+      action: row!.action as string, values: row!.action_values, startsAt: null, expiresAt: null, maxUses: row!.max_uses as number, reason: row!.reason as string,
+    }), 'amalit-grant-signature-v1');
+    const reqId = 'V1midFlightRequest0001';
+    await db.$executeRawUnsafe(`WITH n AS (SELECT hadron_signing_now() AS t)
+      INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at)
+      SELECT $1, $2, 1, $3, 'amalit-grant-signature-v1', $4, n.t, n.t + interval '1 hour' FROM n`, reqId, g, terms, requester.id);
+    const req = { id: reqId };
     const p = await prove(req.id, owner);
     const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
     expect(r.status).toBe(200);
@@ -749,7 +758,7 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     const original = (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).memoryId;
     await makeUnreadable(nodeId);
     const refused = await post(req.id, 'complete', body, p.cookie);
-    expect(refused.status).toBe(409);
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
     expect(await ceremonySpent(p.json.signing.ceremonyId)).toBe(true);
     await db.node.update({ where: { id: nodeId }, data: { memoryId: original } });
     const replay = await post(req.id, 'complete', body, p.cookie);
