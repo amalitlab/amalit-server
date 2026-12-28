@@ -156,6 +156,16 @@ describe('(a) the triggers left on the source organization', () => {
     expect(await listLeftBehindTriggers(db)).toEqual([]);
   });
 
+  it('does not list a trigger written against an address the Memory used to have and another live Memory holds now (a live URN wins)', async () => {
+    await seed();
+    const reused = await db.memory.create({ data: { id: generateId(), organizationId: src.id, urn: `${SRC}:specs`, name: 'New specs', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    const mine = await addSchedule(LEGACY_ENTRY); // by URN: now the new Memory's address, not the transferred one's
+    const ids = new Set((await listLeftBehindTriggers(db)).map((r) => r.id));
+    expect(ids.has(mine.id)).toBe(false);
+    await db.memory.update({ where: { id: reused.id }, data: { deletedAt: new Date() } });
+    expect(new Set((await listLeftBehindTriggers(db)).map((r) => r.id)).has(mine.id)).toBe(true); // CONTROL: once that Memory is gone it is listed
+  });
+
   it('writes nothing: the three trigger tables, the detachment records and the logs are unchanged', async () => {
     await seed();
     const before = [await triggerRows(), await db.triggerDetachment.count(), await db.appLogEntry.count(), await db.memoryLogEntry.count()];
@@ -201,6 +211,20 @@ describe('(b) the detach', () => {
     expect(again.detached).toEqual([]);
     expect([await triggerRows(), await db.triggerDetachment.findMany({ orderBy: { id: 'asc' } }), await db.appLogEntry.count()]).toEqual(after);
     expect(notices).toEqual([]);
+  });
+
+  it('a trigger the organization switched on again after the detach is left behind again: a new record, the stale one closed', async () => {
+    const s = await seed();
+    await detachLeftBehindTriggers(db, opts);
+    await db.agentSchedule.update({ where: { id: s.byUrn.id }, data: { enabled: true } });
+    const listed = (await listLeftBehindTriggers(db)).find((r) => r.id === s.byUrn.id);
+    expect(listed).toMatchObject({ enabled: true, detached: false });
+    const again = await detachLeftBehindTriggers(db, { ...opts, now: new Date('2026-12-30T10:00:00Z') });
+    expect(again.detached.map((r) => r.id)).toEqual([s.byUrn.id]);
+    expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: s.byUrn.id } })).enabled).toBe(false);
+    const recs = await db.triggerDetachment.findMany({ where: { triggerId: s.byUrn.id }, orderBy: { detachedAt: 'asc' } });
+    expect(recs.map((r) => r.reattachNote)).toEqual(['superseded', null]);
+    expect(recs.filter((r) => r.reattachedAt === null)).toHaveLength(1);
   });
 
   it('a dry run lists what it would do and writes nothing', async () => {

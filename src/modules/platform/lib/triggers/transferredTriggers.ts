@@ -83,14 +83,21 @@ export async function listLeftBehindTriggers(db: Db): Promise<LeftBehindTrigger[
   const found = new Map<string, LeftBehindTrigger>();
   const put = (row: Omit<LeftBehindTrigger, 'detached'>) => {
     const key = `${row.kind}:${row.id}`;
-    if (!found.has(key)) found.set(key, { ...row, detached: open.has(key) });
+    // Detached means switched off AND recorded: a trigger switched on again since (its open record is stale) is left behind again.
+    if (!found.has(key)) found.set(key, { ...row, detached: open.has(key) && row.enabled === false });
   };
   for (const memory of memories) {
     const owners = formerOwners.get(memory.id)!;
     const sources = [...owners.keys()].filter((org) => org !== memory.organizationId);
     if (sources.length === 0) continue;
-    const urns = [memory.urn, memory.legacyUrn, ...aliases.filter((a) => a.entityId === memory.id).map((a) => a.urn)]
+    // A live URN wins over an alias (cor:urn:030): an address the Memory used to have, and that another live Memory holds now, is
+    // that Memory's, so a trigger written against it is not this one's and is not listed under this one.
+    const candidates = [memory.urn, memory.legacyUrn, ...aliases.filter((a) => a.entityId === memory.id).map((a) => a.urn)]
       .filter((u): u is string => !!u);
+    const heldByAnother = new Set((await db.memory.findMany({
+      where: { urn: { in: candidates }, id: { not: memory.id }, deletedAt: null }, select: { urn: true },
+    })).map((m) => m.urn));
+    const urns = candidates.filter((u) => !heldByAnother.has(u));
     const urnRef = { OR: memoryEntryNodePrefixes(urns).map((p) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(p) } })) };
     const base = (org: string, kind: TriggerKind) => ({ kind, organizationId: org, memoryId: memory.id, transferredAt: owners.get(org)! });
 
@@ -174,7 +181,12 @@ async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o
   }
   const memory = await tx.memory.findUnique({ where: { id: row.memoryId }, select: { organizationId: true } });
   if (!memory || memory.organizationId === row.organizationId) return 'memory-is-back';
-  if (await tx.triggerDetachment.findFirst({ where: { kind: row.kind, triggerId: row.id, reattachedAt: null }, select: { id: true } })) return 'already-detached';
+  const stale = await tx.triggerDetachment.findFirst({ where: { kind: row.kind, triggerId: row.id, reattachedAt: null }, select: { id: true } });
+  if (stale) {
+    // The trigger is live (the listing says it is not detached): its open record is stale, so it is closed and a fresh one opens.
+    if (row.kind !== 'poll' && row.enabled === false) return 'already-detached';
+    await tx.triggerDetachment.update({ where: { id: stale.id }, data: { reattachedAt: o.now, reattachedBy: o.actor, reattachNote: 'superseded' } });
+  }
   const detachmentId = generateId();
   // Switch it off first, so the record keeps what the switch left behind (its `updatedAt`): a re-attach puts the prior state back
   // only on a trigger nobody has touched since (a trigger switched on and off again by the organization reads `enabled` false too).

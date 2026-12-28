@@ -24,4 +24,5 @@ runDetachCli(process.argv.slice(2), db, { notifyOwners: isEmailSenderConfigured(
     if (r.err) console.error(r.err);
     process.exitCode = r.code;
   })
+  .catch((e: unknown) => { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; })
   .finally(() => db.$disconnect());

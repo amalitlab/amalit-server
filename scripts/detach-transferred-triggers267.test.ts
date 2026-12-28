@@ -49,8 +49,13 @@ describe('detach-transferred-triggers: option guards', { timeout: 120_000 }, () 
     expect(r.err).toContain(message);
   });
 
-  it('after every refusal the open record is still open', async () => {
-    for (const args of [['--id'], ['--ids', 'x'], ['--id=x'], []]) run(['reattach', '--actor', 'x', '--apply', ...args]);
+  it('after every refusal the open record is still open (CONTROL: the same command with a valid id closes it)', async () => {
+    // The record's Memory is not with the record's organization, so a re-attach WITHOUT --allow-memory-elsewhere would refuse it
+    // anyway; the flag makes the open record reachable, so only the option guards keep it open.
+    for (const args of [['--id'], ['--ids', 'x'], ['--id=nope'], []]) run(['reattach', '--actor', 'x', '--apply', '--allow-memory-elsewhere', ...args]);
     expect(await stillOpen()).toBe(true);
+    const ok = run(['reattach', '--actor', 'x', '--apply', '--allow-memory-elsewhere', '--id', recordId]);
+    expect(ok.code).toBe(0);
+    expect(await stillOpen()).toBe(false);
   });
 });
