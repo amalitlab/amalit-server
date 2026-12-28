@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync, closeSync, linkSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { copyCheckoutPath, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 
@@ -52,15 +53,23 @@ it('copies every file and directory', () => {
 /** Run a copy of a chain while `late` is called once the up-front check of the source has listed `watched`, before the copy lists it. */
 function copyWithLateChange(root: string, top: string, watched: string, late: () => void): void {
   const real = io.readdirSync; let listings = 0; let changed = false;
+  // What happened to `watched`, in order: each listing once it has returned, and the late change where it ran.
+  const events: string[] = [];
   vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof real>) => {
+    if (String(args[0]) !== watched) return real(...args);
     // The up-front check lists a directory first; the copy's own listing is the second one of it. Counted, not read from the stack.
-    if (String(args[0]) === watched && ++listings === 2) { late(); changed = true; }
-    return real(...args);
+    if (++listings === 2) { events.push('late change'); late(); changed = true; }
+    const names = real(...args);
+    events.push(`listing ${listings}`);
+    return names;
   }) as typeof real);
   let failure: unknown;
   try { withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst'))); } catch (error) { failure = error; }
   // The late change must have happened, whatever the copy did: a refusal that came before it proves nothing.
   expect(changed, 'the late change ran').toBe(true);
+  // ...and after the up-front check had listed the directory and before the copy did. A change that landed earlier would be seen by
+  // the up-front check itself, and every case below would refuse for that reason and still pass (amalit-server#9103).
+  expect(events.slice(0, 3), 'the up-front listing returned, then the late change, then the copy listed').toEqual(['listing 1', 'late change', 'listing 2']);
   if (failure !== undefined) throw failure;
 }
 
@@ -204,12 +213,41 @@ pipeIt('refuses a destination leaf that became a pipe after the up-front check',
   } finally { release(); }
 });
 
+/**
+ * The destination open must be O_NONBLOCK: a pipe with no reader makes a blocking open wait for ever, and that wait is a synchronous
+ * system call, so no timer in this process (a vitest timeout included) can end it. The case therefore runs in a child process with a
+ * hard timeout and SIGKILL, and a timeout is the failure (amalit-server#9066).
+ */
+const NO_READER_CHILD = (modulePath: string) => `
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { execFileSync } from 'node:child_process';
+const { copyCheckoutPath, withConfiguredCheckoutAnchor } = await import(${JSON.stringify(modulePath)});
+const [root, source, dst] = process.argv.slice(2);
+const real = fs.openSync; let ran = false;
+// Once, just before the copy opens the destination: after every earlier check of it, make the leaf a pipe nobody reads.
+fs.openSync = (...args) => { if (!ran && String(args[0]) === dst) { ran = true; execFileSync('mkfifo', [dst]); } return real(...args); };
+syncBuiltinESMExports();
+let refusal = null;
+try { withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, source, dst)); } catch (e) { refusal = String(e && e.message); }
+console.log(JSON.stringify({ ran, refusal }));
+`;
+
 pipeIt('a destination leaf that became a pipe with no reader is refused, not waited on', () => {
   const root = tmp(); const top = chain(root, 1);
   const dst = join(root, 'dst');
-  const hook = lateBeforeOpen(dst, () => execFileSync('mkfifo', [dst]));
-  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
-  expect(hook.ran()).toBe(true);
+  const script = join(root, 'noReaderChild.mjs');
+  writeFileSync(script, NO_READER_CHILD(fileURLToPath(new URL('../localFs/confinedCheckoutPath.ts', import.meta.url))));
+  let out: string;
+  try {
+    out = execFileSync(process.execPath, ['--import', 'tsx', script, root, join(top, 'f0.md'), dst], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ETIMEDOUT') throw new Error('the copy waited on a pipe with no reader (the destination open lost O_NONBLOCK?): killed after 30 s');
+    throw e;
+  }
+  const result = JSON.parse(out.trim().split('\n').pop() ?? '{}') as { ran: boolean; refusal: string | null };
+  expect(result.ran).toBe(true);
+  expect(result.refusal).toContain('Checkout path refused');
 });
 
 it('refuses a destination that is hard-linked elsewhere, and leaves the other link untouched', () => {

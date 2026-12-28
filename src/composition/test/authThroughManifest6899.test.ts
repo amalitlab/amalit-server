@@ -161,6 +161,11 @@ POST /passkeys/sign-in/email x5
 GET /passkeys/sign-in/confirm x1
 GET /passkeys/sign-in/email/verify x1
 POST /passkeys/sign-in/confirm x3
+GET /passkeys/sign-ins/connect/:provider x2
+GET /passkeys/sign-ins/disconnect/:provider x2
+POST /passkeys/sign-ins/disconnect/:provider x3
+POST /passkeys/sign-ins/connect/:provider x3
+POST /passkeys/sign-ins/connect/:provider/confirm x3
 POST /auth/session x2
 GET /auth/me x2
 `.trim().split('\n');
