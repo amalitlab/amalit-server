@@ -1,0 +1,108 @@
+/**
+ * #9214 (#8888 follow-up): request-scoped batching for the Channel member lists. A page serves up to 200 rows, and each
+ * row's `user`, `worker` and (through the worker) `agent` was its own query; the repo has no DataLoader, so this is the
+ * small piece those fields need: ids asked in one tick go out as one `findMany`.
+ *
+ * Same answers as the per-row reads they replace (a soft-deleted or anonymized user included: nothing is filtered that
+ * the per-row read did not filter), and the same gates: the Worker licence filter and `readableNestedAgent` still decide
+ * each row. The state is held per request context, in a WeakMap keyed by the context object itself, so it is never
+ * shared across callers, requests or sessions; a context copy (`withoutRequestCaches`, a transaction's) starts empty.
+ */
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { workerLicenceFilter } from '../../../lib/channelMembers.js';
+import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
+
+/** Asks for ids in one tick; the first ask of the tick sends one batch for all of them. */
+function batched<K extends string, V>(load: (keys: K[]) => Promise<Map<K, V>>): (key: K) => Promise<V | undefined> {
+  const settled = new Map<K, Promise<V | undefined>>();
+  let queue: K[] = [];
+  let flush: Promise<Map<K, V>> | null = null;
+  return (key) => {
+    const known = settled.get(key);
+    if (known) return known;
+    queue.push(key);
+    flush ??= Promise.resolve().then(() => {
+      const keys = queue;
+      queue = [];
+      flush = null;
+      return load(keys);
+    });
+    const batch = flush;
+    const answer = batch.then((found) => found.get(key));
+    settled.set(key, answer);
+    // A failed batch is not remembered: the next ask sends it again.
+    answer.catch(() => { if (settled.get(key) === answer) settled.delete(key); });
+    return answer;
+  };
+}
+
+export type MemberUserView = { handle: string; displayName: string } | null;
+export type MemberWorkerRow = {
+  id: string; name: string | null; slug: string; runBy: unknown; appId: string; agentId: string; app: { urn: string };
+};
+
+type Loaders = {
+  workerId?: Promise<string | null>;
+  user: (id: string) => Promise<MemberUserView | undefined>;
+  worker: (id: string) => Promise<MemberWorkerRow | null | undefined>;
+  agent: (id: string) => Promise<unknown>;
+};
+
+const loaders = new WeakMap<object, Loaders>();
+
+function loadersOf(ctx: Context): Loaders {
+  let l = loaders.get(ctx);
+  if (l) return l;
+  const visible = workerLicenceFilter(ctx.db);
+  const agents = new Map<string, Promise<unknown>>();
+  const agentRows = batched<string, NonNullable<Awaited<ReturnType<Context['db']['agent']['findUnique']>>>>(async (ids) => {
+    const rows = await ctx.db.agent.findMany({ where: { id: { in: [...new Set(ids)] } } });
+    return new Map(rows.map((r) => [r.id, r]));
+  });
+  l = {
+    user: batched<string, MemberUserView>(async (ids) => {
+      const rows = await ctx.db.user.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, handle: true, name: true } });
+      // #552: another tenant's person shows by handle and display name only; the projection type has nothing else.
+      return new Map(rows.map((u) => [u.id, { handle: u.handle, displayName: u.name?.trim() || u.handle }]));
+    }),
+    worker: (() => {
+      const rows = batched<string, MemberWorkerRow>(async (ids) => {
+        const found = await ctx.db.worker.findMany({
+          where: { id: { in: [...new Set(ids)] } },
+          select: { id: true, name: true, slug: true, runBy: true, appId: true, agentId: true, app: { select: { urn: true } } },
+        });
+        return new Map(found.map((w) => [w.id, w as MemberWorkerRow]));
+      });
+      return async (id: string) => {
+        const w = await rows(id);
+        return w && (await visible(w)) ? w : null;
+      };
+    })(),
+    agent: (id: string) => {
+      let answer = agents.get(id);
+      if (!answer) {
+        answer = agentRows(id).then((row) => readableNestedAgent(ctx, row));
+        agents.set(id, answer);
+        answer.catch(() => { if (agents.get(id) === answer) agents.delete(id); });
+      }
+      return answer;
+    },
+  };
+  loaders.set(ctx, l);
+  return l;
+}
+
+export const memberUser = (ctx: Context, userId: string) => loadersOf(ctx).user(userId).then((v) => v ?? null);
+export const memberWorker = (ctx: Context, workerId: string) => loadersOf(ctx).worker(workerId).then((v) => v ?? null);
+export const memberAgent = (ctx: Context, agentId: string) => loadersOf(ctx).agent(agentId);
+
+/** The caller's session Worker, asked once per request (never across requests or sessions: the context is the request's). */
+export function memoCallerWorkerId(ctx: Context, read: () => Promise<string | null>): Promise<string | null> {
+  const l = loadersOf(ctx);
+  if (!l.workerId) {
+    const pending = read();
+    l.workerId = pending;
+    pending.catch(() => { if (l.workerId === pending) l.workerId = undefined; });
+  }
+  return l.workerId;
+}

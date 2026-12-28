@@ -30,7 +30,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveMembershipChannel } from './resolvers.teamChat.js';
 import { resolveReadableWorkerRef, workerNotFound } from './resolvers.worker.js';
-import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
+import { memberAgent, memberUser, memberWorker, memoCallerWorkerId } from './resolvers.channelMembers.loaders.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import {
   type Participant,
@@ -50,9 +50,10 @@ const memberNotFound = () => memberCode('NOT_FOUND', 'No match for memberId.');
 /** A caller acting as a Worker: a worker session's credential, or a request inside a session bound to a Worker. */
 async function callerWorkerId(ctx: Context): Promise<string | null> {
   if (ctx.workerCredential) return ctx.workerCredential.workerId;
-  if (!ctx.sessionId) return null;
-  const session = await ctx.db.session.findUnique({ where: { id: ctx.sessionId }, select: { workerId: true } });
-  return session?.workerId ?? null;
+  const sessionId = ctx.sessionId;
+  if (!sessionId) return null;
+  // #9214: one session read per request, not one per call (a mutation asks several times).
+  return memoCallerWorkerId(ctx, async () => (await ctx.db.session.findUnique({ where: { id: sessionId }, select: { workerId: true } }))?.workerId ?? null);
 }
 
 /** Whose rows "my" means: the Worker for a Worker caller, else the signed-in person. */
@@ -346,26 +347,17 @@ export const channelMemberFieldResolvers = {
   ChannelMember: {
     channel: (m: MemberParent, _: unknown, ctx: Context) => ctx.db.channel.findUniqueOrThrow({ where: { id: m.channelId } }),
     user: async (m: MemberParent, _: unknown, ctx: Context) => {
-      if (!m.userId) return null;
-      const u = await ctx.db.user.findUnique({ where: { id: m.userId }, select: { handle: true, name: true } });
-      // #552: another tenant's person shows by handle and display name only; the projection type has nothing else.
-      return u ? { handle: u.handle, displayName: u.name?.trim() || u.handle } : null;
+      // #9214: batched per request; #552: another tenant's person shows by handle and display name only.
+      return m.userId ? memberUser(ctx, m.userId) : null;
     },
     worker: async (m: MemberParent, _: unknown, ctx: Context) => {
-      if (!m.workerId) return null;
-      const w = await ctx.db.worker.findUnique({
-        where: { id: m.workerId },
-        select: { id: true, name: true, slug: true, runBy: true, appId: true, agentId: true, app: { select: { urn: true } } },
-      });
-      if (!w || !(await workerLicenceFilter(ctx.db)(w))) return null;
-      return w;
+      // #9214: batched per request; the licence filter still decides each Worker.
+      return m.workerId ? memberWorker(ctx, m.workerId) : null;
     },
   },
   ChannelMemberWorker: {
     displayName: (w: { id: string; name: string | null; slug: string; app: { urn: string } }) => workerDisplayName(w, w.app.urn),
-    agent: async (w: { agentId: string }, _: unknown, ctx: Context) => {
-      const agent = await ctx.db.agent.findUnique({ where: { id: w.agentId } });
-      return readableNestedAgent(ctx, agent);
-    },
+    // #9214: the Agent row is batched per request; `readableNestedAgent` still gates each one, once per Agent.
+    agent: (w: { agentId: string }, _: unknown, ctx: Context) => memberAgent(ctx, w.agentId),
   },
 };
