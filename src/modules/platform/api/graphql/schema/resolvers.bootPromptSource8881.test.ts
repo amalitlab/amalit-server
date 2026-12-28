@@ -12,6 +12,7 @@
  * - `Worker.bootPromptSource` has the gate of `Worker.bootPromptRef`.
  */
 import { readFileSync } from 'node:fs';
+import { Client } from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -344,7 +345,7 @@ describe('#8881 the schema: expand-safe, and the installation pointers copied on
     expect(await pointerOf(otto)).toEqual({ node: second, source: 'APP' });
   });
 
-  it('the one-time copy gives every non-retired Worker with no pointer its install\'s pointer (row, else customisation), source APP', async () => {
+  it('the migration file, run whole, gives every non-retired Worker with no pointer its install\'s pointer (row, else customisation), source APP', async () => {
     const plain = await worker('Plain', 10);
     const own = await worker('Own', 9);
     const retired = await worker('Gone', 8);
@@ -359,9 +360,14 @@ describe('#8881 the schema: expand-safe, and the installation pointers copied on
     const derived = await worker('Cyd', 7, child.id);
     const childNode = await compiledInInstall('boot:child', 'CHILD text');
     await db.appAgentCustomization.create({ data: { appId, agentId: child.id, bootPromptNodeId: childNode, bootPromptUrn: 'c' } });
-    const copy = file(MIGRATION).slice(file(MIGRATION).indexOf('WITH install_pointer AS'));
-    await db.$executeRawUnsafe(copy);
-    await db.$executeRawUnsafe(copy); // idempotent
+    // The whole migration file, as `migrate deploy` runs it (one transaction, simple protocol), twice: it is idempotent.
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    try {
+      for (let i = 0; i < 2; i++) await pg.query(`BEGIN;\n${file(MIGRATION)}\nCOMMIT;`);
+    } finally {
+      await pg.end();
+    }
     expect(await pointerOf(plain)).toEqual({ node: rowNode, source: 'APP' });
     expect(await pointerOf(own)).toEqual({ node: ownNode, source: 'OWN' });
     expect(await pointerOf(retired)).toEqual({ node: null, source: null });
