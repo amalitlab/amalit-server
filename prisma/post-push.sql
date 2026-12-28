@@ -938,6 +938,8 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1631 PR1b slice 2: fresh sign-ins bound to the ceremony browser. One source, shared verbatim with migration
 -- 20261021080000_fresh_sign_ins (pinned by src/lib/passkeys/freshSignIn1631.test.ts).
 \ir fresh-sign-in-invariants.sql
+-- amalit-server#9061: the provider sign-in records' closed sets.
+\ir provider-sign-in-invariants.sql
 
 -- #2204: OIDC nonce hash on pending logins. One source, shared verbatim with migration
 -- 20261023120000_pending_login_provider_nonce (pinned by src/auth/providerNonce.test.ts).
@@ -1298,6 +1300,10 @@ COMMIT;
 -- amalit-server#8996 (S5 of #1880): a person's host launch permission (its CHECK, one live per App, host and person, the
 -- write-once guard). One source, shared verbatim with migration 20261227120000_host_launch_consent.
 \ir host-launch-consent-invariants.sql
+
+-- amalit-server#8885 (#6382 C1): a participant's membership of a Channel (its two CHECKs and the Worker fence). One source, shared
+-- verbatim with migration 20261228040000_channel_member. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir channel-member-invariants.sql
 
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql

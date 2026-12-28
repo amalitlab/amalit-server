@@ -189,6 +189,9 @@ import { assertNodeContentSize, resultingNodeContent, withEncryptedSizes, type N
 import { recordEdgeRemovals } from '../../../lib/edgeRemovalTrace.js';
 
 
+/** #9139: the write transaction of `searchReplaceInNodes` (the reason is at its use). */
+const SEARCH_REPLACE_WRITE_TX_TIMEOUT_MS = 120_000;
+
 /**
  * #1606 (cor:dmo:110:01/04) — no generic edge write alters or removes a
  * comment's anchor or reply edge. Read on the transaction, after the gate.
@@ -4046,7 +4049,13 @@ export const nodeMutations = {
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
         }
-      }));
+        // #9139: the write pass costs about 11 ms a node on an idle host (a 101-node replace: 1.1 s, measured) in roughly ten
+        // statements per node, so Prisma's 5 s default (the cause: "Transaction already closed ... timeout was 5000 ms") ends it
+        // at about 450 nodes idle and at about 100 on a runner 4-5 times slower, and the whole write rolls back. 120 s is what the
+        // other bulk writes here carry (the recursive delete, #1619; the spec search-replace): about 100 times the 101-node
+        // measure. The cost, accepted there too: a stuck write holds a pool connection and its row locks up to that long. This is
+        // not a retry: the write stays all-or-nothing and still refuses on conflict.
+      }, { timeout: SEARCH_REPLACE_WRITE_TX_TIMEOUT_MS }));
 
       // ── Post-commit side effects (best-effort, mirror upsertNode) ──
       // #1061 — one `write` event per node the bulk edit actually rewrote. The

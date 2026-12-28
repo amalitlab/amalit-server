@@ -424,6 +424,18 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_channel_member_participant",
+      "kind": "check-constraint",
+      "file": "channel-member-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_channel_member_script_state",
+      "kind": "check-constraint",
+      "file": "channel-member-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_chat_tool_teardown_state",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -925,6 +937,18 @@
       "name": "chk_principals_name_lower",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_provider_link_leg",
+      "kind": "check-constraint",
+      "file": "provider-sign-in-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_provider_sign_in_record",
+      "kind": "check-constraint",
+      "file": "provider-sign-in-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -3067,6 +3091,12 @@
       "name": "automation_versions.automation_version_immutable",
       "kind": "trigger",
       "file": "automation-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_members.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "channel-member-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

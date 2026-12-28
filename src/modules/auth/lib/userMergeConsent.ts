@@ -239,10 +239,11 @@ export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, s
     const source = userId === consent.sourceUserId;
     const approver = accounts.find(a => a.id === userId);
     if (!approver) throw denied();
-    // First approval is sealed; a later call cannot replace its identity/time. #9068 (BLIND F1): unless the sealed
+    // First approval is sealed: while it is still enough, a later call changes nothing. #9068 (BLIND F1): once the sealed
     // approval is no longer enough for the account as it is now (it gained a strong sign-in, or the approving one is gone
-    // or no longer strong), which is the case where the merge refuses and that account approves again: only then may a
-    // new approval that is enough replace it.
+    // or no longer strong, or its stored method is no login method), the merge refuses and that account approves again,
+    // and a new approval that is enough replaces it. The approval's identity (which account) never changes; its method
+    // and time may be renewed by that replacement (BLIND F3).
     const sealedMethod = source ? consent.sourceLoginMethod : consent.targetLoginMethod;
     if (source ? consent.sourceLoginAt : consent.targetLoginAt) {
       if (isLoginMethod(sealedMethod) && await signInIsEnough(tx, approver, sealedMethod)) return true;

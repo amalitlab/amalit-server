@@ -1,3 +1,4 @@
+import { hiddenAmongWorkers } from '../../../platform/lib/workerLicenceVisibility.js';
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
 import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle, effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
@@ -650,16 +651,22 @@ async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<M
  * One query per kind of input, never one per worker.
  */
 export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opts?: { bySession?: boolean; retiredOnly?: boolean }): Promise<WorkerWorkState[]> {
-  const workers = await db.worker.findMany({
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is no Worker of its team for any reader of the roster, the
+  // health, the composition or a load, nor for the matcher: this is their one enumeration (BLIND, #9144). Judged on the rows read here
+  // (no query of its own: the roster's db-ops budget, #7101), and a licence read only when one is a derived candidate.
+  const allWorkers = await db.worker.findMany({
     // #3816: `retiredOnly` loads the RETIRED workers instead, only so a failed match can name every reason they were skipped.
     where: { appId, retiredAt: opts?.retiredOnly ? { not: null } : null },
     select: {
       id: true, appId: true, name: true, slug: true, role: true, lastUsedFamily: true, lastUsedModel: true, lastUsedEffort: true,
       lifecycleOverride: true, agentId: true, openTaskLimit: true,
       agent: { select: { usesTasks: true, lifecycle: true, openTaskLimit: true, waitingTaskWeightHundredths: true, weightExpression: true } },
+      viaImportOfAgentId: true, strandedAt: true, retiredAt: true,
     },
     orderBy: { id: 'asc' },
   });
+  const hidden = await hiddenAmongWorkers(db as never, appId, allWorkers);
+  const workers = hidden.size ? allWorkers.filter((w) => !hidden.has(w.id)) : allWorkers;
   const appUrn = await appUrnIfNameless(db, appId, workers); // #8827: a nameless Worker shows its URN
   if (workers.length === 0) return [];
   const ids = workers.map((w) => w.id);

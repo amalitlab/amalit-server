@@ -14,6 +14,13 @@
  *   `retireWorker`; an import's removal strands them instead (QAGL = b: left alone, not retired, grants kept);
  * - only an uninstall retires an installed Agent's last Worker (`WORKER_LAST_OF_INSTALL`).
  *
+ * #8878 (W5): a derived install is a Worker too. Every act that adds a witness of a pair (an import published, a parent installed,
+ * `createApp`, an App reinstalled) reconciles it with `make: true`, so the importer's App gets the same nameless PLATFORM Worker a row
+ * install gets, marked with the importer; every act that removes one strands (never retires) the Workers it leaves without a witness
+ * (QAGL = b, QAHM = A). An Agent soft delete retires its Workers for good (`AGENT_DELETED`, {@link retireWorkersOfDeletedAgent}),
+ * which no reconcile revives. An App uninstall retires nothing (cor:dmo:050:21); the reinstall reconciles the App's pairs
+ * ({@link reconcileAppInstallWorkers}), because edges published or removed while it was uninstalled changed their witnesses.
+ *
  * The race QAFT = b accepts no database guard against (several nameless Workers of one pair may exist, so there is no unique)
  * is held by a per-pair lock, `lockInstallWorkers`, which every writer that makes, revives or retires a pair's Workers takes
  * after the install structure (`lockAppInstallation`) and before any Worker row.
@@ -22,14 +29,14 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
 import { generateId } from '../../../shared/lib/id.js';
 import { currentActor } from '../../../shared/lib/requestActor.js';
-import { lockAppInstallation, resolveUnfilteredAppInstallation, type AppInstallation } from './appInstallations.js';
+import { listUnfilteredAppInstallations, lockAppInstallation, resolveUnfilteredAppInstallation, type AppInstallation } from './appInstallations.js';
 import { appendWorkerRetiredEvent, eventActor, type EventActor } from './agentTasks/events.js';
 import type { ActInstruction } from '../../core/lib/auth/actInstruction.js';
 import { endHeldGrants } from './grants/departure.js';
-import { writeReportsTo } from './workerReportsTo.js';
+import { lockAppReportsTo, writeReportsTo } from './workerReportsTo.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 import { findConfusableWorker } from './workerName.js';
-import { endGeneratedTickersForWorker, reconcileStopCoverage } from './workerWriteNeeds.js';
+import { endGeneratedTickersForWorker, lockAppTickers, lockStopFence, reconcileStopCoverage } from './workerWriteNeeds.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -217,4 +224,66 @@ export async function requireNotLastOfInstall(tx: Tx, worker: { id: string; appI
     'This is the last Worker of an installed Agent in this App. Only uninstalling the Agent retires its last Worker.',
     { extensions: { code: 'WORKER_LAST_OF_INSTALL', workerId: worker.id } },
   );
+}
+
+/**
+ * #8878 (cor:dmo:050:21): an App comes back installed. Nothing retired a Worker when it was uninstalled, but the import edges
+ * published or removed meanwhile reached no reconcile (the writers judge live Apps only), so each pair the App installs, or has a
+ * non-retired Worker of, is reconciled now: a derived install the reinstall brings back gets its Worker, one left without a witness
+ * is stranded, a returning one is cleared. Run in the reinstall's transaction, with the App row held.
+ */
+export async function reconcileAppInstallWorkers(tx: Tx, args: { appId: string; byUserId: string | null }): Promise<ReconcileOutcome[]> {
+  const { appId } = args;
+  const held = await tx.worker.findMany({ where: { appId, retiredAt: null }, select: { agentId: true } });
+  const installed = await listUnfilteredAppInstallations(tx as never, appId);
+  const agentIds = [...new Set([...held.map((w) => w.agentId), ...installed.map((i) => i.agentId)])].sort();
+  const out: ReconcileOutcome[] = [];
+  for (const agentId of agentIds) {
+    out.push(await reconcileInstallWorkers(tx, { appId, agentId, byUserId: args.byUserId, make: true, onNoWitness: 'strand' }));
+  }
+  return out;
+}
+
+/**
+ * #8878 (QAHG, proposed: the Workers of a deleted Agent are retired for good): the Agent's non-retired Workers, in every App, are
+ * retired with reason `AGENT_DELETED` and the side effects of `retireWorker`. Nothing revives them: a reinstall revives
+ * `UNINSTALL` Workers only, and a deleted Agent is installed nowhere (`deleteAgent` refuses one still installed in a live App, and
+ * the install readers skip a deleted Agent). The caller holds the Agent row FOR UPDATE, so no Worker of it is made meanwhile.
+ *
+ * Takes, per App in id order, a retirement's locks in `retireWorker`'s order (the stop fence, the reports-to graph, the App
+ * tickers), then the install structure and the pair lock, before the pair's Worker rows. The caller ends the returned Workers'
+ * grants last, with `endRetiredWorkersGrants`. `anchoredAppIds` are the Apps whose rows the caller already holds (see the lock-order
+ * note in the loop); the Apps are taken in id order, after the Agent row only for the `lockAppInstallation` re-take, a no-wait.
+ */
+export async function retireWorkersOfDeletedAgent(tx: Tx, args: { agentId: string; byUserId: string | null; anchoredAppIds: ReadonlySet<string> }): Promise<string[]> {
+  const { agentId } = args;
+  const apps = await tx.worker.findMany({ where: { agentId, retiredAt: null }, select: { appId: true }, distinct: ['appId'], orderBy: { appId: 'asc' } });
+  const retired: string[] = [];
+  const now = new Date();
+  for (const { appId } of apps) {
+    // Lock order (#9144 security review): the caller took every App row before the Agent row (`deleteAgent` anchors them), the order
+    // an App reinstall takes them in. An App this Agent got a live Worker in since is not held, and taking its row now, after the
+    // Agent row, would cross that order: refuse, the delete retries.
+    if (!args.anchoredAppIds.has(appId)) throw new Error('Agent Workers changed; retry the deletion');
+    await lockStopFence(tx, appId, 'exclusive');
+    await lockAppReportsTo(tx, appId);
+    await lockAppTickers(tx, appId);
+    await lockAppInstallation(tx, appId, agentId);
+    await lockInstallWorkers(tx, appId, agentId);
+    const live = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM workers WHERE app_id = ${appId} AND agent_id = ${agentId} AND retired_at IS NULL ORDER BY id FOR UPDATE`;
+    let any = false;
+    for (const { id } of live) {
+      const { count } = await tx.worker.updateMany({
+        where: { id, retiredAt: null },
+        data: { retiredAt: now, retiredBy: args.byUserId, retiredReason: 'AGENT_DELETED', strandedAt: null },
+      });
+      if (count === 0) continue;
+      any = true;
+      retired.push(id);
+      await retireWorkerEffects(tx, { workerId: id, appId, actor: eventActor(args.byUserId), byUserId: args.byUserId, at: now, endGrants: false });
+    }
+    if (any) await reconcileStopCoverage(tx, appId, now);
+  }
+  return retired;
 }

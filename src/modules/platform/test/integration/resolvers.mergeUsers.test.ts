@@ -24,13 +24,15 @@ function adminCtx(): Context {
   return { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
 }
 
+// #9133: the beforeEach source is GitHub-made (identity_provider GITHUB, a GitHub sign-in), so its approval is written out as
+// a GitHub sign-in; the target holds no strong sign-in, so its emailed link (the helper's default) is enough.
 async function merge(sourceRef: string, targetRef: string, ctx = adminCtx()) {
   // Invalid refs still reach the production gate (which may refuse before
   // resolving them); valid refs mint consent for the actual requested pair.
   let consentProof = 'invalid-ref-proof';
   try {
     const [s, t] = await Promise.all([resolveUserRef(db, sourceRef), resolveUserRef(db, targetRef)]);
-    consentProof = await approvedMergeProof(db, s.id, t.id, admin.id);
+    consentProof = await approvedMergeProof(db, s.id, t.id, admin.id, { source: 'github' });
   } catch { /* The resolver owns the caller-facing refusal. */ }
   return orgMutations.mergeUsers(
     {},

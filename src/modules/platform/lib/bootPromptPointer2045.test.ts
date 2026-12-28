@@ -391,7 +391,9 @@ describe('#2045 surfaces and code inventory', () => {
       'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'];
     // #2973 PR2: the organisation signing switch's own codes (not serve refusals): a stale preview token, and an unset token signer.
     const SWITCH = ['BOOT_PROMPT_SIGNING_PREVIEW_STALE', 'BOOT_PROMPT_SIGNING_NOT_CONFIGURED'];
-    const allowed = new Set([...S6, ...S9, ...SERVE, ...SWITCH, ...BOOT_PROMPT_POINTER_CODES]);
+    // amalit-server#9117: the part-change read's list maximum, its own code.
+    const PART_CHANGES = ['BOOT_PROMPT_CHANGES_LIST_TOO_LARGE'];
+    const allowed = new Set([...S6, ...S9, ...SERVE, ...SWITCH, ...PART_CHANGES, ...BOOT_PROMPT_POINTER_CODES]);
     const src = fileURLToPath(new URL('../../..', import.meta.url));
     const found = new Set<string>();
     const walk = (dir: string) => {

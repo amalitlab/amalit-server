@@ -1,4 +1,6 @@
 import { planUserMerge } from './mergeUsersPlan.js';
+import { forgetSignIns, recordSignIn, recordUndatedAsMerged } from '../../lib/signIns/records.js';
+import { connectedSignIns } from '../../lib/signIns/strongSignIns.js';
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
@@ -141,6 +143,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   node_role_rules: ['created_by', 'updated_by'],
   memory_config_templates: ['created_by', 'updated_by', 'deleted_by'],
   channels: ['created_by', 'updated_by', 'deleted_by'],
+  // #8885: who added a Channel member and who removed one; the member rows themselves move in platform's `usersMerged` handler.
+  channel_members: ['added_by', 'removed_by'],
   dashboard_widgets: ['created_by', 'updated_by'],
   organizations: ['created_by', 'updated_by', 'deleted_by'],
   register_entries: ['created_by', 'updated_by', 'deleted_by'],
@@ -540,7 +544,11 @@ async function runMergeTxn(
     // (not $queryRawUnsafe) so the ids are bound, never interpolated.
     // #1631 PR3: the source's authority anchor (anchors before row locks, as deleteUserAccount takes them), so a
     // passkey registration can't race the live-passkey refusal below.
-    await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }], 'exclusive');
+    // #9145: the target's anchor too, so a connection or a sign-in removal on the target (they hold its anchor, then
+    // its row) is either done before the merge locks any row or waits for the merge whole. With the source's alone, a
+    // connection that also locks the source row (a GitHub login taken over) could hold the target row while the merge
+    // held the source row: a deadlock.
+    await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }, { kind: 'user', id: targetUserId }], 'exclusive');
     // #6799: both dashboard layouts, before the user rows (a tile save takes this lock, then the user row).
     await lockDashboardLayouts(tx, [sourceUserId, targetUserId]);
     await tx.$queryRaw`SELECT id FROM users WHERE id IN (${sourceUserId}, ${targetUserId}, ${actorUserId ?? ''}) ORDER BY id FOR UPDATE`;
@@ -569,7 +577,7 @@ async function runMergeTxn(
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
     await assertDashboardTilesFresh(tx, db, sourceUserId, targetUserId);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
-    // #9068 (cor:api:010:02, Proposed: build as stated): each approval judged again against its account as it is now,
+    // #9068 (cor:api:010:02, Decided): each approval judged again against its account as it is now,
     // on the rows held FOR UPDATE above. A refusal rolls the whole transaction back, the spent proof included, so
     // nothing moves and the account approves again.
     if (!(await mergeApprovalsStillEnough(tx, source, target, consent.consentReceipt))) throw strongSignInRequired();
@@ -612,6 +620,16 @@ async function runMergeTxn(
         updatedBy: actor,
       },
     });
+
+    // amalit-server#9061: a sign-in the target takes over came through this merge; the source keeps no record.
+    // It may also fill the target's identityProvider, which must not make the target's own unrecorded sign-in strong.
+    if (target.identityProvider == null && source.identityProvider != null) {
+      await recordUndatedAsMerged(tx, targetUserId, connectedSignIns(target));
+    }
+    for (const provider of connectedSignIns(source)) {
+      if (!connectedSignIns(target).includes(provider)) await recordSignIn(tx, { userId: targetUserId, provider, via: 'merge' });
+    }
+    await forgetSignIns(tx, sourceUserId);
 
     // Re-own the source's spec-047 owner-namespaced App / Agent / Memory rows
     // onto the target: move `owner_user_id`, re-root each `@source:slug` URN to

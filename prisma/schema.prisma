@@ -383,6 +383,7 @@ enum AssetScanStatus {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:01.
 model User {
+  channelMembers ChannelMember[]
   secretChangeRequests SecretChangeRequest[]
   actConfirmationRequests ActConfirmationRequest[]
   chatTurns ChatTurn[]
@@ -487,6 +488,8 @@ model User {
   authCodes                     AuthCode[]
   passkeyCredentials            PasskeyCredential[]
   freshSignIns                  FreshSignIn[]
+  providerSignInRecords         ProviderSignInRecord[]
+  providerLinkLegs              ProviderLinkLeg[]
   passkeyCeremonies             PasskeyCeremony[]
   passkeyRegistrationNotices    PasskeyRegistrationNotice[]
   pendingEmailSignIns           PendingEmailSignIn[]
@@ -4906,6 +4909,7 @@ enum WorkerRetiredReason {
 /// #991, #1050, #1726, #2045, #2771, #4041, #4224, #4291.
 model Worker {
   id                String    @id @default(cuid())
+  channelMembers    ChannelMember[]
   darkWorkerEpisodes DarkWorkerEpisode[]
   cadenceEpisodes    LeadCadenceEpisode[]
   cadenceClock       LeadCadenceClock?
@@ -5664,12 +5668,70 @@ model FreshSignIn {
   signedInAt       DateTime? @map("signed_in_at")
   confirmedAt      DateTime? @map("confirmed_at")
   consumedAt       DateTime? @map("consumed_at")
-  /// 'register' | 'end-window' | 'revoke'
+  /// 'register' | 'end-window' | 'revoke', or 'connect:<provider>' / 'disconnect:<provider>' (provider: apple, google, github)
   consumedFor      String?   @map("consumed_for")
 
   @@index([browserNonceHash])
   @@index([createdAt])
   @@map("fresh_sign_ins")
+}
+
+/// When and how one provider sign-in (Apple, Google or GitHub) came to an account. The sign-in itself is the id column
+/// on User; this row only describes it.
+///
+/// Relationships: belongs to one User and is deleted with the user; erasing or merging away an account removes its rows.
+///
+/// Behaviour:
+/// - No row means the sign-in existed before these records were kept: no date, and how it came is 'unknown'. Rows are
+///   never backfilled or guessed.
+/// - Removing the sign-in removes the row.
+/// - `addedVia` is stored and not returned to any caller.
+///
+/// Definition: hrn:node:hadronmemory.com:specs:cor:aut:030:01. Background: amalit-server#9061.
+model ProviderSignInRecord {
+  userId   String   @map("user_id")
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'apple' | 'google' | 'github'
+  provider String
+  /// Null: the sign-in was there before rows were kept.
+  addedAt  DateTime? @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("added_at")
+  /// 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown'
+  addedVia String   @map("added_via")
+
+  @@id([userId, provider])
+  @@map("provider_sign_in_records")
+}
+
+/// One started connection of an Apple or Google sign-in: from the step that spent the fresh sign-in, through the
+/// provider's callback, to the confirmation that attaches the id.
+///
+/// Relationships: belongs to the User it will attach to and is deleted with them.
+///
+/// Behaviour:
+/// - The row is found at the callback by the hash of the browser cookie issued at the start, and at the confirmation by
+///   that and the hash of a second secret the callback set. Neither raw value is stored.
+/// - The callback only records the provider account; nothing is attached until `attachedAt` is set by the confirmation.
+/// - Rows older than 24 hours are deleted when a new one is started.
+///
+/// Definition: hrn:node:hadronmemory.com:specs:cor:aut:030:01. Background: amalit-server#9061.
+model ProviderLinkLeg {
+  id               String    @id
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'apple' | 'google' | 'github'
+  provider         String
+  /// How the fresh sign-in this start spent was made: 'github' | 'google' | 'apple' | 'email'
+  method           String
+  browserNonceHash String    @unique @map("browser_nonce_hash")
+  /// Set by the callback, with `legHash`.
+  subject          String?
+  legHash          String?   @unique @map("leg_hash")
+  createdAt        DateTime  @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  expiresAt        DateTime  @map("expires_at")
+  attachedAt       DateTime? @map("attached_at")
+
+  @@index([createdAt])
+  @@map("provider_link_legs")
 }
 
 /// An email sign-in that has been held back until the user's passkey confirms it. While the row is pending nothing is
@@ -7419,6 +7481,7 @@ model Channel {
   defaultOfApps   App[]              @relation("AppDefaultChannel")
   registerEntries RegisterEntry[]
   readStates      ChannelReadState[]
+  members         ChannelMember[]
 
   /// One Channel per address.
   @@unique([memoryId, loc])
@@ -9641,6 +9704,69 @@ model LaunchGrant {
 
   @@index([operationId])
   @@map("launch_grants")
+}
+
+/// How a member wants to be told about a Channel's messages. ALL: every message. MENTIONS: only messages that mention
+/// them. NONE: no wake at all (the member still reads and posts).
+enum ChannelNotify {
+  ALL
+  MENTIONS
+  NONE
+}
+
+/// One participant's membership of one Channel: the row that replaces the register rule, the read state, the chat
+/// counter and the chat engine state (hadron-server#6382 piece 2, slice C1, #8885; D-2026-12-11-003). A participant is
+/// a person (`userId`) or a Worker (`workerId`), never both and never neither.
+///
+/// Relationships: belongs to a Channel and is deleted with it. `userId` is the person (a plain FK: an account's
+/// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
+/// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
+/// `worker_reference_fence_1162`. `addedBy` and `removedBy` are plain User ids (audit stamps; a merge moves them to the
+/// survivor).
+///
+/// Behaviour:
+/// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.
+/// - One row per participant per Channel: `(channelId, userId)` and `(channelId, workerId)` are unique (NULLs are
+///   distinct, so each constrains only its own participant kind). The two uniques carry correctness.
+/// - `removedAt` keeps the row for the read mark and history; a re-join clears it and keeps `lastSeenSeq`.
+/// - Erased with the account (Q15, Proposed in the plan: built as the plan states it). A merge maps the source's row to
+///   the target and, where both have one, keeps the further read mark.
+/// - This slice adds the table and nothing reads or writes it yet: C3a, C3b and C4 build on it.
+///
+/// Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge section 5.1. Background:
+/// #6382, #8885.
+model ChannelMember {
+  id                 String        @id @default(cuid())
+  channelId          String        @map("channel_id")
+  userId             String?       @map("user_id")
+  workerId           String?       @map("worker_id")
+  notify             ChannelNotify @default(ALL)
+  canPost            Boolean       @default(true) @map("can_post")
+  active             Boolean       @default(true)
+  /// The read mark: the highest sequence number this member has seen in the Channel.
+  lastSeenSeq        Int           @default(0) @map("last_seen_seq")
+  channelIncarnation Int?          @map("channel_incarnation")
+  lastCheckedAt      DateTime?     @map("last_checked_at")
+  lastRespondedAt    DateTime?     @map("last_responded_at")
+  /// A scripted Worker's state; sealed when the memory is encrypted. Only a Worker's row carries one (CHECK).
+  scriptState        Json?         @map("script_state")
+  /// The script revision the state started with (plan Q11).
+  scriptRevisionId   String?       @map("script_revision_id")
+  addedBy            String?       @map("added_by")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  removedAt          DateTime?     @map("removed_at")
+  removedBy          String?       @map("removed_by")
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  worker  Worker? @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@unique([channelId, workerId])
+  @@index([userId])
+  @@index([workerId])
+  @@map("channel_members")
 }
 
 /// A person's standing permission for one host of one App to start the workers they hold, with no personal token on

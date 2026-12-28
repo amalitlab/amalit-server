@@ -1,4 +1,5 @@
 /** #2608 experimental register role picking; a read only, never assignment or routing. */
+import { unlicensedDerivedWorkerIds } from '../../../../platform/lib/workerLicenceVisibility.js';
 import { workerDisplayName } from '../../../../platform/lib/workerDisplayName.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type Agent } from '../../../../../generated/prisma/index.js';
@@ -80,8 +81,10 @@ function batchedRoleTasks(
  * candidates read keeps the live row (cor:dmo:050:11).
  */
 async function loadRoster(tx: Prisma.TransactionClient, appId: string, bySession?: boolean) {
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is not on the roster an ordinary reader sees.
+  const hidden = [...(await unlicensedDerivedWorkerIds(tx, appId))];
   const rows = await tx.worker.findMany({
-    where: { appId, retiredAt: null }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    where: { appId, retiredAt: null, ...(hidden.length ? { id: { notIn: hidden } } : {}) }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
     select: { id: true, name: true, slug: true, role: true, agentId: true },
   });
   const placed = bySession && rows.length

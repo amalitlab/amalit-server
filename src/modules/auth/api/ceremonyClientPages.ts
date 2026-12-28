@@ -36,7 +36,7 @@ const CLIENT_PAGE_HEADERS = {
   'X-Frame-Options': 'DENY',
 };
 
-const signInForms = (next: NextPage, providersOnly = false) => `
+export const signInForms = (next: NextPage, providersOnly = false) => `
 <div class="signin">
 ${(['github', 'google', 'apple'] as const).map((p) => `<form method="post" action="/passkeys/sign-in/${p}/start"><input type="hidden" name="next" value="${next}"><button type="submit">Confirm with ${p === 'github' ? 'GitHub' : p === 'google' ? 'Google' : 'Apple'}</button></form>`).join('\n')}
 ${providersOnly ? '<p class="hint">An email link can\'t be used to remove a passkey.</p>' : `<form id="email-form"><input type="hidden" name="next" value="${next}"><label>Or email me a link <input type="email" name="email" required maxlength="320" autocomplete="email"></label> <button type="submit">Send link</button></form>
@@ -46,7 +46,7 @@ ${providersOnly ? '<p class="hint">An email link can\'t be used to remove a pass
 // #3700 R4: the passkey list's rows and status badge. amalit-server#8429: an alert line, and the result area's buttons.
 const LIST_CSS = '.alert{border-left:4px solid #b45309;padding-left:.75rem}[role=status]:empty{display:none}' + '#passkey-list ul{list-style:none;margin:0 0 1rem;padding:0}#passkey-list li{padding:.5rem 0;border-bottom:1px solid rgba(127,127,127,.4)}.badge{display:inline-block;padding:0 .5rem;border:1px solid currentColor;border-radius:1rem;font-size:.875rem}details summary{cursor:pointer;min-height:2.75rem}';
 
-function send(res: Response, title: string, body: string): void {
+export function send(res: Response, title: string, body: string): void {
   res.status(200).set(CLIENT_PAGE_HEADERS).type('html')
     .send(ceremonyShell({ title, extraCss: LIST_CSS, body: `${body}\n<script src="${CEREMONY_SCRIPT_PATH}" defer></script>` }));
 }

@@ -17,6 +17,7 @@ import { mountPasskeyCeremonyRoutes } from './api/passkeyCeremonyRoutes.js';
 import { mountPasskeySignInRoutes } from './api/passkeySignInRoutes.js';
 import { mountProviderSignInRoutes } from './api/providerSignInRoutes.js';
 import { mountSessionRoutes } from './api/sessionRoutes.js';
+import { mountSignInLinkRoutes } from './api/signInLinkRoutes.js';
 import { mountDevLoginRoutes } from './auth/devLogin.js';
 import { mountOAuthRoutes } from './auth/oauth.js';
 import { authJobs } from './jobs/authJobs.js';
@@ -42,7 +43,11 @@ export const authModule = defineModule({
     // #6560: the passkey confirmation page for API-key minting, account deletion and OWNER grants.
     actConfirmation: (app: Express) => mountActConfirmationRoutes(app),
     passkeySignIn: (app: Express) => mountPasskeySignInRoutes(app),
-    freshSignIn: (app: Express) => mountFreshSignInRoutes(app, emailSendLimitsOf(app)),
+    // With it, the pages that connect and remove a provider sign-in (amalit-server#9061), which its fresh sign-in gates.
+    freshSignIn: (app: Express) => {
+      mountFreshSignInRoutes(app, emailSendLimitsOf(app));
+      mountSignInLinkRoutes(app);
+    },
     // The portal's code exchange and the signed-in person's profile.
     session: (app: Express) => mountSessionRoutes(app),
   },
