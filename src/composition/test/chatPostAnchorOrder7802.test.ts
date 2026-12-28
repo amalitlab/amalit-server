@@ -23,7 +23,7 @@ import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { authorityAnchorDomain, lockAuthorityAnchors } from '../../modules/auth/lib/auth/authorityAnchors.js';
 import { lockPathForCreateUnder } from '../../modules/core/lib/nodeSubtreeLock.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { teamChatMutations } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
+import { postSystemNotice, teamChatMutations } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const M = resolvers.Mutation as any;
@@ -31,6 +31,8 @@ const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as 
 
 let org: { id: string; urn: string };
 let manager: { id: string };
+/** Who posts: the org's admin, except in the owner case, where a member of a person's App posts. */
+let poster: { id: string };
 let app: { id: string };
 let memory: { id: string };
 const CHAT = 'chats:team';
@@ -44,7 +46,7 @@ async function raw(): Promise<Client> {
 }
 const pidOf = async (c: Client) => Number((await c.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid);
 const post = (body: string) =>
-  teamChatMutations.createTeamChatMessage({}, { appRef: app.id, body, replyToSeq: null, sessionRef: null }, ctx(manager.id));
+  teamChatMutations.createTeamChatMessage({}, { appRef: app.id, body, replyToSeq: null, sessionRef: null }, ctx(poster.id));
 const settle = <T>(p: Promise<T>) => p.then((value) => ({ value }), (error: unknown) => ({ error }));
 const isDeadlock = (r: object) => 'error' in r && /40P01|deadlock/i.test(String((r.error as Error)?.message ?? r.error));
 
@@ -59,7 +61,36 @@ beforeEach(async () => {
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id } });
   await ensureChannelWithRoot(db, { memoryId: memory.id, loc: CHAT, name: 'team', createdBy: manager.id, asDefaultOfAppId: app.id });
+  poster = manager;
 });
+
+/**
+ * An App is owned by an organization or by a person, never both (`apps` CHECK). The owner's anchor is held only on a person's
+ * App; for it to be pinned apart from the caller's, a member who is not the owner posts (LOCAL P3-1, BLIND F1 on #9129).
+ */
+async function personOwnedApp(): Promise<{ owner: { id: string } }> {
+  const tag = `cpa7802p-${generateId().slice(-8).toLowerCase()}`;
+  const owner = await db.user.create({ data: { handle: `${tag}-owner`, roles: [] } });
+  const member = await db.user.create({ data: { handle: `${tag}-member`, roles: [] } });
+  const agent = await db.agent.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'Team', urn: `${tag}:team`, visibility: 'PERSONAL' } });
+  app = await db.app.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'Team', urn: `${tag}:app` } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+  memory = await db.memory.create({ data: { id: generateId(), ownerUserId: owner.id, urn: `${tag}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id } });
+  await ensureChannelWithRoot(db, { memoryId: memory.id, loc: CHAT, name: 'team', createdBy: owner.id, asDefaultOfAppId: app.id });
+  poster = member;
+  return { owner };
+}
+
+/** Hold one anchor on its own connection, in `mode`, until `release`. */
+async function holdAnchor(kind: 'app' | 'org' | 'user', id: string, mode: 'exclusive' | 'shared') {
+  const holder = await raw();
+  const pid = await pidOf(holder);
+  await holder.query('BEGIN');
+  const fn = mode === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock';
+  await holder.query(`SELECT ${fn}(hashtext($1), hashtext($2))`, [authorityAnchorDomain(kind), id]);
+  return { pid, release: () => holder.query('COMMIT') };
+}
 
 afterEach(async () => {
   for (const c of clients.splice(0)) await c.end().catch(() => undefined);
@@ -110,28 +141,70 @@ describe('#7802 a team chat post takes its anchors before the chat-root lock', (
     expect((r as { value: { seq: number } }).value.seq).toBe(1);
   }, 30_000);
 
+  it.each(posts)('%s: while the anchor of the App\'s owner (a person, not the caller) is held exclusively it waits holding no chat key, then posts', async (_what, body) => {
+    const { owner } = await personOwnedApp();
+    const dl = deadline(15_000);
+    const held = await holdAnchor('user', owner.id, 'exclusive');
+    const posted = settle(post(body));
+    await waitBlocked(db, dl, { blockedBy: [held.pid] });
+    expect(await chatKeysFree()).toBe(true);
+    await held.release();
+    const r = await within(dl, 'the post', posted);
+    expect('error' in r ? r.error : null).toBeNull();
+  }, 30_000);
+
+  it.each(posts)('%s: the anchors are taken shared, so a post is not held up by another holder sharing them', async (_what, body) => {
+    const dl = deadline(10_000);
+    const held = await Promise.all([holdAnchor('app', app.id, 'shared'), holdAnchor('org', org.id, 'shared'), holdAnchor('user', manager.id, 'shared')]);
+    try {
+      const r = await within(dl, 'the post beside shared holders', settle(post(body)));
+      expect('error' in r ? r.error : null).toBeNull();
+    } finally {
+      for (const h of held) await h.release();
+    }
+  }, 20_000);
+
+  it('a system post takes no anchor: it posts while the App anchor is held exclusively', async () => {
+    const dl = deadline(10_000);
+    const held = await holdAnchor('app', app.id, 'exclusive');
+    try {
+      expect(await within(dl, 'the system post', postSystemNotice(db, app.id, 'a notice from the platform'))).toBe(true);
+    } finally {
+      await held.release();
+    }
+  }, 20_000);
+
   it('P5c: an effect holding the org anchor, a post and deleteApp do not deadlock', async () => {
     const dl = deadline(25_000);
     // The effect (slice 2) stands in through the shared helpers it will use: the org anchor shared, then the chat's path.
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     let effectPid = 0;
+    let deleted: Promise<object> = Promise.resolve({});
+    let posted: Promise<object> = Promise.resolve({});
     const effect = settle(db.$transaction(async (tx) => {
       effectPid = Number((await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: org.id }], 'shared');
       await gate;
       await lockPathForCreateUnder(tx, memory.id, `${CHAT}:messages`, { owns: 'channel' });
     }, { timeout: 25_000 }));
-    while (!effectPid) await new Promise((r) => setTimeout(r, 5));
+    try {
+    while (!effectPid) {
+      if (dl.left() === 0) throw new Error('the effect did not start');
+      await new Promise((r) => setTimeout(r, 5));
+    }
     await waitUntilHolding(effectPid, dl);
     // deleteApp takes the App anchor exclusively, then waits for the org anchor the effect holds.
-    const deleted = settle(M.deleteApp({}, { ref: app.id }, ctx(manager.id)));
+    deleted = settle(M.deleteApp({}, { ref: app.id }, ctx(manager.id)));
     const del = await waitBlocked(db, dl, { blockedBy: [effectPid] });
     // The post waits behind deleteApp for the App anchor (before the chat lock, after the fix).
-    const posted = settle(post('please look @all'));
+    posted = settle(post('please look @all'));
     await waitBlocked(db, dl, { blockedBy: [del.pid] });
     // The effect now asks for the chat's keys.
     release();
+    } finally {
+      release(); // a failed staging must not leave the effect holding the org anchor and its connection
+    }
     const [e, d, p] = await within(dl, 'effect, deleteApp and post', Promise.all([effect, deleted, posted]));
     for (const r of [e, d, p]) expect(isDeadlock(r), String((r as { error?: Error }).error?.message)).toBe(false);
     expect('error' in e ? e.error : null).toBeNull();
