@@ -15424,7 +15424,7 @@ const restTypeDefs = `#graphql
     hidden, and an owner may still acknowledge it.
     """
     escalationEndedAt: DateTime
-    "A dark-worker alarm's payload carries its reason (overdue, wake-unacked) and window for every reader; its evidence (lastCheckedAt, oldestWakeAgeSeconds) only for a reader of the worker's internals."
+    "A dark-worker alarm's payload carries its reason (overdue, wake-unacked or terminal-locked: the terminal has been reported locked past the window) and window for every reader; its evidence (lastCheckedAt, oldestWakeAgeSeconds, and for terminal-locked the coded terminalReason and lockedSince) only for a reader of the worker's internals."
     payload: JSON!
     createdAt: DateTime!
     """
@@ -16205,6 +16205,14 @@ const restTypeDefs = `#graphql
     draft_held
     "#6513 (hadron-cli#3880): the host is holding delivery to a Claude Code session held in plan mode. This is a hold, not a fault: the roster shows why the worker is not getting messages, and nothing alarms. Like every reason, it is accepted with locked or dark."
     plan_mode
+    "#9208: the session belongs to another account and the terminal shows that dialog. Reported with status locked, it counts towards the dark-worker alarm (terminal-locked), as do login_required, permission_prompt, trust_folder, menu_or_question, and unrecognized with prompt unknown."
+    account_mismatch
+    "#9208: the agent is at a login dialog."
+    login_required
+    "#9208: the agent waits at a permission prompt."
+    permission_prompt
+    "#9208: the agent asks whether to trust the folder."
+    trust_folder
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."

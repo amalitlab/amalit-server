@@ -272,7 +272,7 @@ describe('the answer and the stored rows stay what they were', () => {
     await send([rep(mine[0].id)]);
     const stored = (await terminal(mine[0].id))!;
     const at = new Date('2026-03-04T05:06:07.000Z');
-    await db.$transaction(async (tx) => { await storeWorkerTerminals(tx, [{ id: mine[0].id, terminal: stored }], at); });
+    await db.$transaction(async (tx) => { await storeWorkerTerminals(tx, [{ id: mine[0].id, terminal: stored, lockedSince: null }], at); });
     expect((await row(mine[0].id)).updatedAt).toEqual(at);
   });
 

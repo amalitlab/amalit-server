@@ -5027,7 +5027,7 @@ model Worker {
   /// (`src/lib/workerTerminal.ts`): host {id,label}, status, prompt, reason (a closed code), lastTurnAt, checkedAt,
   /// reportedAt. Null until a host first reports. A stored report that decides ONE thing (#4933): the platform issues no
   /// desired-running start for a worker whose agent this host already runs (`src/lib/desiredState/desiredStart.ts`); it feeds no `checkStatus`,
-  /// availability, stall rule or alarm. No screen text is ever stored; `chk_workers_terminal_shape` (in
+  /// availability or stall rule; a counted lock feeds the dark-worker alarm (#9208). No screen text is ever stored; `chk_workers_terminal_shape` (in
   /// prisma/host-operation-invariants.sql) allows exactly the keys above, so a write that bypasses the resolver still
   /// cannot store more. Read behind `maySeeWorkerInternals` (hrn:node:hadronmemory.com:specs:cor:dmo:050:11).
   /// #4225 S4a — the object also carries `contextTokens` and `contextMeasuredAt` (the worker's context size as its
@@ -5035,6 +5035,9 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
+  /// #9208 (cor:agt:100:06, Proposed) — since when the reports have shown a terminal lock that counts; null otherwise.
+  /// Written with `terminal`, by the same store. The dark-worker alarm reads it.
+  terminalLockedSince DateTime? @map("terminal_locked_since")
   /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
   repairNoticeKey String? @map("repair_notice_key")
   /// #4224 (S3 of #4229) — the leave-alone marker: the host sweep observes and reports this worker but never starts,
@@ -8591,7 +8594,7 @@ model DarkWorkerEpisode {
   workerId String    @map("worker_id")
   /// The task-less alarm raised with the episode (agent_team_events, type `alarm.dark-worker`).
   eventId  String    @unique @map("event_id")
-  /// `overdue` | `wake-unacked`.
+  /// `overdue` | `wake-unacked` | `terminal-locked` (#9208).
   reason   String
   openedAt DateTime  @map("opened_at")
   endedAt  DateTime? @map("ended_at")
