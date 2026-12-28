@@ -371,6 +371,15 @@ describe('#8890 the two surfaces take one kind each', () => {
     expect(await seatAgent()).toBe(agentId);
   });
 
+  it('the seated Worker cannot leave its chat\'s Channel either (a Worker-session caller): FORBIDDEN, the seat stays', async () => {
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    const session = await db.session.create({ data: { id: generateId(), appId, userId: ann, workerId: worker, agentId, type: 'DEVELOPER', startedAt: new Date() } });
+    const wctx = as(ann, { appId, sessionId: session.id });
+    expect((await refusal(M.leaveChannel({}, { channelRef: ch.id }, wctx))).code).toBe('FORBIDDEN');
+    expect(membersOf((await channelOf(chatId))!)).toEqual([{ userId: ann }, { workerId: worker }]);
+  });
+
   it('the team read doors take no chat Channel: the person is told the kind, another reader gets the missing Channel\'s no match', async () => {
     const dan = (await db.user.create({ data: { handle: 'dan8890r' } })).id;
     await db.orgMember.create({ data: { organizationId: orgId, userId: dan, role: 'ADMIN' } });
