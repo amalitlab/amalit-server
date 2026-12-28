@@ -9,6 +9,12 @@
  * never overwrites a newer cursor; two concurrent runs may both see a window
  * as new (duplicate attention), never skip one.
  *
+ * #8886 (#6382 C3a, plan B1/B6): the mark's home is the Channel member row (`channel_members`, the same four columns), and every
+ * reader reads it there. `channel_read_states` stays written until C8 as the backup a rollback needs and nothing reads it: a
+ * trigger on it (`prisma/channel-member-marks-invariants.sql`) carries every write to the member row in the writer's own
+ * transaction, so no writer here writes one home and not the other. An Agent-in-App attendee has no member row of its own: its
+ * cursor is the member row of the Agent's first non-retired Worker in the App (`markWorkerOf`).
+ *
  * The attention section is CPU-computed per hop from the run's register
  * snapshot ∩ live `Channel.lastSeq` ∩ the attendee's read-state — no model
  * call, no message content. The watermark each Channel is AT when the section
@@ -57,27 +63,53 @@ const MESSAGE_NODE_TYPES = ['chat-message', 'record'];
  */
 export async function advanceReadState(db: Db, attendee: RegisterAttendee, channelId: string, seq: number): Promise<number> {
   const target = Math.max(0, Math.floor(seq));
+  // The cursor after the write is the member row's (the home readers read): the greater of this write and what the member row held
+  // before it, which also covers an Agent-in-App cursor that raised it. The trigger writes the member row; this statement reads it as
+  // it stood at its start, and a member row only ever goes up, so the two give the same number as reading it afterwards.
   const rows =
     'workerId' in attendee
       ? await db.$queryRaw<Array<{ last_seen_seq: number }>>`
-          INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
-          VALUES (${generateId()}, ${attendee.workerId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
-          ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL
-            DO UPDATE SET
-              channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
-                THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
-              last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
-          RETURNING last_seen_seq`
+          WITH written AS (
+            INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+            VALUES (${generateId()}, ${attendee.workerId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
+            ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL
+              DO UPDATE SET
+                channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
+                  THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
+                last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
+            RETURNING last_seen_seq)
+          SELECT GREATEST(written.last_seen_seq, COALESCE((SELECT cm.last_seen_seq FROM channel_members cm WHERE cm.channel_id = ${channelId} AND cm.worker_id = ${attendee.workerId}), 0)) AS last_seen_seq
+          FROM written`
       : await db.$queryRaw<Array<{ last_seen_seq: number }>>`
-          INSERT INTO channel_read_states (id, agent_id, app_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
-          VALUES (${generateId()}, ${attendee.agentId}, ${attendee.appId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
-          ON CONFLICT (agent_id, app_id, channel_id) WHERE agent_id IS NOT NULL
-            DO UPDATE SET
-              channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
-                THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
-              last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
-          RETURNING last_seen_seq`;
+          WITH written AS (
+            INSERT INTO channel_read_states (id, agent_id, app_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+            VALUES (${generateId()}, ${attendee.agentId}, ${attendee.appId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
+            ON CONFLICT (agent_id, app_id, channel_id) WHERE agent_id IS NOT NULL
+              DO UPDATE SET
+                channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
+                  THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
+                last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
+            RETURNING last_seen_seq)
+          SELECT GREATEST(written.last_seen_seq, COALESCE((
+            SELECT cm.last_seen_seq FROM channel_members cm
+            WHERE cm.channel_id = ${channelId} AND cm.worker_id = (${firstWorkerSql(attendee.agentId, attendee.appId)})), 0)) AS last_seen_seq
+          FROM written`;
   return rows[0]?.last_seen_seq ?? target;
+}
+
+/**
+ * The Worker whose member row holds an Agent-in-App cursor: the Agent's oldest Worker in the App that is not retired (plan 5.6; the
+ * one rule `channel_member_mark_from_read_state` writes by). A scalar subquery, NULL when the Agent has none.
+ */
+function firstWorkerSql(agentId: string, appId: string): Prisma.Sql {
+  return Prisma.sql`SELECT w.id FROM workers w WHERE w.agent_id = ${agentId} AND w.app_id = ${appId} AND w.retired_at IS NULL ORDER BY w.created_at, w.id LIMIT 1`;
+}
+
+/** The Worker whose member row is this attendee's mark: itself, or for an Agent-in-App the Agent's first Worker in the App (null: none). */
+export async function markWorkerOf(db: Db, attendee: RegisterAttendee): Promise<string | null> {
+  if ('workerId' in attendee) return attendee.workerId;
+  const rows = await db.$queryRaw<Array<{ id: string }>>`${firstWorkerSql(attendee.agentId, attendee.appId)}`;
+  return rows[0]?.id ?? null;
 }
 
 /**
@@ -90,15 +122,14 @@ export async function readStateIncarnations(
   attendee: RegisterAttendee,
   channelId: string,
 ): Promise<{ channelIncarnation: number; cursorIncarnation: number | null }> {
+  const workerId = await markWorkerOf(db, attendee);
   const [channel, state] = await Promise.all([
     db.channel.findUnique({ where: { id: channelId }, select: { incarnation: true } }),
-    db.$queryRaw<Array<{ channel_incarnation: number | null }>>`
-      SELECT channel_incarnation FROM channel_read_states
-      WHERE channel_id = ${channelId} AND ${'workerId' in attendee
-        ? Prisma.sql`worker_id = ${attendee.workerId}`
-        : Prisma.sql`agent_id = ${attendee.agentId} AND app_id = ${attendee.appId}`}`,
+    workerId === null
+      ? Promise.resolve(null)
+      : db.channelMember.findFirst({ where: { channelId, workerId }, select: { channelIncarnation: true } }),
   ]);
-  return { channelIncarnation: channel?.incarnation ?? 1, cursorIncarnation: state[0]?.channel_incarnation ?? null };
+  return { channelIncarnation: channel?.incarnation ?? 1, cursorIncarnation: state?.channelIncarnation ?? null };
 }
 
 /**
@@ -273,11 +304,10 @@ export async function recordNoTeamChannelMiss(db: Db, args: { appId: string; ses
 /** The attendee's cursors on a set of Channels; a Channel with no row reads 0. */
 export async function readStatesFor(db: Db, attendee: RegisterAttendee, channelIds: string[]): Promise<Map<string, number>> {
   if (channelIds.length === 0) return new Map();
-  const rows = await db.channelReadState.findMany({
-    where: {
-      channelId: { in: channelIds },
-      ...('workerId' in attendee ? { workerId: attendee.workerId } : { agentId: attendee.agentId, appId: attendee.appId }),
-    },
+  const workerId = await markWorkerOf(db, attendee);
+  if (workerId === null) return new Map();
+  const rows = await db.channelMember.findMany({
+    where: { channelId: { in: channelIds }, workerId },
     select: { channelId: true, lastSeenSeq: true },
   });
   return new Map(rows.map((r) => [r.channelId, r.lastSeenSeq]));

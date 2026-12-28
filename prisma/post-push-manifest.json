@@ -1384,6 +1384,18 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "channel_member_mark_from_read_state",
+      "kind": "function",
+      "file": "channel-member-marks-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_mark_trigger_8886",
+      "kind": "function",
+      "file": "channel-member-marks-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "context_reset_cause_immutable",
       "kind": "function",
       "file": "context-reset-invariants.sql",
@@ -3097,6 +3109,12 @@
       "name": "channel_members.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "channel-member-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_read_states.channel_member_mark_8886",
+      "kind": "trigger",
+      "file": "channel-member-marks-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

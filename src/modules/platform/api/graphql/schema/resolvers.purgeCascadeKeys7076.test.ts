@@ -482,6 +482,8 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     },
   }],
   'channel_read_states.channel_id': [{
+    // #8886: a worker's read state also makes its member row (a trigger), in the same transaction: that row goes with the channel too.
+    alsoMoves: { CHANNEL_MEMBER: 1 },
     removes: true, ...id('channel_read_states'), via: 'a live Agent\'s and a worker\'s read state on a channel of the purged memory',
     plant: async (t, live, mark) => {
       const app = await appInOrg();

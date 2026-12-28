@@ -37,6 +37,7 @@
     "ScopesPage": "envelope",
     "ScopeExplanation": "value",
     "ChannelsPage": "envelope",
+    "ChannelMemberConnection": "envelope",
     "RegisterEntriesPage": "envelope",
     "SpecDocument": "envelope",
     "SpecDocumentEntry": "value",
@@ -932,6 +933,36 @@
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.channel.ts::channelFieldResolvers",
       "gate": "loadReadableMemoryRecord"
+    },
+    "ChannelMemberConnection.items": {
+      "class": "parent-implies-child",
+      "audience": "callers who passed the Channel read gate (resolveMembershipChannel) of the Channel the page lists, or, for myChannels, the caller's own rows in Channels whose host memory they can read and that are open; #8888",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channelMembers.ts::memberPage",
+      "target": "ChannelMember"
+    },
+    "ChannelMember.channel": {
+      "class": "parent-implies-child",
+      "audience": "callers who passed the read gate of this member row's own Channel: every door that hands out a ChannelMember runs resolveMembershipChannel on it (gateChannel / gateMember), or lists only Channels whose host memory the caller reads (myChannels); #8888",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channelMembers.ts::gateChannel",
+      "target": "Channel"
+    },
+    "ChannelMember.user": {
+      "class": "closed-projection",
+      "projection": "ChannelMemberUser",
+      "why": "ChannelMemberUser(handle, displayName) only: another tenant's person beyond handle and display name is never shown (#552, #8888 item 5)",
+      "target": "ChannelMemberUser"
+    },
+    "ChannelMember.worker": {
+      "class": "closed-projection",
+      "projection": "ChannelMemberWorker",
+      "why": "ChannelMemberWorker(id, name, displayName, runBy, agent), never the Worker type (no boot prompt, working memory or history counts); null for a Worker workerLicenceVisibility hides (plan 4.4, #8888)",
+      "target": "ChannelMemberWorker"
+    },
+    "ChannelMemberWorker.agent": {
+      "target": "Agent",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channelMembers.ts::channelMemberFieldResolvers",
+      "gate": "readableNestedAgent"
     },
     "ChannelsPage.items": {
       "class": "parent-implies-child",

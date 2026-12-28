@@ -82,14 +82,14 @@ describe('#8736 deleteMemory removes the links to the memory, in its own transac
     expect(await linkCount(doomed)).toBe(0);
   });
 
-  it('a refused delete (the memory hosts a Channel) removes no link', async () => {
-    const hosted = await newMemory(ownOrg, 'hosted');
-    const root = await db.node.create({ data: { memoryId: hosted, loc: 'chats:c', name: 'c', nodeType: 'chat' } });
-    await db.channel.create({ data: { memoryId: hosted, loc: 'chats:c', name: 'c', chatRootNodeId: root.id } });
-    await link(hosted);
-    const r = await run('mutation($m: ID!) { deleteMemory(ref: $m) }', admin, { m: hosted });
-    expect(r.errors?.[0]?.extensions?.code).toBe('MEMORY_HOSTS_CHANNEL');
-    expect(await linkCount(hosted)).toBe(1);
+  it('a refused delete (the memory holds a question log) removes no link', async () => {
+    // Since #8892 a hosted Channel no longer refuses a delete (it goes with the memory); a question log still does.
+    const held = await newMemory(ownOrg, 'held');
+    await db.node.create({ data: { memoryId: held, loc: 'questions', name: 'questions', role: 'question.log' } });
+    await link(held);
+    const r = await run('mutation($m: ID!) { deleteMemory(ref: $m) }', admin, { m: held });
+    expect(r.errors?.[0]?.extensions?.code).toBe('QUESTION_CONTAINED');
+    expect(await linkCount(held)).toBe(1);
   });
 
   it('restoring a soft-deleted memory does not bring its links back', async () => {

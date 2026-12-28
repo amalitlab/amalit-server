@@ -669,9 +669,9 @@ async function standingMarks(db: Context['db'], workerId: string, channelId: str
   // current only while the channel was never recreated (incarnation 1). Under another label no position is claimed.
   const [row] = await db.$queryRaw<Array<{ has_row: boolean; stored_zero: boolean; read_position: number | null; delivered_through: number | null }>>`
     SELECT
-      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
-      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.last_seen_seq = 0) AS stored_zero,
-      (SELECT rs.last_seen_seq FROM channel_read_states rs
+      EXISTS (SELECT 1 FROM channel_members rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
+      EXISTS (SELECT 1 FROM channel_members rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.last_seen_seq = 0) AS stored_zero,
+      (SELECT rs.last_seen_seq FROM channel_members rs
          WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id
            AND (rs.channel_incarnation = c.incarnation OR (rs.channel_incarnation IS NULL AND c.incarnation = 1)) LIMIT 1) AS read_position,
       (SELECT d.delivered_through_seq FROM worker_delivery_channels d
@@ -1025,7 +1025,7 @@ async function advanceOwnMentionsRead(
       }
       const d = await tx.workerDeliveryChannel.findUnique({ where: { workerId_channelId: { workerId, channelId: args.channelId } } });
       const delivered = d && d.channelIncarnation === channel.incarnation ? d.deliveredThroughSeq : 0;
-      const seen = (await tx.channelReadState.findFirst({ where: { workerId, channelId: args.channelId }, select: { lastSeenSeq: true } }))?.lastSeenSeq ?? 0;
+      const seen = (await tx.channelMember.findFirst({ where: { workerId, channelId: args.channelId }, select: { lastSeenSeq: true } }))?.lastSeenSeq ?? 0;
       if (sinceSeq > Math.max(seen, delivered)) return 'GAP';
       if (through <= delivered) return 'ALREADY_CURRENT';
       const s = await tx.session.findUnique({ where: { id: session.sessionId }, select: { userId: true } });
@@ -1104,7 +1104,7 @@ export async function markOwnTeamChatRead(
       const lastSeenSeq = await advanceReadState(tx as never, { workerId }, row.channel.id, args.seq);
       const stamped = await stampChannelCheck(tx as never, workerId, row.channel.id);
       const label = await tx.$queryRaw<Array<{ channel_incarnation: number | null }>>`
-        SELECT channel_incarnation FROM channel_read_states WHERE worker_id = ${workerId} AND channel_id = ${row.channel.id}`;
+        SELECT channel_incarnation FROM channel_members WHERE worker_id = ${workerId} AND channel_id = ${row.channel.id}`;
       return { lastSeenSeq, stamped, cursorIncarnation: label[0]?.channel_incarnation ?? null };
     });
     if (!done.stamped) {

@@ -13,6 +13,7 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
+import { atOrUnder, inAny, refuseChannelAddress, refuseChannelMembers, refuseMergeChannelCollisions, type MergeEnds } from '../../lib/memoryChannels.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
 import { lockMemoryStructures, lockMemoryStructure } from '../../lib/memoryStructureLock.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
@@ -414,14 +415,25 @@ async function runMerge(
   // #1664 (cor:dmo:110:02) — threads are CARRIED with their targets (below),
   // so live comments no longer refuse; what can't be carried refuses here,
   // before the first batch commits.
-  await assertMemoryBulkMutable(db, sourceMemoryId, 'merge', { comments: 'carry' });
-  await assertMemoryBulkMutable(db, targetMemoryId, 'merge into', { comments: 'carry' });
+  // #8892 (QAFQ = a): a Channel no longer refuses the whole merge. The source's live Channels move whole, in the
+  // Channel phase after Phase 2; what cannot move refuses here, before anything commits (`refuseMergeChannelCollisions`
+  // below); and each page refuses a row AT a Channel address of either memory (`protectedReach: 'rows'`), not an
+  // ancestor of one (relocating or folding a `chats` row leaves `chats:team` where it is).
+  await assertMemoryBulkMutable(db, sourceMemoryId, 'merge', { comments: 'carry', protectedReach: 'rows' });
+  await assertMemoryBulkMutable(db, targetMemoryId, 'merge into', { comments: 'carry', protectedReach: 'rows' });
   // #2043 — compiled boot prompts are excluded below, like comments: a merge is not a compile and
   // the target recompiles. Sources and rules are carried, for a worker session too (#5453 Ask 5).
   // Destination writes too (Ruth P2): a source node folding onto a compiled target is refused
   // before any batch commits.
   await assertNoMergeOntoOwnerWrittenNodes(db, sourceMemoryId, targetMemoryId);
   await preflightMergeComments(db, sourceMemoryId, targetMemoryId);
+  // #8892: the Channel refusals (an address the target uses; a private target's members), fail-fast like the rest. The
+  // live source Channels it answers are the addresses the node pages leave to the Channel phase.
+  const mergeEnds: MergeEnds = {
+    sourceMemoryId,
+    target: await db.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { id: true, class: true, userId: true } }),
+  };
+  const sourceChannels = await refuseMergeChannelCollisions(db, mergeEnds);
   // #1684 — a target TOMBSTONE at an address this merge would move into.
   // Classification below matches live rows only (a tombstone is no fold
   // counterpart), but the unique index is total, so a node at such a loc can
@@ -450,14 +462,16 @@ async function runMerge(
     const tombstoned: string[] = [];
     let count = 0;
     for (let cursor: string | undefined; ; ) {
-      const page = await db.node.findMany({
+      const fetched = await db.node.findMany({
         where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere(), ...(cursor ? { id: { gt: cursor } } : {}) },
         select: { id: true, loc: true, role: true, tags: true },
         orderBy: { id: 'asc' },
         take: classifyPage,
       });
-      if (page.length === 0) break;
-      cursor = page[page.length - 1].id;
+      if (fetched.length === 0) break;
+      cursor = fetched[fetched.length - 1].id;
+      // #8892: a source Channel's subtree moves in the Channel phase, which refused every collision at its address.
+      const page = fetched.filter((n) => !inAny(sourceChannels, n.loc));
       const folds = new Map(
         (await db.node.findMany({
           where: { memoryId: targetMemoryId, deletedAt: null, loc: { in: page.map((n) => n.loc) } },
@@ -493,7 +507,7 @@ async function runMerge(
         : [];
       count += held.length;
       for (const { loc } of held) if (tombstoned.length < TOMBSTONED_LOCS_REPORTED) tombstoned.push(loc);
-      if (page.length < classifyPage) break;
+      if (fetched.length < classifyPage) break;
     }
     if (count > 0) throw mergeTargetLocTombstonedError(targetMemoryId, tombstoned, count);
   }
@@ -508,6 +522,155 @@ async function runMerge(
     await db.$transaction((tx) =>
       requireNodeHeadroom(tx, { memoryId: targetMemoryId, amount: relocatingLive, caller: args.ownerLimitCaller }));
   }
+
+  /**
+   * Relocate these source rows (live, at the locs they were classified at) into the target, in `tx`: Phase 1's batch, and
+   * #8892's Channel phase for one Channel's live subtree (`movingChannelId`: that Channel's own address does not refuse
+   * its own rows; every other Channel's does). Answers how many rows moved.
+   */
+  const relocateInTx = async (
+    tx: Prisma.TransactionClient,
+    ids: string[],
+    classifiedLocById: ReadonlyMap<string, string>,
+    movingChannelId?: string,
+  ): Promise<number> => {
+    // #1213: the initial signal/role-writer snapshot is also under the complete key set.
+    await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
+    let rows = await tx.node.findMany({
+      where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
+    });
+    // Memory-scope locks precede every loc-scope lock in the global
+    // protocol. This first gate acquires them and gives a fast refusal;
+    // the second gate below rechecks the authoritative post-loc-lock rows.
+    await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], rows, 'merge', { protectedReach: 'rows', movingChannelId });
+    if (args.principal) {
+      await assertRoleWritersForNodes(tx, args.principal, rows, { from: sourceMemoryId, to: targetMemoryId });
+    }
+    await acquireLockSet(
+      tx,
+      ids.flatMap((id) => {
+        const loc = classifiedLocById.get(id)!;
+        return [
+          { memoryId: sourceMemoryId, loc },
+          { memoryId: targetMemoryId, loc },
+        ];
+      }),
+    );
+    // #1777 D1777-fence: Memory rows before node rows, matching moveNodeSubtree and the other writers pinned in memoryBeforeNodeOrder1777.test.ts (the
+    // channel lock and the address set are already held). The resolver's one-time flag check can go stale
+    // between batches, so pin both flags before reconciliation mints history.
+    await lockMergeMemoryRows(tx);
+    for (const id of [...ids].sort()) {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
+    }
+    rows = await tx.node.findMany({
+      where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
+    });
+    // #1468 — authoritative for this batch, under its node + memory locks.
+
+    for (const row of rows) {
+      if (row.loc !== classifiedLocById.get(row.id)) {
+        throw new Error(`merge source node ${row.id} moved during classification; retry the merge`);
+      }
+    }
+    // Total occupancy, like the unique index (#1684): a live row that
+    // appeared is a retryable race; a tombstone is the typed refusal (a
+    // live target soft-deleted after the preflight lands here).
+    const lateCollisions = await tx.node.findMany({
+      where: { memoryId: targetMemoryId, loc: { in: rows.map((row) => row.loc) } },
+      select: { loc: true, deletedAt: true },
+    });
+    const lateTombstones = lateCollisions.filter((row) => row.deletedAt != null).map((row) => row.loc);
+    if (lateTombstones.length > 0) throw mergeTargetLocTombstonedError(targetMemoryId, lateTombstones);
+    if (lateCollisions.length > 0) {
+      throw new Error(`merge target loc ${lateCollisions[0].loc} appeared during classification; retry the merge`);
+    }
+    // Reentrant memory locks; fresh governed/protected facts for the rows
+    // now serialized by their source + destination address locks.
+    await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], rows, 'merge', { protectedReach: 'rows', movingChannelId });
+    // #2043 — the preflight boot-prompt scan is fail-fast only: a role set or a
+    // compiled node created after it is caught here, on the locked rows.
+    await assertNoOwnerWrittenNodes(tx, rows.map((r) => r.id), 'merge');
+    if (args.principal) {
+      await assertRoleWritersForNodes(tx, args.principal, rows, { from: sourceMemoryId, to: targetMemoryId });
+    }
+    // #1323 (@codex P1, PR #1339): reconcile unrevisioned drift as each
+    // row's OWN revision before its relocation snapshot, under the row
+    // lock, in id order (one global order, so two multi-row operations
+    // cannot lock-invert). Then re-read and re-validate: the snapshot
+    // must describe the row as it is now, not as classified.
+    const relocationIds = rows.map((row) => row.id).sort();
+    for (const id of relocationIds) {
+      await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: sourceMemoryId });
+    }
+    rows = await tx.node.findMany({ where: { id: { in: relocationIds } }, orderBy: { id: 'asc' } });
+    for (const row of rows) {
+      if (row.memoryId !== sourceMemoryId || row.deletedAt || row.loc !== classifiedLocById.get(row.id)) {
+        throw new Error(`merge source node ${row.id} changed during the merge; retry the merge`);
+      }
+    }
+    if (rows.length !== relocationIds.length) {
+      throw new Error('a merge source node was deleted during the merge; retry the merge');
+    }
+    // #6248 — authoritative for this batch: its final rows, under the node locks and the target row's FOR SHARE.
+    await assertSpecsMayEnter(tx, targetMemoryId, rows);
+    // The held Memory rows also pin both URNs against a concurrent rename.
+    // Ordinary node relocations do not publish new aliases (#6252).
+    for (const row of rows) {
+      await createNodeRevision(
+        tx,
+        buildNodeRevisionSnapshot(row, editor, { changes: ['memoryId'] }),
+      );
+      await tx.node.update({
+        where: { id: row.id },
+        data: {
+          memoryId: targetMemoryId,
+          updatedBy: actorId,
+          revisionContentHash: revisionStateHashRefreshMarker(),
+        },
+      });
+    }
+    await resetRelocatedVectors(tx, relocationIds);
+    // #5015 — this batch hands its rows and their live carried comments to the target's owner when the two
+    // memories' owners differ (read under the memory locks held above). The check runs once every row is held:
+    // inside the carry, after it has locked the final thread set, or after it when there are no threads. The
+    // owner-limit key is the batch's last lock (gate ruling 5); a refusal rolls back this batch only, and the
+    // partial-merge report names what earlier batches committed.
+    const crossOwner = !(await sameMemoryOwner(tx, sourceMemoryId, targetMemoryId));
+    let ownerChecked = false;
+    const checkOwnerHeadroom = async (threadIds: string[]) => {
+      ownerChecked = true;
+      if (!crossOwner) return;
+      const liveThreads = threadIds.length
+        ? await tx.node.count({ where: { id: { in: threadIds }, deletedAt: null } })
+        : 0;
+      // The rows were re-homed above, so the owner's count already holds them; the threads have not moved yet.
+      await requireNodeHeadroom(tx, {
+        memoryId: targetMemoryId, amount: BigInt(rows.length + liveThreads), alreadyWritten: BigInt(rows.length),
+        caller: args.ownerLimitCaller,
+      });
+    };
+    // #1664 — the batch's threads move in the same transaction as their targets.
+    // #1684 — its final member set, read under the carry's locks, is
+    // rechecked against the target's TOTAL occupancy before it moves.
+    await carryThreadsInTx(tx, relocationIds, targetMemoryId, async (threadIds) => {
+      await checkOwnerHeadroom(threadIds);
+      const threadLocs = (await tx.node.findMany({ where: { id: { in: threadIds } }, select: { loc: true } }))
+        .map((c) => c.loc);
+      const occupied = await tx.node.findMany({
+        where: { memoryId: targetMemoryId, loc: { in: threadLocs } },
+        select: { loc: true, deletedAt: true },
+      });
+      const tombstones = occupied.filter((row) => row.deletedAt != null).map((row) => row.loc);
+      if (tombstones.length > 0) throw mergeTargetLocTombstonedError(targetMemoryId, tombstones);
+      if (occupied.length > 0) {
+        throw new Error(`merge target loc ${occupied[0].loc} is occupied by a node; a comment cannot move there; retry the merge`);
+      }
+      await resetRelocatedVectors(tx, threadIds);
+    });
+    if (!ownerChecked) await checkOwnerHeadroom([]);
+    return rows.length;
+  };
 
   // === Phase 1: classify + relocate, in one keyset-paged scan. ===
   // Page the live source node addresses by id and match each page against the
@@ -524,7 +687,7 @@ async function runMerge(
   const survivor = new Map<string, string>(); // colliding src id → target counterpart id
   const collidingSrcIds: string[] = [];
   for (let cursor: string | undefined; ; ) {
-    const page = await db.node.findMany({
+    const fetched = await db.node.findMany({
       // #1664 — comments never relocate on their own: each moves in its
       // target's transaction (carryThreadsInTx).
       where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere(), ...(cursor ? { id: { gt: cursor } } : {}) },
@@ -532,8 +695,10 @@ async function runMerge(
       orderBy: { id: 'asc' },
       take: classifyPage,
     });
-    if (page.length === 0) break;
-    cursor = page[page.length - 1].id;
+    if (fetched.length === 0) break;
+    cursor = fetched[fetched.length - 1].id;
+    // #8892: left to the Channel phase, as in the tombstone preflight above.
+    const page = fetched.filter((n) => !inAny(sourceChannels, n.loc));
     const matches = await db.node.findMany({
       where: { memoryId: targetMemoryId, deletedAt: null, loc: { in: page.map((n) => n.loc) } },
       select: { id: true, loc: true },
@@ -572,148 +737,11 @@ async function runMerge(
       // authoritative inside.
       for (let i = 0; i < relocateIds.length; i += batchSize) {
         const ids = relocateIds.slice(i, i + batchSize);
-        const moved = await db.$transaction(async (tx) => {
-          // #1213: the initial signal/role-writer snapshot is also under the complete key set.
-          await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
-          let rows = await tx.node.findMany({
-            where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
-          });
-          // Memory-scope locks precede every loc-scope lock in the global
-          // protocol. This first gate acquires them and gives a fast refusal;
-          // the second gate below rechecks the authoritative post-loc-lock rows.
-          await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], rows, 'merge');
-          if (args.principal) {
-            await assertRoleWritersForNodes(tx, args.principal, rows, { from: sourceMemoryId, to: targetMemoryId });
-          }
-          await acquireLockSet(
-            tx,
-            ids.flatMap((id) => {
-              const loc = classifiedLocById.get(id)!;
-              return [
-                { memoryId: sourceMemoryId, loc },
-                { memoryId: targetMemoryId, loc },
-              ];
-            }),
-          );
-          // #1777 D1777-fence: Memory rows before node rows, matching moveNodeSubtree and the other writers pinned in memoryBeforeNodeOrder1777.test.ts (the
-          // channel lock and the address set are already held). The resolver's one-time flag check can go stale
-          // between batches, so pin both flags before reconciliation mints history.
-          await lockMergeMemoryRows(tx);
-          for (const id of [...ids].sort()) {
-            await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
-          }
-          rows = await tx.node.findMany({
-            where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
-          });
-          // #1468 — authoritative for this batch, under its node + memory locks.
-
-          for (const row of rows) {
-            if (row.loc !== classifiedLocById.get(row.id)) {
-              throw new Error(`merge source node ${row.id} moved during classification; retry the merge`);
-            }
-          }
-          // Total occupancy, like the unique index (#1684): a live row that
-          // appeared is a retryable race; a tombstone is the typed refusal (a
-          // live target soft-deleted after the preflight lands here).
-          const lateCollisions = await tx.node.findMany({
-            where: { memoryId: targetMemoryId, loc: { in: rows.map((row) => row.loc) } },
-            select: { loc: true, deletedAt: true },
-          });
-          const lateTombstones = lateCollisions.filter((row) => row.deletedAt != null).map((row) => row.loc);
-          if (lateTombstones.length > 0) throw mergeTargetLocTombstonedError(targetMemoryId, lateTombstones);
-          if (lateCollisions.length > 0) {
-            throw new Error(`merge target loc ${lateCollisions[0].loc} appeared during classification; retry the merge`);
-          }
-          // Reentrant memory locks; fresh governed/protected facts for the rows
-          // now serialized by their source + destination address locks.
-          await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], rows, 'merge');
-          // #2043 — the preflight boot-prompt scan is fail-fast only: a role set or a
-          // compiled node created after it is caught here, on the locked rows.
-          await assertNoOwnerWrittenNodes(tx, rows.map((r) => r.id), 'merge');
-          if (args.principal) {
-            await assertRoleWritersForNodes(tx, args.principal, rows, { from: sourceMemoryId, to: targetMemoryId });
-          }
-          // #1323 (@codex P1, PR #1339): reconcile unrevisioned drift as each
-          // row's OWN revision before its relocation snapshot, under the row
-          // lock, in id order (one global order, so two multi-row operations
-          // cannot lock-invert). Then re-read and re-validate: the snapshot
-          // must describe the row as it is now, not as classified.
-          const relocationIds = rows.map((row) => row.id).sort();
-          for (const id of relocationIds) {
-            await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: sourceMemoryId });
-          }
-          rows = await tx.node.findMany({ where: { id: { in: relocationIds } }, orderBy: { id: 'asc' } });
-          for (const row of rows) {
-            if (row.memoryId !== sourceMemoryId || row.deletedAt || row.loc !== classifiedLocById.get(row.id)) {
-              throw new Error(`merge source node ${row.id} changed during the merge; retry the merge`);
-            }
-          }
-          if (rows.length !== relocationIds.length) {
-            throw new Error('a merge source node was deleted during the merge; retry the merge');
-          }
-          // #6248 — authoritative for this batch: its final rows, under the node locks and the target row's FOR SHARE.
-          await assertSpecsMayEnter(tx, targetMemoryId, rows);
-          // The held Memory rows also pin both URNs against a concurrent rename.
-          // Ordinary node relocations do not publish new aliases (#6252).
-          for (const row of rows) {
-            await createNodeRevision(
-              tx,
-              buildNodeRevisionSnapshot(row, editor, { changes: ['memoryId'] }),
-            );
-            await tx.node.update({
-              where: { id: row.id },
-              data: {
-                memoryId: targetMemoryId,
-                updatedBy: actorId,
-                revisionContentHash: revisionStateHashRefreshMarker(),
-              },
-            });
-          }
-          await resetRelocatedVectors(tx, relocationIds);
-          // #5015 — this batch hands its rows and their live carried comments to the target's owner when the two
-          // memories' owners differ (read under the memory locks held above). The check runs once every row is held:
-          // inside the carry, after it has locked the final thread set, or after it when there are no threads. The
-          // owner-limit key is the batch's last lock (gate ruling 5); a refusal rolls back this batch only, and the
-          // partial-merge report names what earlier batches committed.
-          const crossOwner = !(await sameMemoryOwner(tx, sourceMemoryId, targetMemoryId));
-          let ownerChecked = false;
-          const checkOwnerHeadroom = async (threadIds: string[]) => {
-            ownerChecked = true;
-            if (!crossOwner) return;
-            const liveThreads = threadIds.length
-              ? await tx.node.count({ where: { id: { in: threadIds }, deletedAt: null } })
-              : 0;
-            // The rows were re-homed above, so the owner's count already holds them; the threads have not moved yet.
-            await requireNodeHeadroom(tx, {
-              memoryId: targetMemoryId, amount: BigInt(rows.length + liveThreads), alreadyWritten: BigInt(rows.length),
-              caller: args.ownerLimitCaller,
-            });
-          };
-          // #1664 — the batch's threads move in the same transaction as their targets.
-          // #1684 — its final member set, read under the carry's locks, is
-          // rechecked against the target's TOTAL occupancy before it moves.
-          await carryThreadsInTx(tx, relocationIds, targetMemoryId, async (threadIds) => {
-            await checkOwnerHeadroom(threadIds);
-            const threadLocs = (await tx.node.findMany({ where: { id: { in: threadIds } }, select: { loc: true } }))
-              .map((c) => c.loc);
-            const occupied = await tx.node.findMany({
-              where: { memoryId: targetMemoryId, loc: { in: threadLocs } },
-              select: { loc: true, deletedAt: true },
-            });
-            const tombstones = occupied.filter((row) => row.deletedAt != null).map((row) => row.loc);
-            if (tombstones.length > 0) throw mergeTargetLocTombstonedError(targetMemoryId, tombstones);
-            if (occupied.length > 0) {
-              throw new Error(`merge target loc ${occupied[0].loc} is occupied by a node; a comment cannot move there; retry the merge`);
-            }
-            await resetRelocatedVectors(tx, threadIds);
-          });
-          if (!ownerChecked) await checkOwnerHeadroom([]);
-          return rows.length;
-        }, BATCH_TX_OPTS);
+        const moved = await db.$transaction((tx) => relocateInTx(tx, ids, classifiedLocById), BATCH_TX_OPTS);
         progress.relocatedCount += moved;
       }
     }
-    if (page.length < classifyPage) break;
+    if (fetched.length < classifyPage) break;
   }
 
   // === Phase 2: fold the colliding nodes, in batches. ===
@@ -809,7 +837,7 @@ async function runMerge(
       // The AUTHORITATIVE gate for this batch — both endpoints' rows, read
       // inside this transaction, under the Channel-memory locks. The Phase-1
       // preflight cannot cover a fold that runs transactions later.
-      await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], [...srcRows, ...tgtRows], 'merge');
+      await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], [...srcRows, ...tgtRows], 'merge', { protectedReach: 'rows' });
       // #2043 — authoritative boot-prompt recheck on the locked source AND target rows
       // (the preflight collision scan cannot see a role or compiled node added since).
       await assertNoOwnerWrittenNodes(tx, [...srcRows, ...tgtRows].map((r) => r.id), 'merge');
@@ -1007,6 +1035,45 @@ async function runMerge(
       if (room > 0) args.movedEdgeIds.push(...batch.remapped.slice(0, room));
     }
     progress.edgesDroppedCount += batch.dropped;
+  }
+
+  // === Phase 2b (#8892, QAFQ = a): move the source's live Channels, each whole, in a transaction of its own. ===
+  // After the node pages, so the parents the pages moved (`chats`) are in the target first. Per Channel, under both
+  // memories' structure keys (the key Channel creation takes): judge it again (still live in the source; the address
+  // free in the target; a private target's members), relocate its live subtree through the pages' own per-row steps,
+  // then re-home the row: same id, so its members and read state stay with it. A Channel is never half in each memory.
+  // A Channel created in the source after the preflight is found here and moves, or refuses, like the others. Tombstoned
+  // rows under it stay in the source, as every merge leaves the source's tombstones.
+  const channelsOfMemory = coreNeeds.use('channelsOfMemory')();
+  for (const listed of await channelsOfMemory.live(db, sourceMemoryId)) {
+    const moved = await db.$transaction(async (tx) => {
+      await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
+      const ch = (await channelsOfMemory.live(tx, sourceMemoryId)).find((c) => c.id === listed.id);
+      if (!ch) return 0;
+      // The target as it is now, under the structure keys: its class or owner may have changed since the preflight
+      // (a transfer into the private class), and the members rule follows the target as it is when the Channel lands.
+      const ends: MergeEnds = {
+        sourceMemoryId,
+        target: await tx.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { id: true, class: true, userId: true } }),
+      };
+      await refuseChannelAddress(tx, ch, targetMemoryId);
+      await refuseChannelMembers(tx, ends, ch.id);
+      const subtree = await tx.node.findMany({
+        where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, ...atOrUnder(ch.loc) },
+        select: { id: true, loc: true },
+        orderBy: { id: 'asc' },
+      });
+      // A live Channel has a live root at its address; a row that says otherwise is not moved half.
+      if (!subtree.some((n) => n.loc === ch.loc)) {
+        throw new Error(`merge: Channel ${ch.id} has no live chat root at "${ch.loc}"; nothing of it was moved`);
+      }
+      const count = subtree.length > 0
+        ? await relocateInTx(tx, subtree.map((n) => n.id), new Map(subtree.map((n) => [n.id, n.loc])), ch.id)
+        : 0;
+      await channelsOfMemory.rehome(tx, { channelId: ch.id, toMemoryId: targetMemoryId, actor: actorId });
+      return count;
+    }, BATCH_TX_OPTS);
+    progress.relocatedCount += moved;
   }
 
   // Derived INCLUDE edges (#2040) are not relocated (their loc is id-derived and

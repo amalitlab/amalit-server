@@ -42,6 +42,7 @@ import {
   LocProtectedError,
   protectedLocsIn,
   protectedCoversForOp,
+  protectedHoldsRow,
   releasesDeadChannelDescendants,
   type ChannelReader,
 } from './protectedLoc.js';
@@ -168,9 +169,17 @@ export async function assertMemoryBulkMutable(
   memoryId: string,
   op: string,
   /** #1664 — `carry`: the caller moves threads with their targets itself (mergeMemories). */
-  opts: { comments?: 'refuse' | 'carry' } = {},
+  opts: {
+    comments?: 'refuse' | 'carry';
+    /**
+     * #8892 — `rows`: the caller judges Channel addresses itself, row by row, and moves the source's Channels whole
+     * (mergeMemories, `refuseMergeChannelCollisions` and its Channel phase), so a Channel anywhere in the memory does
+     * not refuse here. Default `all`: any Channel in the memory refuses.
+     */
+    protectedReach?: 'all' | 'rows';
+  } = {},
 ): Promise<void> {
-  await assertNoProtectedReach(db, memoryId, 'all', op);
+  if ((opts.protectedReach ?? 'all') === 'all') await assertNoProtectedReach(db, memoryId, 'all', op);
   if ((opts.comments ?? 'refuse') === 'refuse') await assertNoCommentRows(db, { memoryId }, op);
   const governed = await db.node.findFirst({
     where: {
@@ -242,12 +251,33 @@ export async function assertBatchMutable(
      * address is a reservation, not a kind marker, and no ruling touched it.
      */
     governed?: 'refuse' | 'carry';
+    /**
+     * #8892 — what a protected address covers for this batch. `subtree` (default): a row at the address, under it or
+     * above it (a row's subtree would take the Channel with it). `rows`: a row at the address or under it, never an
+     * ancestor, for a writer that moves or folds each row alone (a merge page).
+     */
+    protectedReach?: 'subtree' | 'rows';
+    /**
+     * #8892 — the one Channel this transaction is moving whole (a merge's Channel phase): its own address does not
+     * refuse its own rows. Every other Channel still does.
+     */
+    movingChannelId?: string;
   } = {},
 ): Promise<GovernedSnapshot | undefined> {
   await lockMemoryStructures(tx as Prisma.TransactionClient, memoryIds);
   const locs = rows.map((r) => r.loc);
   for (const memoryId of new Set(memoryIds)) {
-    await assertNoProtectedReach(tx, memoryId, locs, op);
+    if ((opts.protectedReach ?? 'subtree') === 'subtree' && opts.movingChannelId === undefined) {
+      await assertNoProtectedReach(tx, memoryId, locs, op);
+      continue;
+    }
+    for (const entry of await protectedLocsIn(tx, memoryId)) {
+      if (entry.channelId !== null && entry.channelId === opts.movingChannelId) continue;
+      const hit = opts.protectedReach === 'rows'
+        ? locs.find((loc) => protectedHoldsRow(entry, loc, op))
+        : locs.find((loc) => protectedCoversForOp(entry, loc, op));
+      if (hit !== undefined) throw new LocProtectedError(hit, entry, op);
+    }
   }
   await assertNoCommentRows(tx, { memoryId: { in: [...new Set(memoryIds)] }, loc: { in: locs } }, op);
 
