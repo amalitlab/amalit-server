@@ -16,7 +16,7 @@ type OwnerDb = Pick<PrismaClient, 'workerSessionCredential' | 'app'>;
 
 type CredentialOwner = {
   credential: { appId: string; holderUserId: string; workerId: string };
-  app: { organizationId: string | null; ownerUserId: string | null };
+  app: { organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null };
 };
 
 /**
@@ -32,7 +32,7 @@ async function credentialOwner(db: OwnerDb, credentialId: string): Promise<Crede
     select: { appId: true, holderUserId: true, workerId: true },
   });
   if (!credential) return null;
-  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
+  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true, deletedAt: true } });
   return app ? { credential, app } : null;
 }
 
@@ -119,7 +119,9 @@ export async function sessionCredentialAppWhere(
  * belongs to) and for a credential or App that is gone.
  */
 export async function sessionCredentialOrganizationId(db: OwnerDb, credentialId: string): Promise<string | null> {
-  return (await credentialOwner(db, credentialId))?.app.organizationId ?? null;
+  const owner = await credentialOwner(db, credentialId);
+  // A soft-deleted App is gone (cor:dmo:050:12): its credential reads no organization's scopes.
+  return owner && !owner.app.deletedAt ? owner.app.organizationId : null;
 }
 
 /**

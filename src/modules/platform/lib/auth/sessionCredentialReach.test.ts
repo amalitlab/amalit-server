@@ -120,6 +120,7 @@ describe('hadron-internal#213: sessionCredentialOrganizationId, the one organiza
     expect(await sessionCredentialOrganizationId(fakeDb({ organizationId: null, ownerUserId: 'pat' }, []), 'cred')).toBeNull();
     expect(await sessionCredentialOrganizationId(fakeDb({ organizationId: 'home', ownerUserId: null }, []), 'other')).toBeNull();
     expect(await sessionCredentialOrganizationId(fakeDb(null, []), 'cred')).toBeNull();
+    expect(await sessionCredentialOrganizationId(fakeDb({ organizationId: 'home', ownerUserId: null, deletedAt: new Date() } as never, []), 'cred')).toBeNull();
     expect(await rule.organizationReached({ db: fakeDb({ organizationId: 'home', ownerUserId: null }, []), caller: {} as any })).toBeNull();
   });
 });

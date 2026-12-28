@@ -204,19 +204,26 @@ describe('hadron-internal#213: the organization arm of the scope reads is bounde
   it('a credential whose App is gone reads no organization scope: a soft-deleted App answers nothing, never the scope', async () => {
     await db.app.update({ where: { id: home.appId }, data: { deletedAt: new Date() } });
     for (const id of [homeScopes.org, awayScopes.org]) {
-      expect(await graphql(cred, SCOPE, { r: id })).not.toBe(found(id));
-      expect(await graphql(cred, EXPLAIN, { r: id })).not.toContain(`"id":"${id}"`);
+      expect(await graphql(cred, SCOPE, { r: id })).toBe(NOT_FOUND);
+      expect(await graphql(cred, EXPLAIN, { r: id })).toBe('OK {"scopeExplain":null}');
     }
     expect(ids(await graphql(cred, SCOPES))).not.toContain(homeScopes.org);
+    // The bound itself fails closed, whatever authentication does first (the gate called directly with the credential's context).
+    const row = await db.workerSessionCredential.findFirstOrThrow({ where: { appId: home.appId }, select: { id: true } });
+    const ctx = { db, userId: holder, roles: ['READER'], workerCredential: { id: row.id } } as unknown as Context;
+    expect(await canReadScope(ctx, { organizationId: home.orgId, appId: null, agentId: null } as never)).toBe(false);
+    expect((await db.scope.findMany({ where: await readableScopesWhere(ctx, [home.orgId, away.orgId]), select: { id: true } })).map((r) => r.id)).not.toContain(homeScopes.org);
   }, 60_000);
 
-  it('impersonation is unchanged (no credential): a support view of "away" reads its organization scope on the point read and the list', async () => {
+  it('impersonation is unchanged (no credential): a support view of "away" reads away\'s organization scope and nothing of "home", though the user is a member of both', async () => {
     const ctx = { db, userId: holder, roles: ['READER'], impersonation: { sessionId: generateId(), actorUserId: holder, orgId: away.orgId } } as unknown as Context;
     expect(await canReadScope(ctx, { organizationId: away.orgId, appId: null, agentId: null } as never)).toBe(true);
-    const where = await readableScopesWhere(ctx, [away.orgId]);
-    expect((await db.scope.findMany({ where, select: { id: true } })).map((r) => r.id)).toContain(awayScopes.org);
+    expect(await canReadScope(ctx, { organizationId: home.orgId, appId: null, agentId: null } as never)).toBe(false);
+    const listed = (await db.scope.findMany({ where: await readableScopesWhere(ctx, [away.orgId]), select: { id: true } })).map((r) => r.id);
+    expect(listed).toContain(awayScopes.org);
+    expect(listed).not.toContain(homeScopes.org);
     const plain = { db, userId: holder, roles: ['READER'] } as unknown as Context;
-    expect(await canReadScope(plain, { organizationId: away.orgId, appId: null, agentId: null } as never)).toBe(true);
+    for (const o of [home, away]) expect(await canReadScope(plain, { organizationId: o.orgId, appId: null, agentId: null } as never)).toBe(true);
     expect((await db.scope.findMany({ where: await readableScopesWhere(plain, [home.orgId, away.orgId]), select: { id: true } })).map((r) => r.id)).toEqual(expect.arrayContaining([homeScopes.org, awayScopes.org]));
   }, 60_000);
   it('the administrator arm itself is bounded: a credential context that carries the ADMIN role still reads only its App\'s organization (point and list)', async () => {
