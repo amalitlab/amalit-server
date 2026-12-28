@@ -1162,6 +1162,18 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_trigger_detachments_kind",
+      "kind": "check-constraint",
+      "file": "trigger-detachment-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_trigger_detachments_reattach_pair",
+      "kind": "check-constraint",
+      "file": "trigger-detachment-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_usage_event_one_billable",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -4543,6 +4555,12 @@
       "name": "tickers_generated_live_uniq",
       "kind": "unique-index",
       "file": "ticker-generated-live-unique.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "trigger_detachments_one_open_uniq",
+      "kind": "unique-index",
+      "file": "trigger-detachment-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

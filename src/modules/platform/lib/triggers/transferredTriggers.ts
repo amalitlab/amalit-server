@@ -21,6 +21,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { memoryEntryNodePrefixes } from '../../../core/lib/memory/entryNodePrefixes.js';
 import { MEMORY_TRANSFER_LOG_PREFIX } from '../../../core/lib/memory/transferLog.js';
 
@@ -203,7 +204,7 @@ export async function detachLeftBehindTriggers(db: PrismaClient, options: Detach
   const byOrg = new Map<string, LeftBehindTrigger[]>();
   for (const r of report.detached) byOrg.set(r.organizationId, [...(byOrg.get(r.organizationId) ?? []), r]);
   for (const [organizationId, rows] of byOrg) {
-    const owners = await db.orgMember.findMany({ where: { organizationId, role: 'OWNER', deletedAt: null }, select: { userId: true } });
+    const owners = await db.orgMember.findMany({ where: { organizationId, role: 'OWNER', ...LIVE_ORG_MEMBERSHIP }, select: { userId: true } });
     if (owners.length === 0) { report.orgsWithoutOwners.push(organizationId); continue; }
     if (!options.notifyOwners) continue;
     try {
