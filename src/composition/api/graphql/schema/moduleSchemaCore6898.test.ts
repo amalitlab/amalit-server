@@ -5,7 +5,7 @@
  *
  * What must hold for core's endpoint to be safe beside /graphql (the issue's acceptance, Xenophon's CHECKED):
  * - its schema is a part of the whole schema, field for field;
- * - its root fields are core's 43 queries and 79 mutations, and none of auth's 48;
+ * - its root fields are core's 43 queries and 79 mutations, and none of auth's 49;
  * - auth's types it reaches (User, Organization, Role and what they name) come with auth's fields only, and the two
  *   fields core adds to Organization;
  * - what the whole schema has beyond it, on its types, is exactly the fields a module above answers;
@@ -116,7 +116,7 @@ describe("core's endpoint schema", () => {
     expect(queries).toEqual(Object.keys(map.Query ?? {}).sort());
     expect(mutations).toEqual(Object.keys(map.Mutation ?? {}).sort());
     const authRoots = [...Object.keys(authMap.Query!), ...Object.keys(authMap.Mutation!)];
-    expect(authRoots).toHaveLength(48);
+    expect(authRoots).toHaveLength(49);
     expect([...queries, ...mutations].filter((name) => authRoots.includes(name))).toEqual([]);
   });
 

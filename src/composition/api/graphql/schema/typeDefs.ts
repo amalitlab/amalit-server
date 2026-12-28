@@ -6998,6 +6998,36 @@ const restTypeDefs = `#graphql
     column: Int!
   }
 
+  "Whether a compile run now would take another revision for a part than the last compile recorded."
+  enum CompiledPartChange {
+    CHANGED
+    UNCHANGED
+    "The caller cannot read the part, or what its address names now cannot be checked. Never to be read as unchanged."
+    UNKNOWN
+  }
+
+  "#9117: one recorded part of a compiled prompt: its source (order 0), an include or a replacing node."
+  type CompiledPromptPartState {
+    order: Int!
+    parent: Int
+    "source, include or replacement."
+    kind: String!
+    nodeId: ID!
+    "The revision the last compile recorded."
+    revNo: Int!
+    change: CompiledPartChange!
+  }
+
+  "#9117: one compiled prompt's answer."
+  type CompiledPromptPartChanges {
+    nodeId: ID!
+    "The compiled revision compared; null when the node has no compile record."
+    revNo: Int
+    "CHANGED if any part is; else UNKNOWN if any part is, or there is no usable compile record; else UNCHANGED."
+    change: CompiledPartChange!
+    parts: [CompiledPromptPartState!]!
+  }
+
   "A page of one compiled revision's immutable provenance (hrn:node:hadronmemory.com:specs:cor:agt:040:12)."
   type CompiledPromptProvenancePage {
     nodeId: ID!
@@ -7219,6 +7249,14 @@ const restTypeDefs = `#graphql
     A missing or malformed provenance record is an integrity error, never an empty page.
     """
     compiledPromptProvenance(nodeRef: ID!, revNo: Int!, limit: Int, offset: Int): CompiledPromptProvenancePage
+
+    """
+    #9117 (hrn:node:hadronmemory.com:specs:cor:agt:040:12): for each compiled boot prompt, which parts of its last compile a
+    compile run now would change. nodeRefs name compiled prompts by node id or node URN; a ref the caller cannot read, or that
+    names no compiled prompt, gets no entry. Answers in the order asked, repeats once. At most 50 refs holding at most 5000 recorded
+    parts; more is refused with BOOT_PROMPT_CHANGES_LIST_TOO_LARGE and nothing is computed. Writes nothing and returns no text.
+    """
+    compiledPromptPartChanges(nodeRefs: [ID!]!): [CompiledPromptPartChanges!]!
     "#1719: review exact automation graph bytes and digest. triggerRef is the trigger row ID; MANUAL uses the origin AppRun ID. Only its run-as user or the manager of an App-only trigger may preview."
     previewAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): JSON!
     "#3457: what a schedule would do before it exists (org ADMIN of the App, checked first; writes nothing). Admin, App, Agent and timing refusals are createAgentSchedule's errors; an entry create would store UNADOPTED is the typed outcome CANNOT_BE_ADOPTED."
@@ -9700,6 +9738,14 @@ const restTypeDefs = `#graphql
     aiSpend(orgRef: String, userRef: ID, from: String!, to: String!, groupBy: AiSpendGroup!): AiSpendSummary!
   }
 
+  "The server pages that connect and remove one provider sign-in."
+  type SignInPages {
+    provider: SignInProvider!
+    "Null when this provider cannot be connected now."
+    connectUrl: String
+    disconnectUrl: String!
+  }
+
   """
   Identity of the running hadron-server (see Query.serverInfo).
   """
@@ -9712,6 +9758,10 @@ const restTypeDefs = `#graphql
     #4051: the fixed, parameterless URL of the passkey revoke page (the deployment's baseUrl in this same response plus /passkeys/revoke), for a client that hands the owner off to it (hrn:node:hadronmemory.com:specs:cor:aut:040:08). Present only while passkey registration is enabled, exactly like passkeyRegistration: while it is off the field is removed from the schema, never null (hrn:node:hadronmemory.com:specs:cor:api:020:01), so check the passkey-registration token on GET /capabilities before selecting it. It names no passkey, credential, user or session, and is the same for every caller. Revoking happens interactively on that page; the URL grants nothing.
     """
     passkeyRevokeUrl: String!
+    """
+    amalit-server#9061 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): the server pages that connect and remove a provider sign-in: one entry for each provider a sign-in can be removed of (GitHub included), with a connect address only for one that can be connected now; empty while these pages are not served. A client links to them, adding \`account=<the id of the account it shows>\` and \`return=account\`. The person is sent back to the portal's account page with \`signIn=<result>\` and \`provider=<apple|google>\`, where result is one of connected, disconnected, account_mismatch, fresh_sign_in_required, not_connected, last_way_in, already_connected, provider_account_taken or failed. The addresses grant nothing.
+    """
+    signInPages: [SignInPages!]!
     """
     HADRON_SERVER_VERSION — the MCP/API-surface contract version.
     """
