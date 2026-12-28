@@ -312,6 +312,23 @@ describe('#8881 the schema: expand-safe, and the installation pointers copied on
     await expect(db.$executeRaw`UPDATE workers SET boot_prompt_source = 'APP' WHERE id = ${iris}`).rejects.toThrow(/chk_workers_boot_prompt_source/);
   });
 
+  it('the previous image writes a person\'s pointer on a Worker that held the App\'s: it reads OWN, and the next App-level write keeps it', async () => {
+    const iris = await worker('Iris', 10);
+    const otto = await worker('Otto', 5);
+    const appNode = await appCompile();
+    expect(await pointerOf(iris)).toEqual({ node: appNode, source: 'APP' });
+    const own = await compiledInInstall(`boot:workers:${iris}:compiled`, 'IRIS text');
+    await db.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${own}, boot_prompt_urn = 'x' WHERE id = ${iris}`;
+    expect(await pointerOf(iris)).toEqual({ node: own, source: 'OWN' });
+    // The same pointer written again is no change; the source stays as it is.
+    await db.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${appNode} WHERE id = ${otto}`;
+    expect(await pointerOf(otto)).toEqual({ node: appNode, source: 'APP' });
+    const second = await compiledInInstall('boot:other', 'SECOND text');
+    await setApp(second);
+    expect(await pointerOf(iris)).toEqual({ node: own, source: 'OWN' });
+    expect(await pointerOf(otto)).toEqual({ node: second, source: 'APP' });
+  });
+
   it('the one-time copy gives every non-retired Worker with no pointer its install\'s pointer (row, else customisation), source APP', async () => {
     const plain = await worker('Plain', 10);
     const own = await worker('Own', 9);
