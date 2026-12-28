@@ -213,9 +213,9 @@ describe('#9155 setting it', () => {
     });
   });
 
-  describe('the other paths that make, move or fill a memory leave the setting where it was (#9166 item 4)', () => {
+  describe('the other paths that make, move or fill a memory do not carry the setting; a transfer turns it off (#9166 item 4, #9197)', () => {
     // Read: no memory creator spreads a source row (a search of every non-test `memory.create` found explicit columns only), so a copy
-    // starts unset; transfer and a config template touch the same row or other columns. One case per path where the value could travel.
+    // starts unset; a config template touches other columns; a transfer keeps the row but turns the setting off (#9197). One case per path where the value could travel.
     it('a merge fills the target from the source\'s nodes and does not carry the setting either way', async () => {
       const source = await make('knowledge');
       const target = await make('knowledge');
@@ -239,14 +239,14 @@ describe('#9155 setting it', () => {
       expect(await view(source.id)).toEqual({ enabled: true, isSet: true });
     });
 
-    it('a transfer of ownership keeps the same row, so the setting travels with the memory', async () => {
+    it('a transfer of ownership keeps the same row, but turns the setting off (#9197)', async () => {
       const org2 = await db.organization.create({ data: { id: generateId(), name: 'org2-9155', urn: 'org2-9155.example' } });
       await db.orgMember.create({ data: { organizationId: org2.id, userId: owner.id, role: 'ADMIN' } });
       const mem = await make('knowledge');
       await set(mem.id, true);
       await R.Mutation.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org2.id, targetClass: 'knowledge' }, ctxOf(owner.id));
       expect((await db.memory.findUniqueOrThrow({ where: { id: mem.id } })).organizationId).toBe(org2.id);
-      expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
+      expect(await view(mem.id)).toEqual({ enabled: false, isSet: true });
     });
 
     it('applying a config template to a memory does not touch the setting', async () => {
