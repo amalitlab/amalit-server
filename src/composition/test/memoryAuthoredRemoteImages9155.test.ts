@@ -146,6 +146,31 @@ describe('#9155 setting it', () => {
     expect(await view(mem.id)).toEqual({ enabled: false, isSet: true });
   });
 
+  it('an impersonating org admin is refused even on an org memory they would otherwise manage, and nothing is written (#9166 item 1)', async () => {
+    // The code answers "not found", not FORBIDDEN: the memory-manage gate (canManageMemoryConfig, run first and again inside the
+    // transaction) refuses any impersonation outright, so the person gate's own impersonation arm is never the one that answers here.
+    // Pinned as the code answers; either refusal would keep the switch out of an impersonator's hands.
+    const mem = await make('knowledge');
+    await expect(set(mem.id, true, ctxOf(owner.id, { impersonation: { actorUserId: other.id } } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+    expect(await view(mem.id)).toEqual({ enabled: false, isSet: false });
+    expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
+  });
+
+  it('a call with `enabled: undefined` (a direct resolver call, as GraphQL never sends undefined) is refused like an omitted one and clears nothing (#9166 item 2)', async () => {
+    const mem = await make('knowledge');
+    await set(mem.id, true);
+    await expect(R.Mutation.setMemoryAuthoredRemoteImages(null, { ref: mem.id, enabled: undefined }, ctxOf(owner.id))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
+    expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(1);
+  });
+
+  it('a non-reader asking Query.memory gets null, never the memory or its setting (#9166 item 3)', async () => {
+    const mem = await make('knowledge');
+    await set(mem.id, true);
+    expect(await R.Query.memory(null, { ref: mem.id }, ctxOf(other.id))).toBeNull();
+    expect(await R.Memory.authoredRemoteImages({ id: mem.id }, {}, ctxOf(other.id))).toBeNull();
+  });
+
   it('omitting `enabled` is refused and clears nothing; an explicit null is the reset', async () => {
     const mem = await make('knowledge');
     await set(mem.id, true);
@@ -185,6 +210,52 @@ describe('#9155 setting it', () => {
       await expect(set(mem.id, true, c)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
       expect(await view(mem.id)).toEqual({ enabled: false, isSet: false });
       expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
+    });
+  });
+
+  describe('the other paths that make, move or fill a memory leave the setting where it was (#9166 item 4)', () => {
+    // Read: no memory creator spreads a source row (a search of every non-test `memory.create` found explicit columns only), so a copy
+    // starts unset; transfer and a config template touch the same row or other columns. One case per path where the value could travel.
+    it('a merge fills the target from the source\'s nodes and does not carry the setting either way', async () => {
+      const source = await make('knowledge');
+      const target = await make('knowledge');
+      await set(source.id, true);
+      await db.node.create({ data: { id: generateId(), memoryId: source.id, loc: 'merged-in', name: 'merged-in', tags: [] } });
+      await R.Mutation.mergeMemories(null, { input: { source: source.id, target: target.id } }, ctxOf(owner.id));
+      expect(await db.node.count({ where: { memoryId: target.id, loc: 'merged-in', deletedAt: null } }), 'the merge ran').toBe(1);
+      expect(await view(target.id)).toEqual({ enabled: false, isSet: false });
+      await set(target.id, false);
+      await R.Mutation.mergeMemories(null, { input: { source: source.id, target: target.id } }, ctxOf(owner.id));
+      expect(await view(target.id)).toEqual({ enabled: false, isSet: true });
+      expect(await view(source.id)).toEqual({ enabled: true, isSet: true });
+    });
+
+    it('extracting a parent node into a new memory starts that memory unset, whatever the source holds', async () => {
+      const source = await make('knowledge');
+      await set(source.id, true);
+      const parent = await db.node.create({ data: { id: generateId(), memoryId: source.id, loc: 'p', name: 'p', tags: [] } });
+      const extracted = await R.Mutation.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `hrn:mem:org-9155.example:extracted-${generateId().slice(-6)}` }, ctxOf(owner.id));
+      expect(await view(extracted.id)).toEqual({ enabled: false, isSet: false });
+      expect(await view(source.id)).toEqual({ enabled: true, isSet: true });
+    });
+
+    it('a transfer of ownership keeps the same row, so the setting travels with the memory', async () => {
+      const org2 = await db.organization.create({ data: { id: generateId(), name: 'org2-9155', urn: 'org2-9155.example' } });
+      await db.orgMember.create({ data: { organizationId: org2.id, userId: owner.id, role: 'ADMIN' } });
+      const mem = await make('knowledge');
+      await set(mem.id, true);
+      await R.Mutation.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org2.id, targetClass: 'knowledge' }, ctxOf(owner.id));
+      expect((await db.memory.findUniqueOrThrow({ where: { id: mem.id } })).organizationId).toBe(org2.id);
+      expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
+    });
+
+    it('applying a config template to a memory does not touch the setting', async () => {
+      const mem = await make('knowledge');
+      await set(mem.id, true);
+      const tpl = await R.Mutation.createMemoryConfigTemplate(null, { ownerType: 'ORGANIZATION', ownerRef: org.id, input: { name: 'tpl-9166' } }, ctxOf(owner.id)) as unknown as { template: { id: string } };
+      const applied = await R.Mutation.applyMemoryConfigTemplate(null, { templateRef: tpl.template.id, memoryRef: mem.id }, ctxOf(owner.id)) as unknown as { memoryId: string };
+      expect(applied.memoryId, 'the template was applied to this memory').toBe(mem.id);
+      expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
     });
   });
 

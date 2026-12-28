@@ -46,7 +46,7 @@ export const memoryRemoteImagesMutations = {
       requireCallerIdentity(ctx);
       const { ref } = args;
       // An omitted `enabled` is not a reset: only an explicit null puts the class default back (a client that forgets the argument clears nothing).
-      if (!('enabled' in args)) throw new GraphQLError('enabled is required: true, false, or null to put the class default back.', { extensions: { code: 'BAD_USER_INPUT' } });
+      if (!('enabled' in args) || args.enabled === undefined) throw new GraphQLError('enabled is required: true, false, or null to put the class default back.', { extensions: { code: 'BAD_USER_INPUT' } });
       const memory = await managedMemory(ctx, ref);
       const actor = await requireInPerson(ctx);
       const value = args.enabled ?? null;
