@@ -1,0 +1,38 @@
+/**
+ * amalit-server#9105: now that a write whose stored result is literal skips the writer's include checks (INVALID_INCLUDE
+ * among them), the run's two literal flips are judged BEFORE the malformed-text early return of `assertRunIncludePolicy`:
+ *   (a) a run cannot make an existing page literal by writing text that holds a malformed tag;
+ *   (b) a run cannot retype a literal node that holds a malformed tag into a page (no new text, so no writer check follows).
+ * A malformed text counts as holding a tag when a literal node becomes a page.
+ */
+import { describe, expect, it } from 'vitest';
+import { assertRunIncludePolicy, RUN_INCLUDE_TAG_REFUSED } from './runWriteTags.js';
+
+const MALFORMED = 'x {{> b nope}} y';
+const refused = (fn: () => void) => { try { fn(); return 'ALLOWED'; } catch (e: any) { return e.extensions?.code ?? String(e); } };
+
+describe('assertRunIncludePolicy with a malformed tag (#9105)', () => {
+  it('(a) a run cannot make a page literal while writing a malformed tag', () => {
+    expect(refused(() => assertRunIncludePolicy('none',
+      { nodeType: 'info', content: 'plain' }, { nodeType: 'record', content: MALFORMED }, true))).toBe(RUN_INCLUDE_TAG_REFUSED);
+    expect(refused(() => assertRunIncludePolicy('none',
+      { nodeType: 'info', content: 'plain' }, { nodeType: 'info', content: MALFORMED, data: { appRunId: 'r' } }, true))).toBe(RUN_INCLUDE_TAG_REFUSED);
+  });
+
+  it('(b) a run cannot retype a record that holds a malformed tag into a page, with no new text', () => {
+    expect(refused(() => assertRunIncludePolicy('none',
+      { nodeType: 'record', content: MALFORMED }, { nodeType: 'info', content: MALFORMED }, false))).toBe(RUN_INCLUDE_TAG_REFUSED);
+  });
+
+  it('control: a literal node with plain text may still be retyped by a run, and a run may still write a malformed tag into a node that stays literal', () => {
+    expect(refused(() => assertRunIncludePolicy('none',
+      { nodeType: 'record', content: 'plain' }, { nodeType: 'info', content: 'plain' }, false))).toBe('ALLOWED');
+    expect(refused(() => assertRunIncludePolicy('none',
+      { nodeType: 'record', content: 'plain' }, { nodeType: 'record', content: MALFORMED }, true))).toBe('ALLOWED');
+  });
+
+  it('control: a malformed tag in a page that stays a page is left to the writer (INVALID_INCLUDE)', () => {
+    expect(refused(() => assertRunIncludePolicy('none',
+      { nodeType: 'info', content: 'plain' }, { nodeType: 'info', content: MALFORMED }, true))).toBe('ALLOWED');
+  });
+});

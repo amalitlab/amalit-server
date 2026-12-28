@@ -91,6 +91,29 @@ export function includeRefusal(code: string, message: string, extra: Record<stri
 export interface IncludeWriteOptions {
   storedPlaintext?: string | null;
   includeSystemWrite?: true;
+  /**
+   * #9105 (QAJG = drop, cor:dmo:150:04): set by a writer that calls AFTER its row is written, in the same transaction. The
+   * node's tags are then judged against the row as STORED (its type and run stamp, never the call's arguments): a literal node
+   * (`isIncludeLiteralNode`) holds its tags as text, so none of the three checks runs and no edge is derived. A caller that
+   * checks BEFORE it writes (git sync, with an overlay) must not set it: the row it would read is the prior one.
+   */
+  rowIsWritten?: true;
+}
+
+/** True when the node's stored row is literal (#9105). Opened with the key when the memory is encrypted: `data` holds the run stamp. */
+async function storedRowIsLiteral(tx: Tx, id: string): Promise<boolean> {
+  const row = await tx.node.findUnique({
+    where: { id },
+    select: { nodeType: true, data: true, content: true, memory: { select: { id: true, isEncrypted: true } } },
+  });
+  if (!row) return false;
+  let data = row.data;
+  if (row.memory.isEncrypted) {
+    // No key, no judgment: the stricter reading, every check runs (the writer has a key whenever it wrote the plaintext).
+    if (!sessionKeyCache.getByMemoryId(row.memory.id)) return false;
+    ({ data = null } = decryptNodeFields({ content: row.content, data: data as never }, row.memory));
+  }
+  return isIncludeLiteralNode({ nodeType: row.nodeType, data });
 }
 
 /**
@@ -156,7 +179,8 @@ async function targetIdOf(
  * nodes the principal can read; an unreadable or missing target ends its
  * branch silently, so a cycle through one cannot be learned from the error. A
  * node already walked is not re-walked (diamonds are fine): everything it
- * reaches was walked with it, and did not reach the writer. A literal node
+ * reaches was walked with it, and did not reach the writer. A write whose STORED result is a literal node skips all three
+ * checks and returns no tags (`opts.rowIsWritten`, #9105). A literal node
  * (`isIncludeLiteralNode`, judged on its live row, #9015) ends its branch: its
  * tags are text on every read, so no chain continues through it. Reaching the
  * writer itself is still a cycle, whatever the writer's type.
@@ -166,6 +190,8 @@ export async function assertIncludesWritable(
   overlay?: IncludeOverlay, opts: IncludeWriteOptions = {},
 ): Promise<IncludeTag[]> {
   if (!plaintextContent || !plaintextContent.includes('{{>')) return [];
+  // #9105: a write whose stored result is a literal node saves its tags as text: not checked, not followed, no edge.
+  if (opts.rowIsWritten && node.id && await storedRowIsLiteral(tx, node.id)) return [];
   let tags: IncludeTag[];
   try {
     tags = parseIncludeTags(plaintextContent);
