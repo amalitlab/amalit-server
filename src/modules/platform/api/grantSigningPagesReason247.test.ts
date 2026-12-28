@@ -39,7 +39,7 @@ const get = async (path: string) => (await fetch(`${base}${path}`)).text();
 const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 
 const author = { name: 'ana', via: null, run: false, agent: null };
-const holder = { kind: 'user', name: 'max' };
+const holder = { kind: 'user', id: 'u-max-01', name: 'max' };
 
 /** Serve the page, run its script, press "Use passkey", and let the faked proof answer render. */
 async function open(kind: 'one' | 'selection', proof: unknown) {
@@ -89,6 +89,11 @@ describe('the one-grant page', () => {
     expect(p.text()).not.toContain('null');
   });
 
+  it('#8368 the "Held by" row names the holder by its id beside its name', async () => {
+    const p = await open('one', { outcome: 'open', canSign: false, view: oneView(null) });
+    expect(p.text()).toContain('Held bymax (user, id u-max-01)');
+  });
+
   it('shows no reason on a grant that can be signed', async () => {
     const p = await open('one', { outcome: 'open', canSign: true, sessionNonce: undefined, view: oneView(null) });
     expect(p.buttons()).toContain('Sign with passkey');
@@ -115,6 +120,11 @@ describe('the selection page', () => {
     expect(p.text()).toContain(ENDED_REASON.STALE);
     expect(p.text().split(UNSIGNABLE_REASON.WORKER_ASKED).length - 1).toBe(1);
     expect(p.text()).toContain('Grant a.');
+  });
+
+  it('#8368 each item\'s "Held by" row names the holder by its id beside its name', async () => {
+    const p = await open('selection', { outcome: 'open', canSign: true, offered: ['g1'], view: selView([item('g1', 'OFFERED', { unsignableReason: null })]) });
+    expect(p.text()).toContain('Held bymax (user, id u-max-01)');
   });
 
   it('falls back to the page\'s own note for an item with no reason', async () => {
