@@ -114,6 +114,15 @@ export async function sessionCredentialAppWhere(
 }
 
 /**
+ * hadron-internal#213: the organization that owns a worker session credential's own App, the one organization whose scopes the
+ * credential reads. `null` for a person-owned App (a person's App has no organization, whatever organizations its holder
+ * belongs to) and for a credential or App that is gone.
+ */
+export async function sessionCredentialOrganizationId(db: OwnerDb, credentialId: string): Promise<string | null> {
+  return (await credentialOwner(db, credentialId))?.app.organizationId ?? null;
+}
+
+/**
  * hadron-internal#202: may a worker session's credential read this Agent? One of its own App's owner, or one installed in
  * a live App of that owner (an imported or granted Agent its App runs). A credential it cannot find reaches none.
  */
