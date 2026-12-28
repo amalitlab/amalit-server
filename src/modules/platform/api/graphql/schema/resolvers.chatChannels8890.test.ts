@@ -291,6 +291,31 @@ describe('#8890 the two surfaces take one kind each', () => {
     expect(await footprint()).toEqual(before);
   });
 
+  it('another reader of the memory gets a missing Channel\'s no match for a private chat\'s Channel, never the kind', async () => {
+    const dan = (await db.user.create({ data: { handle: 'dan8890' } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: dan, role: 'ADMIN' } });
+    await db.appMember.create({ data: { appId, userId: dan, role: 'member' } });
+    const { chatId } = await start(as(ann), { scope: 'private' });
+    const ch = (await channelOf(chatId))!;
+    const missing = await refusal(M.createChannelMessage({}, { channelRef: generateId(), body: 'x' }, as(dan)));
+    expect(missing.code).toBe('CHANNEL_NOT_FOUND');
+    expect(await refusal(M.createChannelMessage({}, { channelRef: ch.id, body: 'x' }, as(dan)))).toEqual(missing);
+  });
+
+  it('the membership doors (C4) do not take a chat\'s Channel yet: no match, even for its person, and myChannels leaves it out', async () => {
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    for (const p of [
+      Q.myChannelMembership({}, { channelRef: ch.id }, as(ann)),
+      M.joinChannel({}, { channelRef: ch.id }, as(ann)),
+      M.leaveChannel({}, { channelRef: ch.id }, as(ann)),
+      M.addChannelMember({}, { channelRef: ch.id, userRef: carol }, as(ann)),
+    ]) expect((await refusal(p)).code).toBe('CHANNEL_NOT_FOUND');
+    const mine = await Q.myChannels({}, {}, as(ann));
+    expect((mine.items as Array<{ channelId: string }>).map((m) => m.channelId)).not.toContain(ch.id);
+    expect(membersOf((await channelOf(chatId))!)).toEqual([{ userId: ann }, { workerId: worker }]);
+  });
+
   it('a chat turn\'s exemption is its own Channel only: a team Channel on the path still refuses it', async () => {
     const { chatId } = await start(as(ann), { scope: 'shared' });
     const root = await chatNodeByLocOrThrow(db, chatId);

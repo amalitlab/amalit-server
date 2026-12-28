@@ -1,4 +1,4 @@
-import { channelKindMismatchError } from '../../../lib/chatChannel.js';
+import { CHANNEL_KIND_MISMATCH, chatChannelRefusal } from '../../../lib/chatChannel.js';
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { listAppInstallations } from '../../../lib/appInstallations.js';
@@ -956,9 +956,9 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   // a `personal` memory without every AppMember of some App reading it.
   if (!(await hostMemoryReadable(gateCaller, channel.memoryId, app))) throw channelNotFound(ref);
   // #8890 (plan 5.1): every team-channel surface behind this gate (post, read, search, a run's channel read) takes a team
-  // Channel only. A chatbot chat is read and written through its own surface; judged after the read gate, so only a caller
-  // who may read the host memory learns which kind it is.
-  if (channel.kind !== 'CHAT') throw channelKindMismatchError('team');
+  // Channel only. A chatbot chat is read and written through its own surface; only the chat's own person learns which kind
+  // it is, everyone else gets this door's no match (`chatChannelRefusal`).
+  if (channel.kind !== 'CHAT') throw await chatChannelRefusal(ctx.db, channel.id, ctx.userId, () => channelNotFound(ref));
   if (mode === 'post') await requireChannelPostAccess(gateCaller, app, channel.memoryId);
   return {
     channelId: channel.id,
@@ -980,7 +980,17 @@ export async function resolveMembershipChannel(
   channelRef: string,
   opts: { readOnly?: boolean } = {},
 ): Promise<{ channelId: string; memoryId: string; incarnation: number; lastSeq: number; canPost: boolean }> {
-  const target = await resolveChannelTarget(ctx, channelRef, 'read');
+  let target: ChannelTarget;
+  try {
+    target = await resolveChannelTarget(ctx, channelRef, 'read');
+  } catch (e) {
+    // #8890: the membership doors (C4) do not take a chatbot chat's Channel yet: a chat's members are its person and its
+    // seated Worker, written by the chat surface, and its read gate is the chat's (`chatLocFilter`), not the host memory's
+    // this door asks. Until a door asks that gate, a chat Channel is this door's no match, even to its own person
+    // (`myChannels` leaves it out).
+    if (e instanceof GraphQLError && e.extensions?.code === CHANNEL_KIND_MISMATCH) throw channelNotFound(channelRef);
+    throw e;
+  }
   // `readOnly`: a read that never asks the post gate (Channel.members, myChannels); `canPost` is then false, unasked.
   let canPost = !opts.readOnly;
   if (canPost) {

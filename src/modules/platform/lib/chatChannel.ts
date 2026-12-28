@@ -33,6 +33,22 @@ export function channelKindMismatchError(surface: 'team' | 'chat'): GraphQLError
   );
 }
 
+/**
+ * #8890: a team-channel door that resolved a chatbot chat's Channel. Only the chat's own person (a live member) learns
+ * which kind it is (`CHANNEL_KIND_MISMATCH`); anyone else gets the door's own no match, because a chat can be private
+ * to its starter inside a memory others read (`chatLocFilter`), and the kind would tell them a chat lives at that ref.
+ */
+export async function chatChannelRefusal(
+  db: Pick<Tx, 'channelMember'>,
+  channelId: string,
+  userId: string | null | undefined,
+  noMatch: () => GraphQLError,
+): Promise<GraphQLError> {
+  if (!userId) return noMatch();
+  const own = await db.channelMember.findFirst({ where: { channelId, userId, removedAt: null }, select: { id: true } });
+  return own ? channelKindMismatchError('team') : noMatch();
+}
+
 /** The chat's seat (QAFV = a): the Agent's first non-retired Worker in the App, oldest first, then by id. */
 export async function seatedWorkerId(db: Pick<Tx, 'worker'>, agentId: string, appId: string): Promise<string | null> {
   const row = await db.worker.findFirst({
