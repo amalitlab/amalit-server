@@ -169,6 +169,18 @@ describe('#9208: a terminal locked past the window', () => {
     expect(await pass(32)).toEqual([]);
   });
 
+  it('a lock that began during a pause is measured from the pause\'s end', async () => {
+    await db.workerWakeSettings.create({ data: { workerId: kit.id, pausedUntil: at(30) } });
+    await report(0);
+    await report(20);
+    await report(35);
+    expect(await pass(36)).toEqual([]);
+    await report(55);
+    await report(61);
+    expect(await pass(62)).toHaveLength(1);
+    expect((await alarms())[0].payload).toMatchObject({ lockedSince: at(30).toISOString() });
+  });
+
   it('a worker already dark for another reason gets no second episode', async () => {
     await db.agentTask.create({ data: { appId: app.id, title: 'T', ownerUserId: manager.id, assigneeWorkerId: kit.id, assignedAt: at(-100) } });
     await db.session.updateMany({ where: { workerId: kit.id }, data: { startedAt: at(-100) } });
