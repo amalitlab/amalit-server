@@ -1852,6 +1852,13 @@ export const coreTypeDefs = `#graphql
     """
     vectorIndex: MemoryVectorIndex
     """
+    #9155 (cor:dmo:060:01): whether authored remote images in this memory's content are shown as images or as the text
+    written. \`enabled\` is the value in effect; \`isSet\` is whether anyone set it (false means the class default is in
+    effect: on only for a private memory with no App and no Agent, off for every other class). Readable wherever the
+    memory's content is readable; carries no secret. A surface that cannot read it shows images as the text written.
+    """
+    authoredRemoteImages: MemoryRemoteImages
+    """
     Spec 033 US2 — chunk-window size in tokens (~4 chars/token). Null = platform default (512).
     Applies when embeddingSource includes content chunks.
     """
@@ -1960,6 +1967,12 @@ export const coreTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+  }
+
+  """#9155: a memory's switch for authored remote images: the value in effect, and whether anyone set it."""
+  type MemoryRemoteImages {
+    enabled: Boolean!
+    isSet: Boolean!
   }
 
   """
@@ -4703,6 +4716,14 @@ export const coreTypeDefs = `#graphql
       """
       draftCorpus: Boolean @deprecated(reason: "Accepted and ignored.")
     ): Memory!
+
+    """
+    #9155 (cor:dmo:060:01): set whether authored remote images in a memory's content are shown as images (true) or as the
+    text written (false); null puts the class default back. Whoever manages the memory, as a person acting as themselves:
+    a worker or agent session, an App key, a run and an impersonation are refused, and someone who cannot manage the
+    memory is told it is not found. Writes one audit record (who, when, old, new) when the stored value changes.
+    """
+    setMemoryAuthoredRemoteImages(ref: ID!, enabled: Boolean): Memory!
 
     """
     Update a Memory.

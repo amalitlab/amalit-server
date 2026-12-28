@@ -12,6 +12,7 @@ import { coreTypeResolvers } from './resolvers.types.js';
 import { commentFieldResolvers, commentMutations, commentQueries } from './resolvers.comments.js';
 import { contentValidationReportMutations } from './resolvers.contentValidationReport.js';
 import { memoryConfigFieldResolvers, memoryConfigMutations, memoryConfigQueries } from './resolvers.memoryConfig.js';
+import { memoryRemoteImagesMutations } from './resolvers.memoryRemoteImages.js';
 import { memoryConfigApplyMutations } from './resolvers.memoryConfigApply.js';
 import {
   memoryConfigTemplateFieldResolvers,
@@ -73,6 +74,7 @@ export const coreResolvers = {
     ...memoryMutations,
     ...memoryTransferMutations,
     ...memoryConfigMutations,
+    ...memoryRemoteImagesMutations,
     ...memoryConfigTemplateMutations,
     ...memoryConfigApplyMutations,
     ...contentValidationReportMutations,
