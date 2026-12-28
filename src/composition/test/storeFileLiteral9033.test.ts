@@ -14,7 +14,8 @@ import { activeMemoryWriteGrant } from '../../modules/platform/test/appGrants540
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { appRunMutations } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { mintAppRun } from '../../modules/platform/jobs/appRuns.js';
-import { runContext } from '../../modules/platform/jobs/appRunDeps.js';
+import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunDeps.js';
+import { waitForLockWaiters } from '../../shared/test/lockWait.js';
 import { amalitStoreFile } from '../../modules/platform/lib/runner/tools/storeTools.js';
 import { amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
@@ -135,5 +136,68 @@ describe('the reference node of a stored file is literal (#9033)', () => {
     const after = await db.node.findUniqueOrThrow({ where: { id: row.id } });
     expect(after.data).toMatchObject({ note: 'n', appRunId: w.run.id, runId: w.run.id });
     expect((await readGraphql(w.ctx, 'files:three')).content).toBe(row.content);
+  });
+});
+
+// #9096 (cor:agt:010:03): a run's output written onto an existing literal node never removes what its `data` holds; it adds or
+// updates only `appRunId` and `generatedAt`. Without that, a stored file's node loses its link to the Asset.
+describe('a run\'s output keeps what an existing node\'s data holds (#9096)', () => {
+  const writeTo = async (w: World, loc: string, mode: 'replace' | 'append' = 'replace') => {
+    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: URN(loc), mode } } } });
+    return () => makeProdRunDeps(db).writeOutput(w.run, URN('entry'), 'output');
+  };
+  const at = (w: World, loc: string) => db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc, memoryId: w.memory.id } } });
+  const stamp = (w: World) => ({ appRunId: w.run.id, generatedAt: expect.any(String) });
+
+  it.each(['replace', 'append'] as const)('a stored file\'s node keeps its asset and runId (%s), and Node.asset still resolves', async (mode) => {
+    const w = await world();
+    const before = await store(w, 'files:out', 'a.md');
+    await (await writeTo(w, 'files:out', mode))();
+    const after = await at(w, 'files:out');
+    expect(after.nodeType).toBe('reference');
+    expect(after.data).toEqual({ ...(before.data as object), ...stamp(w) });
+    expect(after.content).toContain('output');
+    const res = await server.executeOperation({ query: `query($ref: ID!) { node(ref: $ref) { asset { id } } }`, variables: { ref: URN('files:out') } }, { contextValue: w.ctx });
+    if (res.body.kind !== 'single') throw new Error('unexpected incremental result');
+    expect((res.body.singleResult.data as { node: { asset: { id: string } | null } }).node.asset?.id).toBe((before.data as { asset: { id: string } }).asset.id);
+  });
+
+  it.each([
+    ['a record', 'record', { kept: { deep: 1 } }],
+    ['an earlier run output', 'info', { appRunId: 'earlier', generatedAt: '2026-01-01T00:00:00.000Z', kept: 'k' }],
+  ])('%s keeps its other entries', async (_label, nodeType, data) => {
+    const w = await world();
+    await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:x', name: 'x', nodeType, content: 'old', data } });
+    await (await writeTo(w, 'out:x'))();
+    expect((await at(w, 'out:x')).data).toEqual({ ...data, ...stamp(w) });
+  });
+
+  it('an entry written while the run\'s write waits for the row is kept: the merge is made on the row as it then is', async () => {
+    const w = await world();
+    await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:x', name: 'x', nodeType: 'record', content: 'old', data: { first: 1 } } });
+    const run = await writeTo(w, 'out:x');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const heldP = new Promise<void>((r) => { held = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.node.update({ where: { loc_memoryId: { loc: 'out:x', memoryId: w.memory.id } }, data: { data: { first: 1, late: 2 } } });
+      held();
+      await gate;
+    }, { timeout: 30_000 });
+    await heldP;
+    const written = run();
+    try { await waitForLockWaiters(db); } finally { release(); }
+    await Promise.all([holder, written]);
+    expect((await at(w, 'out:x')).data).toEqual({ first: 1, late: 2, ...stamp(w) });
+  });
+
+  it('a new node gets exactly the two entries, and a page\'s data is untouched', async () => {
+    const w = await world();
+    await (await writeTo(w, 'out:new'))();
+    expect((await at(w, 'out:new')).data).toEqual(stamp(w));
+    await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:page', name: 'page', nodeType: 'info', content: 'old', data: { mine: true } } });
+    await (await writeTo(w, 'out:page'))();
+    expect((await at(w, 'out:page')).data).toEqual({ mine: true });
   });
 });
