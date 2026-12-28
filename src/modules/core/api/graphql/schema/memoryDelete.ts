@@ -63,7 +63,11 @@ export async function deleteMemoryInTx(
   // #8892: the memory's Channels go with it, in this transaction, before its tombstone and only on the call that writes
   // it. Under the structure key Channel creation takes, so none lands between this and the tombstone.
   if (row && row.deleted_at === null) {
-    await coreNeeds.use('channelsOfMemory')().softDeleteAll(tx, { memoryId, actor: ctx.userId ?? null, at: deletedAt });
+    const roots = await coreNeeds.use('channelsOfMemory')().softDeleteAll(tx, { memoryId, actor: ctx.userId ?? null, at: deletedAt });
+    // Their chat roots, as `deleteChannel` does: a Channel's address stays reserved by its tombstoned row.
+    if (roots.length > 0) {
+      await tx.node.updateMany({ where: { id: { in: [...roots] }, deletedAt: null }, data: { deletedAt, deletedBy: ctx.userId ?? null } });
+    }
   }
   const { count } = await tx.memory.updateMany({
     where: { id: memoryId, deletedAt: null },

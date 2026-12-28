@@ -33,7 +33,7 @@ export const memoryOnlyVisibilityChanged: CoreNeeds['memoryVisibilityChanged'] =
  * `platform`'s), so every memory has none: nothing to delete, move or copy, and no member to refuse.
  */
 export const memoryOnlyChannelsOfMemory: ReturnType<CoreNeeds['channelsOfMemory']> = {
-  softDeleteAll: async () => 0,
+  softDeleteAll: async () => [],
   live: async () => [],
   personMemberOtherThan: async () => null,
   rehome: async () => {},

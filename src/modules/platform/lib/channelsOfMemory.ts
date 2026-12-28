@@ -8,7 +8,6 @@
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { lockPathForCreateUnder } from '../../core/lib/nodeSubtreeLock.js';
 import type { ChannelsOfMemory, MemoryChannel } from '../../core/needs.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
@@ -16,27 +15,30 @@ type Reader = Prisma.TransactionClient | PrismaClient;
 const CHANNEL_FIELDS = { id: true, loc: true, name: true } as const;
 
 /**
- * `deleteMemory` (D-2026-12-11-002: a memory is deleted together with its Channels). The same writes as `deleteChannel`,
- * for every live Channel of the memory: the row and its chat root tombstoned, an App's default link cleared. The path
- * lock each one takes is the key a post takes (`withChatRootLock`), so a post in flight finishes first and none lands
- * after; `deleteChannel` takes it after the structure key too.
+ * `deleteMemory` (D-2026-12-11-002: a memory is deleted together with its Channels). `deleteChannel`'s own writes, for
+ * every live Channel of the memory: the row tombstoned, an App's default link cleared. Answers the Channels' chat root
+ * ids, which `core` tombstones itself (a node is `core`'s row). The path lock each one takes is the key a post takes
+ * (`withChatRootLock`), so a post in flight finishes first and none lands after; `deleteChannel` takes it after the
+ * structure key too.
  */
 async function softDeleteAll(
   tx: Prisma.TransactionClient,
   { memoryId, actor, at }: { memoryId: string; actor: string | null; at: Date },
-): Promise<number> {
+): Promise<readonly string[]> {
   const live = await tx.channel.findMany({
     where: { memoryId, deletedAt: null },
     select: { id: true, loc: true, chatRootNodeId: true },
     orderBy: { loc: 'asc' },
   });
+  // Loaded when asked, not at composition: this file is filled at start, and a static import would load the lock
+  // module before a test's `vi.mock` of `shared/lib/lockSet.js` can apply (checkoutEntrypoints.test.ts spies on it).
+  const { lockPathForCreateUnder } = await import('../../core/lib/nodeSubtreeLock.js');
   for (const ch of live) {
     await lockPathForCreateUnder(tx, memoryId, `${ch.loc}:messages`, { owns: 'channel' });
     await tx.channel.update({ where: { id: ch.id }, data: { deletedAt: at, deletedBy: actor } });
-    await tx.node.updateMany({ where: { id: ch.chatRootNodeId, deletedAt: null }, data: { deletedAt: at, deletedBy: actor } });
     await tx.app.updateMany({ where: { defaultChannelId: ch.id }, data: { defaultChannelId: null } });
   }
-  return live.length;
+  return live.map((ch) => ch.chatRootNodeId);
 }
 
 async function live(db: Reader, memoryId: string): Promise<readonly MemoryChannel[]> {

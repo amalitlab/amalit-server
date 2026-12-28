@@ -415,7 +415,7 @@
  *
  * | Member | Asked by, and when | Client | What `core` holds then | What the filler writes |
  * |---|---|---|---|---|
- * | `softDeleteAll` | `deleteMemory`, in its transaction, after the memory row `FOR UPDATE` and before the tombstone, only on the call that will write it | that transaction | the memory structure key, the memory row `FOR UPDATE` | each live Channel's row and chat root, tombstoned with `actor` at `at`; an App's default link to it cleared. It takes each Channel's `<loc>:messages` path lock (the key a post takes), in `loc` order, so no post lands after the tombstone |
+ * | `softDeleteAll` | `deleteMemory`, in its transaction, after the memory row `FOR UPDATE` and before the tombstone, only on the call that will write it | that transaction | the memory structure key, the memory row `FOR UPDATE` | each live Channel's row, tombstoned with `actor` at `at`; an App's default link to it cleared. It takes each Channel's `<loc>:messages` path lock (the key a post takes), in `loc` order, so no post lands after the tombstone. It answers the chat root ids, and `core` tombstones those nodes |
  * | `live` | `mergeMemories` (preflight, then again inside each Channel move) and `memoryTransfer` (its count) | the caller's client | nothing, or the merge's two structure keys | nothing |
  * | `personMemberOtherThan` | `mergeMemories` into a `private` target, and `memoryTransfer` into a `private` class: does a live Channel of this memory have a person member (not removed) other than `userId`? | the caller's client | as above | nothing |
  * | `rehome` | `mergeMemories`'s Channel phase, in the transaction that has just relocated the Channel's live subtree | that transaction | both structure keys, the subtree's loc keys, both memory rows, the subtree's node rows | the Channel row's `memoryId` (same id; members, read state and register rows key on the Channel and stay) |
@@ -866,7 +866,7 @@ export interface MemoryChannel {
 
 /** #8892 — the record behind `channelsOfMemory` (see "What becomes of a memory's Channels when `core` acts on the memory"). */
 export interface ChannelsOfMemory {
-  softDeleteAll(tx: Prisma.TransactionClient, deletion: { memoryId: string; actor: string | null; at: Date }): Promise<number>;
+  softDeleteAll(tx: Prisma.TransactionClient, deletion: { memoryId: string; actor: string | null; at: Date }): Promise<readonly string[]>;
   live(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<readonly MemoryChannel[]>;
   personMemberOtherThan(
     db: Prisma.TransactionClient | PrismaClient,
