@@ -14,7 +14,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
-import { hashWorkerSessionCredential, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { hashWorkerSessionCredential, recordCredentialSwitchOn, reissueWorkerSessionCredential, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -181,14 +181,30 @@ describe('a relaunch rotates the credential once', () => {
     expect(codeOf(await relaunch(`hlg_${'0'.repeat(64)}`, first.sessionId))).toBe('LAUNCH_GRANT_INVALID');
     // A relaunch grant is never a start's, nor the reverse.
     expect(codeOf(await redeem(grant!))).toBe('LAUNCH_GRANT_INVALID');
-    const start = await collectedStart(kit).catch(() => null);
-    if (start?.grant) expect(codeOf(await relaunch(start.grant, first.sessionId))).toBe('LAUNCH_GRANT_INVALID');
     // None of those spent it, nor touched the other session.
     expect(await opStatus(opId)).toBe('collected');
     expect(await rows(other.sessionId)).toHaveLength(1);
     expect((await relaunch(grant!, first.sessionId)).json.data.redeemRelaunchGrant.credential).toMatch(/^hdr_wsc_/);
     expect(codeOf(await relaunch(grant!, first.sessionId))).toBe('LAUNCH_GRANT_INVALID');
     expect(await rows(first.sessionId)).toHaveLength(2);
+  });
+
+  it('a start\'s grant is not a relaunch grant, even for its own worker\'s session', async () => {
+    const first = await launched();
+    const start = await collectedStart(ada);
+    expect(start.grant).toMatch(/^hlg_/);
+    expect(codeOf(await relaunch(start.grant, first.sessionId))).toBe('LAUNCH_GRANT_INVALID');
+    expect(await rows(first.sessionId)).toHaveLength(1);
+  });
+
+  it('the rotation refuses a session another host launched (not-host-launched), whatever the caller passed', async () => {
+    const first = await launched();
+    const out = await db.$transaction((tx) => reissueWorkerSessionCredential(tx, {
+      sessionId: first.sessionId, holderUserId: holder, lineage: { kind: 'launch-consent', consentId: first.consentId },
+      relaunch: { hostId: 'orca2', consentId: first.consentId },
+    }));
+    expect(out).toEqual({ refused: 'not-host-launched' });
+    expect(await rows(first.sessionId)).toHaveLength(1);
   });
 
   it('two redemptions of one grant at once: exactly one rotates', async () => {

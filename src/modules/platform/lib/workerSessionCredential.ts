@@ -536,6 +536,8 @@ export async function reissueWorkerSessionCredential(tx: Prisma.TransactionClien
 }): Promise<{ raw: string } | { refused: CredentialReissueRefusal }> {
   const now = args.now ?? new Date();
   const { relaunch } = args;
+  // A relaunch's credential descends from the permission it was redeemed under, and from nothing else (delta 4).
+  if (relaunch && (args.lineage.kind !== 'launch-consent' || args.lineage.consentId !== relaunch.consentId)) throw new Error('A relaunch descends from its permission.');
   const session = await tx.session.findUnique({ where: { id: args.sessionId }, select: { workerId: true, appId: true, launchHostId: true } });
   if (!session?.workerId || !session.appId) return { refused: 'no-credential' };
   if (relaunch) {
@@ -581,7 +583,7 @@ export async function reissueWorkerSessionCredential(tx: Prisma.TransactionClien
   }
   const raw = await issueWorkerSessionCredential(tx, {
     sessionId: args.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId, holdAt: row.holdAt,
-    lineage: relaunch ? { kind: 'launch-consent', consentId: relaunch.consentId } : args.lineage, issuedVia: relaunch ? 'relaunch' : 'reissue',
+    lineage: args.lineage, issuedVia: relaunch ? 'relaunch' : 'reissue',
   });
   return { raw };
 }
