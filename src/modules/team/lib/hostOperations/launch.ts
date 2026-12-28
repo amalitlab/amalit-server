@@ -31,6 +31,7 @@
  * carries, stores or returns one: an operation names a worktree and a family.
  */
 
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../platform/lib/agentTasks/runSettings.js';
@@ -356,7 +357,7 @@ export async function launchForAssignment(
       });
     });
   } catch (err) {
-    console.error('[host-launch] launching an assigned worker failed:', a, err);
+    console.error('[host-launch] launching an assigned worker failed:', a.appId, a.taskId, a.workerId, ...hostKeyErrorDiagnostic(err));
     return null;
   }
 }
@@ -395,7 +396,7 @@ export async function launchAfterTeamResume(db: PrismaClient, appId: string, pau
     }
     return issued;
   } catch (err) {
-    console.error('[host-launch] starting workers after a team pause was lifted failed:', appId, err);
+    console.error('[host-launch] starting workers after a team pause was lifted failed:', appId, ...hostKeyErrorDiagnostic(err));
     return [];
   }
 }
