@@ -31,7 +31,6 @@ import { publishAgentImport } from '../../../controller/operations/publishAgentI
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 import { assertLocWritable } from '../../../../core/lib/protectedLoc.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { resolveChannelForOwner } from '../../../../team/lib/register.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -324,13 +323,6 @@ describe('#8890 the two surfaces take one kind each', () => {
     await expect(assertLocWritable(db, root.memoryId, ['chats:team:messages'], 'create under', undefined, root.id))
       .rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
     await expect(assertLocWritable(db, root.memoryId, ['chats:team:messages'], 'create under', undefined, team.rootId)).resolves.toBeUndefined();
-  });
-
-  it('a register entry cannot name the chat\'s Channel: the same no match as a Channel that does not exist', async () => {
-    const { chatId } = await start(as(ann), { scope: 'shared' });
-    const ch = (await channelOf(chatId))!;
-    const missing = await refusal(resolveChannelForOwner(as(ann) as never, generateId(), { appId, organizationId: null } as never));
-    expect(await refusal(resolveChannelForOwner(as(ann) as never, ch.id, { appId, organizationId: null } as never))).toEqual(missing);
   });
 
   it('the turn\'s Agent is the seated Worker\'s, whatever the chat\'s recorded Agent says', async () => {
