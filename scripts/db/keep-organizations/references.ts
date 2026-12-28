@@ -59,6 +59,7 @@ const EXACT: Readonly<Record<string, string>> = {
   'worker_ticker_exclusions.ended_subscription_id': 'ticker_subscriptions',
   'worker_availability.context_reset_id': 'context_resets',
   'asset_public_link_audits.asset_id': 'assets',
+  'memory_remote_images_audits.memory_id': 'memories',
   'chat_message_mention_keys.channel_id': 'channels',
 };
 

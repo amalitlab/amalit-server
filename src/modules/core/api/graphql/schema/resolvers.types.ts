@@ -60,6 +60,7 @@ import {
 import { memoryConfigFieldResolvers } from './resolvers.memoryConfig.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { memoryVectorIndexFieldResolvers } from './resolvers.memoryVectorIndex.js';
+import { memoryRemoteImagesFieldResolvers } from './resolvers.memoryRemoteImages.js';
 import { nodeApprovalFieldResolvers } from './resolvers.nodeApproval.js';
 import { nodeAttributionFieldResolvers } from './resolvers.nodeAttribution.js';
 import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from './resolvers.nodeBatchEdges.js';
@@ -968,6 +969,7 @@ export const coreTypeResolvers = {
     // #1325: the memory's config; and its vector index.
     ...memoryConfigFieldResolvers.Memory,
     ...memoryVectorIndexFieldResolvers.Memory,
+    ...memoryRemoteImagesFieldResolvers.Memory,
   },
   // 023-app-shape US3: asymmetric cross-user grant on personal-class memory.
   MemoryShare: {

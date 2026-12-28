@@ -88,6 +88,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   include_retention_generation: 'all',
   assets: MEMORY,
   asset_public_link_audits: need({ asset_id: 'assets' }),
+  memory_remote_images_audits: MEMORY,
   chat_root_counters: need({ chat_root_node_id: 'nodes' }),
   chat_root_engine_states: need({ chat_root_node_id: 'nodes' }),
   chat_turns: need({ chat_root_node_id: 'nodes' }),
