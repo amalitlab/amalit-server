@@ -807,6 +807,22 @@ it('a socket failure raised inside a sync logs bounded fields as a sync failure,
   expect(reports[0][0]).toBe('Failed to sync memory ' + memoryId + ': operation failed');
 });
 
+it.each(['ECONNREFUSED', 'EHOSTUNREACH'])('a %s raised inside a sync is another origin: fixed text, one bounded diagnostic, no address', async code => {
+  await parent();
+  const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(gitCommands.execGit).mockRejectedValueOnce(
+    Object.assign(new Error(`connect ${code} 10.9.8.7:5432`), { code, syscall: 'connect', address: '10.9.8.7', port: 5432 }),
+  );
+  const result = await syncGraphFromGithub(await memory());
+  expect(result.error).toBe('Git operation failed');
+  expect(await memory()).toMatchObject({ syncStatus: 'ERROR', syncError: 'Git operation failed' });
+  expect(inspect(diagnostics.mock.calls, { depth: 6 })).not.toMatch(/10\.9\.8\.7|5432/);
+  expect(diagnostics.mock.calls.some(call => call.some(arg => arg instanceof Error))).toBe(false); // no raw error object in a log line
+  const reports = diagnostics.mock.calls.filter(call => (call[1] as { phase?: string } | undefined)?.phase === 'sync');
+  expect(reports).toHaveLength(1);
+  expect(reports[0][1]).toMatchObject({ phase: 'sync', class: 'SYNC_FAILED' });
+});
+
 it.each(['git', 'provider'] as const)('sync preserves the ordinary %s failure control', async kind => {
   const error =
     kind === 'git'

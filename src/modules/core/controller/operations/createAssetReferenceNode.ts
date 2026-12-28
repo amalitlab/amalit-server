@@ -43,6 +43,7 @@ import { logAssetEvent } from '../../lib/asset/audit.js';
 import { AssetUploadError } from './beginAssetUpload.js';
 import type { AssetCallerContextV2 } from './beginAssetUpload.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
+import { sentenceFilename } from '../../lib/asset/sentenceFilename.js';
 
 export interface CreateAssetReferenceNodeInput {
   /**
@@ -162,7 +163,9 @@ export async function createAssetReferenceNode(
   // live in it. In the SENTENCE only, every `{` is written `&#123;` (Markdown shows `{`, the stored text holds no `{{`). The exact
   // name stays in `data.asset.filename` and in the default `name`, which no read compiles. Nothing is refused (cor:dmo:150:02:
   // code is the only way to show a tag, and a backtick or a blank line in a name ends a code span, so code is not the means).
-  const shownFilename = asset.filename.replaceAll('{', '&#123;');
+  // #9054: and its line breaks and other control characters are written as a space (one helper, `sentenceFilename`), so a name
+  // cannot start a line that reads as the `Asset URN:` line below.
+  const shownFilename = sentenceFilename(asset.filename).replaceAll('{', '&#123;');
   // The MIME type is written the same way: today both creators of an asset hold it to a closed list, but this sentence does not rely
   // on every writer of `Asset.mimeType` doing so (#9046).
   const shownMimeType = asset.mimeType.replaceAll('{', '&#123;');

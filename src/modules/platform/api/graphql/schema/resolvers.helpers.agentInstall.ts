@@ -336,8 +336,8 @@ export async function uninstallAgentFromAppCore(
       // #9011: judged here, on the App row `afterLock` holds FOR NO KEY UPDATE, never on what was read before the transaction:
       // `setAppMainAgent` takes that row too, so the main Agent is the one this delete meets. Not in the trigger: a hard delete of
       // an Agent or App deletes these rows as well, and must still succeed.
-      const [current] = await tx.$queryRaw<{ main_agent_id: string | null }[]>`SELECT main_agent_id FROM apps WHERE id = ${resolvedAppId}`;
-      if (current?.main_agent_id === resolvedAgentId) throw mainAgentUninstallRefused();
+      const [locked] = await tx.$queryRaw<{ main_agent_id: string | null }[]>`SELECT main_agent_id FROM apps WHERE id = ${resolvedAppId}`;
+      if (locked?.main_agent_id === resolvedAgentId) throw mainAgentUninstallRefused();
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });
       // #3435: the delete is row-keyed. An Agent that is STILL installed by derivation (a direct import of an installed
       // Agent, #2168) has not left the App, so the App's own register rows naming it stay.
@@ -374,14 +374,17 @@ export async function uninstallAgentFromAppCore(
  * again on the locked App. An uninstalled App refuses APP_UNINSTALLED (cor:dmo:050:21: it is read-only). The Agent must have
  * its own installation row here: a derived install (an import of an installed Agent) or none refuses AGENT_NOT_INSTALLED,
  * because deleting the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
- * question on #8875, issuecomment-8105474417). #9011: uninstalling the main Agent is refused (`uninstallAgentFromAppCore`), so only
- * a hard delete of the Agent still clears it. As in uninstall (#1946), an Agent that is not installed here answers as an absent one unless the caller may read it.
+ * question on #8875, issuecomment-8105474417). As in uninstall (#1946), an Agent that is not installed here answers as an absent one
+ * unless the caller may read it.
+ *
+ * #9011: uninstalling the main Agent is refused (`uninstallAgentFromAppCore`), so only a hard delete of the Agent (its owner's account
+ * erased) clears it. The App's main Agent also reads as empty (`App.mainAgent` null) when it was deleted while the App was uninstalled:
+ * after a reinstall the column still names the deleted Agent. In both cases this is the way to name another installed Agent.
  *
  * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE. The App row's lock is what
  * orders this write against a concurrent uninstall of that Agent (both take it in `afterLock`): the uninstall either commits
  * first (and this refuses) or waits for this write, then reads this Agent as the main one and is refused (#9011). The
- * installation row's FOR SHARE is a
- * second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
+ * installation row's FOR SHARE is a second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
  */
 export async function setAppMainAgentCore(
   ctx: Context,

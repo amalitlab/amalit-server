@@ -86,7 +86,8 @@ describe('#9038 a file name shaped like a tag or a variable stays inert in a per
     // The stored text holds no tag; Markdown shows the braces as written.
     const stored = await db.node.findUniqueOrThrow({ where: { id: node.id } });
     expect(stored.content).not.toContain('{{');
-    expect(stored.content).toContain(filename.replaceAll('{', '&#123;'));
+    // #9054: the sentence writes a line break of the name as a space (the exact name stays in data.asset.filename, above).
+    expect(stored.content).toContain(filename.replace(/[\n\r]/g, ' ').replaceAll('{', '&#123;'));
 
     // GraphQL: the compiled content is the stored text, with nothing pulled in or filled in.
     const read = await Q.node(null, { ref: loc, memoryRef: memory.id }, ctx());

@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as io from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync, closeSync, linkSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyCheckoutPath, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
@@ -11,6 +11,11 @@ vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:f
 const roots: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
 const tmp = () => { const r = mkdtempSync(join(tmpdir(), 'copy-walks-')); roots.push(r); return r; };
+/** A pipe can be made here; the pipe tests are skipped where mkfifo is missing (a platform without it). */
+const canMkfifo = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'copy-walks-fifo-'));
+  try { execFileSync('mkfifo', [join(dir, 'p')], { stdio: 'ignore' }); return true; } catch { return false; } finally { rmSync(dir, { recursive: true, force: true }); }
+})();
 /** A chain `depth` directories deep with one file at each level: 2 * depth entries. */
 function chain(root: string, depth: number): string {
   const top = join(root, 'src'); mkdirSync(top);
@@ -41,10 +46,10 @@ it('copies every file and directory', () => {
 
 /** Run a copy of a chain while `late` is called once the up-front check of the source has listed `watched`, before the copy lists it. */
 function copyWithLateChange(root: string, top: string, watched: string, late: () => void): void {
-  const real = io.readdirSync; let listings = 0; let changed = false;
+  const real = io.readdirSync; let changed = false;
   vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof real>) => {
-    // The first listing of a directory is the up-front check; the second is the copy's own.
-    if (String(args[0]) === watched && ++listings === 2) { late(); changed = true; }
+    // The up-front check lists a directory first; the copy's own listing is the one made by copyValidatedEntry.
+    if (String(args[0]) === watched && !changed && /copyValidatedEntry/.test(new Error().stack ?? '')) { late(); changed = true; }
     return real(...args);
   }) as typeof real);
   try { withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst'))); }
@@ -101,15 +106,116 @@ it('refuses a destination directory swapped for a link to one outside after the 
   expect(readdirSync(outsideDir)).toEqual([]); // nothing was written through the link
 });
 
-it('refuses a pipe in the source before creating anything, without waiting on it', () => {
+it.skipIf(!canMkfifo)('refuses a pipe in the source before creating anything, without waiting on it', () => {
   const root = tmp(); const top = chain(root, 2);
   execFileSync('mkfifo', [join(top, 'd0', 'pipe')]);
   expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst')))).toThrow('Checkout path refused');
   expect(existsSync(join(root, 'dst'))).toBe(false);
 });
 
-it('refuses a file swapped for a pipe after the up-front check, without waiting on it', () => {
+it.skipIf(!canMkfifo)('refuses a file swapped for a pipe after the up-front check, without waiting on it', () => {
   const root = tmp(); const top = chain(root, 2);
   const file = join(top, 'f0.md');
   expect(() => copyWithLateChange(root, top, top, () => { rmSync(file); execFileSync('mkfifo', [file]); })).toThrow('Checkout path refused');
+});
+
+/** Run `late` once, just before the copy opens `target`: after every earlier check of it, before the open that uses it. */
+function lateBeforeOpen(target: string, late: () => void): { ran: () => boolean } {
+  const real = io.openSync; let ran = false;
+  vi.spyOn(io, 'openSync').mockImplementation(((...args: Parameters<typeof real>) => {
+    if (!ran && String(args[0]) === target) { ran = true; late(); }
+    return real(...args);
+  }) as typeof real);
+  return { ran: () => ran };
+}
+
+it.skipIf(!canMkfifo)('refuses a file swapped for a pipe between its lstat and its open, by the descriptor check alone', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const file = join(top, 'f0.md');
+  const hook = lateBeforeOpen(file, () => { rmSync(file); execFileSync('mkfifo', [file]); });
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, file, join(root, 'dst')))).toThrow('Checkout path refused');
+  expect(hook.ran()).toBe(true);
+  expect(existsSync(join(root, 'dst'))).toBe(false); // the destination is created only after the descriptor was checked
+});
+
+it('refuses a link at the destination leaf and leaves the file it points to unchanged', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
+  const dst = join(root, 'dst'); symlinkSync(outside, dst);
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+  expect(readFileSync(outside, 'utf8')).toBe('PRECIOUS');
+});
+
+it('refuses a destination leaf that became a link after the up-front check, and leaves the file it points to unchanged', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
+  const dst = join(root, 'dst');
+  const hook = lateBeforeOpen(dst, () => symlinkSync(outside, dst));
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+  expect(hook.ran()).toBe(true);
+  expect(readFileSync(outside, 'utf8')).toBe('PRECIOUS');
+});
+
+/** A reader held open on a pipe, so that a (wrongly attempted) write to it ends instead of waiting for one: a regression fails the test, it does not hang it. */
+function holdReader(pipe: string): () => void {
+  const fd = io.openSync(pipe, constants.O_RDONLY | constants.O_NONBLOCK);
+  return () => closeSync(fd);
+}
+
+it.skipIf(!canMkfifo)('refuses a pipe at the destination leaf before creating or writing anything', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const dst = join(root, 'dst'); execFileSync('mkfifo', [dst]);
+  const release = holdReader(dst);
+  try {
+    expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+    const probe = Buffer.alloc(16);
+    const fd = io.openSync(dst, constants.O_RDONLY | constants.O_NONBLOCK);
+    try { expect(io.readSync(fd, probe)).toBe(0); } finally { closeSync(fd); } // nothing was written into the pipe (no data, no writer: end of file)
+  } finally { release(); }
+});
+
+it.skipIf(!canMkfifo)('refuses a pipe in an existing destination tree before anything is written', () => {
+  const root = tmp(); const top = chain(root, 2); // top/d0/f1.md and top/d0/d1/ are listed before top/f0.md
+  const dst = join(root, 'dst'); mkdirSync(dst);
+  const pipe = join(dst, 'f0.md'); execFileSync('mkfifo', [pipe]);
+  const release = holdReader(pipe);
+  try {
+    expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, dst))).toThrow('Checkout path refused');
+    expect(existsSync(join(dst, 'd0'))).toBe(false); // the entries before the pipe were not copied
+  } finally { release(); }
+});
+
+it.skipIf(!canMkfifo)('refuses a destination leaf that became a pipe after the up-front check', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const dst = join(root, 'dst');
+  let release = () => {};
+  const hook = lateBeforeOpen(dst, () => { execFileSync('mkfifo', [dst]); release = holdReader(dst); });
+  try {
+    expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+    expect(hook.ran()).toBe(true);
+  } finally { release(); }
+});
+
+it.skipIf(!canMkfifo)('a destination leaf that became a pipe with no reader is refused, not waited on', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const dst = join(root, 'dst');
+  const hook = lateBeforeOpen(dst, () => execFileSync('mkfifo', [dst]));
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+  expect(hook.ran()).toBe(true);
+});
+
+
+it('refuses a destination that is hard-linked elsewhere, and leaves the other link untouched', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const outside = join(tmp(), 'victim.md'); writeFileSync(outside, 'keep me');
+  const dst = join(root, 'dst'); linkSync(outside, dst);
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+  expect(readFileSync(outside, 'utf8')).toBe('keep me');
+});
+
+it('still overwrites a plain existing destination with a shorter file', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const dst = join(root, 'dst'); writeFileSync(dst, 'a much longer previous content');
+  withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst));
+  expect(readFileSync(dst, 'utf8')).toBe('file 0');
 });
