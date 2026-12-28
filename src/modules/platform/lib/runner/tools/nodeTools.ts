@@ -208,8 +208,9 @@ export const amalitUpdateNode: RunToolDef = {
   description:
     'Update an existing Amalit node by fully-qualified URN. Only the fields you pass ' +
     'change; `data` merges shallowly into the existing data (your keys win, others stay). ' +
-    'You cannot write an include tag ({{> …}}) into a page you did not create, and you cannot change a page\'s literal-ness; ' +
-    'such a write returns updated: false with the reason, and you can write the text again without the tag.',
+    'You cannot add an include tag ({{> …}}) to a page you did not create, and you cannot change a page\'s literal-ness. ' +
+    'When you rewrite such a page, keep the page\'s own include tags as they are (amalit_read_node shows them) and leave out ' +
+    'only the ones you added; a write that adds one returns updated: false with the reason.',
   inputSchema: {
     type: 'object',
     properties: WRITE_ARG_PROPERTIES,
@@ -252,8 +253,8 @@ export const amalitUpdateNode: RunToolDef = {
         ctx.principal,
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id,
-          // #9012 (QAJA = refuse): a run's content is a replace; a live include tag is refused unless the node is literal.
-          includeTagPolicy: 'none' },
+          // #9012/#9104 (QAJF = yes): a run's replace keeps the page's own tags; one it adds is refused unless the node is literal.
+          includeTagPolicy: 'no-more' },
       );
       return { updated: true, urn, id: written.id };
     } catch (err) {
