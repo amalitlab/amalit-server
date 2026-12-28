@@ -14,7 +14,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
-import { hashWorkerSessionCredential, recordCredentialSwitchOn, reissueWorkerSessionCredential, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { hashWorkerSessionCredential, recordCredentialSwitchOn, reissueWorkerSessionCredential, issueWorkerSessionCredential, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -207,6 +207,21 @@ describe('a relaunch rotates the credential once', () => {
     expect(await rows(first.sessionId)).toHaveLength(1);
   });
 
+  it('the rotation refuses a credential no launch issued, on a session a host launched (Riana, SECURITY P3)', async () => {
+    const first = await launched();
+    // A hand-built state no flow makes: the launch credential rotated away and a bind credential issued on the same session.
+    const live = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: first.sessionId, revokedAt: null } });
+    const out = await db.$transaction(async (tx) => {
+      await tx.workerSessionCredential.update({ where: { id: live.id }, data: { revokedAt: new Date(), revokedReason: 'rotated' } });
+      await issueWorkerSessionCredential(tx, { sessionId: first.sessionId, workerId: kit, appId: app.id, holderUserId: holder, holdAt: live.holdAt, lineage: { kind: 'token' } });
+      return reissueWorkerSessionCredential(tx, {
+        sessionId: first.sessionId, holderUserId: holder, lineage: { kind: 'launch-consent', consentId: first.consentId },
+        relaunch: { hostId: 'orca1', consentId: first.consentId },
+      });
+    });
+    expect(out).toEqual({ refused: 'not-host-launched' });
+  });
+
   it('two redemptions of one grant at once: exactly one rotates', async () => {
     const first = await launched();
     const { grant } = await collectedRelaunch(first.sessionId);
@@ -313,6 +328,14 @@ describe('issuing a worker.relaunch', () => {
     // A hand-bound session is not a host's to relaunch.
     const hand = await db.session.create({ data: { id: generateId(), appId: app.id, workerId: ada, agentId, userId: holder, tool: 'vitest' }, select: { id: true } });
     await expect(issueRelaunch(hand.id, ada)).rejects.toMatchObject({ extensions: { code: 'BAD_HOST_OPERATION_ARGS' } });
+  });
+
+  it('twelve issues of a relaunch for one session at once: exactly one operation (Andi, SECOND P2)', async () => {
+    const first = await launched();
+    const all = await Promise.allSettled(Array.from({ length: 12 }, () => issueRelaunch(first.sessionId)));
+    expect(all.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    for (const r of all) if (r.status === 'rejected') expect(r.reason).toMatchObject({ extensions: { code: 'WORKER_RELAUNCH_PENDING' } });
+    expect(await db.hostOperation.count({ where: { type: 'worker.relaunch' } })).toBe(1);
   });
 
   it('a host that never declared the capability is never issued one', async () => {

@@ -832,7 +832,10 @@ export const hostOperationMutations = {
         }
         const [session] = await tx.$queryRaw<{ workerId: string | null; endedAt: Date | null; deletedAt: Date | null; launchHostId: string | null }[]>`
           SELECT worker_id AS "workerId", ended_at AS "endedAt", deleted_at AS "deletedAt", launch_host_id AS "launchHostId"
-          FROM sessions WHERE id = ${args.sessionId} FOR SHARE`;
+          FROM sessions WHERE id = ${args.sessionId} FOR NO KEY UPDATE`;
+        // FOR NO KEY UPDATE, not FOR SHARE (Andi, SECOND P2): two issues of a relaunch for one session queue here, so the
+        // second reads the first's operation below (a fresh statement under READ COMMITTED) and is refused, instead of
+        // both passing a read-then-insert. After the worker's lock, the order a rotation takes them in.
         if (!session || session.workerId !== workerId || session.endedAt || session.deletedAt || session.launchHostId !== hostId) {
           throw taskError('BAD_HOST_OPERATION_ARGS', 'worker.relaunch names an open session of this worker that this host launched.');
         }
