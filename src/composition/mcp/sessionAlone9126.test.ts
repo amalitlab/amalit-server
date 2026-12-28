@@ -10,7 +10,8 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from './server.js';
+import { z } from 'zod';
+import { createMcpServerInstance, createTestableMcpServer } from './server.js';
 import { sessionAppIdOf } from './sessionApp.js';
 import { filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
 import { bindCallSessionApp, withCallSessionApp } from '../../shared/lib/callSessionApp.js';
@@ -87,14 +88,28 @@ describe('#9126 item 1: the batch read in a session of App B never admits the pe
   });
 });
 
-describe('#9126 item 2: the default attach at the dispatch boundary binds the request\'s session before the tool\'s own wrapper', () => {
-  it('a call in a session of App B reads that session\'s row at least twice (the boundary, then the wrapper); the control with no session reads none', async () => {
-    const spy = vi.spyOn(db.session, 'findUnique');
-    try {
-      await inB().callToolText('amalit_whoami', {} as never);
-      const reads = spy.mock.calls.filter(([a]) => (a as { where?: { id?: string } }).where?.id === sessionOfB).length;
-      expect(reads).toBeGreaterThanOrEqual(2);
-    } finally { spy.mockRestore(); }
+describe('#9126 item 2: the default attach at the dispatch boundary binds the request\'s session for a handler no wrapper attached for', () => {
+  // A probe registered as `amalit_channel_post` (off for a person today, so the name is free) with asMe: true takes the wrapper's early
+  // return, which skips the wrapper's own attach. Only the dispatch boundary has bound the call by then. The handler reads a memory
+  // through the shared batch gate: in a session of App B it must not reach the person's own App A memory.
+  it('a handler reached through that early return is refused the own App A memory in a session of App B, and reaches it with no session (the control)', async () => {
+    const a = await ownMemory(appA, 'personal');
+    const probe = async (opts: { sessionId?: string }) => {
+      const auth = user(opts.sessionId ? { sessionId: opts.sessionId } : {});
+      const server = createMcpServerInstance(auth, () => undefined, null);
+      let admitted: boolean | undefined;
+      (server as unknown as { tool: (...x: unknown[]) => void }).tool('amalit_channel_post', 'probe (#9126)',
+        { asMe: z.boolean().optional(), session: z.string().optional() },
+        async () => {
+          admitted = (await filterReadableMemoryIds(db, auth, [a.mem.id])).has(a.mem.id);
+          return { content: [{ type: 'text' as const, text: 'ok' }] };
+        });
+      const tool = (server as unknown as { _registeredTools: Record<string, { handler: (x: unknown, e: unknown) => Promise<unknown> }> })._registeredTools.amalit_channel_post;
+      await tool.handler({ asMe: true }, {});
+      return admitted;
+    };
+    expect(await probe({})).toBe(true);
+    expect(await probe({ sessionId: sessionOfB })).toBe(false);
   });
 });
 
