@@ -22,11 +22,13 @@ describe('how a sign-in came to the account', () => {
     expect(await via(a.id)).toEqual([['apple', 'signup']]);
   });
 
-  it('records a matching email address', async () => {
+  it('writes nothing on the account that holds a matching email address: the sign-in gets its own', async () => {
     const id = (await db.user.create({ data: { handle: 'match9061', roles: [], email: 'match@example.test' } })).id;
-    await resolveGoogleUser(google('g-m', 'match@example.test'));
-    await resolveAppleUser(apple('a-m', 'match@example.test'), null);
-    expect(await via(id)).toEqual([['apple', 'email_match'], ['google', 'email_match']]);
+    const g = await resolveGoogleUser(google('g-m', 'match@example.test'));
+    const a = await resolveAppleUser(apple('a-m', 'match@example.test'), null);
+    expect(await via(id)).toEqual([]);
+    expect(await via(g.id)).toEqual([['google', 'signup']]);
+    expect(await via(a.id)).toEqual([['apple', 'signup']]);
   });
 
   it('writes nothing for an ordinary sign-in of an existing provider account', async () => {
