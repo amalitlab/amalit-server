@@ -14,6 +14,9 @@
  *   memory only Workers or the owner (D-004).
  * - Updating and removing: the member themself, decided on the row's `userId` (no argument names whose row it is), or
  *   anyone who may write the host memory.
+ * - Re-joining (#6382 open question 17, pending; built as recommended, fail-closed): a person removed by someone
+ *   else cannot join again by themself (CHANNEL_MEMBER_REMOVED); a writer's add brings them back. Who left by
+ *   themself may re-join.
  * - Membership never grants (cor:dmo:090:04): posting stays gated on the memory; C5 (#8889) adds the member check.
  */
 import { GraphQLError } from 'graphql';
@@ -32,6 +35,7 @@ import {
   ensureChannelMember,
   endChannelMember,
   hostMemoryOpen,
+  RemovedBySomeoneElseError,
   requireHostMemoryOpen,
   workerLicenceFilter,
 } from '../../../lib/channelMembers.js';
@@ -111,7 +115,7 @@ async function memberPage(
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: take + 1,
     ...(after ? { cursor: { id: after }, skip: 1 } : {}),
-    include: { worker: { select: { appId: true, agentId: true } } },
+    include: { worker: { select: { id: true, appId: true } } },
   });
   const hasNextPage = rows.length > take;
   const page = rows.slice(0, take);
@@ -184,7 +188,15 @@ export const channelMemberMutations = {
       throw memberCode('CHANNEL_MEMBER_PRIVATE_MEMORY', "Only the owner may join a Channel in a private memory.");
     }
     // QAGQ = A: reading the host memory is enough to join; posting stays the memory's write gate.
-    return ensureChannelMember(ctx.db, gate, { userId }, { canPost: gate.canPost, addedBy: userId });
+    try {
+      return await ensureChannelMember(ctx.db, gate, { userId }, { canPost: gate.canPost, addedBy: userId, selfJoin: true });
+    } catch (e) {
+      if (e instanceof RemovedBySomeoneElseError) {
+        // #6382 Q17 (pending; recommended No, fail-closed): only someone who may write the host memory adds them back.
+        throw memberCode('CHANNEL_MEMBER_REMOVED', 'You were removed from this Channel; someone who may write the host memory can add you back.');
+      }
+      throw e;
+    }
   },
 
   leaveChannel: async (_: unknown, { channelRef }: { channelRef: string }, ctx: Context): Promise<boolean> => {
@@ -217,7 +229,7 @@ export const channelMemberMutations = {
     const notify = args.notify ?? undefined;
     if (args.workerRef) {
       const { worker } = await resolveReadableWorkerRef(ctx, args.workerRef);
-      const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true, agentId: true } });
+      const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true } });
       // Plan 4.4: a Worker the licence filter hides is one the caller cannot name.
       if (!(await workerLicenceFilter(ctx.db)(row))) throw workerNotFound(args.workerRef);
       return ensureChannelMember(ctx.db, gate, { workerId: row.id }, { notify, canPost: args.canPost ?? true, addedBy: callerId });

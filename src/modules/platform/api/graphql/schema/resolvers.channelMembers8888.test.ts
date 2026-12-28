@@ -59,10 +59,11 @@ beforeEach(async () => {
   await db.agentImport.create({
     data: { parentAgentId: agentA.id, importedAgentId: agentB.id, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: agentB.id },
   });
-  const worker = (agentId: string, name: string) =>
-    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: name.toLowerCase() } });
+  const worker = (agentId: string, name: string, extra: Record<string, unknown> = {}) =>
+    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: name.toLowerCase(), ...extra } });
   workerA = await worker(agentA.id, 'Ada');
-  workerB = await worker(agentB.id, 'Bea');
+  // The derived install's Worker carries its importer (#8878); the shared predicate hides it while the licence is unusable.
+  workerB = await worker(agentB.id, 'Bea', { viaImportOfAgentId: agentA.id });
 
   const memory = (name: string, cls: string, extra: Record<string, unknown> = {}) =>
     db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:${name}`, name, class: cls as never, ...extra } });
@@ -118,6 +119,22 @@ describe('#8888 joining is read access (QAGQ = A)', () => {
     expect((await members(owner)).items).toEqual([]);
     const back = await join(reader);
     expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 3 });
+  });
+
+  it('#6382 Q17 (pending, fail-closed): a person removed by someone else cannot re-join; a writer adds them back', async () => {
+    const row = await join(reader);
+    await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 2 } });
+    await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
+    await code(join(reader), 'CHANNEL_MEMBER_REMOVED');
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedBy).toBe(owner.id);
+    const back = await M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(owner.id));
+    expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 2, canPost: false });
+  });
+
+  it('#6382 Q17: a person who removed their own row may re-join', async () => {
+    const row = await join(reader);
+    await M.removeChannelMember({}, { memberId: row.id }, ctx(reader.id));
+    expect(await join(reader)).toMatchObject({ id: row.id, removedAt: null });
   });
 
   it('leaving a Channel you are not a member of → NOT_CHANNEL_MEMBER', async () => {

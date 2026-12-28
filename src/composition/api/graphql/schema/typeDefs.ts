@@ -12327,7 +12327,8 @@ const restTypeDefs = `#graphql
     #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join (QAGQ = A). A person who
     can only read it joins with \`canPost\` false. A Worker never joins by itself
     (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
-    returns the row; after leaving, it restores the row and keeps the read mark.
+    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
+    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 

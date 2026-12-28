@@ -14,7 +14,7 @@ import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
-import { isAgentInstalledAndLicensed } from './appAgent.js';
+import { unlicensedDerivedWorkerIds } from './workerLicenceVisibility.js';
 
 export type Participant = { userId: string; workerId?: never } | { workerId: string; userId?: never };
 
@@ -30,23 +30,38 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
     : { channelId_workerId: { channelId, workerId: who.workerId! } };
 }
 
+/** #6382 open question 17 (recommended No, built fail-closed while Holger answers): a self-join met a removal by someone else. */
+export class RemovedBySomeoneElseError extends Error {
+  constructor() {
+    super('CHANNEL_MEMBER_REMOVED');
+    this.name = 'RemovedBySomeoneElseError';
+  }
+}
+
 /**
  * Make `who` an active member of the Channel, or return their row when they already are. A row left by leaving or a
  * removal comes back with `removedAt` cleared and its read mark kept; `settings` apply to a new or returning row only.
+ *
+ * `selfJoin` (the person joining by themself): a row removed by someone else does not come back
+ * ({@link RemovedBySomeoneElseError}); only a writer's add restores it. A row the person left themself does. The test
+ * is part of the restoring write, so a removal that lands between the read and the write is honoured too.
  */
 export async function ensureChannelMember(
   db: DbClient,
   head: ChannelHead,
   who: Participant,
-  settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
+  settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null; selfJoin?: boolean },
 ): Promise<ChannelMember> {
   const where = participantWhere(head.channelId, who);
   const existing = await db.channelMember.findUnique({ where });
   if (existing && !existing.removedAt) return existing;
   if (existing) {
+    const selfOnly: Prisma.ChannelMemberWhereInput = settings.selfJoin && who.userId
+      ? { OR: [{ removedBy: null }, { removedBy: who.userId }] }
+      : {};
     // Only the row that is still removed comes back: a concurrent return finds it already active and is the no-op.
-    await db.channelMember.updateMany({
-      where: { id: existing.id, removedAt: { not: null } },
+    const { count } = await db.channelMember.updateMany({
+      where: { id: existing.id, removedAt: { not: null }, ...selfOnly },
       data: {
         removedAt: null,
         removedBy: null,
@@ -56,7 +71,10 @@ export async function ensureChannelMember(
         addedBy: settings.addedBy,
       },
     });
-    return db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
+    const row = await db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
+    // Nothing restored and the row is still removed: the self-join met someone else's removal.
+    if (count === 0 && row.removedAt) throw new RemovedBySomeoneElseError();
+    return row;
   }
   try {
     return await db.channelMember.create({
@@ -105,15 +123,15 @@ export async function hostMemoryOpen(db: DbClient, memoryId: string): Promise<bo
 }
 
 /**
- * Plan 4.4 (Vera's finding 4): a Worker reached through a member row shows only while its Agent is installed and
- * licensed in the Worker's App, the check the App's installation readers make. One question per (App, Agent) pair.
+ * Plan 4.4 (Vera's finding 4): a Worker reached through a member row passes the one licence predicate every Worker door
+ * applies (`workerLicenceVisibility.ts`, #8878): an unlicensed derived Worker is hidden from an ordinary reader. True
+ * when the Worker may be shown. One question per App.
  */
-export function workerLicenceFilter(db: DbClient): (worker: { appId: string; agentId: string }) => Promise<boolean> {
-  const answers = new Map<string, Promise<boolean>>();
-  return (worker) => {
-    const key = `${worker.appId}:${worker.agentId}`;
-    let answer = answers.get(key);
-    if (!answer) answers.set(key, (answer = isAgentInstalledAndLicensed(db, worker.appId, worker.agentId)));
-    return answer;
+export function workerLicenceFilter(db: DbClient): (worker: { id: string; appId: string }) => Promise<boolean> {
+  const hidden = new Map<string, Promise<Set<string>>>();
+  return async (worker) => {
+    let set = hidden.get(worker.appId);
+    if (!set) hidden.set(worker.appId, (set = unlicensedDerivedWorkerIds(db, worker.appId)));
+    return !(await set).has(worker.id);
   };
 }
