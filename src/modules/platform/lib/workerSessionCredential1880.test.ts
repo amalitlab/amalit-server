@@ -417,6 +417,6 @@ describe('#1880 S1: the table is written once', () => {
     expect(file).toContain('worker_session_credential_immutable');
     expect(file).toContain("'reissue'");
     expect(file).toContain("'rotated'");
-    expect(read('migrations/20261227130000_worker_session_credential_reissue/migration.sql')).toContain(file);
+    expect(read('migrations/20261228130000_worker_session_credential_reissue/migration.sql')).toContain(file);
   });
 });

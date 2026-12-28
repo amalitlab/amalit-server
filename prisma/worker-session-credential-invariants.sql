@@ -1,5 +1,5 @@
 -- #1880 (S1, S3, S5, S6): a worker session's credential. One source, shipped whole and verbatim by its newest migration,
--- 20261227130000_worker_session_credential_reissue (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts);
+-- 20261228130000_worker_session_credential_reissue (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts);
 -- every statement is idempotent. The earlier migrations carry the versions before it (S1: 20261215150000, S3:
 -- 20261221100000, S5: 20261227120000).
 -- After worker-reference-invariants.sql, whose fence function the last trigger uses.

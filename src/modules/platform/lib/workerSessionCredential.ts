@@ -83,7 +83,7 @@ export async function issueWorkerSessionCredential(tx: Prisma.TransactionClient,
   sessionId: string; workerId: string; appId: string; holderUserId: string; holdAt: Date | null;
   lineage: WorkerSessionCredentialLineage;
   /** `bind` (a hand bind), or `reissue` (a rotation, #8997). Closed set (CHECK). */
-  issuedVia?: 'bind' | 'reissue';
+  issuedVia?: 'bind' | 'reissue' | 'relaunch';
 }): Promise<string> {
   const raw = WORKER_SESSION_CREDENTIAL_PREFIX + randomBytes(32).toString('hex');
   const { lineage } = args;
@@ -494,7 +494,9 @@ async function findEndReason(db: Db, row: CredentialRow, now: Date, withoutLinea
 /** Why a lost credential is not issued again (#8997): a closed set, answered to the session's own holder only. */
 export type CredentialReissueRefusal =
   | Exclude<WorkerSessionCredentialEnd, 'lineage-withdrawn' | 'rotated'>
-  | 'session-dormant' | 'host-launched' | 'no-credential';
+  | 'session-dormant' | 'host-launched' | 'no-credential'
+  /** A relaunch grant's refusals: the session was not launched by this host, or the host's permission is not the live one. */
+  | 'not-host-launched' | 'host-permission-withdrawn';
 
 /**
  * #8997 (S6, QMF A: "issued again only if it was lost"): issue a session's credential again, to its holder, by a rotation.
@@ -520,14 +522,27 @@ export type CredentialReissueRefusal =
  * rows are taken in the order a revoker writes them: the worker `FOR NO KEY UPDATE` (as a presentation takes it, so two
  * rotations of one worker queue), the session `FOR SHARE` (an end waits; its trigger stamps the credential after), then the
  * credential `FOR UPDATE`.
+ *
+ * RELAUNCH (delta 1, after S5). With `relaunch`, the rotation is a host's, on a relaunch grant it redeemed: the session must
+ * be one this host launched (`not-host-launched` otherwise, and for a credential that no launch issued), and the
+ * credential being replaced must descend from `relaunch.consentId`, the holder's live permission for this host, which the
+ * caller holds FOR SHARE (`host-permission-withdrawn` otherwise: a permission withdrawn, or given again after, is not this
+ * one). The new credential is issued `relaunch` and descends from that permission (delta 4). The other refusals are the
+ * same.
  */
 export async function reissueWorkerSessionCredential(tx: Prisma.TransactionClient, args: {
   sessionId: string; holderUserId: string; lineage: WorkerSessionCredentialLineage; now?: Date;
+  relaunch?: { hostId: string; consentId: string };
 }): Promise<{ raw: string } | { refused: CredentialReissueRefusal }> {
   const now = args.now ?? new Date();
+  const { relaunch } = args;
   const session = await tx.session.findUnique({ where: { id: args.sessionId }, select: { workerId: true, appId: true, launchHostId: true } });
   if (!session?.workerId || !session.appId) return { refused: 'no-credential' };
-  if (session.launchHostId) return { refused: 'host-launched' };
+  if (relaunch) {
+    if (session.launchHostId !== relaunch.hostId) return { refused: 'not-host-launched' };
+  } else if (session.launchHostId) {
+    return { refused: 'host-launched' };
+  }
   await tx.$queryRaw`SELECT id FROM workers WHERE id = ${session.workerId} FOR NO KEY UPDATE`;
   await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${args.sessionId} FOR SHARE`;
   const [last] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -537,7 +552,15 @@ export async function reissueWorkerSessionCredential(tx: Prisma.TransactionClien
   // Its holder only: the caller found the session theirs; a credential issued to someone else is not theirs to replace.
   if (row.holderUserId !== args.holderUserId) return { refused: 'session-rebound' };
   // A credential a host's start issued under a launch permission (S5) is the relaunch grant's to replace, never the login's.
-  if (row.issuedVia === 'launch' || row.issuedVia === 'relaunch') return { refused: 'host-launched' };
+  const launched = row.issuedVia === 'launch' || row.issuedVia === 'relaunch';
+  if (!relaunch && launched) return { refused: 'host-launched' };
+  if (relaunch && !launched) return { refused: 'not-host-launched' };
+  if (relaunch && row.lineageLaunchConsentId !== relaunch.consentId) {
+    if (!row.revokedAt && !(await hostLaunchConsentLive(tx, row.lineageLaunchConsentId!, false))) {
+      await tx.workerSessionCredential.update({ where: { id: row.id }, data: { revokedAt: now, revokedReason: 'lineage-withdrawn' } });
+    }
+    return { refused: 'host-permission-withdrawn' };
+  }
   if (row.revokedAt && row.revokedReason !== 'lineage-withdrawn') {
     return { refused: row.revokedReason as CredentialReissueRefusal };
   }
@@ -558,7 +581,7 @@ export async function reissueWorkerSessionCredential(tx: Prisma.TransactionClien
   }
   const raw = await issueWorkerSessionCredential(tx, {
     sessionId: args.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId, holdAt: row.holdAt,
-    lineage: args.lineage, issuedVia: 'reissue',
+    lineage: relaunch ? { kind: 'launch-consent', consentId: relaunch.consentId } : args.lineage, issuedVia: relaunch ? 'relaunch' : 'reissue',
   });
   return { raw };
 }

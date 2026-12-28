@@ -35,6 +35,8 @@ BEGIN
     -- #2162 (cor:agt:050:27): reset a worker's context, a shed and never a session end.
     -- #4225: the task is named only when there is one (a context-cap reset has none), and the cause is a closed set.
     WHEN 'worker.reset-context' THEN required := ARRAY['workerId', 'sessionId', 'resetId']; optional := ARRAY['taskId', 'cause'];
+    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.
+    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];
     ELSE RETURN false;
   END CASE;
   FOREACH k IN ARRAY required LOOP

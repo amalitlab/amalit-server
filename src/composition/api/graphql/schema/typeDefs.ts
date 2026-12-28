@@ -10281,7 +10281,10 @@ const restTypeDefs = `#graphql
     holder, the worker it reports to directly (not further up the chain), or whoever manages the App (else HOST_OPERATION_NOT_PERMITTED). worker.start:
     whoever manages the App only, with an optional taskId, for a held worker with no live session and no start in
     flight, in a worktree and family the live host registers for it (WORKER_NOT_HELD, WORKER_LIVE,
-    WORKER_START_PENDING). worker.end: whoever manages the App only (else HOST_OPERATION_NOT_PERMITTED), naming an open
+    WORKER_START_PENDING). amalit-server#8997: worker.relaunch: whoever manages the App only (else
+    HOST_OPERATION_NOT_PERMITTED), naming an open session of the worker that this host launched (else
+    BAD_HOST_OPERATION_ARGS), to a host that declared the worker.relaunch capability (else HOST_OPERATION_NOT_ISSUABLE),
+    with no relaunch of that session in flight (else WORKER_RELAUNCH_PENDING). worker.end: whoever manages the App only (else HOST_OPERATION_NOT_PERMITTED), naming an open
     session of the worker on a host that registers it (else BAD_HOST_OPERATION_ARGS). worker.deliver is the one type
     not issued yet, HOST_OPERATION_NOT_ISSUABLE until a host has a delivery path for it (hadron-cli#829).
     worker.reset-context is HOST_OPERATION_NOT_ISSUABLE here: the platform issues it when a task ends (#2162). An App key
@@ -11181,6 +11184,24 @@ const restTypeDefs = `#graphql
     was withdrawn is issued again to a login that is good (QMH).
     """
     reissueSessionCredential(sessionId: ID!): Session!
+    """
+    amalit-server#8997 (S6 of #1880) — a host relaunches an open session it launched: the agent it starts again redeems the
+    worker.relaunch operation's grant here, and is answered the session with a new credential (Session.credential, once).
+    No bearer: the grant is the only credential (REDEEM_TAKES_NO_BEARER otherwise). LAUNCH_REDEEM_UNAVAILABLE while worker
+    session credentials are off.
+
+    The grant is single-use and bound to its session and its host: one that is unknown, used, revoked or expired, another
+    host's, or another session's is LAUNCH_GRANT_INVALID, the same answer each time. The session's live credential ends
+    (rotated) and the new one is issued as relaunch; it descends from the holder's live permission for this host, so
+    withdrawing that permission ends it.
+
+    RELAUNCH_REFUSED with a reason, which also fails the operation: host-permission-withdrawn (no live permission of the
+    holder for this host, or the credential descends from an earlier one), not-host-launched, holder-may-not-hold (the
+    holder lost the App, even if access came back, or it was installed again), hold-changed (the worker changed hands),
+    session-ended, session-expired, session-rebound, session-deleted, worker-retired, holder-deleted,
+    issued-before-switch-on (bind the worker again), session-dormant, no-credential.
+    """
+    redeemRelaunchGrant(input: RedeemRelaunchGrantInput!): Session!
 
     """
     Record a usage event. A supplied session is attributed only when owned
@@ -15601,7 +15622,7 @@ const restTypeDefs = `#graphql
     refreshedAt: DateTime!
     "Refreshed within the App's lapse count of its poll intervals, now."
     live: Boolean!
-    "#2162 — the capability-gated operation types this host declared it performs (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): worker.reset-context. A host is never issued one it did not declare."
+    "#2162 — the capability-gated operation types this host declared it performs (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): worker.reset-context, and (amalit-server#8997) worker.relaunch. A host is never issued one it did not declare."
     capabilities: [String!]!
     workers: [HostRegistrationWorker!]!
     "#4222 — on registerHost's own answer only (empty on every read): the workers the host listed that were left out because the App's hostSetupSource is SERVER and the platform did not assign them to this host. The registration itself succeeded with the rest."
@@ -15822,6 +15843,13 @@ const restTypeDefs = `#graphql
     deliveryEnabled: Boolean
   }
 
+  "amalit-server#8997 — redeemRelaunchGrant's input: the grant, the host that relaunches, and the session it is bound to."
+  input RedeemRelaunchGrantInput {
+    relaunchGrant: String!
+    hostId: String!
+    sessionId: ID!
+  }
+
   """
   amalit-server#8996 — redeemLaunchGrant's input: the grant, the host that runs the start, and what the launched agent
   reports about itself, as on SessionInput. No App, agent, parent or previous session and no reportsTo: those are the
@@ -15916,11 +15944,12 @@ const restTypeDefs = `#graphql
 
   """
   #1709 — one typed operation issued to one host (hrn:node:hadronmemory.com:specs:cor:agt:070:02, :03). type is one of
-  worktree.create, worker.start, worker.deliver, worker.end, worktree.remove, worker.reset-context; args are its typed
+  worktree.create, worker.start, worker.deliver, worker.end, worktree.remove, worker.reset-context, worker.relaunch; args are its typed
   arguments (ids and name tokens only, never a command): worktree.create {workerId, repo, baseBranch, branchName,
   label}; worker.start {workerId, worktree, family, taskId?}; worker.deliver {workerId, sessionId, eventId}; worker.end
   {workerId, sessionId}; worktree.remove {workerId, worktree}; worker.reset-context {workerId, sessionId, taskId,
-  resetId} (#2162). The per-type arguments are #1709's design, Proposed.
+  resetId} (#2162); worker.relaunch {workerId, sessionId} (amalit-server#8997). The per-type arguments are #1709's
+  design, Proposed.
   """
   type HostOperation {
     id: ID!
@@ -15939,7 +15968,8 @@ const restTypeDefs = `#graphql
     finishedAt: DateTime
     """
     A success's typed result, by type: {worktree} for worktree.create, {sessionId} (the worker session the start's grant
-    bound) for worker.start, {handoff} (a boolean: whether a handoff was written) for worker.end. Null for worker.deliver,
+    bound) for worker.start, {sessionId} (the session whose credential the grant replaced) for worker.relaunch, {handoff}
+    (a boolean: whether a handoff was written) for worker.end. Null for worker.deliver,
     worktree.remove and worker.reset-context, for a failure, and until the operation finishes.
     """
     result: JSON
@@ -15956,7 +15986,8 @@ const restTypeDefs = `#graphql
     agent the host starts (it redeems it at startSession with its holder's own token). Short-lived; never stored in clear
     and never shown again. #1928: while it is live, a re-collection leaves the start out of the answer; once it expires,
     the next collection revokes it and delivers the start with a fresh one; once redeemed, the start is delivered with
-    null here, so a restarted host can still report it. Null everywhere else.
+    null here, so a restarted host can still report it. amalit-server#8997: a worker.relaunch carries its relaunch grant
+    here the same way, for the relaunched agent to redeem with redeemRelaunchGrant. Null everywhere else.
     """
     launchGrant: String
   }
@@ -15984,7 +16015,7 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int!
     "The whole list: it replaces the last registration's."
     workers: [RegisterHostWorkerInput!]
-    "#2162 — the capability-gated operation types this host performs, in full at every refresh: worker.reset-context. Omitted means none. Anything else is BAD_HOST_REGISTRATION."
+    "#2162 — the capability-gated operation types this host performs, in full at every refresh: worker.reset-context, worker.relaunch (amalit-server#8997). Omitted means none. Anything else is BAD_HOST_REGISTRATION."
     capabilities: [String!]
   }
 

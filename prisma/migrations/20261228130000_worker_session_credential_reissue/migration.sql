@@ -1,14 +1,16 @@
 -- #8997 (S6 of #1880): a lost worker session credential is issued again by a rotation, so the closed sets each gain one
 -- value or two: `issued_via` 'reissue' and 'relaunch' (the new credential) and `revoked_reason` 'rotated' (the one it
--- replaced).
--- expand-safe: the previous image runs against this schema (a CHECK that admits more values in two sets, which the previous
--- image never writes; no table, column or index changes). The invariants file ships whole, as S5's migration did: every
--- statement in it is idempotent. Nothing here refuses on data: every stored row
--- holds a value of the narrower sets, so it holds the wider ones. prod-preflight: required by the gate; the read-only
--- count is in the pull request.
+-- replaced). A host relaunches an open host-launched session's agent with a new operation type, `worker.relaunch`, that a
+-- host declares as a capability before it is ever issued one: so the operation-argument function gains its arguments and
+-- the capability CHECK gains it (the two blocks at the end, verbatim from prisma/host-operation-invariants.sql and
+-- prisma/context-reset-invariants.sql).
+-- expand-safe: the previous image runs against this schema (CHECKs and a function that admit more values, which the
+-- previous image never writes; no table, column or index changes). The invariants file ships whole, as S5's migration
+-- did: every statement in it is idempotent. Nothing here refuses on data: every stored row holds a value of the narrower
+-- sets, so it holds the wider ones. prod-preflight: required by the gate; the read-only count is in the pull request.
 
 -- #1880 (S1, S3, S5, S6): a worker session's credential. One source, shipped whole and verbatim by its newest migration,
--- 20261227130000_worker_session_credential_reissue (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts);
+-- 20261228130000_worker_session_credential_reissue (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts);
 -- every statement is idempotent. The earlier migrations carry the versions before it (S1: 20261215150000, S3:
 -- 20261221100000, S5: 20261227120000).
 -- After worker-reference-invariants.sql, whose fence function the last trigger uses.
@@ -88,3 +90,63 @@ EXECUTE FUNCTION revoke_worker_session_credentials_on_session_end();
 DROP TRIGGER IF EXISTS worker_reference_fence_1162 ON "worker_session_credentials";
 CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "worker_session_credentials"
   FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('s:$.session_id', 'w:$.worker_id');
+
+CREATE OR REPLACE FUNCTION host_operation_args_ok(op_type text, args jsonb, op_worker_id text) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  required text[];
+  optional text[] := '{}';
+  k text;
+  v jsonb;
+BEGIN
+  IF jsonb_typeof(args) IS DISTINCT FROM 'object' THEN RETURN false; END IF;
+  CASE op_type
+    WHEN 'worktree.create' THEN required := ARRAY['workerId', 'repo', 'baseBranch', 'branchName', 'label'];
+    -- #4230 (S1b, decision G1): a start may carry its assignment's typed launcher profile and its Agent's lifecycle,
+    -- never a command.
+    -- #4291 (S14): a start whose task names a generic tier carries the tier instead of a model.
+    WHEN 'worker.start' THEN required := ARRAY['workerId', 'worktree', 'family']; optional := ARRAY['taskId', 'model', 'effort', 'accountProfile', 'lifecycle', 'tier'];
+    WHEN 'worker.deliver' THEN required := ARRAY['workerId', 'sessionId', 'eventId'];
+    WHEN 'worker.end' THEN required := ARRAY['workerId', 'sessionId'];
+    WHEN 'worktree.remove' THEN required := ARRAY['workerId', 'worktree'];
+    -- #2162 (cor:agt:050:27): reset a worker's context, a shed and never a session end.
+    -- #4225: the task is named only when there is one (a context-cap reset has none), and the cause is a closed set.
+    WHEN 'worker.reset-context' THEN required := ARRAY['workerId', 'sessionId', 'resetId']; optional := ARRAY['taskId', 'cause'];
+    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.
+    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];
+    ELSE RETURN false;
+  END CASE;
+  FOREACH k IN ARRAY required LOOP
+    IF NOT args ? k THEN RETURN false; END IF;
+  END LOOP;
+  FOR k, v IN SELECT * FROM jsonb_each(args) LOOP
+    IF NOT (k = ANY (required) OR k = ANY (optional)) THEN RETURN false; END IF;
+    IF jsonb_typeof(v) IS DISTINCT FROM 'string' THEN RETURN false; END IF;
+    IF k IN ('workerId', 'sessionId', 'eventId', 'taskId', 'resetId') THEN
+      IF NOT (v #>> '{}') ~ '^[A-Za-z0-9_-]{1,64}$' THEN RETURN false; END IF;
+    ELSIF k = 'cause' THEN
+      IF NOT (v #>> '{}') IN ('task-end', 'context-cap') THEN RETURN false; END IF;
+    ELSIF k = 'family' THEN
+      IF NOT (v #>> '{}') ~ '^[a-z0-9][a-z0-9._-]{0,63}$' THEN RETURN false; END IF;
+    ELSIF op_type = 'worker.start' AND k IN ('effort', 'accountProfile') THEN
+      IF NOT (v #>> '{}') ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' THEN RETURN false; END IF;
+    -- The model: the one launcher-model grammar the assignment store uses too (host_launcher_model_ok, above).
+    ELSIF op_type = 'worker.start' AND k = 'model' THEN
+      IF NOT host_launcher_model_ok(v #>> '{}') THEN RETURN false; END IF;
+    ELSIF op_type = 'worker.start' AND k = 'lifecycle' THEN
+      IF (v #>> '{}') NOT IN ('LONG_LIVED', 'SHORT_LIVED') THEN RETURN false; END IF;
+    ELSIF op_type = 'worker.start' AND k = 'tier' THEN
+      IF (v #>> '{}') NOT IN ('high', 'mid', 'low') THEN RETURN false; END IF;
+    ELSIF NOT host_operation_token_ok(v #>> '{}') THEN
+      RETURN false;
+    END IF;
+  END LOOP;
+  RETURN args ->> 'workerId' = op_worker_id;
+END;
+$$;
+
+-- cor:agt:070:01 (Proposed) — a host declares only capability-gated operation types it performs.
+ALTER TABLE host_registrations DROP CONSTRAINT IF EXISTS chk_host_registrations_capabilities;
+ALTER TABLE host_registrations ADD CONSTRAINT chk_host_registrations_capabilities CHECK (
+  capabilities <@ ARRAY['worker.reset-context', 'worker.relaunch']::text[]
+);

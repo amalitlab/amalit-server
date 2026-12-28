@@ -131,7 +131,7 @@ describe('the invariants files', () => {
     const migration = read('migrations/20261227120000_host_launch_consent/migration.sql');
     expect(migration).toContain(read('host-launch-consent-invariants.sql'));
     // #8997: the credential's invariants file ships whole in its newest migration since S6 (workerSessionCredential1880.test.ts).
-    expect(read('migrations/20261227130000_worker_session_credential_reissue/migration.sql')).toContain(read('worker-session-credential-invariants.sql'));
+    expect(read('migrations/20261228130000_worker_session_credential_reissue/migration.sql')).toContain(read('worker-session-credential-invariants.sql'));
     expect(read('post-push.sql')).toContain('\\ir host-launch-consent-invariants.sql');
   });
 });
