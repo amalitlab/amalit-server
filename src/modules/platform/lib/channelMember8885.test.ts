@@ -1,0 +1,179 @@
+/**
+ * #8885 (#6382 piece 2, slice C1): the Channel member row. A participant is a person or a Worker, one row per participant per
+ * Channel; account erasure removes a person's rows and a merge moves them to the survivor, keeping the further read mark.
+ * Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge section 5.1.
+ *
+ * Q15 (account erasure, and a merge keeps the further mark) is Proposed in the plan, not Decided: the two cases below that
+ * pin it say "built as, Proposed", and change with the ruling.
+ */
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
+import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
+import { mergeUsers } from '../../auth/test/mergeConsent.js';
+import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+
+let orgId: string;
+let memoryId: string;
+let appId: string;
+let agentId: string;
+let n = 0;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'cm-org', graphName: 'cm' });
+  orgId = org.id;
+  memoryId = graph.id;
+  appId = (await db.app.create({ data: { organizationId: orgId, name: 'cm-app', urn: `${org.urn}:cm-app` } })).id;
+  agentId = (await db.agent.create({ data: { organizationId: orgId, name: 'cm-agent', urn: `${org.urn}:cm-agent` } })).id;
+});
+
+const user = (handle: string) => db.user.create({ data: { handle } });
+const worker = async () => {
+  const name = `cm-worker-${++n}`;
+  return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name, slug: name } });
+};
+async function channel(loc = `chats:c${++n}`) {
+  const root = await createDbNode(db, { loc, memoryId, name: loc, content: 'x' });
+  return db.channel.create({ data: { id: generateId(), memoryId, loc, name: loc, chatRootNodeId: root.id } });
+}
+/** The member row, written as the C3a/C4 code will write it. */
+const member = (channelId: string, who: { userId?: string; workerId?: string }, data: Record<string, unknown> = {}) =>
+  db.channelMember.create({ data: { channelId, ...who, ...data } });
+/** A database refusal: the SQLSTATE and the constraint it names (Prisma wraps a raw one as P2010; a model write as P2002 or the raw code). */
+async function refused(run: () => Promise<unknown>): Promise<string> {
+  try { await run(); } catch (e) { return String((e as { message?: string }).message ?? e); }
+  throw new Error('expected the database to refuse');
+}
+
+describe('#8885 the row: one participant, one row per participant per Channel', () => {
+  it('refuses a row that names both a person and a Worker', async () => {
+    const [c, u, w] = [await channel(), await user('both-u'), await worker()];
+    expect(await refused(() => member(c.id, { userId: u.id, workerId: w.id }))).toContain('chk_channel_member_participant');
+  });
+
+  it('refuses a row that names neither', async () => {
+    const c = await channel();
+    expect(await refused(() => member(c.id, {}))).toContain('chk_channel_member_participant');
+  });
+
+  it('refuses a second row for one person in one Channel, and for one Worker', async () => {
+    const [c, u, w] = [await channel(), await user('twice-u'), await worker()];
+    await member(c.id, { userId: u.id });
+    await member(c.id, { workerId: w.id });
+    expect(await refused(() => member(c.id, { userId: u.id }))).toMatch(/channel_members_channel_id_user_id_key|channelId.*userId/s);
+    expect(await refused(() => member(c.id, { workerId: w.id }))).toMatch(/channel_members_channel_id_worker_id_key|channelId.*workerId/s);
+  });
+
+  it('lets one person be in two Channels, and a person and a Worker share one (NULLs are distinct)', async () => {
+    const [c1, c2, u, w] = [await channel(), await channel(), await user('many-u'), await worker()];
+    await member(c1.id, { userId: u.id });
+    await member(c2.id, { userId: u.id });
+    await member(c1.id, { workerId: w.id });
+    await member(c2.id, { workerId: w.id });
+    expect(await db.channelMember.count()).toBe(4);
+  });
+
+  it('keeps a scripted Worker\'s state on a Worker\'s row only', async () => {
+    const [c, u, w] = [await channel(), await user('script-u'), await worker()];
+    expect(await refused(() => member(c.id, { userId: u.id }, { scriptState: { step: 1 } }))).toContain('chk_channel_member_script_state');
+    const row = await member(c.id, { workerId: w.id }, { scriptState: { step: 1 }, scriptRevisionId: 'rev-1' });
+    expect(row.scriptState).toEqual({ step: 1 });
+  });
+
+  it('starts a member as the plan states: notify ALL, may post, active, mark 0, not removed', async () => {
+    const [c, u] = [await channel(), await user('defaults-u')];
+    const row = await member(c.id, { userId: u.id });
+    expect(row).toMatchObject({ notify: 'ALL', canPost: true, active: true, lastSeenSeq: 0, channelIncarnation: null, removedAt: null, removedBy: null, scriptState: null });
+  });
+
+  it('is deleted with its Channel, and a Worker\'s row with its Worker', async () => {
+    const [c1, c2, u, w] = [await channel(), await channel(), await user('cascade-u'), await worker()];
+    await member(c1.id, { userId: u.id });
+    await member(c1.id, { workerId: w.id });
+    await member(c2.id, { workerId: w.id });
+    await db.worker.delete({ where: { id: w.id } });
+    expect((await db.channelMember.findMany()).map((m) => [m.channelId, m.userId])).toEqual([[c1.id, u.id]]);
+    await db.channel.delete({ where: { id: c1.id } });
+    expect(await db.channelMember.count()).toBe(0);
+  });
+
+  it('puts the #1162 Worker fence on the Worker column', async () => {
+    const rows = await db.$queryRaw<Array<{ tgname: string }>>`
+      SELECT tgname FROM pg_trigger WHERE tgrelid = 'channel_members'::regclass AND NOT tgisinternal`;
+    expect(rows.map((r) => r.tgname)).toContain('worker_reference_fence_1162');
+  });
+});
+
+describe('#8885 the migration ships the invariants file verbatim', () => {
+  const read = (p: string) => readFileSync(new URL(`../../../../prisma/${p}`, import.meta.url), 'utf8');
+  it('carries it whole, and post-push.sql includes the same file', () => {
+    const invariants = read('channel-member-invariants.sql');
+    expect(read('migrations/20261228040000_channel_member/migration.sql')).toContain(invariants);
+    expect(read('post-push.sql')).toContain('\\ir channel-member-invariants.sql');
+  });
+});
+
+describe('#8885 account erasure removes the person\'s rows (Q15, built as the plan proposes: Proposed)', () => {
+  it('deletes the erased person\'s memberships and leaves everyone else\'s', async () => {
+    const [c, gone, stays, w] = [await channel(), await user('erased-u'), await user('stays-u'), await worker()];
+    await member(c.id, { userId: gone.id }, { lastSeenSeq: 7 });
+    await member(c.id, { userId: stays.id }, { lastSeenSeq: 3 });
+    await member(c.id, { workerId: w.id });
+    await deleteUserAccount(db, { targetUserId: gone.id, actorUserId: gone.id });
+    const left = await db.channelMember.findMany({ orderBy: { createdAt: 'asc' } });
+    expect(left.map((m) => [m.userId, m.workerId, m.lastSeenSeq])).toEqual([[stays.id, null, 3], [null, w.id, 0]]);
+  });
+});
+
+describe('#8885 a merge maps the source\'s rows to the target and keeps the further mark (Q15: Proposed)', () => {
+  it('moves a row the target has no counterpart for, with its mark and settings', async () => {
+    const [c, source, target] = [await channel(), await user('m-src'), await user('m-tgt')];
+    const row = await member(c.id, { userId: source.id }, { lastSeenSeq: 9, notify: 'MENTIONS', canPost: false, channelIncarnation: 2 });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const after = await db.channelMember.findMany();
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: row.id, userId: target.id, lastSeenSeq: 9, notify: 'MENTIONS', canPost: false, channelIncarnation: 2 });
+  });
+
+  it.each([
+    ['the source', 9, 4],
+    ['the target', 4, 9],
+  ])('keeps the further mark when both have a row: %s is further', async (_who, sourceMark, targetMark) => {
+    const [c, source, target] = [await channel(), await user('f-src'), await user('f-tgt')];
+    await member(c.id, { userId: source.id }, { lastSeenSeq: sourceMark, channelIncarnation: sourceMark });
+    const kept = await member(c.id, { userId: target.id }, { lastSeenSeq: targetMark, channelIncarnation: targetMark, notify: 'NONE' });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const after = await db.channelMember.findMany();
+    expect(after).toHaveLength(1);
+    // The target's row survives with its own settings; only the mark (and the incarnation it belongs to) is the further one.
+    expect(after[0]).toMatchObject({ id: kept.id, userId: target.id, notify: 'NONE', lastSeenSeq: 9, channelIncarnation: 9 });
+  });
+
+  it('does not lose a live membership to a target that had left: the target is a member again, mark kept', async () => {
+    const [c, source, target] = [await channel(), await user('l-src'), await user('l-tgt')];
+    await member(c.id, { userId: source.id }, { lastSeenSeq: 5 });
+    await member(c.id, { userId: target.id }, { lastSeenSeq: 2, removedAt: new Date(), removedBy: target.id });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const [only] = await db.channelMember.findMany();
+    expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 5, removedAt: null, removedBy: null });
+  });
+
+  it('leaves a target who is a member, and a source who had left, as the target is', async () => {
+    const [c, source, target] = [await channel(), await user('r-src'), await user('r-tgt')];
+    await member(c.id, { userId: source.id }, { lastSeenSeq: 8, removedAt: new Date(), removedBy: source.id });
+    await member(c.id, { userId: target.id }, { lastSeenSeq: 2 });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const [only] = await db.channelMember.findMany();
+    expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 8, removedAt: null });
+  });
+
+  it('moves the audit stamps to the survivor, and leaves a Worker\'s row alone', async () => {
+    const [c, source, target, w] = [await channel(), await user('s-src'), await user('s-tgt'), await worker()];
+    await member(c.id, { workerId: w.id }, { addedBy: source.id, removedAt: new Date(), removedBy: source.id });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    expect(await db.channelMember.findFirstOrThrow()).toMatchObject({ workerId: w.id, userId: null, addedBy: target.id, removedBy: target.id });
+  });
+});
