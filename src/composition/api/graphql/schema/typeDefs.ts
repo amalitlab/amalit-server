@@ -209,9 +209,10 @@ const restTypeDefs = `#graphql
     #8888 (#6382 C4): who belongs to this Channel, oldest first. The gate is the host memory's read gate, the one that
     lets you read the Channel. Removed rows are left out, and so is a Worker whose Agent is not installed and licensed
     in its App. While an encrypted host memory is closed this refuses SESSION_EXPIRED, as every other read of the
-    Channel does. \`after\` is the \`endCursor\` of the page before.
+    Channel does; the field is null with that error, so a list of Channels still answers. \`after\` is the
+    \`endCursor\` of the page before; a page can be shorter than \`first\` when rows are left out.
     """
-    members(first: Int = 50, after: String): ChannelMemberConnection!
+    members(first: Int = 50, after: String): ChannelMemberConnection
   }
 
   "#8888: how much of a Channel's traffic wakes a member."

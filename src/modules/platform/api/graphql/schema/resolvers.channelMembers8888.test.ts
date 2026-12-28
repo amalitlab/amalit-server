@@ -131,6 +131,26 @@ describe('#8888 joining is read access (QAGQ = A)', () => {
     expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 2, canPost: false });
   });
 
+  it('#6382 Q17 (Riana SECURITY P2): a removed writer cannot add themself back; another writer can', async () => {
+    const row = await join(writer);
+    await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
+    await code(M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, ctx(writer.id)), 'CHANNEL_MEMBER_REMOVED');
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    expect(await M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, ctx(owner.id))).toMatchObject({ id: row.id, removedAt: null });
+  });
+
+  it('#6382 Q17: a worker session cannot add its removed holder back', async () => {
+    const row = await join(owner);
+    await db.channelMember.update({ where: { id: row.id }, data: { removedAt: new Date(), removedBy: writer.id } });
+    const wctx = ctx(owner.id, { workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as Partial<Context>);
+    // Refused either by the credential's narrowed reach (no match) or, where it reaches, as a self-join (selfJoin
+    // compares the person added with ctx.userId, the holder's id): the removal by someone else stands either way.
+    await expect(M.addChannelMember({}, { channelRef: pc.id, userRef: owner.id }, wctx)).rejects.toMatchObject({
+      extensions: { code: expect.stringMatching(/^(CHANNEL_MEMBER_REMOVED|CHANNEL_NOT_FOUND)$/) },
+    });
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedBy).toBe(writer.id);
+  });
+
   it('#6382 Q17: a person who removed their own row may re-join', async () => {
     const row = await join(reader);
     await M.removeChannelMember({}, { memberId: row.id }, ctx(reader.id));
@@ -231,6 +251,21 @@ describe('#8888 updating and removing: the member themself, or a writer of the h
     await code(M.updateChannelMember({}, { memberId: mine.id, canPost: true }, ctx(reader.id)), 'FORBIDDEN');
   });
 
+  it('a writer cannot give a reader posting (Jimmy BLIND P2 1): canPost stays capped at the reader\'s own gate', async () => {
+    const theirs = await join(reader);
+    expect(await M.updateChannelMember({}, { memberId: theirs.id, canPost: true }, ctx(owner.id))).toMatchObject({ canPost: false });
+    const w = await join(writer);
+    await M.updateChannelMember({}, { memberId: w.id, canPost: false }, ctx(owner.id));
+    expect(await M.updateChannelMember({}, { memberId: w.id, canPost: true }, ctx(owner.id))).toMatchObject({ canPost: true });
+  });
+
+  it('a person updates another person\'s row by passing its id → refused (Lyle LOCAL)', async () => {
+    const theirs = await join(writer);
+    await join(reader);
+    await code(M.updateChannelMember({}, { memberId: theirs.id, notify: 'NONE' }, ctx(reader.id)), 'FORBIDDEN');
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: theirs.id } })).notify).toBe('ALL');
+  });
+
   it('a writer pauses another member', async () => {
     const theirs = await join(reader);
     expect(await M.updateChannelMember({}, { memberId: theirs.id, active: false }, ctx(owner.id))).toMatchObject({ active: false });
@@ -280,6 +315,19 @@ describe('#8888 the reads', () => {
     expect(a.userId).toBe(stranger.id);
   });
 
+  it('myChannels runs every row through the Channel read gate (Jimmy BLIND P2 3): an App key alone lists nothing', async () => {
+    await join(reader);
+    expect((await Q.myChannels({}, {}, ctx(undefined, { appId: app.id } as Partial<Context>))).items).toEqual([]);
+    expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toHaveLength(1);
+  });
+
+  it('Channel.members is nullable, so a refused member list does not fail a list of Channels (Jimmy BLIND P2 4)', () => {
+    const def = parse(typeDefs).definitions.find(
+      (d): d is ObjectTypeDefinitionNode => d.kind === Kind.OBJECT_TYPE_DEFINITION && d.name.value === 'Channel',
+    );
+    expect(def?.fields?.find((f) => f.name.value === 'members')?.type.kind).toBe(Kind.NAMED_TYPE);
+  });
+
   it('an unlicensed derived Worker is absent from Channel.members for an ordinary reader', async () => {
     await db.channelMember.create({ data: { channelId: pc.id, workerId: workerB.id } });
     const licensed = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
@@ -315,6 +363,13 @@ describe('#8888 item 4: a closed encrypted host memory refuses membership reads 
     await code(members(reader), 'SESSION_EXPIRED');
     await code(Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id)), 'SESSION_EXPIRED');
     await code(join(writer), 'SESSION_EXPIRED');
+    // Lyle LOCAL: every membership write refuses as well, before it changes anything.
+    const mine = await db.channelMember.findFirstOrThrow({ where: { userId: reader.id } });
+    await code(M.updateChannelMember({}, { memberId: mine.id, notify: 'NONE' }, ctx(reader.id)), 'SESSION_EXPIRED');
+    await code(M.removeChannelMember({}, { memberId: mine.id }, ctx(reader.id)), 'SESSION_EXPIRED');
+    await code(M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id)), 'SESSION_EXPIRED');
+    await code(M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id)), 'SESSION_EXPIRED');
+    expect(await db.channelMember.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ notify: 'ALL', removedAt: null });
     expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toEqual([]);
     sessionKeyCache.set(generateId(), personal.id, generateDataKey());
     expect((await members(reader)).items).toHaveLength(1);

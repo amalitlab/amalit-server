@@ -972,14 +972,18 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
 export async function resolveMembershipChannel(
   ctx: ContextBase,
   channelRef: string,
+  opts: { readOnly?: boolean } = {},
 ): Promise<{ channelId: string; memoryId: string; incarnation: number; lastSeq: number; canPost: boolean }> {
   const target = await resolveChannelTarget(ctx, channelRef, 'read');
-  let canPost = true;
-  try {
-    await requireChannelPostAccess(ctx, target.app, target.root.memoryId);
-  } catch (e) {
-    if (!isAppGateRefusal(e)) throw e;
-    canPost = false;
+  // `readOnly`: a read that never asks the post gate (Channel.members, myChannels); `canPost` is then false, unasked.
+  let canPost = !opts.readOnly;
+  if (canPost) {
+    try {
+      await requireChannelPostAccess(ctx, target.app, target.root.memoryId);
+    } catch (e) {
+      if (!isAppGateRefusal(e)) throw e;
+      canPost = false;
+    }
   }
   return {
     channelId: target.channelId,

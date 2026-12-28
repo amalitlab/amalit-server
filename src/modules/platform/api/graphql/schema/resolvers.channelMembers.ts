@@ -21,9 +21,11 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Channel, ChannelMember, ChannelNotify, Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context, accessibleMemoryIdsAmong, requireCallerIdentity } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, type ContextBase, requireCallerIdentity } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
+import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveMembershipChannel } from './resolvers.teamChat.js';
@@ -75,9 +77,31 @@ function requireWritingCaller(ctx: Context): string {
   return ctx.userId;
 }
 
+/**
+ * A person judged as themself by the Channel gates: their own identity and nothing else (no roles, no App key, no
+ * session), the way the team-chat post gate judges a worker session's holder. Jimmy's BLIND P3 (5): one typed place.
+ */
+function asPerson(ctx: Context, userId: string): ContextBase {
+  const person: Pick<ContextBase, 'db' | 'userId' | 'roles' | 'workerCredential'> = { db: ctx.db, userId, roles: [], workerCredential: null };
+  return person as ContextBase;
+}
+
+/**
+ * Could this person post into the Channel, judged as themself? Null when they cannot read it. Used wherever a row of
+ * another person gets `canPost` (add and update), so a writer can never give a reader posting (Jimmy's BLIND P2 1).
+ */
+async function personCanPost(ctx: Context, userId: string, channelId: string): Promise<boolean | null> {
+  try {
+    return (await resolveMembershipChannel(asPerson(ctx, userId), channelId)).canPost;
+  } catch (e) {
+    if (e instanceof GraphQLError && e.extensions?.code === 'CHANNEL_NOT_FOUND') return null;
+    throw e;
+  }
+}
+
 /** The gate for a door that names a Channel: read gate (concealing), then the host memory must be open. */
-async function gateChannel(ctx: Context, channelRef: string) {
-  const gate = await resolveMembershipChannel(ctx, channelRef);
+async function gateChannel(ctx: Context, channelRef: string, opts: { readOnly?: boolean } = {}) {
+  const gate = await resolveMembershipChannel(ctx, channelRef, opts);
   await requireHostMemoryOpen(ctx.db, gate.memoryId);
   return gate;
 }
@@ -155,23 +179,30 @@ export const channelMemberQueries = {
         return empty;
       }
     }
-    const mine = await ctx.db.channelMember.findMany({
-      where: { removedAt: null, ...(me.userId ? { userId: me.userId } : { workerId: me.workerId }), channel: { deletedAt: null } },
-      select: { channel: { select: { memoryId: true } } },
-    });
-    // Only Channels the caller can still read (membership never grants), and none in a closed encrypted memory.
-    const readable = await accessibleMemoryIdsAmong(ctx, [...new Set(mine.map((m) => m.channel.memoryId))]);
-    const open: string[] = [];
-    for (const memoryId of readable) if (await hostMemoryOpen(ctx.db, memoryId)) open.push(memoryId);
-    return memberPage(
+    // One bounded page of the caller's own rows, then each row's Channel through the SAME read gate every other door
+    // uses (Jimmy's BLIND P2 3): membership never grants, so a Channel the caller can no longer read, or whose
+    // encrypted memory is closed, is left out. A page may therefore come back shorter than `first`; `hasNextPage` and
+    // `endCursor` follow the rows read, so paging on never skips one.
+    const page = await memberPage(
       ctx,
-      {
-        ...(me.userId ? { userId: me.userId } : { workerId: me.workerId }),
-        channel: { deletedAt: null, memoryId: { in: open }, ...(appId ? { memory: { appId } } : {}) },
-      },
+      { ...(me.userId ? { userId: me.userId } : { workerId: me.workerId }), channel: { deletedAt: null, ...(appId ? { memory: { appId } } : {}) } },
       first,
       after,
     );
+    const open = new Map<string, Promise<boolean>>();
+    const items: ChannelMember[] = [];
+    for (const row of page.items) {
+      let memoryId: string;
+      try {
+        ({ memoryId } = await resolveMembershipChannel(ctx, row.channelId, { readOnly: true }));
+      } catch (e) {
+        if (e instanceof GraphQLError && e.extensions?.code === 'CHANNEL_NOT_FOUND') continue;
+        throw e;
+      }
+      if (!open.has(memoryId)) open.set(memoryId, hostMemoryOpen(ctx.db, memoryId));
+      if (await open.get(memoryId)) items.push(row);
+    }
+    return { ...page, items };
   },
 };
 
@@ -238,7 +269,9 @@ export const channelMemberMutations = {
     let userId: string;
     try {
       ({ id: userId } = await resolveUserRef(ctx.db, userRef));
-    } catch {
+    } catch (e) {
+      // Only a ref that names nobody is USER_NOT_FOUND; a database fault propagates (Jimmy's BLIND P2 2).
+      if (!(e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError)) throw e;
       throw memberCode('USER_NOT_FOUND', 'No match for userRef.');
     }
     const memory = await hostMemory(ctx, gate.memoryId);
@@ -247,16 +280,20 @@ export const channelMemberMutations = {
     }
     // The person is judged as themself, by the same gate: one who cannot read the memory (a deleted organization
     // membership among the reasons) is not added, and one who can only read it is added unable to post.
-    let theirs;
+    const theirCanPost = await personCanPost(ctx, userId, gate.channelId);
+    if (theirCanPost === null) throw memberCode('FORBIDDEN', 'That person cannot read the host memory, so they cannot be a member.');
+    // #6382 Q17 (pending, fail-closed): adding yourself is a self-join, so a removal by someone else holds against your
+    // own add too, the worker session's holder included (Riana's SECURITY P2). Another writer's add still restores.
     try {
-      theirs = await resolveMembershipChannel({ db: ctx.db, userId, roles: [] } as unknown as Context, gate.channelId);
+      return await ensureChannelMember(ctx.db, gate, { userId }, {
+        notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId, selfJoin: userId === callerId,
+      });
     } catch (e) {
-      if (e instanceof GraphQLError && e.extensions?.code === 'CHANNEL_NOT_FOUND') {
-        throw memberCode('FORBIDDEN', 'That person cannot read the host memory, so they cannot be a member.');
+      if (e instanceof RemovedBySomeoneElseError) {
+        throw memberCode('CHANNEL_MEMBER_REMOVED', 'You were removed from this Channel; someone else who may write the host memory can add you back.');
       }
       throw e;
     }
-    return ensureChannelMember(ctx.db, gate, { userId }, { notify, canPost: (args.canPost ?? true) && theirs.canPost, addedBy: callerId });
   },
 
   updateChannelMember: async (
@@ -269,14 +306,21 @@ export const channelMemberMutations = {
     if (!(await isOwnRow(ctx, row)) && !gate.canPost) throw forbiddenError();
     // Membership never grants: a member who may only read cannot give themself posting.
     if (args.canPost === true && !gate.canPost) throw forbiddenError();
-    return ctx.db.channelMember.update({
-      where: { id: row.id },
+    // Nor can a writer give it to a person who may only read (Jimmy's BLIND P2 1): a person's canPost is capped at
+    // their own post gate, as addChannelMember caps it.
+    let canPost = args.canPost ?? undefined;
+    if (canPost === true && row.userId) canPost = (await personCanPost(ctx, row.userId, row.channelId)) === true;
+    // Only a row that is still active changes: a removal that lands first wins (Jimmy's BLIND P3 8).
+    const { count } = await ctx.db.channelMember.updateMany({
+      where: { id: row.id, removedAt: null },
       data: {
         ...(args.notify != null ? { notify: args.notify } : {}),
-        ...(args.canPost != null ? { canPost: args.canPost } : {}),
+        ...(canPost !== undefined ? { canPost } : {}),
         ...(args.active != null ? { active: args.active } : {}),
       },
     });
+    if (count === 0) throw memberNotFound();
+    return ctx.db.channelMember.findUniqueOrThrow({ where: { id: row.id } });
   },
 
   removeChannelMember: async (_: unknown, { memberId }: { memberId: string }, ctx: Context): Promise<boolean> => {
@@ -293,8 +337,9 @@ type MemberParent = ChannelMember;
 export const channelMemberFieldResolvers = {
   Channel: {
     members: async (c: Channel, { first, after }: { first?: number | null; after?: string | null }, ctx: Context) => {
-      // The row that reached here was authorized by its own door; this field asks the read gate again.
-      const gate = await gateChannel(ctx, c.id);
+      // The row that reached here was authorized by its own door; this field asks the read gate again (the read gate
+      // alone: the post gate answers nothing here). Nullable, so a refusal nulls this field, not a whole Channel list.
+      const gate = await gateChannel(ctx, c.id, { readOnly: true });
       return memberPage(ctx, { channelId: gate.channelId }, first, after);
     },
   },
