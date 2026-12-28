@@ -1622,7 +1622,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: amalit-grant-signature-v1. It also verifies as the earlier hadron-grant-signature-v1; a row keeps the tag it was signed with, so a request or signature made before the change reports hadron-grant-signature-v1."
+    "The payload version the signer signs: amalit-grant-signature-v2, whose bytes add the attempt line (amalit-server#8365, cor:acl:140:09 v2). It also verifies as the earlier amalit-grant-signature-v1 and hadron-grant-signature-v1; a row keeps the tag it was signed with, so a request or signature made before a change reports the tag of its time. Read the tag from here, never from a constant."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
