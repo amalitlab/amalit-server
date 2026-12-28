@@ -34,6 +34,36 @@ async function revise(id: string, content: string) {
   await db.node.update({ where: { id }, data: { content, revSeq: before.revSeq + 1 } });
 }
 
+/** A memory of an organisation the admin is no member of. */
+async function hiddenMemory() {
+  const org = (await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other' } })).id;
+  return db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'hidden', urn: 'other:hidden', organizationId: org } });
+}
+type Record9117 = Awaited<ReturnType<typeof db.compiledPromptRevision.findFirstOrThrow>>;
+/** Records are immutable, so a damaged or oversized one is a later revision's. */
+async function laterRecord(nodeId: string, revNo: number, shape: (row: Record9117) => { occurrenceCount: number; provenance: object }) {
+  const row = await db.compiledPromptRevision.findFirstOrThrow({ where: { compiledNodeId: nodeId }, orderBy: { compiledRevNo: 'asc' } });
+  await db.compiledPromptRevision.create({ data: {
+    compiledNodeId: nodeId, compiledRevNo: revNo, contentHash: row.contentHash, targetKind: row.targetKind,
+    targetAgentId: row.targetAgentId, ...shape(row),
+  } });
+}
+/** The first record's parts with its include repeated until there are `count`. */
+const sized = (count: number) => (row: Record9117) => {
+  const { occurrences } = row.provenance as { occurrences: Array<Record<string, unknown>> };
+  return { occurrenceCount: count, provenance: { version: 1, occurrences: Array.from({ length: count }, (_, order) =>
+    ({ ...(order === 0 ? occurrences[0] : occurrences[1]), order })) } };
+};
+/** An App with the Agent installed, its install memory in the organisation given. */
+async function appWith(agentId: string, organizationId = orgId) {
+  const { app } = await createDbAppWithKey(db, 'pc-app', orgId);
+  await createDbAppAgent(db, app.id, agentId);
+  const install = await db.memory.create({
+    data: { id: generateId(), class: 'system', name: 'install', urn: 'pc-org:install', organizationId, appId: app.id, installOfAgentId: agentId, isInstallMemory: true },
+  });
+  return { app, install };
+}
+
 async function agentWith(admin: string, slug: string) {
   const memory = await db.memory.create({ data: { id: generateId(), class: 'system', name: slug, urn: `pc-org:${slug}-sys`, organizationId: orgId } });
   const agent = await db.agent.create({ data: { id: generateId(), name: slug, urn: `pc-org:${slug}`, organizationId: orgId, systemMemoryId: memory.id } });
@@ -155,16 +185,30 @@ describe('compiledPromptPartChanges (#9117)', () => {
     }
   });
 
-  it('records holding more than 5000 parts between them are refused with the same code', async () => {
+  it('records holding 5000 parts are answered; 5001 are refused with the same code', async () => {
     const f = await fixture();
     const { nodeId } = await f.compile();
-    // Records are immutable, so the oversized one is a later revision's.
-    const row = await db.compiledPromptRevision.findFirstOrThrow({ where: { compiledNodeId: nodeId } });
-    await db.compiledPromptRevision.create({ data: {
-      compiledNodeId: nodeId, compiledRevNo: 2, contentHash: row.contentHash, targetKind: row.targetKind,
-      targetAgentId: row.targetAgentId, occurrenceCount: 5001, provenance: row.provenance as object,
-    } });
+    await laterRecord(nodeId, 2, sized(5000));
+    expect((await ask(f.admin, [nodeId])).errors).toBeUndefined();
+    await laterRecord(nodeId, 3, sized(5001));
     expect((await ask(f.admin, [nodeId])).errors?.[0]?.extensions?.code).toBe('BOOT_PROMPT_CHANGES_LIST_TOO_LARGE');
+  }, 120_000);
+
+  it('a list of 50 refs is answered', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    const r = await ask(f.admin, [nodeId, ...Array.from({ length: 49 }, () => generateId())]);
+    expect(r.errors).toBeUndefined();
+    expect(r.data).toHaveLength(1);
+  });
+
+  it('a damaged record, and one whose part count disagrees with its parts, are unknown', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    await laterRecord(nodeId, 2, (row) => ({ occurrenceCount: 1, provenance: { ...(row.provenance as object), version: 999 } }));
+    expect(await one(f.admin, nodeId)).toEqual({ nodeId, revNo: 2, change: 'UNKNOWN', parts: [] });
+    await laterRecord(nodeId, 3, (row) => ({ occurrenceCount: 1, provenance: row.provenance as object }));
+    expect(await one(f.admin, nodeId)).toEqual({ nodeId, revNo: 3, change: 'UNKNOWN', parts: [] });
   });
 
   it('a compiled node with no usable record is unknown', async () => {
@@ -220,6 +264,109 @@ describe('compiledPromptPartChanges (#9117)', () => {
     expect(changes(await one(f.admin, nodeId))).toEqual({ [f.src.id]: 'UNCHANGED', [f.rule.id]: 'UNCHANGED', [inner.id]: 'UNCHANGED' });
     await revise(inner.id, 'inner two');
     expect(changes(await one(f.admin, nodeId))[inner.id]).toBe('CHANGED');
+  });
+
+  it('an override in a memory the caller cannot read reads unknown, never changed', async () => {
+    const f = await fixture();
+    const mid = await agentWith(f.admin, 'mid');
+    const base = await agentWith(f.admin, 'base');
+    await db.agent.update({ where: { id: f.agent.id }, data: { extendsAgentId: mid.agent.id } });
+    await db.agent.update({ where: { id: mid.agent.id }, data: { extendsAgentId: base.agent.id } });
+    const inherited = await node(base.memory.id, 'rules:base', 'from the base');
+    await db.node.update({ where: { id: f.src.id }, data: { content: '{{> rules:base }}' } });
+    const { nodeId } = await f.compile();
+    await node(mid.memory.id, 'rules:base', 'out of sight');
+    await db.memory.update({ where: { id: mid.memory.id }, data: { organizationId: (await hiddenMemory()).organizationId } });
+    expect(changes(await one(f.admin, nodeId))[inherited.id]).toBe('UNKNOWN');
+  });
+
+  it('a compiled revision captured in a memory the caller cannot read gives no entry (#602)', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    const hidden = await hiddenMemory();
+    await db.nodeRevision.create({ data: { id: generateId(), nodeId, memoryId: hidden.id, revNo: 1, loc: 'boot:compiled', name: 'Compiled', content: 'x' } });
+    expect((await ask(f.admin, [nodeId])).data).toEqual([]);
+  });
+
+  it('a part whose recorded revision was captured in an unreadable memory is unknown, though the node is readable now (#602)', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    const hidden = await hiddenMemory();
+    await revise(f.rule.id, 'rule two');
+    await db.nodeRevision.updateMany({ where: { nodeId: f.rule.id, revNo: 1 }, data: { memoryId: hidden.id } });
+    expect(changes(await one(f.admin, nodeId))[f.rule.id]).toBe('UNKNOWN');
+  });
+
+  it("an outsider's answer for a real prompt's URN is that for a URN naming nothing", async () => {
+    const f = await fixture();
+    await f.compile();
+    const outsider = (await db.user.create({ data: { id: generateId(), name: 'outsider' } })).id;
+    const real = await ask(outsider, ['hrn:node:pc-org:agent-sys:boot:compiled']);
+    const none = await ask(outsider, ['hrn:node:pc-org:agent-sys:no:such']);
+    expect(real.data).toEqual([]);
+    expect(real.json).toBe(none.json);
+  });
+
+  it("a base's include: a change in it, and the child's own node now taking its address, are changes", async () => {
+    const f = await fixture();
+    const base = await agentWith(f.admin, 'base');
+    await db.agent.update({ where: { id: f.agent.id }, data: { extendsAgentId: base.agent.id } });
+    const inherited = await node(base.memory.id, 'rules:base', 'from the base');
+    await db.node.update({ where: { id: f.src.id }, data: { content: '{{> rules:base }}' } });
+    const { nodeId } = await f.compile();
+    expect(changes(await one(f.admin, nodeId))).toEqual({ [f.src.id]: 'UNCHANGED', [inherited.id]: 'UNCHANGED' });
+    await node(f.memory.id, 'rules:base', "the child's own");
+    expect(changes(await one(f.admin, nodeId))[inherited.id]).toBe('CHANGED');
+  });
+
+  it("a base's boot prompt at an included address is not inherited, so it changes nothing", async () => {
+    const f = await fixture();
+    const base = await agentWith(f.admin, 'base');
+    const further = await agentWith(f.admin, 'further');
+    await db.agent.update({ where: { id: f.agent.id }, data: { extendsAgentId: base.agent.id } });
+    await db.agent.update({ where: { id: base.agent.id }, data: { extendsAgentId: further.agent.id } });
+    const inherited = await node(further.memory.id, 'rules:far', 'from further up');
+    await db.node.update({ where: { id: f.src.id }, data: { content: '{{> rules:far }}' } });
+    const { nodeId } = await f.compile();
+    await node(base.memory.id, 'rules:far', 'a source, not a rule', { role: 'boot-prompt' });
+    expect(changes(await one(f.admin, nodeId))[inherited.id]).toBe('UNCHANGED');
+  });
+
+  it("a worker's prompt follows its own source", async () => {
+    const f = await fixture();
+    const { app, install } = await appWith(f.agent.id);
+    const worker = await db.worker.create({ data: { id: generateId(), appId: app.id, agentId: f.agent.id, name: 'Iris', slug: 'iris', signature: '', trailer: '' } });
+    const own = await node(install.id, `boot:workers:${worker.id}:source`, 'You are Iris.', { role: 'boot-prompt' });
+    const { nodeId } = await compileBootPrompt(ctxOf(f.admin), { kind: 'WORKER', agentId: f.agent.id, appId: app.id, workerId: worker.id });
+    expect(await one(f.admin, nodeId)).toMatchObject({ change: 'UNCHANGED' });
+    await revise(own.id, 'You are Iris, now.');
+    expect(changes(await one(f.admin, nodeId))[own.id]).toBe('CHANGED');
+  });
+
+  it('a signed include while signing is off follows the latest revision, as the compile does', async () => {
+    const f = await fixture();
+    await db.node.update({ where: { id: f.src.id }, data: { content: '{{> rules:one signed }}' } });
+    const { nodeId } = await f.compile();
+    await revise(f.rule.id, 'rule two');
+    expect(changes(await one(f.admin, nodeId))[f.rule.id]).toBe('CHANGED');
+  });
+
+  it('a tag is found again after non-ASCII text and on CRLF lines', async () => {
+    const f = await fixture();
+    await db.node.update({ where: { id: f.src.id }, data: { content: 'Grüße 👋\r\n\r\né {{> rules:one }} 𝔸 {{> rules:pinned rev=1 }}\r\n' } });
+    const { nodeId } = await f.compile();
+    expect(changes(await one(f.admin, nodeId))).toEqual({ [f.src.id]: 'UNCHANGED', [f.rule.id]: 'UNCHANGED', [f.pinned.id]: 'UNCHANGED' });
+  });
+
+  it('a part in a memory that is encrypted now is changed: a compile takes nothing from it', async () => {
+    const f = await fixture();
+    const base = await agentWith(f.admin, 'base');
+    await db.agent.update({ where: { id: f.agent.id }, data: { extendsAgentId: base.agent.id } });
+    const inherited = await node(base.memory.id, 'rules:base', 'from the base');
+    await db.node.update({ where: { id: f.src.id }, data: { content: '{{> rules:base }}' } });
+    const { nodeId } = await f.compile();
+    await db.memory.update({ where: { id: base.memory.id }, data: { isEncrypted: true } });
+    expect(changes(await one(f.admin, nodeId))[inherited.id]).toBe('CHANGED');
   });
 
   it('a full list of 34 prompts takes as many queries as one of 2', async () => {

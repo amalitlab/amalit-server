@@ -110,7 +110,10 @@ export async function compiledPromptPartChanges(
   for (const record of records) {
     if (hidden.has(record.compiledNodeId)) continue;
     try {
-      occurrencesOf.set(record.compiledNodeId, parseCompiledProvenance(record.provenance, record.compiledNodeId, record.compiledRevNo).occurrences);
+      // The parser holds each occurrence to its own index, a parent before its child and at least one occurrence.
+      const { occurrences } = parseCompiledProvenance(record.provenance, record.compiledNodeId, record.compiledRevNo);
+      // A count that disagrees is damage, as `readCompiledRevision` judges it; the parts maximum is measured on the count.
+      if (occurrences.length === record.occurrenceCount) occurrencesOf.set(record.compiledNodeId, occurrences);
     } catch (e) {
       // One damaged record makes that prompt UNKNOWN; it does not fail the others.
       if (!(e instanceof CompiledRevisionIntegrityError)) throw e;
@@ -292,6 +295,7 @@ export async function compiledPromptPartChanges(
   const changeOf = async (promptId: string, o: CompiledOccurrence): Promise<PartChange> => {
     if (!readablePart(o)) return 'UNKNOWN';
     const node = partRows.get(o.nodeId)!;
+    // A compile never takes a retired node, nor anything from an encrypted memory (`assembleBootPrompt`).
     if (node.deletedAt || node.memory.isEncrypted) return 'CHANGED';
     const ask = asks.get(askKey(promptId, o.order));
     const resolved = ask ? await resolve(ask) : 'unverifiable';
