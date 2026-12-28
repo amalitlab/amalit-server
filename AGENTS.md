@@ -1,37 +1,37 @@
-# Agent dev guide — hadron-server
+# Agent dev guide — amalit-server
 
-## Use of Hadron
+## Use of Amalit
 
-Hadron is this project's institutional memory — assume it covers things that aren't
+Amalit is this project's institutional memory — assume it covers things that aren't
 obvious from code alone (past incidents, decisions whose rationale isn't in the code,
 conventions baked into several places). Relevant memories:
 
-- `hrn:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
-- `hrn:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
-- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `hadron spec …`)
-- `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific patterns
+- `ama:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
+- `ama:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
+- `ama:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `amalit spec …`)
+- `ama:mem:hadronmemory.com:hadron-portal` — portal-specific patterns
 
-(1) **Query Hadron before reading project code.** For the topics, entities, and decision
+(1) **Query Amalit before reading project code.** For the topics, entities, and decision
 areas in a request, run `hadron_find_nodes` first, then `hadron_get_node` on promising hits.
 Cite node `loc` values when you reference what you found.
 
-(2) Call `hadron_get_node` with `urn: "hrn:node:hadronmemory.com:dev:instructions"` to load
-the project introduction (what Hadron is, URN grammar, the specs corpus
-(`hrn:mem:hadronmemory.com:specs`), core architecture). Read it once per session.
+(2) Call `hadron_get_node` with `urn: "ama:node:hadronmemory.com:dev:instructions"` to load
+the project introduction (what Amalit is, URN grammar, the specs corpus
+(`ama:mem:hadronmemory.com:specs`), core architecture). Read it once per session.
 
 (3) At the start of **every change** — before drafting a plan — call `hadron_get_node` with
-`urn: "hrn:node:hadronmemory.com:dev:preflight"`. It's a symptom-to-pattern routing
+`urn: "ama:node:hadronmemory.com:dev:preflight"`. It's a symptom-to-pattern routing
 index into the findings, conventions, and ops branches (portal-specific patterns live in
-the `hrn:mem:hadronmemory.com:hadron-portal` memory). Search both
-`hrn:mem:hadronmemory.com:dev` and `hrn:mem:hadronmemory.com:hadron-server`.
+the `ama:mem:hadronmemory.com:hadron-portal` memory). Search both
+`ama:mem:hadronmemory.com:dev` and `ama:mem:hadronmemory.com:hadron-server`.
 
 (4) When a non-obvious finding emerges — a convention you discovered, a gotcha you hit, a
 node that turned out to be wrong — capture, fix, or delete it immediately via
 `hadron_create_node` / `hadron_update_node` (don't batch to end-of-session; context decays).
 
-(5) The **Hadron CLI is a superset of the MCP tools** — use it as needed, e.g.
-`hadron node get hrn:node:hadronmemory.com:dev:preflight`, `hadron spec ls -m hadronmemory.com:specs`.
-(A **bare** v2 node URN is ambiguous to the CLI — keep the `hrn:node:` prefix, or pass
+(5) The **Amalit CLI is a superset of the MCP tools** — use it as needed, e.g.
+`amalit node get ama:node:hadronmemory.com:dev:preflight`, `amalit spec ls -m hadronmemory.com:specs`.
+(A **bare** v2 node URN is ambiguous to the CLI — keep the `ama:node:` prefix, or pass
 `-m <org:memory>` with a bare loc.)
 When referring a human to a node, link `https://hadronmemory.com/app/u/<URN>`.
 
@@ -47,7 +47,7 @@ the PR body.
 ## Production DB (alpha)
 
 Alpha is the prod host (Debian, Hetzner Oregon). Postgres runs **bare metal**;
-Hadron runs in Docker via Komodo. The container no longer ships `psql` and
+Amalit runs in Docker via Komodo. The container no longer ships `psql` and
 `DATABASE_URL` is not a plain container env var (only `DOPPLER_TOKEN` is —
 Doppler injects the URL at process start). To run an app-user query, fetch the
 URL via Doppler and run the **host's** psql against it (keep it in a var so the
@@ -56,12 +56,12 @@ password isn't echoed):
 ```bash
 ssh root@alpha   # holger is not in the docker group; root for docker/pg ops
 # App-user query: DATABASE_URL, the SERVE credential
-URL=$(docker exec hadron-server sh -c 'doppler run -- printenv DATABASE_URL' | tr -d '\r' | sed 's/host.docker.internal/localhost/')
+URL=$(docker exec amalit-server sh -c 'doppler run -- printenv DATABASE_URL' | tr -d '\r' | sed 's/host.docker.internal/localhost/')
 psql "$URL" -c 'SELECT ...'
 # Owner work (migrate, P3009 recovery, ownership fixes, DDL): MIGRATE_DATABASE_URL, the OWNER credential
-# (a key that exists in Doppler only after the cutover's config step; until then use the `hadron` URL above)
-OWNER_URL=$(docker exec hadron-server sh -c 'doppler run -- printenv MIGRATE_DATABASE_URL' | tr -d '\r' | sed 's/host.docker.internal/localhost/')
-# Superuser only for what needs one (CREATE EXTENSION, creating the serve role): sudo -u postgres psql -d hadron
+# (a key that exists in Doppler only after the cutover's config step; until then use the `amalit` URL above)
+OWNER_URL=$(docker exec amalit-server sh -c 'doppler run -- printenv MIGRATE_DATABASE_URL' | tr -d '\r' | sed 's/host.docker.internal/localhost/')
+# Superuser only for what needs one (CREATE EXTENSION, creating the serve role): sudo -u postgres psql -d amalit
 ```
 
 ### Two credentials (#2413)
@@ -78,7 +78,7 @@ CI proves a non-owner role can serve in the `serve-role-smoke` lane
 **Where production stands.** The repo side is merged (S1 #2451, S2 #2453, S3 #2454), but the
 production cutover has **not** happened: Doppler `prd` has no `MIGRATE_DATABASE_URL` yet, so the
 container boots in the legacy single-role mode and logs `db.runtime_role.owner_serving`, and
-`DATABASE_URL` is still the owner (`hadron`) URL. R1 (the second, catalog-only production
+`DATABASE_URL` is still the owner (`amalit`) URL. R1 (the second, catalog-only production
 read) is NOT done, and R4 (the cutover window that moves `DATABASE_URL` to the serve role) is
 NOT done. Each needs its own register grant; do not run either on the strength of this
 guide. Never put the owner URL into `DATABASE_URL` yourself: restoring it after a
@@ -90,17 +90,17 @@ Which URL each procedure uses (after the cutover; before it both are the owner U
 |---|---|
 | App-user query (snippet above), `scripts/dev-from-prod-snapshot.sh` (SELECT only), every hand-run job under `src/jobs` | `DATABASE_URL` (serve) |
 | `prisma migrate deploy`, `prisma migrate resolve` (P3009 recovery) | `MIGRATE_DATABASE_URL` (owner) |
-| Ownership fixes (`ALTER ... OWNER TO hadron`) and any hand-run DDL | `MIGRATE_DATABASE_URL` (owner) |
+| Ownership fixes (`ALTER ... OWNER TO amalit`) and any hand-run DDL | `MIGRATE_DATABASE_URL` (owner) |
 | `psql "$MIGRATE_DATABASE_URL" -f prisma/runtime-role.sql`, `pnpm tsx scripts/db/verify-runtime-role.ts` | `MIGRATE_DATABASE_URL` (owner) |
 
-Recovery DDL starts as the owner (`SET ROLE hadron;` or the owner URL); use `postgres` only for
-objects that need a superuser, then `ALTER ... OWNER TO hadron`. Run `runtime-role.sql` as the
+Recovery DDL starts as the owner (`SET ROLE amalit;` or the owner URL); use `postgres` only for
+objects that need a superuser, then `ALTER ... OWNER TO amalit`. Run `runtime-role.sql` as the
 owner, never as `postgres`: its default privileges attach to whichever role runs it, and the
 owner must stay the only creator of tables. The file refuses a serve role that is the runner,
 is a superuser, or is a member of the owner (or the reverse); it does not create the role.
 
 Full runbook (SSH accounts, Prisma/P3009 recovery, ownership fixes, Komodo
-layout, network notes): [`ops:alpha:db-access`](https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:dev:ops:alpha:db-access).
+layout, network notes): [`ops:alpha:db-access`](https://hadronmemory.com/app/u/ama:node:hadronmemory.com:dev:ops:alpha:db-access).
 
 ## Local Postgres setup
 
@@ -116,16 +116,16 @@ The owner/serve split is exercised in CI, not locally, and in production after t
 
 | DB | Purpose | Owner | Connection string |
 |---|---|---|---|
-| `hadron` | Local development — **the canonical dev DB.** `.env` `DATABASE_URL` points here; the app, `prisma/seed.ts`, and `prisma db push` all use it. | `holger` | `postgresql://holger@localhost:5432/hadron` |
+| `amalit` | Local development — **the canonical dev DB.** `.env` `DATABASE_URL` points here; the app, `prisma/seed.ts`, and `prisma db push` all use it. | `holger` | `postgresql://holger@localhost:5432/hadron` |
 | `hadron_test` | Vitest's base name. **Parallel mode (default) never reads it** (#1922): each run clones `hadron_test_s<fingerprint>`, a template globalSetup builds from EMPTY for the checkout's schema. Serial mode (`HADRON_TEST_PARALLEL=0`) runs against `hadron_test` itself, rebuilt by `pnpm db:test-setup`. | `holger` | `postgresql://holger@localhost:5432/hadron_test` |
-| `hadron_dev` | **Deprecated / unused.** Older docs + the `db:dev-reset` script pointed here while `.env` actually used `hadron`; that split caused a long-running "phantom drift" confusion. Don't rely on it. | `holger` | `postgresql://holger@localhost:5432/hadron_dev` |
+| `hadron_dev` | **Deprecated / unused.** Older docs + the `db:dev-reset` script pointed here while `.env` actually used `amalit`; that split caused a long-running "phantom drift" confusion. Don't rely on it. | `holger` | `postgresql://holger@localhost:5432/hadron_dev` |
 
-Both `hadron` and `hadron_test` are managed via `prisma db push` (no migration
+Both `amalit` and `hadron_test` are managed via `prisma db push` (no migration
 history on these DBs — `prisma migrate dev/deploy` does not work cleanly because
 older migrations reference the dropped `stations` table).
 
 **`.env` (gitignored) is the single source of truth for which DB local dev uses**
-— currently `hadron`. It holds the dev `DATABASE_URL` plus per-host secrets
+— currently `amalit`. It holds the dev `DATABASE_URL` plus per-host secrets
 (JWT_SECRET, HADRON_ENCRYPTION_KEY); anything Prisma-related picks it up
 automatically. For tests, `vitest.config.ts` pins `DATABASE_URL` to
 `hadron_test` regardless of `.env`, so test runs never touch dev data. Keep the
@@ -172,7 +172,7 @@ pnpm test
 pnpm tsc --noEmit
 
 # Inspect dev data
-psql -U holger -h localhost -d hadron -c '\dt'
+psql -U holger -h localhost -d amalit -c '\dt'
 psql postgresql://holger@localhost:5432/hadron   # interactive
 
 # Sync the dev DB to the current schema WITHOUT wiping data (push +
@@ -191,7 +191,7 @@ DATABASE_URL='postgresql://holger@localhost:5432/hadron' pnpm tsx prisma/seed.ts
 # (Prisma's schema language models neither)
 psql postgresql://holger@localhost:5432/hadron -v ON_ERROR_STOP=1 -f prisma/post-push.sql
 
-# Restore a PROD snapshot into a SEPARATE local DB (refuses to touch `hadron`).
+# Restore a PROD snapshot into a SEPARATE local DB (refuses to touch `amalit`).
 # Excludes _prisma_migrations; restores as `holger`. Encrypted columns won't
 # decrypt locally without the prod key — don't copy it. Add --sync to bring the
 # snapshot up to your working schema.prisma.
@@ -200,7 +200,7 @@ PROD_DATABASE_URL='postgresql://…prod…' pnpm db:dev-from-prod
 # Mint the FIRST hdr_user_* token for a portal-less server (issue #300,
 # Option 3 — no browser, no IdP). Requires an EXISTING user; never creates
 # one. Identify by exactly one of --email / --user-id / --handle. Runs against
-# DATABASE_URL; raw key printed once. After this, `hadron auth token create`
+# DATABASE_URL; raw key printed once. After this, `amalit auth token create`
 # (hadron-cli#68) covers the rest. Core logic: src/admin/mint-bootstrap-token.ts.
 pnpm admin:mint-token --email you@example.com
 ```
@@ -223,7 +223,7 @@ pnpm admin:mint-token --email you@example.com
 | `BILLING_CREDIT_GATE_ENABLED` | #5023 (Billing A3, `cor:acl:050:05`) — the credit gate (`src/lib/metering/gate.ts`: `requireCreditHeadroom`, `gateCredit`; called at run launch and each model hop in `src/jobs/appRuns.ts` and in `src/controller/operations/testAiServiceConfig.ts`) | unset (**gate off**) | Only the exact value `true` turns it on, read per call (`TRUE`, `1`, ` true` and every other value mean off), and it does nothing unless `BILLING_DEBIT_ENABLED` is on as well (`creditGateActive()`). On: work that will run on a `HADRON_SERVER` configuration is refused BEFORE it starts when its billable account (the owner of the App the work runs in, `cor:dmo:170:05`) has a balance of zero or below, after settling its expired grants (A4) and ensuring the month's grant (A9). Own-key work, a script hop, embedding and work with no billable account are never gated. The check runs before any run quota counter moves, so a refused launch leaves both counters where they were; inside a caller's transaction (`importNode(taskRef:)`, the webfetch ingress) it writes nothing and adds the grant that is due. The refusal is `CREDITS_EXHAUSTED`: GraphQL launch code, webhook HTTP 429 `{ "error": "CREDITS_EXHAUSTED" }`, a scheduler tick logs it and the schedule stays enabled, the webfetch event entry answers 409, a `hadron_spawn` item records `CREDITS_EXHAUSTED: ...` among its denials, `importNode(taskRef:)` refuses and writes no node, the configuration test returns the code in its result. A run that spends its credit mid-way fails at its next MODEL hop with `ACTIVATION_DENIED` and stored reason `DENIED_CREDITS` (plain kind `OUT_OF_CREDIT`). To keep the gate cheap on a large ledger (the sum of 100,000 entries costs about 16 ms) it keeps a per-process 5-second memo that an owner had a POSITIVE balance (Holger's ruling 7, option b): never written anywhere, answering no read (every ledger read still sums the entries, so it is not a stored balance under `cor:dmo:170:08`), never holding a zero or negative balance, and neither read nor written inside a caller's transaction; a burst can run on for at most the window. The message is fixed and names no amount and no owner. Never set in `dev` or tests by default; turning it on in production is ops step hadron-internal#65 (O2b). **#5025 (Billing A8, cor:dmo:050:10):** with both switches on, the platform's own configuration also answers for a person's context (an App or Agent a person owns, no organization) in every consumer of the walk: the run path, the masked picker, `resolveAIConfig` (masked: the key goes only to a platform admin) and the chat tool-choice read; a person's portal chat shows 'credential unavailable' until F4. These reads (picker, `resolveAIConfig`, tool choice) open on the two billing switches alone, whatever `PERSONAL_APP_RUNS_ENABLED` says; only a run needs it as well. Either switch off closes it again, and a person's run already on the platform configuration fails at its next hop `NO_AI_CONFIG`. There is no third switch: wherever `PERSONAL_APP_RUNS_ENABLED` is on, turning these two on (O2b) opens the platform key to persons too. |
 | `NATS_URL` / `NATS_TOKEN` | spec 039 Phase 1 — platform message bus (`src/lib/bus/index.ts`) | Both unset (bus OFF) | **Optional by design** (D-2026-06-17-004): unset ⇒ `getBusClient()` resolves `null` and features fall back to their DB-backed sweep loops — a missing broker never breaks boot or the API. Dev: `nats://localhost:4222` (compose `nats` service). Alpha: the Docker bridge gateway (NATS runs bare-metal on the host) + the static token once the §9 ops step lands. Test gate: `BUS_TEST_NATS_URL` enables the broker integration tests in `src/lib/bus/bus.test.ts` (CI leaves it unset). |
 | `EMBEDDING_BACKEND` | spec 033 — RAG vector retrieval (`src/lib/embedding/index.ts`) | `http` | Selects the embedding-client implementation. `http` (default) uses `EMBEDDING_API_URL` + the HTTP client; `sagemaker` uses the SageMaker Runtime SDK + `EMBEDDING_SAGEMAKER_*` vars. Case-insensitive; an unknown value throws at first call. |
-| `EMBEDDING_API_URL` / `EMBEDDING_MODEL` / `EMBEDDING_DIM` / `EMBEDDING_API_KEY` | spec 033 — RAG vector retrieval (`src/lib/embedding/client.ts`) | URL: none (required when `EMBEDDING_BACKEND=http` AND any memory has `vectorIndexEnabled`). MODEL: `nomic-embed-text` (the Ollama tag; serves nomic-embed-text-v1.5). DIM: `768`. KEY: none (optional). | HTTP-backend env vars. Dev: Ollama (`ollama pull nomic-embed-text`, batch endpoint `…/api/embed` → `{embeddings: number[][]}`). The client also accepts the OpenAI `{data:[{embedding}]}` shape and the TEI raw 2D-array shape. `EMBEDDING_MODEL` is sent verbatim to the endpoint (must match the served tag). `EMBEDDING_DIM` MUST equal the pgvector `vector(N)` column dimension (768) or embeds are rejected. No node plaintext leaves Hadron infra (privacy posture, FR-026). |
+| `EMBEDDING_API_URL` / `EMBEDDING_MODEL` / `EMBEDDING_DIM` / `EMBEDDING_API_KEY` | spec 033 — RAG vector retrieval (`src/lib/embedding/client.ts`) | URL: none (required when `EMBEDDING_BACKEND=http` AND any memory has `vectorIndexEnabled`). MODEL: `nomic-embed-text` (the Ollama tag; serves nomic-embed-text-v1.5). DIM: `768`. KEY: none (optional). | HTTP-backend env vars. Dev: Ollama (`ollama pull nomic-embed-text`, batch endpoint `…/api/embed` → `{embeddings: number[][]}`). The client also accepts the OpenAI `{data:[{embedding}]}` shape and the TEI raw 2D-array shape. `EMBEDDING_MODEL` is sent verbatim to the endpoint (must match the served tag). `EMBEDDING_DIM` MUST equal the pgvector `vector(N)` column dimension (768) or embeds are rejected. No node plaintext leaves Amalit infra (privacy posture, FR-026). |
 | `EMBEDDING_SAGEMAKER_ENDPOINT_NAME` / `EMBEDDING_SAGEMAKER_REGION` / `EMBEDDING_SAGEMAKER_INFERENCE_COMPONENT` | spec 033 — SageMaker backend (`src/lib/embedding/client-sagemaker.ts`) | ENDPOINT_NAME: none (required when `EMBEDDING_BACKEND=sagemaker`). REGION: none (required when `EMBEDDING_BACKEND=sagemaker`). INFERENCE_COMPONENT: none (optional, for multi-model endpoints). | Production-path env vars. Hosts `nomic-embed-text-v1.5` on a SageMaker Real-Time Inference endpoint via the HuggingFace TEI container. Privacy posture preserved — AWS-tenant compute, no plaintext to a hosted-inference vendor. **Register in Doppler.** |
 | `EMBEDDING_SAGEMAKER_ACCESS_KEY_ID` / `EMBEDDING_SAGEMAKER_SECRET_ACCESS_KEY` / `EMBEDDING_SAGEMAKER_SESSION_TOKEN` | spec 033 — SageMaker dedicated credentials (`src/lib/embedding/client-sagemaker.ts`) | All optional. | **Recommended hardening.** When both KEY_ID and SECRET are set, the SageMaker client uses these explicitly — a leaked key only buys `sagemaker:InvokeEndpoint` on the configured endpoint ARN, not whatever the host's default AWS identity can reach. Half-configured pair (only one of the two set) throws at first call. When neither is set, the SDK falls through to its standard credential chain (IAM role on host, `AWS_PROFILE`, `AWS_ACCESS_KEY_ID/SECRET`) — usable for dev / single-tenant deploys where a separate IAM principal isn't worth the Doppler overhead. SESSION_TOKEN is optional (STS path; only needed for temporary credentials). The minimal IAM policy on the dedicated user is `sagemaker:InvokeEndpoint` on `arn:aws:sagemaker:<region>:<account>:endpoint/<endpoint-name>`. |
 | `EMBEDDING_PROVIDER` | spec 033 — per-vector lineage label (`Node.embeddingProvider`) | http backend: `local`. sagemaker backend: `aws-sagemaker`. | Stored on every embedded vector for FR-014 future-migration observability (so a platform-wide re-embed can target specific lineages). The default tracks the backend; override to disambiguate multi-tenant deploys (e.g. `mm-prod` vs `hadron-prod`). |
@@ -264,9 +264,9 @@ two-layer model without further setup:
   + 008 migrations both have hand-crafted SQL). The migration directory's
   timestamp is fixed-date by convention (recent migrations all use a
   `YYYYMMDDHHMMSS` prefix typed by hand, not generated).
-- **Specs**: the platform law corpus, `hrn:mem:hadronmemory.com:specs`, is the
+- **Specs**: the platform law corpus, `ama:mem:hadronmemory.com:specs`, is the
   source of truth for what the schema and the platform mean. Read a rule with
-  `hadron spec get <citation>`. The older Spec Kit trees (the sibling
+  `amalit spec get <citation>`. The older Spec Kit trees (the sibling
   `../spec-kits/specs/` and this repo's former `specs/`) are retired history.
   Older code comments still cite them for background, but they are not law (see
   "Specs and the constitution" below).
@@ -278,7 +278,7 @@ two-layer model without further setup:
   keyed on `class`, not a `visibility = 'PERSONAL'` value, which no longer
   exists). Set the owner whenever creating a personal/private memory.
 - **Memory app_id invariant** (008, 034, #653, #2064;
-  `hrn:node:hadronmemory.com:specs:cor:dmo:060:01`): `app_id` is REQUIRED for
+  `ama:node:hadronmemory.com:specs:cor:dmo:060:01`): `app_id` is REQUIRED for
   `class='app'`. For `class='system'`, it is NULL on an Agent's own system
   memory and set only on an install memory (`is_install_memory = true`).
   `install_of_agent_id` names that install's Agent while present; it may be
@@ -330,7 +330,7 @@ they are **first-class review criteria**, not "general security" to defer:
   on the composite-PK `OrgMember` (a `findUnique` can't filter `deletedAt`), per
   `requireOrgRole`. (PR #475)
 
-The Hadron review flow (`hrn:node:hadronmemory.com:hadron-server:review`) carries the
+The Amalit review flow (`ama:node:hadronmemory.com:hadron-server:review`) carries the
 runnable checklists for these; the `findings:` branch has the incidents.
 
 ## Specs and the constitution
@@ -338,12 +338,12 @@ runnable checklists for these; the `findings:` branch has the incidents.
 Spec Kit, meaning both the working docs that lived under `specs/` and its
 tooling (`.specify/`, the `speckit-*` skills), was retired on 2026-09-22.
 Durable contracts live in the platform law corpus,
-`hrn:mem:hadronmemory.com:specs`: read the corpus (`hadron spec get <citation>`),
+`ama:mem:hadronmemory.com:specs`: read the corpus (`amalit spec get <citation>`),
 not a plan. The retired docs remain in git history (commit "chore(specs): retire
 the Spec Kit working docs").
 
 The server constitution came from Spec Kit and was retired with it. Comments that cite
-"Constitution Invariant #N" name the parent Hadron constitution in the sibling
+"Constitution Invariant #N" name the parent Amalit constitution in the sibling
 `spec-kits` repo; the server's own refinements remain in git history. The
 `no-agent-specific-code` CI guard's exemptions live in
 `.github/no-agent-specific-exemptions.txt`.
