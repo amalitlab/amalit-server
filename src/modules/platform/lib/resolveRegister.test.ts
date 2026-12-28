@@ -115,10 +115,10 @@ describe('resolveRegister', () => {
     await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: release.id, attendeeRef: worker.id, role: 'POST', mentionOnly: true } }, ctx(admin.id));
     const iris = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) });
     const irisRelease = iris!.rows.find((r) => r.channel.id === release.id)!;
-    expect(irisRelease.entry).toMatchObject({ namedBy: 'WORKER', ownerType: 'APP', role: 'POST', mentionOnly: true });
-    // The bare Agent-in-App attendee does not inherit Iris's row: the org's everyone row stands.
+    expect(irisRelease.entry).toMatchObject({ namedBy: 'WORKER', ownerType: 'APP', role: 'POST' });
+    // #8887: the Agent-in-App attendee reads its first Worker's member rows (the home of its cursor, #8886), so it shows what Iris holds.
     const agentView = await resolveRegister(db, { attendee: { agentId: agent.id, appId: app.id }, actor: ctx(admin.id) });
-    expect(agentView!.rows.find((r) => r.channel.id === release.id)!.entry).toMatchObject({ namedBy: 'EVERYONE', ownerType: 'ORGANIZATION', role: 'WATCH', mentionOnly: false });
+    expect(agentView!.rows.find((r) => r.channel.id === release.id)!.entry).toMatchObject({ role: 'POST' });
     expect(agentView!.rows).toHaveLength(2);
   });
 

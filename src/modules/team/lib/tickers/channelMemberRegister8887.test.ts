@@ -230,7 +230,7 @@ describe('#8887 a rule is mapped onto the member rows of the Workers it covers',
     expect((await memberOf(kit.id, other.id))?.notify).toBe('MENTIONS');
     await db.registerEntry.update({ where: { id: r.id }, data: { deletedAt: new Date(), deletedBy: manager.id } });
     const row = await memberOf(kit.id, other.id);
-    expect(row).toMatchObject({ lastSeenSeq: 2, removedBy: manager.id });
+    expect(row).toMatchObject({ lastSeenSeq: 2, removedBy: null });
     expect(row?.removedAt).not.toBeNull();
     expect(await channelsOf(kit.id)).toEqual([]);
   });
@@ -240,6 +240,45 @@ describe('#8887 a rule is mapped onto the member rows of the Workers it covers',
     await rule({ appId: app.id });
     await db.registerEntry.update({ where: { id: mine.id }, data: { deletedAt: new Date() } });
     expect(await channelsOf(kit.id)).toEqual([other.id]);
+  });
+});
+
+describe('#8887 a rule never brings back a Worker a person removed (security P2)', () => {
+  it('a rule write, an edit or a delete leaves a removed member removed; a rule-ended row comes back', async () => {
+    const r = await rule({ appId: app.id, attendeeWorkerId: kit.id });
+    const row = (await memberOf(kit.id, other.id))!;
+    await M.removeChannelMember({}, { memberId: row.id }, ctx(manager.id));
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ removedBy: manager.id });
+    await db.registerEntry.update({ where: { id: r.id }, data: { description: 'edited' } });
+    await rule({ appId: app.id });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ removedBy: manager.id });
+    expect(await channelsOf(kit.id)).toEqual([]);
+    // a Worker the rules ended (no remover named) is brought back by a rule
+    await rule({ appId: app.id, attendeeWorkerId: rook.id });
+    await db.registerEntry.updateMany({ where: { attendeeWorkerId: rook.id }, data: { deletedAt: new Date() } });
+    expect(await channelsOf(rook.id)).toEqual([other.id]); // the everyone rule above still covers it
+    await rule({ appId: app.id, attendeeWorkerId: kit.id, channelId: team.id });
+    expect((await memberOf(kit.id, team.id))?.removedAt).toBeNull();
+  });
+});
+
+describe('#8887 a rule write leaves what a person set on a member alone (blind P2)', () => {
+  it('a description edit, another rule and another rule\'s delete keep a person\'s pause, notify and can-post; a change to the rule\'s own setting applies', async () => {
+    const r = await rule({ appId: app.id, attendeeWorkerId: kit.id });
+    await db.channelMember.updateMany({ where: { workerId: kit.id, channelId: other.id }, data: { notify: 'MENTIONS', canPost: false, active: false } });
+    await db.registerEntry.update({ where: { id: r.id }, data: { description: 'edited' } });
+    const everyone = await rule({ appId: app.id });
+    await db.registerEntry.update({ where: { id: everyone.id }, data: { deletedAt: new Date() } });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ notify: 'MENTIONS', canPost: false, active: false, removedAt: null });
+    await db.registerEntry.update({ where: { id: r.id }, data: { mentionOnly: false, role: 'POST' } });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ notify: 'NONE', canPost: true });
+  });
+
+  it('the briefing shows what the member row holds, whatever the winning rule says', async () => {
+    await rule({ appId: app.id, attendeeWorkerId: kit.id, channelId: team.id, description: 'the rule' });
+    await db.channelMember.updateMany({ where: { workerId: kit.id, channelId: team.id }, data: { notify: 'MENTIONS', canPost: false } });
+    const view = await resolveRegister(db, { attendee: { workerId: kit.id }, actor: ctx(manager.id) });
+    expect(view?.rows.find((x) => x.channel.id === team.id)?.entry).toMatchObject({ role: 'WATCH', mentionOnly: true, description: 'the rule' });
   });
 });
 

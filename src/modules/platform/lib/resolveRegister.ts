@@ -238,7 +238,12 @@ function viewRows(members: MemberRow[], who: Principal, rules: EntryRow[]): Entr
     const held = winners.get(r.channelId);
     if (!held || rank(r) < rank(held)) winners.set(r.channelId, r);
   }
-  return members.map((m) => winners.get(m.channelId) ?? entryOfMember(m, who));
+  // What the member row holds (notify, can post) is what is shown; the rule adds only what the row does not hold (its owner, description, install flag).
+  return members.map((m) => {
+    const own = entryOfMember(m, who);
+    const w = winners.get(m.channelId);
+    return w ? { ...w, role: own.role, mentionOnly: own.mentionOnly } : own;
+  });
 }
 
 const liveRulesOn = (db: Prisma.TransactionClient, channelIds: string[], appIds: string[], orgIds: string[]) =>
@@ -333,7 +338,7 @@ export async function initializeCastChannelHeads(db: Prisma.TransactionClient, w
   await seedWorkerChannelHeads(db, [{ workerId, channelId }]);
   const raw = w.agent.registerDefaults;
   const mentionOnly = !!raw && typeof raw === 'object' && !Array.isArray(raw) && (raw as Record<string, unknown>).mentionOnly === true;
-  await db.$executeRaw`SELECT channel_member_add(${workerId}, ${channelId}, ${mentionOnly ? 'MENTIONS' : 'ALL'}::"ChannelNotify", true, true, ${actorUserId})`;
+  await db.$executeRaw`SELECT channel_member_add(${workerId}, ${channelId}, ${mentionOnly ? 'MENTIONS' : 'ALL'}::"ChannelNotify", true, true, false, ${actorUserId})`;
 }
 
 /** Before inserting a register row, initialize workers for whom this is their first applicable row on the channel. */

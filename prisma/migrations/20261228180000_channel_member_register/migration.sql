@@ -70,11 +70,12 @@ BEGIN
 END;
 $$;
 
--- Make `p_worker` an active member of the Channel, or bring a left or mark-only row back (its read mark kept). A row that is already
--- active with these settings is left alone, so a second call changes nothing. A new row's mark starts at the Channel's head when
+-- Make `p_worker` an active member of the Channel, or bring a left or mark-only row back (its read mark kept). A row a person removed
+-- or left (removed_by set) stays removed. A live row keeps what a person set on it (pause, notify, can_post) unless `p_set`, which only
+-- a write to the rule's own settings asks for; a second call changes nothing. A new row's mark starts at the Channel's head when
 -- `p_at_head` (a Worker added now is not handed the history as unread), else at 0 (the step copies rules, not a moment).
 CREATE OR REPLACE FUNCTION channel_member_add(
-  p_worker text, p_channel text, p_notify "ChannelNotify", p_can_post boolean, p_at_head boolean, p_added_by text
+  p_worker text, p_channel text, p_notify "ChannelNotify", p_can_post boolean, p_at_head boolean, p_set boolean, p_added_by text
 ) RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE head integer; inc integer; now_utc timestamp(3) := (now() AT TIME ZONE 'UTC');
 BEGIN
@@ -86,7 +87,9 @@ BEGIN
     gen_random_uuid()::text, p_channel, p_worker, p_notify, p_can_post, true,
     CASE WHEN p_at_head THEN head ELSE 0 END, CASE WHEN p_at_head THEN inc END, p_added_by, now_utc)
   ON CONFLICT (channel_id, worker_id) DO UPDATE SET
-    notify = EXCLUDED.notify, can_post = EXCLUDED.can_post, active = true,
+    notify = CASE WHEN cm.removed_at IS NOT NULL OR p_set THEN EXCLUDED.notify ELSE cm.notify END,
+    can_post = CASE WHEN cm.removed_at IS NOT NULL OR p_set THEN EXCLUDED.can_post ELSE cm.can_post END,
+    active = CASE WHEN cm.removed_at IS NOT NULL THEN true ELSE cm.active END,
     removed_at = NULL, removed_by = NULL,
     added_by = COALESCE(cm.added_by, EXCLUDED.added_by),
     -- A row only a read mark made, never read through and never added, has no position of its own to keep: added at the head, it
@@ -98,8 +101,11 @@ BEGIN
                                     AND cm.last_checked_at IS NULL AND cm.last_responded_at IS NULL
                                THEN inc ELSE cm.channel_incarnation END,
     updated_at = EXCLUDED.updated_at
-  WHERE cm.removed_at IS NOT NULL OR cm.active IS NOT TRUE
-     OR cm.notify IS DISTINCT FROM EXCLUDED.notify OR cm.can_post IS DISTINCT FROM EXCLUDED.can_post;
+  -- A row a person removed or left (removed_by set) is not brought back here: only an add through the Channel's own door does that. The
+  -- rows this brings back are mark-only rows and rows a rule ended, neither of which names a remover.
+  WHERE cm.removed_by IS NULL
+    AND (cm.removed_at IS NOT NULL
+      OR (p_set AND (cm.notify IS DISTINCT FROM EXCLUDED.notify OR cm.can_post IS DISTINCT FROM EXCLUDED.can_post)));
 END;
 $$;
 
@@ -125,7 +131,7 @@ RETURNS text LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
   SELECT a.organization_id FROM apps a WHERE a.id = p_app
 $$;
 
-CREATE OR REPLACE FUNCTION channel_member_from_rules(p_worker text, p_channel text, p_at_head boolean, p_added_by text)
+CREATE OR REPLACE FUNCTION channel_member_from_rules(p_worker text, p_channel text, p_at_head boolean, p_set_rule text, p_added_by text)
 RETURNS boolean LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE w workers; org text; r register_entries;
 BEGIN
@@ -145,18 +151,19 @@ BEGIN
   PERFORM channel_member_add(
     p_worker, p_channel,
     (CASE WHEN r.role = 'POST' THEN 'NONE' WHEN r.mention_only THEN 'MENTIONS' ELSE 'ALL' END)::"ChannelNotify",
-    true, p_at_head, p_added_by);
+    true, p_at_head, (p_set_rule IS NOT NULL AND r.id = p_set_rule), p_added_by);
   RETURN true;
 END;
 $$;
 
 -- After a register rule was written, changed or deleted: the Worker's standing from what is live now; a Worker no live rule covers
--- leaves the Channel (the row stays, with its read mark).
-CREATE OR REPLACE FUNCTION channel_member_after_rule_change(p_worker text, p_channel text, p_actor text)
+-- leaves the Channel (the row stays, with its read mark; no remover is recorded, so a rule can bring it back and a person's removal, which
+-- names one, stays).
+CREATE OR REPLACE FUNCTION channel_member_after_rule_change(p_worker text, p_channel text, p_actor text, p_set_rule text)
 RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
-  IF NOT channel_member_from_rules(p_worker, p_channel, false, p_actor) THEN
-    UPDATE channel_members SET removed_at = (now() AT TIME ZONE 'UTC'), removed_by = p_actor, updated_at = (now() AT TIME ZONE 'UTC')
+  IF NOT channel_member_from_rules(p_worker, p_channel, false, p_set_rule, p_actor) THEN
+    UPDATE channel_members SET removed_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC')
       WHERE channel_id = p_channel AND worker_id = p_worker AND removed_at IS NULL;
   END IF;
 END;
@@ -188,7 +195,7 @@ BEGIN
           FROM channels c WHERE c.id = ch AND c.deleted_at IS NULL
         ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL DO NOTHING;
     END IF;
-    PERFORM channel_member_from_rules(p_worker, ch, true, p_actor);
+    PERFORM channel_member_from_rules(p_worker, ch, true, NULL, p_actor);
   END LOOP;
   FOR ch IN
     SELECT DISTINCT e.channel_id FROM register_entries e
@@ -196,24 +203,32 @@ BEGIN
         AND (e.app_id = w.app_id OR (org IS NOT NULL AND e.organization_id = org))
       ORDER BY e.channel_id
   LOOP
-    PERFORM channel_member_after_rule_change(p_worker, ch, p_actor);
+    PERFORM channel_member_after_rule_change(p_worker, ch, p_actor, NULL);
   END LOOP;
 END;
 $$;
 
 CREATE OR REPLACE FUNCTION channel_member_register_trigger_8887()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-DECLARE actor text;
+DECLARE actor text; settings text;
 BEGIN
   actor := CASE WHEN TG_OP = 'DELETE' THEN COALESCE(OLD.deleted_by, OLD.updated_by, OLD.created_by)
                 ELSE COALESCE(NEW.deleted_by, NEW.updated_by, NEW.created_by) END;
+  -- A write sets the covered members' notify and can_post only when it is a new rule or changes the rule's own settings or reach (its
+  -- role, mention-only flag, attendee, owner or Channel), and then only where it is the winning rule for the Worker: a description edit, or
+  -- another rule's write, leaves what a person set alone. `settings` is that rule's id, or NULL.
+  settings := CASE WHEN TG_OP = 'INSERT' OR (TG_OP = 'UPDATE' AND (
+    NEW.role IS DISTINCT FROM OLD.role OR NEW.mention_only IS DISTINCT FROM OLD.mention_only
+    OR NEW.attendee_worker_id IS DISTINCT FROM OLD.attendee_worker_id OR NEW.attendee_agent_id IS DISTINCT FROM OLD.attendee_agent_id
+    OR NEW.app_id IS DISTINCT FROM OLD.app_id OR NEW.organization_id IS DISTINCT FROM OLD.organization_id
+    OR NEW.channel_id IS DISTINCT FROM OLD.channel_id)) THEN NEW.id END;
   -- The Workers the rule covered before the write (a changed or removed rule) and after it are each decided again from the live rules.
   IF TG_OP IN ('UPDATE', 'DELETE') THEN
-    PERFORM channel_member_after_rule_change(c.wid, OLD.channel_id, actor)
+    PERFORM channel_member_after_rule_change(c.wid, OLD.channel_id, actor, NULL)
       FROM (SELECT wid FROM channel_member_rule_workers(OLD) AS wid ORDER BY wid) c;
   END IF;
   IF TG_OP IN ('INSERT', 'UPDATE') THEN
-    PERFORM channel_member_after_rule_change(c.wid, NEW.channel_id, actor)
+    PERFORM channel_member_after_rule_change(c.wid, NEW.channel_id, actor, settings)
       FROM (SELECT wid FROM channel_member_rule_workers(NEW) AS wid ORDER BY wid) c;
   END IF;
   RETURN NULL;
@@ -230,7 +245,7 @@ UPDATE channel_members SET removed_at = updated_at
 
 -- Data step 2: the rules, expanded once. Marks are kept as they are; a Worker that never read the Channel starts at 0 (what it was
 -- before: no position). Names, retired Workers and deleted Apps are skipped by `channel_member_rule_workers`.
-SELECT channel_member_from_rules(p.worker_id, p.channel_id, false, NULL)
+SELECT channel_member_from_rules(p.worker_id, p.channel_id, false, NULL, NULL)
 FROM (SELECT DISTINCT wid AS worker_id, e.channel_id
         FROM register_entries e, LATERAL channel_member_rule_workers(e) AS wid
        WHERE e.deleted_at IS NULL) p
