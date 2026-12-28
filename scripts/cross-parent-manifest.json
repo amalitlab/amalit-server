@@ -68,6 +68,8 @@
     "RecoveryNodesPage": "envelope",
     "RecoveryEdgesPage": "envelope",
     "CompiledBootPrompt": "value",
+    "CompiledPromptPartChanges": "value",
+    "CompiledPromptPartState": "value",
     "BootPromptServeOutcome": "value",
     "BootPromptSigningPreview": "envelope",
     "BootPromptSigningPreviewRow": "value",
