@@ -227,6 +227,19 @@ describe('(b) the detach', () => {
     expect(recs.filter((r) => r.reattachedAt === null)).toHaveLength(1);
   });
 
+  it('a run whose listing is older than another run\'s detach does not detach again (it decides from the locked state)', async () => {
+    const s = await seed();
+    const stale = await listLeftBehindTriggers(db); // what a concurrent run saw before the first one detached
+    await detachLeftBehindTriggers(db, opts);
+    const second = await detachLeftBehindTriggers(db, { ...opts, now: new Date('2026-12-30T10:00:00Z'), candidates: stale });
+    expect(second.detached).toEqual([]);
+    expect(second.skipped.map((x) => x.reason).sort()).toEqual(['already-detached', 'already-detached', 'already-detached', 'already-detached', 'already-detached', 'gone']);
+    const recs = await db.triggerDetachment.findMany({ where: { triggerId: s.byUrn.id } });
+    expect(recs).toHaveLength(1);
+    expect(recs[0]).toMatchObject({ priorState: { enabled: true }, reattachedAt: null });
+    expect(await db.appLogEntry.count()).toBe(6); // one notice per detach, not two
+  });
+
   it('a dry run lists what it would do and writes nothing', async () => {
     await seed();
     const before = [await triggerRows(), await db.triggerDetachment.count(), await db.appLogEntry.count()];

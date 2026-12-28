@@ -141,6 +141,8 @@ export interface DetachOptions {
   actor: string;
   dryRun?: boolean;
   now?: Date;
+  /** The rows to act on instead of a fresh listing (a test seam: what a concurrent run's older listing looked like). */
+  candidates?: LeftBehindTrigger[];
   /** Tells an organization's live owners; called once per organization with something newly detached. */
   notifyOwners?: (notice: DetachNotice) => Promise<void>;
 }
@@ -166,8 +168,12 @@ function triggerTable(kind: string): 'agent_schedules' | 'agent_webhooks' {
 const isUniqueViolation = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002';
 
 async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o: Required<Pick<DetachOptions, 'actor' | 'now'>>): Promise<string | null> {
+  // Lock order: the open record (if one exists), then the trigger row: the same order a re-attach takes (it claims the record,
+  // then locks the trigger), so the two cannot deadlock.
+  await tx.$queryRaw`SELECT id FROM trigger_detachments WHERE kind = ${row.kind} AND trigger_id = ${row.id} AND reattached_at IS NULL FOR UPDATE`;
   // Lock the trigger row, read its state under the lock, and stop if it is gone or no longer live.
   let prior: Prisma.InputJsonObject;
+  let enabledNow: boolean | null = null; // the LOCKED state: the listing's snapshot may be older than a concurrent run
   if (row.kind === 'poll') {
     const r = await tx.$queryRaw<unknown[]>`SELECT job_id FROM webfetch_poll_bindings WHERE job_id = ${row.id} AND organization_id = ${row.organizationId} AND cancelled_at IS NULL FOR UPDATE`;
     if (r.length === 0) return 'gone';
@@ -177,14 +183,16 @@ async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o
     const r = await tx.$queryRawUnsafe<Array<{ enabled: boolean }>>(
       `SELECT enabled FROM ${table} WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL FOR UPDATE`, row.id, row.organizationId);
     if (r.length === 0) return 'gone';
-    prior = { enabled: r[0].enabled };
+    enabledNow = r[0].enabled;
+    prior = { enabled: enabledNow };
   }
   const memory = await tx.memory.findUnique({ where: { id: row.memoryId }, select: { organizationId: true } });
   if (!memory || memory.organizationId === row.organizationId) return 'memory-is-back';
+  // Read after the trigger lock: a concurrent run that detached it first has committed its record by now.
   const stale = await tx.triggerDetachment.findFirst({ where: { kind: row.kind, triggerId: row.id, reattachedAt: null }, select: { id: true } });
   if (stale) {
-    // The trigger is live (the listing says it is not detached): its open record is stale, so it is closed and a fresh one opens.
-    if (row.kind !== 'poll' && row.enabled === false) return 'already-detached';
+    // Off and recorded: nothing to do. Live with an open record: the record is stale, so it is closed and a fresh one opens.
+    if (row.kind !== 'poll' && enabledNow === false) return 'already-detached';
     await tx.triggerDetachment.update({ where: { id: stale.id }, data: { reattachedAt: o.now, reattachedBy: o.actor, reattachNote: 'superseded' } });
   }
   const detachmentId = generateId();
@@ -212,7 +220,7 @@ async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o
 /** (b) Switch off every listed trigger not already detached; record each; tell the source organization's owners. */
 export async function detachLeftBehindTriggers(db: PrismaClient, options: DetachOptions): Promise<DetachReport> {
   const now = options.now ?? new Date();
-  const todo = (await listLeftBehindTriggers(db)).filter((r) => !r.detached);
+  const todo = (options.candidates ?? await listLeftBehindTriggers(db)).filter((r) => !r.detached);
   const report: DetachReport = { dryRun: options.dryRun === true, detached: [], skipped: [], noticeFailures: [], orgsWithoutOwners: [] };
   if (options.dryRun) { report.detached = todo; return report; }
   for (const row of todo) {
