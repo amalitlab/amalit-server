@@ -19,8 +19,6 @@ import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { log } from '../../shared/lib/log/index.js';
-import { currentToolName, listedAnswer } from '../../shared/mcp/renamedToolNames.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { collectNodeWriteWarnings, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
@@ -33,10 +31,17 @@ import {
   composeUrnV2,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
-import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
-import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, observeTransportSends, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
-import { runInFlightCall } from './sessionlessInFlight.js';
+import { installToolServing } from './toolServing.js';
+import {
+  ACTOR_NEUTRAL_TOOLS,
+  namedSessionRefusalResult,
+  SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS,
+  unboundSessionWriteRefusal,
+  withReadSessionField,
+  withSessionField,
+} from './sessionArgument.js';
+export { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS };
 import {
   emitNodeUrnV2,
   nodeUrnRoundTrips,
@@ -567,73 +572,13 @@ export function createMcpServerInstance(
     }
   };
 
-  // ── #1701: the caller-session gate on every writing tool ─────────────────
-  //
-  // The connection binding (DAC) credits writes to the worker a connection is
-  // bound to. A host that multiplexes several chat sessions over ONE
-  // connection breaks that silently: every chat session's writes went to
-  // whichever worker bound last. So every tool that can write takes an
-  // optional `session` — the caller saying who it is, validated by the same
-  // shared gate as the X-Amalit-Session header — and, on a connection bound
-  // to more than one actor, a writing call that does not say is REFUSED
-  // instead of guessed at.
-  //
-  // FAIL-CLOSED by construction: a tool is gated unless it is listed below as
-  // one that writes nothing on the caller's behalf. A new tool therefore gets
-  // the gate without anyone remembering to add it; forgetting the other way
-  // only costs an ambiguous caller one `session` argument.
-  const ACTOR_NEUTRAL_TOOLS = new Set([
-    // Reads and searches.
-    'amalit_search', 'amalit_list_memories', 'amalit_server_info', 'amalit_list_apps', 'amalit_list_scopes',
-    'amalit_scope_explain', 'amalit_list_channels', 'amalit_register_list', 'amalit_find_nodes', 'amalit_get_node',
-    'amalit_get_nodes', 'amalit_get_next_node', 'amalit_match_paths', 'amalit_agent_boot_prompt', 'amalit_list_nodes', 'amalit_get_object', 'amalit_find_objects',
-    'amalit_get_run', 'amalit_whoami', 'amalit_channel_read', 'amalit_team_chat_read', 'amalit_team_chat_search',
-    'amalit_list_workers', 'amalit_get_worker', 'amalit_team_work_items',
-    'amalit_list_comments', 'amalit_get_comment', 'amalit_team_chat_mark_read',
-    'amalit_list_recovery_nodes', 'amalit_list_recovery_edges', 'amalit_get_recovery_node',
-    // #1705 — agent-task reads (each takes its own optional session).
-    'amalit_task_get', 'amalit_task_list', 'amalit_team_events',
-    // #1706 — availability read (its own optional session).
-    'amalit_team_availability',
-    // #1707 — the team roster read (its own optional session).
-    'amalit_team_roster',
-    // #1926 — the stall schedule read (its own optional session).
-    'amalit_stall_schedule_get',
-    // #1747 — ticker reads (each takes its own optional session; wake settings enforces the write rule itself).
-    'amalit_ticker_list', 'amalit_worker_wake_settings', 'amalit_due_wakes', 'amalit_delivery_settings_get',
-    // #2024 — the Agent ticker-template list (a read through the Agent's own gate).
-    'amalit_agent_ticker_template_list', 'amalit_agent_ticker_subscription_list',
-    // #2022 — the stop-signal list (its own optional session).
-    'amalit_stop_signal_list',
-    // #1562 — the page-monitor watch list (acts as the connection's user; writes nothing).
-    'amalit_web_poll_list',
-    // #3711 — amalit_create_grant acts as the person and clears any worker binding itself (src/mcp/grantTools.ts); no session argument.
-    'amalit_create_grant',
-    'amalit_list_secrets', 'amalit_get_secret', // #3998: metadata reads, never a reveal or write.
-    // Per-connection selections and key handling: nothing authored.
-    'amalit_set_active_memory', 'amalit_set_active_app', 'amalit_set_active_org', 'amalit_set_active_scope',
-    'amalit_unlock_memory', 'amalit_lock_memory',
-    // Binding itself: it is how a caller SAYS who it is.
-    'amalit_start_session',
-    // #1956 — recovering a binding is binding: it is how a fresh context says who it is.
-    'amalit_resume_session',
-  ]);
   /**
    * #5857 (H2): the actor-neutral tools that do NOT take `session` on the sessionless path, and why. Everything else in
    * the neutral list takes it; a test walks the registered tools, so a tool added without the argument and not listed
    * here fails (the rule is fail-closed, like the writer gate above).
    */
   const SESSIONLESS_NO_SESSION_ARGUMENT = SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS;
-  /** The answer to every tool call of a request that named a session that is not one of the caller's open sessions. */
-  const namedSessionRefusal = (toolName: string) => ({
-    isError: true as const,
-    content: [{
-      type: 'text' as const,
-      text:
-        `[session_not_bound] ${toolName}: the named session is not one of your open sessions (it may have ended, gone dormant, ` +
-        'or belong to someone else). Nothing was read or written. amalit_whoami lists your open sessions and their handles.',
-    }],
-  });
+  const namedSessionRefusal = namedSessionRefusalResult;
   /**
    * #7757: a session NAMED in a tool's own argument (`session`, or `amalit_end_session`'s `id`) by handle is turned into its
    * id here, through the one resolver ({@link resolveNamedSessionOutcome}: id first), before the gate or the tool judges
@@ -707,17 +652,7 @@ export function createMcpServerInstance(
       }
       publishActor({ workerId: null, agentId: null });
       if (toolOwnsArgument) return null;
-      return {
-        isError: true as const,
-        content: [{
-          type: 'text' as const,
-          text:
-            `[session_not_bound] ${toolName}: session "${named}" is not one of your open sessions that can ` +
-            'attribute a write (it may have ended, gone dormant, or belong to someone else). Nothing was ' +
-            'written. Check amalit_whoami for your open sessions, or omit session to write as yourself on a ' +
-            'connection that is not shared.',
-        }],
-      };
+      return unboundSessionWriteRefusal(toolName, named);
     }
     const ambiguous = currentActorAmbiguity();
     if (!ambiguous) return null;
@@ -889,128 +824,16 @@ export function createMcpServerInstance(
   // (the client reads an `Input validation error` result). (2) It throws a JSON-RPC invalid-params error from `tools/call` itself
   // for an unknown or disabled tool. Both record `mcp` / `INVALID_PARAMS` (the JSON-RPC code the client reads) and rethrow, so the
   // client's answer is unchanged. The SDK methods are patched through casts and checked here, so a rename fails at once, loudly.
-  {
-    const INVALID_PARAMS_CODE = -32602; // JSON-RPC invalid params (the SDK's ProtocolErrorCode.InvalidParams)
-    const refusedBeforeAnyHandler = async () => {
-      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
-    };
-    const sdk = server as unknown as { validateToolInput?: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
-    if (typeof sdk.validateToolInput !== 'function') throw new Error('#5814: the MCP SDK no longer has validateToolInput; the invalid-arguments use record must be re-pointed');
-    const validate = sdk.validateToolInput.bind(sdk);
-    sdk.validateToolInput = async (tool, args, name) => {
-      try {
-        return await validate(tool, args, name);
-      } catch (e) {
-        await refusedBeforeAnyHandler();
-        throw e;
-      }
-    };
-    // The SDK installed its `tools/call` handler when the server was built (capabilities.tools), before any patch could see it:
-    // wrap setRequestHandler, then ask the SDK to install its handlers again so the wrapped one is the one that serves.
-    const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
-    if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
-    const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
-    // #6858 F1: the SDK checks a `tools/call` envelope (a missing `params` or `name`, a `name` that is no string, `arguments`
-    // that are no object) in the wrapper it puts around every registered handler, before `serveCallByName` runs. A host key's
-    // malformed call must still get the typed refusal and its one use row (cor:agt:070:07: calls the platform refuses), so the
-    // guard below sits in front of that wrapper. A call that reaches `serveCallByName` is refused there, once; the guard acts
-    // only when the SDK threw before that (an envelope it would not take). Plain App keys and user keys keep the SDK's `-32602`.
-    const callIdOf = (ctx: unknown) => (ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id;
-    const reachedCallIds = new Set<unknown>();
-    const sdkServer = mcp.server as unknown as { _wrapHandler?: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => (request: unknown, ctx: unknown) => Promise<unknown> };
-    if (typeof sdkServer._wrapHandler !== 'function') throw new Error('#6858: the MCP SDK no longer has _wrapHandler; the host-key refusal of a malformed tools/call must be re-pointed');
-    const sdkWrap = sdkServer._wrapHandler.bind(sdkServer);
-    sdkServer._wrapHandler = (method, handler) => {
-      const wrapped = sdkWrap(method, handler);
-      if (method !== 'tools/call') return wrapped;
-      return async (request, ctx) => {
-        const id = callIdOf(ctx);
-        try {
-          return await wrapped(request, ctx);
-        } catch (e) {
-          if (!reachedCallIds.has(id) && auth.appKeyId && auth.appId) {
-            await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
-          }
-          throw e;
-        } finally {
-          reachedCallIds.delete(id);
-        }
-      };
-    };
-    const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
-      // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
-      // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
-      // refusal and one use row. The check is fresh because `refuseHostKeyOnMcp` reads the key's scopes from the database on
-      // every call (not from `auth`), so a scope granted on an open connection refuses its next call. tools/list is not wrapped.
+  installToolServing(server, {
+    inFlight: opts.inFlight,
+    refuseHostKey: async () => {
       if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
-      try {
-        return await handler(request, ctx);
-      } catch (e) {
-        // Only a thrown protocol error reaches here (the SDK answers handler faults as results): an unknown or disabled tool.
-        // A URL-elicitation request is no refusal.
-        if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
-        throw e;
-      }
-    };
-    // #6356: on the sessionless path each call runs under its own in-flight slot and the call deadline, outside every
-    // other wrapper, so the deadline bounds the whole call and its typed refusal reaches the caller as a JSON-RPC error
-    // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
-    // place of the SDK's own.
-    const inFlight = opts.inFlight;
-    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
-    // when it is registered, with the call's outcome; the request line is written when the response closes.
-    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
-    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
-    // #4534 step 4: the one place a call's tool name is translated. A former name becomes the current one here, in front
-    // of the in-flight slot, the host-key refusal, the SDK's lookup and every gate a tool was registered with, so none of
-    // them can answer the two names differently.
-    const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
-      const params = (sent as { params?: { name?: unknown } } | null)?.params;
-      const translated = currentToolName(params?.name);
-      // #7861 item 2: a tool this deployment does not serve (signing off) stays under the name the caller sent, so its
-      // refusal names that name, as a switched-off tool's does; the code is the SDK's -32602 for both spellings.
-      const name = typeof translated === 'string' && Object.hasOwn(registeredTools, translated) ? translated : params?.name;
-      const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
-      // #7861 item 1: one line per call made by a former name (evidence for the alias-removal PR, which the client repos
-      // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
-      // #8355 (QZO = app, Holger 2026-12-24): the App id too, so the count says which App still calls a former name; null for a
-      // principal with no App selected. Never a user id, a key id or a client name (a string the caller chose).
-      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name, appId: auth.appId ?? null });
-      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
-      reachedCallIds.add(callIdOf(ctx));
-      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
-      try {
-        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
-          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-        })();
-        setWorkOutcome(toolResultOutcome(result));
-        return result;
-      } catch (e) {
-        setWorkOutcome(jsonRpcErrorOutcome(e));
-        throw e;
-      }
-    });
-    const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
-      return listedAnswer(await handler(request, ctx));
-    };
-    mcp.server.setRequestHandler = (method, handler) =>
-      setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);
-    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
-    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
-    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
-    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
-    const connectProtocol = protocol.connect.bind(protocol);
-    protocol.connect = async (transport) => {
-      observeTransportSends(transport, noteJsonRpcSent);
-      return connectProtocol(transport);
-    };
-    mcp.server.removeRequestHandler('tools/list');
-    mcp.server.removeRequestHandler('tools/call');
-    mcp._toolHandlersInitialized = false;
-    mcp.setToolRequestHandlers();
-  }
+    },
+    recordInvalidParams: async () => {
+      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+    },
+    appId: () => auth.appId ?? null,
+  });
 
   /** #3082: the 25 disabled team tools of this file register through `off` (see src/shared/mcp/disabledTools.ts). */
   const off = offTeamTool(server);
@@ -4198,51 +4021,3 @@ function ageOf(at: Date, now: Date = new Date()): string {
 // with this module's createMcpServerInstance, handed over here at load.
 registerMcpServerFactory(createMcpServerInstance);
 
-// ── #2260: the caller-session gate's `session` field, also built once ─────────
-// The #1701 gate adds an optional `session` field to every writing tool's shape. Rebuilding that spread per
-// instance would allocate a fresh object and a fresh field schema for every tool in every session and defeat the
-// sharing below, so the widened shape is memoised on the (shared) source shape's identity. A shape that is not
-// shared (one that captures per-session state and stays inline) gets its own entry that dies with it.
-const SESSION_PARAM_DESCRIPTION =
-  'Your worker session id (from amalit_start_session or amalit_whoami). Attributes this write to that ' +
-  'session\'s worker. Optional on a connection bound to one worker; REQUIRED when the connection carries ' +
-  'more than one worker\'s session (several chat sessions on one host), where a write without it is ' +
-  'refused SESSION_AMBIGUOUS (#1701).';
-/**
- * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
- *   - starting and resuming bind a session, they do not run inside one;
- *   - `amalit_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
- * Lock and unlock left this list in #6233: on the sessionless path they hold the key under the session the call names.
- */
-export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
-  'amalit_start_session', 'amalit_resume_session', 'amalit_create_grant',
-]);
-const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
-const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
-/**
- * #5857 (H2): the `session` argument of a READ tool on the sessionless path. The request layer resolves it (an id, or the
- * handle the server minted when the session opened) before the tool runs; a name that is not one of the caller's open
- * sessions answers `[session_not_bound]` and reads nothing.
- */
-const READ_SESSION_FIELD_SCHEMA = z.string().optional().describe(
-  'Your session, by id or by the handle amalit_start_session returned (amalit_whoami lists both). This call then runs in that ' +
-  'session\'s App, memory, organization and scope instead of the ones this connection last stored, which another chat on the ' +
-  'same client may have changed. A name that is not one of your open sessions is refused [session_not_bound] and nothing is read.',
-);
-const shapeWithReadSession = new WeakMap<object, Record<string, unknown>>();
-function withReadSessionField(shape: Record<string, unknown>): Record<string, unknown> {
-  let widened = shapeWithReadSession.get(shape);
-  if (!widened) {
-    widened = { ...shape, session: READ_SESSION_FIELD_SCHEMA };
-    shapeWithReadSession.set(shape, widened);
-  }
-  return widened;
-}
-function withSessionField(shape: Record<string, unknown>): Record<string, unknown> {
-  let widened = shapeWithSession.get(shape);
-  if (!widened) {
-    widened = { ...shape, session: SESSION_FIELD_SCHEMA };
-    shapeWithSession.set(shape, widened);
-  }
-  return widened;
-}

@@ -62,8 +62,9 @@ const MOVED = [
   'unregisterMcpTransport',
   'dispatchMcpRequest',
   'openOrRejectMcpSession',
-  'sessionlessMcpHandler',
-  'sessionlessMcpExpressAdapter',
+  // The SDK's handler and adapter are built by `createSessionlessAdapter` (`./sessionlessServing.ts`, #6899 PR 5, shared with
+  // the memory-only server); the registry binds the one this server's tool surface uses.
+  'sessionlessAdapter',
 ];
 
 describe('hadron-server#46 seam C', () => {

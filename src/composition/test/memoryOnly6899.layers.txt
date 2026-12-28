@@ -86,6 +86,9 @@ use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
+POST /mcp x4
+GET /mcp x2
+DELETE /mcp x3
 GET /assets/:id x1
 GET /health x1
 GET /ready x1
