@@ -96,10 +96,11 @@ jobs:
           modules=$(curl -fsS http://127.0.0.1:4600/modules)
           echo "GET /modules: $modules"
           test "$modules" = '{"modules":{"auth":{"version":"v1","url":"/auth/v1/graphql"},"core":{"version":"v1","url":"/core/v1/graphql"}}}'
-          for path in /graphql /mcp; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"query":"{ __typename }"}' "http://127.0.0.1:4600$path")
-            echo "POST $path: $code"; test "$code" = 404
-          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"query":"{ __typename }"}' "http://127.0.0.1:4600/graphql")
+          echo "POST /graphql: $code"; test "$code" = 404
+          # /mcp is served with core's tools (pull request 5): a request with no credential is refused 401, never 404.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "http://127.0.0.1:4600/mcp")
+          echo "POST /mcp, no credential: $code"; test "$code" = 401
           answer=$(curl -fsS -X POST -H 'content-type: application/json' -d '{"query":"{ memories { total } }"}' http://127.0.0.1:4600/core/v1/graphql)
           echo "POST /core/v1/graphql: $answer"
           echo "$answer" | grep -q '"code":"UNAUTHENTICATED"'
