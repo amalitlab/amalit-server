@@ -14,6 +14,7 @@ import { randomBytes } from 'crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { toNaiveUtc } from '../../../shared/lib/naiveUtc.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../auth/middleware/auth.js';
@@ -176,7 +177,7 @@ describe('#8997 delta 3: a lost credential is issued again; one that ended for g
   it('is refused on a dormant session, and does not wake it (cor:agt:020:13)', async () => {
     const first = await bind();
     const long = new Date(Date.now() - 100 * 86_400_000);
-    await db.$executeRaw`UPDATE sessions SET started_at = ${long}, updated_at = ${long} WHERE id = ${first.session.id}`;
+    await db.$executeRaw`UPDATE sessions SET started_at = ${toNaiveUtc(long)}::timestamp, updated_at = ${toNaiveUtc(long)}::timestamp WHERE id = ${first.session.id}`;
     await expect(reissue(first.session.id)).rejects.toMatchObject(refusedFor('session-dormant'));
     expect((await db.session.findUniqueOrThrow({ where: { id: first.session.id } })).updatedAt).toEqual(long);
     expect(await rows(first.session.id)).toHaveLength(1);

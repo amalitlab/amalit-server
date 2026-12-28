@@ -11,11 +11,13 @@ import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { toNaiveUtc } from '../../shared/lib/naiveUtc.js';
 import { generateId } from '../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
 import { hashWorkerSessionCredential, recordCredentialSwitchOn, reissueWorkerSessionCredential, issueWorkerSessionCredential, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { sweepUnreportedHostOperations } from '../../modules/team/lib/hostOperations/settle.js';
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
@@ -297,7 +299,7 @@ describe('the refusals (delta 3): each fails the relaunch and issues nothing', (
     const first = await launched();
     const { opId, grant } = await collectedRelaunch(first.sessionId);
     const long = new Date(Date.now() - 100 * 86_400_000);
-    await db.$executeRaw`UPDATE sessions SET started_at = ${long}, updated_at = ${long} WHERE id = ${first.sessionId}`;
+    await db.$executeRaw`UPDATE sessions SET started_at = ${toNaiveUtc(long)}::timestamp, updated_at = ${toNaiveUtc(long)}::timestamp WHERE id = ${first.sessionId}`;
     await expectRefused(first.sessionId, opId, grant!, 'session-dormant');
     expect((await db.session.findUniqueOrThrow({ where: { id: first.sessionId } })).updatedAt).toEqual(long);
   });
@@ -314,6 +316,55 @@ describe('the refusals (delta 3): each fails the relaunch and issues nothing', (
     const { opId, grant } = await collectedRelaunch(first.sessionId);
     await db.workerSessionCredential.updateMany({ where: { sessionId: first.sessionId }, data: { revokedAt: new Date(), revokedReason: 'issued-before-switch-on' } });
     await expectRefused(first.sessionId, opId, grant!, 'issued-before-switch-on');
+  });
+});
+
+describe('the operation\'s lifecycle (Beckett, BLIND F2)', () => {
+  const report = (id: string, outcome: 'SUCCEEDED' | 'FAILED', failureReason?: string) =>
+    M.reportHostOperation({}, { input: { appRef: app.id, id, outcome, ...(failureReason ? { failureReason } : {}) } }, keyCtx(orca1));
+
+  it('a SUCCEEDED report before the grant is redeemed is refused; a FAILED one after it is recorded as the success it is', async () => {
+    const first = await launched();
+    const { opId, grant } = await collectedRelaunch(first.sessionId);
+    await expect(report(opId, 'SUCCEEDED')).rejects.toMatchObject({ extensions: { code: 'HOST_OPERATION_NOT_DONE' } });
+    expect(await opStatus(opId)).toBe('collected');
+    expect((await relaunch(grant!, first.sessionId)).json.data.redeemRelaunchGrant.credential).toMatch(/^hdr_wsc_/);
+    expect(await report(opId, 'FAILED', 'the terminal closed')).toMatchObject({ status: 'succeeded', result: { sessionId: first.sessionId } });
+  });
+
+  it('the sweep settles a timed-out relaunch: succeeded once its grant was redeemed, failed (grant revoked) when not', async () => {
+    const first = await launched();
+    const other = await launched(ada);
+    const used = await collectedRelaunch(first.sessionId);
+    expect((await relaunch(used.grant!, first.sessionId)).json.errors).toBeUndefined();
+    const unused = await collectedRelaunch(other.sessionId, ada);
+    // The report timeout (1440 minutes at most) has passed, seen from three days on.
+    await sweepUnreportedHostOperations(db, new Date(Date.now() + 3 * 86_400_000));
+    expect(await db.hostOperation.findUniqueOrThrow({ where: { id: used.opId } })).toMatchObject({ status: 'succeeded', result: { sessionId: first.sessionId } });
+    expect(await opStatus(unused.opId)).toBe('failed');
+    expect(codeOf(await relaunch(unused.grant!, other.sessionId))).toBe('LAUNCH_GRANT_INVALID');
+  });
+
+  it('the sweep fails an uncollected relaunch whose session ended', async () => {
+    const first = await launched();
+    const op = await issueRelaunch(first.sessionId);
+    await db.$executeRaw`UPDATE sessions SET ended_at = now() WHERE id = ${first.sessionId}`;
+    await sweepUnreportedHostOperations(db);
+    expect(await db.hostOperation.findUniqueOrThrow({ where: { id: op.id } })).toMatchObject({ status: 'failed', failureReason: 'The session had already ended.' });
+  });
+
+  it('a live grant holds the relaunch back from a re-collect; an expired one is refused, and the next collect replaces it', async () => {
+    const first = await launched();
+    const { opId, grant } = await collectedRelaunch(first.sessionId);
+    const again = await M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1));
+    expect(again.find((o: { id: string }) => o.id === opId)).toBeUndefined();
+    await db.launchGrant.updateMany({ where: { operationId: opId }, data: { issuedAt: new Date(Date.now() - 2000), expiresAt: new Date(Date.now() - 1000) } });
+    expect(codeOf(await relaunch(grant!, first.sessionId))).toBe('LAUNCH_GRANT_INVALID');
+    const fresh = (await M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1))).find((o: { id: string }) => o.id === opId);
+    expect(fresh.launchGrant).toMatch(/^hlg_/);
+    expect(fresh.launchGrant).not.toBe(grant);
+    expect(await db.launchGrant.count({ where: { operationId: opId, revokedAt: { not: null } } })).toBe(1);
+    expect((await relaunch(fresh.launchGrant, first.sessionId)).json.data.redeemRelaunchGrant.credential).toMatch(/^hdr_wsc_/);
   });
 });
 
