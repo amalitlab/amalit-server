@@ -454,7 +454,8 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(await activateEvents(expiring)).toBe(0);
   }, 30_000);
 
-  it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony unspent', async () => {
+  // #8365 item 2 (QAAP = B): the refusal judged the ceremony, so it spends it in a write that outlives the rollback.
+  it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony spent (#8365)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
@@ -465,23 +466,48 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(((await r.json()) as { error: string }).error).toBe('SIGNING_REQUEST_ENDED');
     expect(await db.grantSelectionSignature.count({ where: { selectionId: sel.id } })).toBe(0);
     expect(await counterOf(admin.id)).toBe(counter);
-    expect(await unconsumed(admin.id)).toBe(1);
+    expect(await unconsumed(admin.id)).toBe(0);
   });
 });
 
 describe('P11: a first passkey in its cooling-off window cannot sign a selection', () => {
-  it('refused PASSKEY_COOLING_OFF, nothing recorded, every grant pending and the selection open; signs once the window ends', async () => {
+  it('refused PASSKEY_COOLING_OFF, nothing recorded, every grant pending and the selection open; once the window ends the refused ceremony stays spent and a fresh proof signs (#8365)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, fresh);
     expect(p.json.canSign).toBe(true);
     const counter = await counterOf(fresh.id);
-    const r = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
+    const body = await signingBody(p, fresh);
+    const r = await post(sel.id, 'complete', body, p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'PASSKEY_COOLING_OFF' });
     await nothingWritten(sel.id, gs, fresh.id, counter);
+    // #8365 item 2 (QAAP = B): the refusal spent the ceremony, so neither the refused assertion nor a new one over it completes.
+    expect(await unconsumed(fresh.id)).toBe(0);
     await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = ${now} WHERE id = $1`, fresh.passkeyId);
-    const ok = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
+    expect((await post(sel.id, 'complete', body, p.cookie)).status).toBe(403);
+    expect((await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie)).status).toBe(403);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
+    const again = await prove(sel.id, fresh);
+    const ok = await post(sel.id, 'complete', await signingBody(again, fresh), again.cookie);
+    expect(ok.status).toBe(200);
+  });
+
+  it('#8365: a whole-call SIGNER_NOT_ELIGIBLE spends the ceremony; restored eligibility does not revive the refused assertion, a fresh proof signs', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
+    const r = await post(sel.id, 'complete', body, p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(await unconsumed(admin.id)).toBe(0);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'ADMIN' } });
+    const replay = await post(sel.id, 'complete', body, p.cookie);
+    expect([replay.status, ((await replay.json()) as { error: string }).error]).toEqual([403, 'forbidden']);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
+    const again = await prove(sel.id, admin);
+    const ok = await post(sel.id, 'complete', await signingBody(again, admin), again.cookie);
     expect(ok.status).toBe(200);
   });
 });
