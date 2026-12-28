@@ -1,5 +1,5 @@
-import { spliceIncludes, type SpliceOptions } from './spliceIncludes.js';
-import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
+import { restoreLiteralBodies, spliceIncludes, type LiteralBodies, type SpliceOptions } from './spliceIncludes.js';
+import { LiteralGuardCollision, makeLiteralBodyGuard, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
 import { ResolutionBudget, isContentResolutionLimitError } from './resolutionBudget.js';
 import { renderBudgeted } from './budgetedWriter.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
@@ -75,7 +75,9 @@ export async function compileTemplate(
   // swapped for a per-render guard here, so Mustache cannot drop it as a
   // partial, and swapped back on every way out. A guard that meets source text
   // containing it is discarded and drawn again.
-  const renderSpliced = async (content: string, guard: string): Promise<string> => {
+  // #9015 (QAIS = A): an included literal node (record, chat-message, run-written) is held out of the render
+  // entirely, behind a second per-render guard, and put back afterwards: none of its text is ever a template here.
+  const renderSpliced = async (content: string, guard: string, held: LiteralBodies): Promise<string> => {
     // 1. Build the view: node's own data. #5750 (hrn:node:hadronmemory.com:specs:cor:dmo:150:08): no prototype, so a
     // top-level name finds only the variables copied in below (`{{toString}}` with none renders empty, never an
     // inherited member), and `ref in view` below is false for `constructor`, which is then looked up as a loc.
@@ -143,7 +145,7 @@ export async function compileTemplate(
     }
 
     // The guard is restored out of the rendered text, so data holding it would be rewritten too.
-    if (viewHolds(view, guard)) throw new LiteralGuardCollision();
+    if (viewHolds(view, guard) || viewHolds(view, held.guard)) throw new LiteralGuardCollision();
     try {
       // A writer per render: charged as it writes, and no parse retained afterwards (#40).
       return renderBudgeted(content, view, budget);
@@ -157,13 +159,16 @@ export async function compileTemplate(
 
   for (let attempt = 0; ; attempt++) {
     const guard = makeLiteralGuard();
+    const held: LiteralBodies = { guard: makeLiteralBodyGuard(), bodies: [] };
     try {
       const spliced = await spliceIncludes(
         // A guard collision (vanishingly rare: the guard is random per render) retries under the
         // same budget, so a retry can only refuse sooner, never resolve more.
-        db, accessFilter, content, { id: includes.includer?.id, memoryId }, { ...includes, literalGuard: guard, budget },
+        db, accessFilter, content, { id: includes.includer?.id, memoryId },
+        { ...includes, literalGuard: guard, literalBodies: held, budget },
       );
-      return restoreLiteralTags(await renderSpliced(spliced, guard), guard);
+      // The bodies go back last, so no restore runs over their text.
+      return restoreLiteralBodies(restoreLiteralTags(await renderSpliced(spliced, guard, held), guard), held, budget);
     } catch (e) {
       if (!(e instanceof LiteralGuardCollision) || attempt >= 4) throw e;
     }
