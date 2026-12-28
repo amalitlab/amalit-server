@@ -8,6 +8,7 @@
 /** Columns that look like an id or a person and are neither: an outside id, a free text, a date, an own key. */
 const NOT_A_REFERENCE = new Set([
   'workers.run_by', // #8827: who runs the Worker (HOST or PLATFORM), an enum, not an actor
+  'channel_members.script_revision_id', // #8885: the script revision a Worker's state started with; plan Q11 has not named what it points at and nothing writes it before piece 5 (revisit when it is first written)
   'agent_tasks.external_id',
   'agent_tasks.finish_by',
   'agent_tasks.start_by',
