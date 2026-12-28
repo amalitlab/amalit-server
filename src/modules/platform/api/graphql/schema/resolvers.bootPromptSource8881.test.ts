@@ -162,6 +162,21 @@ describe('#8881 the App-level pointer lives on the Workers', () => {
     expect(served.content).not.toContain('IRIS');
   });
 
+  it('a Worker-less chat is served the OLDEST APP Worker\'s pointer, not a newer one\'s', async () => {
+    const oldest = await worker('Iris', 10);
+    const newer = await worker('Otto', 5);
+    const a = await compiledInInstall('boot:a', 'A text');
+    const b = await compiledInInstall('boot:b', 'B text');
+    // Two APP pointers only an App-level writer could leave (its mark set), so the order alone decides which is served.
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', 'on', true)`;
+      await tx.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${b}, boot_prompt_urn = 'b', boot_prompt_source = 'APP' WHERE id = ${newer}`;
+      await tx.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${a}, boot_prompt_urn = 'a', boot_prompt_source = 'APP' WHERE id = ${oldest}`;
+    });
+    await clearOldHome();
+    expect(await chat()).toMatchObject({ compiledNodeId: a });
+  });
+
   it('when every Worker is customised, a Worker-less chat is served the Agent\'s pointer (Q19)', async () => {
     const iris = await worker('Iris', 10);
     const otto = await worker('Otto', 5);
@@ -395,5 +410,28 @@ describe('#8881 the App-level write takes the pair\'s locks in the bind\'s order
     await release();
     await writing;
     expect(await pointerOf(made)).toEqual({ node, source: 'APP' });
+  });
+
+  it('a move into the pair waits for the pair lock an App-level write holds, then adopts the pointer that write committed', async () => {
+    const first = await appCompile();
+    const mem2 = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'b-sys', urn: 'ps8881:b-sys', organizationId: orgId } });
+    const other = await db.agent.create({ data: { id: generateId(), name: 'Bea', urn: 'ps8881:bea', organizationId: orgId, systemMemoryId: mem2.id, personaRole: 'engineer' } });
+    await serveAgentBootPrompt(db, other.id, 'BEA text');
+    await createDbAppAgent(db, appId, other.id);
+    const mover = await worker('Mover', 4, other.id);
+    const second = await compiledInInstall('boot:other', 'SECOND text');
+    // The target pair has no Worker, so its App pointer is the old home: an App-level write holds the pair lock and moves it.
+    const release = await holding(async (tx) => {
+      await lockInstallWorkers(tx, appId, agent.id);
+      await tx.appAgent.update({ where: { appId_agentId: { appId, agentId: agent.id } }, data: { bootPromptNodeId: second, bootPromptUrn: 'x' } });
+    });
+    let done = false;
+    const moving = M.changeWorkerAgent(null, { workerRef: mover, agentRef: agent.id }, ctx()).then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(done).toBe(false);
+    await release();
+    await moving;
+    expect(await pointerOf(mover)).toEqual({ node: second, source: 'APP' });
+    expect(first).not.toBe(second);
   });
 });

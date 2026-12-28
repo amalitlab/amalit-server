@@ -79,8 +79,8 @@ export async function currentAppPointer(
 /**
  * The App-level write's Worker half: every non-retired Worker of the pair whose source is not OWN takes `pointer` with source APP,
  * or, on a clear, none. The caller holds the pair lock and the pair's Worker rows (`lockPairWorkersForAppPointer`,
- * bootPromptPointer.ts); this is a separate statement after that lock, so it also reaches a Worker that moved into the pair while
- * the lock was awaited. Returns the Workers written.
+ * bootPromptPointer.ts). A Worker made, revived or moved into the pair takes the same pair lock, so none arrives between that
+ * lock and this write. Returns the Workers written.
  */
 export async function writeAppPointerToWorkers(
   tx: Tx,
