@@ -219,4 +219,13 @@ describe('hadron-internal#213: the organization arm of the scope reads is bounde
     expect(await canReadScope(plain, { organizationId: away.orgId, appId: null, agentId: null } as never)).toBe(true);
     expect((await db.scope.findMany({ where: await readableScopesWhere(plain, [home.orgId, away.orgId]), select: { id: true } })).map((r) => r.id)).toEqual(expect.arrayContaining([homeScopes.org, awayScopes.org]));
   }, 60_000);
+  it('the administrator arm itself is bounded: a credential context that carries the ADMIN role still reads only its App\'s organization (point and list)', async () => {
+    const row = await db.workerSessionCredential.findFirstOrThrow({ where: { appId: home.appId }, select: { id: true } });
+    const ctx = { db, userId: holder, roles: ['ADMIN'], workerCredential: { id: row.id } } as unknown as Context;
+    expect(await canReadScope(ctx, { organizationId: away.orgId, appId: null, agentId: null } as never)).toBe(false);
+    expect(await canReadScope(ctx, { organizationId: home.orgId, appId: null, agentId: null } as never)).toBe(true);
+    const listed = (await db.scope.findMany({ where: await readableScopesWhere(ctx, [home.orgId, away.orgId]), select: { id: true } })).map((r) => r.id);
+    expect(listed).toContain(homeScopes.org);
+    expect(listed).not.toContain(awayScopes.org);
+  }, 60_000);
 });
