@@ -19,6 +19,8 @@
  *   4. Position uniqueness within `(parent_agent_id, position)` is enforced
  *      by the @@unique constraint at the DB layer; collisions surface as
  *      `PositionConflictError`.
+ *   5. #9156 (cor:dmo:050:06): publishing an import that already exists, after every check above, answers the existing
+ *      one unchanged when `position` and `required` are the same, and is refused when either differs. Nothing is written.
  */
 
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
@@ -135,6 +137,17 @@ export class PositionConflictError extends Error {
   }
 }
 
+/** #9156: the import exists with another `position` or `required`. Publishing creates an import; it changes none. */
+export class AgentImportAlreadyExistsError extends Error {
+  constructor(parentAgentId: string, importedAgentId: string, position: number, required: boolean) {
+    super(
+      `Agent ${parentAgentId} already imports Agent ${importedAgentId} at position ${position}, required ${required}. ` +
+        `An import cannot be changed by publishing it again.`,
+    );
+    this.name = 'AGENT_IMPORT_ALREADY_EXISTS';
+  }
+}
+
 interface PublishAgentImportInput {
   parentAgentId: string;
   importedAgentId: string;
@@ -212,10 +225,18 @@ export async function publishAgentImport(
       throw new MissingGrantError(parentAgent.organizationId, importedAgentId, after);
     }
 
-    // 4. INSERT — the @@unique([parent_agent_id, position]) constraint catches
-    //    collisions; surface those as PositionConflictError. Other unique
-    //    violations (the composite PK on (parent, imported)) surface as a
-    //    rethrown error so callers see the underlying issue.
+    // 4. #9156: an existing edge. Read, not inferred from a P2002 (a call can break both unique rules at once), and
+    //    under the graph lock, so a competing identical publish has committed or rolled back before this statement.
+    const existing = await tx.agentImport.findUnique({
+      where: { parentAgentId_importedAgentId: { parentAgentId, importedAgentId } },
+    });
+    if (existing) {
+      if (existing.position === position && existing.required === required) return existing;
+      throw new AgentImportAlreadyExistsError(parentAgentId, importedAgentId, existing.position, existing.required);
+    }
+
+    // 5. INSERT — the @@unique([parent_agent_id, position]) constraint catches
+    //    collisions; surface those as PositionConflictError.
     // #4175: the Apps where the parent is installed gain a derived install of the imported agent. Judge which are NEW before the write.
     const parentApps = (await liveAppsWhereInstalled(tx, parentAgentId)).sort();
     const newlyDerivedIn: string[] = [];
