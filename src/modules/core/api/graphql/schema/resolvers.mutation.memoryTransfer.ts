@@ -1,3 +1,5 @@
+import { coreNeeds } from '../../../needs.js';
+import { CHANNEL_MEMBERS_NOT_ADMITTED, channelMembersNotAdmittedMessage } from '../../../lib/memoryChannels.js';
 import { assetLimitCaller } from '../../../lib/asset/ownerBytes.js';
 import { GraphQLError } from 'graphql';
 import { ownerHeadroomRefusals, requireOwnerHeadroomMany } from '../../../../auth/lib/ownerLimits/gate.js';
@@ -244,7 +246,15 @@ async function transferPreview(
   add('Scope grants', await tx.scopeMemory.count({ where: { memoryId: id } }), 'REFUSE');
   add('Subscriptions', await tx.memorySubscription.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
   add('Licenses', await tx.memoryLicense.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
-  add('Channels', await tx.channel.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
+  // #8892 (QAFQ = a): a memory's Channels stay with it, members and all. Into a private class only its new owner and
+  // Agents may take part (D-2026-12-11-004), so a Channel with another person member refuses the move.
+  const channelsOfMemory = coreNeeds.use('channelsOfMemory')();
+  add('Channels', (await channelsOfMemory.live(tx, id)).length, 'CARRY');
+  if (targetClass === 'private') {
+    const newOwner = destination.kind === 'user' ? destination.id : null;
+    const crowded = await channelsOfMemory.personMemberOtherThan(tx, { memoryId: id, userId: newOwner });
+    if (crowded) blockers.push({ code: CHANNEL_MEMBERS_NOT_ADMITTED, message: channelMembersNotAdmittedMessage(crowded) });
+  }
   add('Marketplace listing', Number(memory.listedOnMarketplace), 'REFUSE');
   add('Active sessions', await tx.session.count({ where: { memoryId: id, endedAt: null } }), 'REFUSE');
   // Trigger records retain the entry node's URN rather than a Memory FK. A

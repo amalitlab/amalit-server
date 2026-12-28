@@ -1755,7 +1755,7 @@ export const coreTypeDefs = `#graphql
   An Amalit memory (git repo + branch settings).
   """
   type Memory {
-    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
+    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Question records can still prevent deletion (a memory's Channels are deleted with it, #8892). Null if the Memory is unreadable or evaluation fails."
     canDelete: Boolean
     id: ID!
     organizationId: String
