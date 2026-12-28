@@ -55,9 +55,23 @@ export async function reviewDemoUserFor(email: string, submitted: string) {
   const a = createHash('sha256').update(submitted).digest();
   const b = createHash('sha256').update(config.code).digest();
   if (!timingSafeEqual(a, b)) return null;
-  return db.user.findFirst({
+  const user = await db.user.findFirst({
     where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
   });
+  return user && (await holdsNoPowerBeyondTheDemo(user)) ? user : null;
+}
+
+/**
+ * The code is a shared secret in review notes, so it may sign in only a plain account: the answer for any other is the
+ * refusal of a wrong code. Refused: a platform role other than READER (ADMIN, OWNER, BILLING, CONTRIBUTOR) and a live
+ * OWNER or ADMIN membership of an organization. A misconfigured address (a platform admin's, say) then cannot be
+ * opened with the code, whatever the deployment's notes say. An App's own member roles live in the platform module's
+ * table, above this one, so they are not read here.
+ */
+async function holdsNoPowerBeyondTheDemo(user: { id: string; roles: readonly string[] }): Promise<boolean> {
+  if (user.roles.some((r) => r !== 'READER')) return false;
+  const org = await db.orgMember.findFirst({ where: { userId: user.id, deletedAt: null, role: { in: ['OWNER', 'ADMIN'] } }, select: { userId: true } });
+  return !org;
 }
 
 /**

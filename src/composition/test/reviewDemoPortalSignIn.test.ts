@@ -217,3 +217,40 @@ describe('/auth/email/code', () => {
     expect(await guess('/oauth/authorize/email/code')).toBe(429);
   });
 });
+
+describe('the code signs in a plain account only', () => {
+  const importReviewDemo = async () => (await import('../../modules/auth/auth/reviewDemo.js')).reviewDemoUserFor;
+  const give = async (roles: ('READER' | 'CONTRIBUTOR' | 'ADMIN' | 'OWNER' | 'BILLING')[]) =>
+    db.user.create({ data: { id: generateId(), handle: 'review-demo', email: DEMO_EMAIL, roles } });
+  const org = () => db.organization.create({ data: { name: 'o', urn: `o${generateId().slice(-6)}` } });
+
+  it('the demo account as configured (platform READER, no admin membership) is signed in', async () => {
+    const user = await give(['READER']);
+    expect((await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE))?.id).toBe(user.id);
+  });
+
+  it.each(['ADMIN', 'OWNER', 'BILLING', 'CONTRIBUTOR'] as const)('an account with the platform role %s is refused like a wrong code, by the shared check and at the portal', async (role) => {
+    await give([role]);
+    expect(await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE)).toBeNull();
+    const res = await submitCode(DEMO_CODE);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Sign-in failed' });
+  });
+
+  it.each(['ADMIN', 'OWNER'] as const)('a live %s membership of an organization is refused, a deleted one is not', async (role) => {
+    const user = await give(['READER']);
+    const o = await org();
+    const member = await db.orgMember.create({ data: { organizationId: o.id, userId: user.id, role } });
+    expect(await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE)).toBeNull();
+    expect((await submitCode(DEMO_CODE)).status).toBe(400);
+    await db.orgMember.update({ where: { id: member.id }, data: { deletedAt: new Date() } });
+    expect((await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE))?.id).toBe(user.id);
+  });
+
+  it('an organization READER or CONTRIBUTOR membership is ordinary', async () => {
+    const user = await give(['READER']);
+    const o = await org();
+    await db.orgMember.create({ data: { organizationId: o.id, userId: user.id, role: 'CONTRIBUTOR' } });
+    expect((await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE))?.id).toBe(user.id);
+  });
+});
