@@ -9,7 +9,8 @@
 -- customisation 0), so the copy is for other environments.
 --
 -- expand: the previous image runs against this schema. It never reads the new column; it writes a Worker's pointer pair alone,
--- which the BEFORE trigger answers (OWN on a set, NULL on a clear), so the CHECK holds for it. The column is nullable with no
+-- which the BEFORE trigger answers (OWN on a set, also on a Worker that held the App's pointer; NULL on a clear), so the CHECK
+-- holds for it and a person's pointer it writes is never overwritten by the next App-level write. The column is nullable with no
 -- default (no table rewrite); the backfill, the copy and the CHECK's validation scan workers once. Nothing refuses on data.
 --
 -- HDPRF refusal (#3770): only while `workers` is busy (lock_timeout 10s); boot then marks this migration rolled back and serves
@@ -48,13 +49,19 @@ UPDATE workers SET boot_prompt_source = 'OWN' WHERE boot_prompt_node_id IS NOT N
 
 -- Expand-safety: the previous image writes the pointer pair alone. It sets a Worker's pointer only for a person (OWN) and clears it
 -- on `setWorkerBootPrompt(null)` and `changeWorkerAgent`. This fills OWN when a pointer is written with no source, and drops the
--- source when the pointer is cleared; it never changes a source written beside a pointer. Removed with the Worker contract slice,
--- once no image writes the pointer without its source.
+-- source when the pointer is cleared. A Worker that holds the App's pointer (APP) and gets a different pointer while its source is
+-- left APP is a person's write too, unless the App-level writer marked its transaction (`hadron.boot_prompt_app_write` = 'on',
+-- set only by src/modules/platform/lib/bootPrompt/appPointer.ts): then it reads OWN, so the next App-level write keeps it
+-- (QAFS = a). Removed with the Worker contract slice, once no image writes the pointer without its source.
 CREATE OR REPLACE FUNCTION hadron_worker_boot_prompt_source_default() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW.boot_prompt_node_id IS NULL THEN
     NEW.boot_prompt_source := NULL;
   ELSIF NEW.boot_prompt_source IS NULL THEN
+    NEW.boot_prompt_source := 'OWN';
+  ELSIF TG_OP = 'UPDATE' AND NEW.boot_prompt_source = 'APP' AND OLD.boot_prompt_source = 'APP'
+        AND NEW.boot_prompt_node_id IS DISTINCT FROM OLD.boot_prompt_node_id
+        AND COALESCE(current_setting('hadron.boot_prompt_app_write', true), '') <> 'on' THEN
     NEW.boot_prompt_source := 'OWN';
   END IF;
   RETURN NEW;

@@ -21,6 +21,21 @@ import type { StoredBootPromptPointer } from '../bootPromptPointer.js';
 type Tx = Prisma.TransactionClient;
 
 /**
+ * Runs `write` with the transaction marked as the App-level writer (`hadron.boot_prompt_app_write`, transaction-local), so the
+ * expand-safety trigger (prisma/worker-boot-prompt-source-invariants.sql) leaves an APP Worker's source APP when this writes it a
+ * different pointer. Without the mark, a pointer change that leaves the source APP is the previous image writing a person's
+ * pointer, and reads OWN. The mark is cleared again before this returns, so nothing else in the transaction inherits it.
+ */
+async function asAppPointerWrite<T>(tx: Tx, write: () => Promise<T>): Promise<T> {
+  await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', 'on', true)`;
+  try {
+    return await write();
+  } finally {
+    await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', '', true)`;
+  }
+}
+
+/**
  * The App's pointer as a serve with no Worker reads it (chat, run, Agent-only bind, cast preview): the pointer of the OLDEST
  * non-retired Worker of the pair whose source is APP, or null. Never a Worker's own (OWN) pointer, so one Worker's customisation is
  * never served to everyone; with every Worker customised there is none (Q19), and the serve falls to the Agent's pointer.
@@ -76,10 +91,10 @@ export async function writeAppPointerToWorkers(
   const set = pointer?.bootPromptNodeId
     ? { bootPromptNodeId: pointer.bootPromptNodeId, bootPromptUrn: pointer.bootPromptUrn, bootPromptSource: 'APP' as const }
     : { bootPromptNodeId: null, bootPromptUrn: null, bootPromptSource: null };
-  const { count } = await tx.worker.updateMany({
+  const { count } = await asAppPointerWrite(tx, () => tx.worker.updateMany({
     where: { appId, agentId, retiredAt: null, OR: [{ bootPromptSource: null }, { bootPromptSource: 'APP' }] },
     data: set,
-  });
+  }));
   return count;
 }
 
@@ -94,8 +109,8 @@ export async function adoptAppPointer(tx: Tx, appId: string, agentId: string, wo
   const set = pointer
     ? { bootPromptNodeId: pointer.bootPromptNodeId, bootPromptUrn: pointer.bootPromptUrn, bootPromptSource: 'APP' as const }
     : { bootPromptNodeId: null, bootPromptUrn: null, bootPromptSource: null };
-  await tx.worker.updateMany({
+  await asAppPointerWrite(tx, () => tx.worker.updateMany({
     where: { id: { in: [...workerIds] }, appId, agentId, OR: [{ bootPromptSource: null }, { bootPromptSource: 'APP' }] },
     data: set,
-  });
+  }));
 }
