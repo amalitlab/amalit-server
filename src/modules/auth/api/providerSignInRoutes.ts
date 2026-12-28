@@ -43,7 +43,7 @@ import { failLoginCallback, type LoginFailureReason } from '../auth/login-error.
 import { googleReauthenticatedSince } from '../auth/google.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
-import { provisionGithubUser } from '../auth/userProvision.js';
+import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
 import { completeCeremonyLeg } from './freshSignInRoutes.js';
 import { completeConnectCallback } from './signInLinkRoutes.js';
 
@@ -222,25 +222,17 @@ export function mountProviderSignInRoutes(app: Express): void {
         return;
       }
 
-      // Upsert user — first check by githubUsername to handle seed data
-      // that may have a placeholder githubId
-      const existing = await db.user.findUnique({
-        where: { githubUsername: ghUser.login },
-      });
-      // Handle is NOT NULL (spec 047): a NEW GitHub user gets a legal,
-      // currently-free handle seeded from the login then the display name.
-      // Returning logins skip generation; the create path retries on a lost
-      // handle race, mirroring the Google/Apple paths.
-      const user = existing
-        ? await db.user.update({
-            where: { id: existing.id },
-            data: {
-              githubId: ghUser.id,
-              name: ghUser.name,
-              avatarUrl: ghUser.avatar_url,
-            },
-          })
-        : await provisionGithubUser(db, ghUser);
+      // #9058: the account is the one holding GitHub's numeric id; the username only claims a live row with no id
+      // yet, and a login another row holds is released (resolveGithubUser has the rules). Handle is NOT NULL
+      // (spec 047): a NEW GitHub user gets a legal, currently-free handle seeded from the login then the name.
+      let user;
+      try {
+        user = await resolveGithubUser(db, ghUser);
+      } catch (err) {
+        if (!(err instanceof GithubAccountDeletedError)) throw err;
+        failLoginCallback(res, 'github', 'account_deleted', { status: 403 });
+        return;
+      }
 
       // #627 / spec 048: no workspace is provisioned at signup (the auto-personal
       // org is retired). `isNew` is now purely an onboarding hint for the portal.
