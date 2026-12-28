@@ -4,7 +4,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { encryptString } from '../../../shared/lib/crypto.js';
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { decryptNodeFields, encryptNodeFields, isAuthenticatedDataEnvelope, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { chatDataObject } from './chatRootCounters.js';
 export const ENGINE_KEYS = ['conversationName', 'stageName', 'completedConversations', 'routeHistory', 'goalStack', 'lastOffTrackReason', 'lastOffTrackAt'] as const;
@@ -30,12 +30,14 @@ const SEATED_MEMBER = (rootId: string): Prisma.ChannelMemberWhereInput => ({
 });
 async function memberStates(db: Pick<Prisma.TransactionClient, 'channelMember'>, rootIds: readonly string[]): Promise<Map<string, unknown>> {
   const rows = await db.channelMember.findMany({
-    where: { channel: { chatRootNodeId: { in: [...rootIds] }, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null, NOT: { scriptState: { equals: Prisma.AnyNull } } },
+    where: { channel: { chatRootNodeId: { in: [...rootIds] }, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null },
     select: { scriptState: true, channel: { select: { chatRootNodeId: true } } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   const byRoot = new Map<string, unknown>();
-  for (const row of rows) if (!byRoot.has(row.channel.chatRootNodeId)) byRoot.set(row.channel.chatRootNodeId, row.scriptState);
+  // A member with no state (SQL or JSON null; Prisma reads both as null) yields to the next. Filtered here, not in the query:
+  // `Prisma.AnyNull` is a value import of the generated client, which the cold test setup must not load (#8004).
+  for (const row of rows) if (row.scriptState !== null && !byRoot.has(row.channel.chatRootNodeId)) byRoot.set(row.channel.chatRootNodeId, row.scriptState);
   return byRoot;
 }
 const invalid = () => new GraphQLError('Chat state is unavailable.', { extensions: { code: 'CHAT_STATE_INVALID' } });
@@ -193,9 +195,10 @@ export async function encryptChatEngineStateWithKey(tx: Prisma.TransactionClient
   // #8890: the engine row and every member row that carries the chat's script state are sealed alike; a blocked one of
   // either holds the root back, and nothing of that root is rewritten (each is judged before any is written).
   const row = await tx.chatRootEngineState.findUnique({ where: { chatRootNodeId: rootId } });
-  const members = await tx.channelMember.findMany({
-    where: { channel: { chatRootNodeId: rootId }, NOT: { scriptState: { equals: Prisma.AnyNull } } }, select: { id: true, scriptState: true },
-  });
+  // A member with no state carries none to seal (filtered here, as in `memberStates`: no value import of the client).
+  const members = (await tx.channelMember.findMany({
+    where: { channel: { chatRootNodeId: rootId } }, select: { id: true, scriptState: true },
+  })).filter((m) => m.scriptState !== null);
   const pending: Array<{ state: unknown; write: (stored: Prisma.InputJsonValue) => Promise<unknown> }> = [];
   for (const held of [
     ...(row ? [{ state: row.state as unknown, write: (stored: Prisma.InputJsonValue) => tx.chatRootEngineState.update({ where: { chatRootNodeId: rootId }, data: { state: stored } }) }] : []),
