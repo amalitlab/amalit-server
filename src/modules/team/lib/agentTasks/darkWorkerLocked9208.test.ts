@@ -12,7 +12,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
-import { countsAsLock, TERMINAL_REASONS } from '../workerTerminal.js';
+import { countsAsLock, isCurrentReport, TERMINAL_LOCK_CURRENT_MS, TERMINAL_REASONS } from '../workerTerminal.js';
 import { evaluateDarkWorkers, eventPayloadFor } from './darkWorker.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -205,6 +205,16 @@ describe('#9208: a terminal locked past the window', () => {
     await report(20, extra);
     await report(31, extra);
     expect(await pass(32)).toHaveLength(raised);
+  });
+});
+
+describe('#9208: a current report', () => {
+  it('is one no older than the limit, the limit itself included', () => {
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    const aged = (ms: number) => ({ reportedAt: new Date(now.getTime() - ms).toISOString() });
+    expect(TERMINAL_LOCK_CURRENT_MS).toBe(30 * MIN);
+    expect(isCurrentReport(aged(TERMINAL_LOCK_CURRENT_MS), now)).toBe(true);
+    expect(isCurrentReport(aged(TERMINAL_LOCK_CURRENT_MS + 1), now)).toBe(false);
   });
 });
 

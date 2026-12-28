@@ -5035,7 +5035,7 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
-  /// #9208 (cor:agt:100:06, Proposed) — since when the reports have shown a terminal lock that counts; null otherwise.
+  /// #9208 (hrn:node:hadronmemory.com:specs:cor:agt:100:06, Proposed) — since when the reports have shown a terminal lock that counts; null otherwise.
   /// Written with `terminal`, by the same store. The dark-worker alarm reads it.
   terminalLockedSince DateTime? @map("terminal_locked_since")
   /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
