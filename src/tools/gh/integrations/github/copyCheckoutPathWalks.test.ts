@@ -53,15 +53,23 @@ it('copies every file and directory', () => {
 /** Run a copy of a chain while `late` is called once the up-front check of the source has listed `watched`, before the copy lists it. */
 function copyWithLateChange(root: string, top: string, watched: string, late: () => void): void {
   const real = io.readdirSync; let listings = 0; let changed = false;
+  // What happened to `watched`, in order: each listing once it has returned, and the late change where it ran.
+  const events: string[] = [];
   vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof real>) => {
+    if (String(args[0]) !== watched) return real(...args);
     // The up-front check lists a directory first; the copy's own listing is the second one of it. Counted, not read from the stack.
-    if (String(args[0]) === watched && ++listings === 2) { late(); changed = true; }
-    return real(...args);
+    if (++listings === 2) { events.push('late change'); late(); changed = true; }
+    const names = real(...args);
+    events.push(`listing ${listings}`);
+    return names;
   }) as typeof real);
   let failure: unknown;
   try { withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst'))); } catch (error) { failure = error; }
   // The late change must have happened, whatever the copy did: a refusal that came before it proves nothing.
   expect(changed, 'the late change ran').toBe(true);
+  // ...and after the up-front check had listed the directory and before the copy did. A change that landed earlier would be seen by
+  // the up-front check itself, and every case below would refuse for that reason and still pass (amalit-server#9103).
+  expect(events.slice(0, 3), 'the up-front listing returned, then the late change, then the copy listed').toEqual(['listing 1', 'late change', 'listing 2']);
   if (failure !== undefined) throw failure;
 }
 
