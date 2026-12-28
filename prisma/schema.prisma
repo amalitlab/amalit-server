@@ -7202,9 +7202,10 @@ model AgentWebhook {
 /// for a poll), `appId` and `memoryId` are plain values with no foreign key: the record outlives a deleted trigger or Memory.
 ///
 /// Behaviour:
-/// - `kind` is `schedule`, `webhook` or `poll`. `priorState` is what the trigger held before: `{ "enabled": <bool> }` for the
-///   first two, `{ "cancelledAt": null }` for a poll. A detach sets `enabled` false (a poll's `cancelledAt` to `detachedAt`);
-///   the re-attach puts `priorState` back, and only where the trigger still holds what the detach set.
+/// - `kind` is `schedule`, `webhook` or `poll`. `priorState` is what the trigger held before: `{ "enabled": <bool>,
+///   "appliedUpdatedAt": <the row's `updatedAt` the detach left> }` for the first two, `{ "cancelledAt": null }` for a poll.
+///   A detach sets `enabled` false (a poll's `cancelledAt` to `detachedAt`); the re-attach puts the prior value back, and only
+///   where the trigger still holds exactly what the detach left (a trigger written since is left alone).
 /// - At most one row per trigger has no `reattachedAt` (the open one), so a second detach run finds the trigger already
 ///   detached and changes nothing.
 /// - The row is read by the operator's tooling only (scripts/detach-transferred-triggers.ts). No API field returns it: it

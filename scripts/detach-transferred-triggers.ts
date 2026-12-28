@@ -20,7 +20,10 @@ import {
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
-  return i >= 0 ? process.argv[i + 1] : undefined;
+  if (i < 0) return undefined;
+  const value = process.argv[i + 1];
+  if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`); // `--actor --apply` is not the actor "--apply"
+  return value;
 }
 const all = (name: string) => process.argv.flatMap((a, i) => (a === `--${name}` && process.argv[i + 1] ? [process.argv[i + 1]] : []));
 
@@ -48,7 +51,10 @@ async function main(): Promise<void> {
   const ids = all('id');
   if (!apply) {
     const open = await db.triggerDetachment.findMany({ where: { reattachedAt: null, ...(ids.length ? { id: { in: ids } } : {}) }, orderBy: { id: 'asc' } });
-    console.log(JSON.stringify(open, null, 2));
+    // A re-attach puts the trigger back as it was, so it runs again against a Memory the organization may still not own.
+    const memories = await db.memory.findMany({ where: { id: { in: open.map((r) => r.memoryId) } }, select: { id: true, organizationId: true } });
+    const owner = new Map(memories.map((m) => [m.id, m.organizationId]));
+    console.log(JSON.stringify(open.map((r) => ({ ...r, memoryStillElsewhere: owner.get(r.memoryId) !== r.organizationId })), null, 2));
     console.error(`would re-attach ${open.length}`);
     return;
   }

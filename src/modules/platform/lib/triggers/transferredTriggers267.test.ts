@@ -184,8 +184,8 @@ describe('(b) the detach', () => {
       organizationId: src.id, appId: appSrc.id, memoryId: memory.id, entryNodeUrn: s.byId.entryNodeUrn, priorState: { enabled: true },
       detachedAt: opts.now, detachedBy: 'op:test', reattachedAt: null, reattachedBy: null, reattachNote: null,
     });
-    expect(of('schedule', s.disabled.id).priorState).toEqual({ enabled: false });
-    expect(of('webhook', s.hook.id).priorState).toEqual({ enabled: true });
+    expect(of('schedule', s.disabled.id).priorState).toMatchObject({ enabled: false });
+    expect(of('webhook', s.hook.id).priorState).toMatchObject({ enabled: true });
     expect(of('poll', s.poll.jobId).priorState).toEqual({ cancelledAt: null });
     expect(rec.every((r) => r.transferredAt instanceof Date)).toBe(true);
     expect(await db.agentSchedule.findMany({ where: { id: { in: controlsBefore.map((c) => c.id) } }, orderBy: { id: 'asc' } })).toEqual(controlsBefore);
@@ -226,6 +226,15 @@ describe('(b) the detach', () => {
     const words = JSON.stringify([notices, apps]);
     for (const leak of [DEST, dest.id, 'trg-foreign', foreign.id, ownerDest.id, 'owner-d@example.test']) expect(words, leak).not.toContain(leak);
     expect(words).toContain(s.byUrn.entryNodeUrn);
+  });
+
+  it('tells no one of an organization that is deleted or of an owner whose membership was removed', async () => {
+    await seed();
+    await db.organization.update({ where: { id: src.id }, data: { deletedAt: new Date() } });
+    const report = await detachLeftBehindTriggers(db, opts);
+    expect(report.detached).toHaveLength(6);
+    expect(notices).toEqual([]);
+    expect(report.orgsWithoutOwners).toEqual([src.id]);
   });
 
   it('a failed notice does not undo the detach, and is reported', async () => {
@@ -288,6 +297,20 @@ describe('(b) the re-attach', () => {
     expect(note('schedule', s.disabled.id)).toBe('changed-since-detach');
     expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: s.disabled.id } })).enabled).toBe(true);
     expect(note('webhook', s.hook.id)).toBe('restored');
+  });
+
+  it('leaves a trigger the organization switched on and off again after the detach (its state reads the same, it was written)', async () => {
+    const s = await seed();
+    await detachLeftBehindTriggers(db, opts);
+    await db.agentSchedule.update({ where: { id: s.byUrn.id }, data: { enabled: true } });
+    await db.agentSchedule.update({ where: { id: s.byUrn.id }, data: { enabled: false } });
+    await db.agentWebhook.update({ where: { id: s.hook.id }, data: { name: 'renamed since' } }); // any write since the detach
+    const report = await reattachDetachedTriggers(db, { actor: 'op:undo' });
+    const note = (kind: string, id: string) => report.results.find((r) => r.kind === kind && r.triggerId === id)?.note;
+    expect(note('schedule', s.byUrn.id)).toBe('changed-since-detach');
+    expect(note('webhook', s.hook.id)).toBe('changed-since-detach');
+    expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: s.byUrn.id } })).enabled).toBe(false);
+    expect(note('schedule', s.byId.id)).toBe('restored');
   });
 
   it('re-attaches only the records named', async () => {

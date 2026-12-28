@@ -169,13 +169,19 @@ async function detachOne(tx: Prisma.TransactionClient, row: LeftBehindTrigger, o
   if (!memory || memory.organizationId === row.organizationId) return 'memory-is-back';
   if (await tx.triggerDetachment.findFirst({ where: { kind: row.kind, triggerId: row.id, reattachedAt: null }, select: { id: true } })) return 'already-detached';
   const detachmentId = generateId();
+  // Switch it off first, so the record keeps what the switch left behind (its `updatedAt`): a re-attach puts the prior state back
+  // only on a trigger nobody has touched since (a trigger switched on and off again by the organization reads `enabled` false too).
+  if (row.kind === 'schedule') {
+    const u = await tx.agentSchedule.update({ where: { id: row.id }, data: { enabled: false, updatedBy: o.actor }, select: { updatedAt: true } });
+    prior = { ...prior, appliedUpdatedAt: u.updatedAt?.toISOString() ?? null };
+  } else if (row.kind === 'webhook') {
+    const u = await tx.agentWebhook.update({ where: { id: row.id }, data: { enabled: false, updatedBy: o.actor }, select: { updatedAt: true } });
+    prior = { ...prior, appliedUpdatedAt: u.updatedAt?.toISOString() ?? null };
+  } else await tx.webFetchPollBinding.update({ where: { jobId: row.id }, data: { cancelledAt: o.now } });
   await tx.triggerDetachment.create({ data: {
     id: detachmentId, kind: row.kind, triggerId: row.id, organizationId: row.organizationId, appId: row.appId, memoryId: row.memoryId,
     entryNodeUrn: row.entryNodeUrn, priorState: prior, transferredAt: row.transferredAt, detachedAt: o.now, detachedBy: o.actor,
   } });
-  if (row.kind === 'schedule') await tx.agentSchedule.update({ where: { id: row.id }, data: { enabled: false, updatedBy: o.actor } });
-  else if (row.kind === 'webhook') await tx.agentWebhook.update({ where: { id: row.id }, data: { enabled: false, updatedBy: o.actor } });
-  else await tx.webFetchPollBinding.update({ where: { jobId: row.id }, data: { cancelledAt: o.now } });
   await tx.appLogEntry.create({ data: {
     appId: row.appId, level: 'WARN', createdBy: o.actor,
     message: `trigger.detached: the ${row.kind} "${row.label}" was switched off, because the Memory of its entry node was transferred out of this organization.`,
@@ -242,7 +248,7 @@ export async function reattachDetachedTriggers(
         where: { id: rec.id, reattachedAt: null }, data: { reattachedAt: now, reattachedBy: options.actor, reattachNote: 'pending' },
       });
       if (claim.count === 0) return null;
-      const prior = rec.priorState as { enabled?: boolean };
+      const prior = rec.priorState as { enabled?: boolean; appliedUpdatedAt?: string | null };
       let outcome: ReattachResult['note'];
       if (rec.kind === 'poll') {
         const rows = await tx.$queryRaw<Array<{ cancelled_at: Date | null }>>`SELECT cancelled_at FROM webfetch_poll_bindings WHERE job_id = ${rec.triggerId} FOR UPDATE`;
@@ -254,11 +260,15 @@ export async function reattachDetachedTriggers(
         } else outcome = 'changed-since-detach';
       } else {
         const table = rec.kind === 'schedule' ? 'agent_schedules' : 'agent_webhooks';
-        const rows = await tx.$queryRawUnsafe<Array<{ enabled: boolean }>>(
-          `SELECT enabled FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, rec.triggerId);
+        const rows = await tx.$queryRawUnsafe<Array<{ enabled: boolean; updated_at: Date | null }>>(
+          `SELECT enabled, updated_at FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, rec.triggerId);
+        // Untouched since the detach: switched off AND last written by it. `enabled` alone cannot tell an organization's own
+        // off-on-off from the detach's state.
+        const untouched = rows.length > 0 && rows[0].enabled === false && !!prior.appliedUpdatedAt
+          && rows[0].updated_at?.toISOString() === prior.appliedUpdatedAt;
         if (rows.length === 0) outcome = 'trigger-gone';
         else if (rows[0].enabled === prior.enabled) outcome = 'restored';
-        else if (rows[0].enabled === false) {
+        else if (untouched) {
           if (rec.kind === 'schedule') await tx.agentSchedule.update({ where: { id: rec.triggerId }, data: { enabled: prior.enabled, updatedBy: options.actor } });
           else await tx.agentWebhook.update({ where: { id: rec.triggerId }, data: { enabled: prior.enabled, updatedBy: options.actor } });
           outcome = 'restored';
