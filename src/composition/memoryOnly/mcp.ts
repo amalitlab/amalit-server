@@ -23,8 +23,9 @@
  * - **Sessions.** A request that names one (the `X-Hadron-Session` header, a tool's `session` argument) names none of the
  *   caller's: the binding is refused (`sessionBindingRefused`), and every call answers `[session_not_bound]` and reads and writes
  *   nothing, as the full server answers a session that is not the caller's open one.
- * - **App keys, workers, the host key.** A key that names an App is an unknown key (no App exists); nothing here records an
- *   App key's use.
+ * - **App keys, workers, the host key.** This server has no App. A credential that resolves to one (a database a full server also
+ *   uses holds Apps) is refused 401 as an unknown key, after the credential step and before any tool code, so the App-scoped
+ *   answers, the host key's refusal (#5814) and the recording of an App key's use are never needed here.
  *
  * `core`'s tools take eight answers from their host (`CoreMcpHost`); this server's are in `memoryOnlyMcpHost`, each pinned by
  * `src/composition/test/memoryOnlyMcp6899.test.ts`. None of them imports a module above `core`.
@@ -55,6 +56,7 @@ import {
   authenticateSessionlessCredential,
   createSessionlessAdapter,
   refuseSubscriptionsListen,
+  respondMcpAuthenticationRequired,
   respondPrepareFailure,
   respondSessionNameConflict,
 } from '../mcp/sessionlessServing.js';
@@ -228,6 +230,13 @@ async function dispatch(req: Request, res: Response, slot: InFlightSlot | null):
   // The same refusals, in the same order, as the full server's sessionless serving.
   const auth = await authenticateSessionlessCredential(req, res, slot);
   if (!auth) return;
+  // This server has no App: an App is `platform`'s, and so are the App-scoped answers, the host key's refusal (#5814) and the
+  // App's use of its key. A credential that resolves to one (a database a full server also uses holds Apps) is an unknown
+  // key here, answered as one, and no tool code runs for it.
+  if (auth.appId || auth.appKeyId) {
+    respondMcpAuthenticationRequired(req, res);
+    return;
+  }
   let principal: MemoryOnlyMcpPrincipal;
   try {
     const { named, conflict } = memoryOnlyNamedSession(readRenamedHeader(req, 'session'), req.body);

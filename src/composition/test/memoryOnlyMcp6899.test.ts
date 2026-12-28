@@ -29,7 +29,8 @@ import { fileURLToPath } from 'node:url';
 import { db } from '../../shared/integrations/db/client.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createSignIn } from '../../modules/auth/auth/signIn.js';
-import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { generateId } from '../../shared/lib/id.js';
 import { coreMcpTools } from '../../modules/core/mcp/coreTools.js';
 import { memoryOnlyMcpHost, memoryOnlyNamedSession } from '../memoryOnly/mcp.js';
 import { namedSessionRefusalResult } from '../mcp/sessionArgument.js';
@@ -334,6 +335,31 @@ describe('#6899 PR 5: a refused request has the full server\'s answer', () => {
     const token = who === undefined ? undefined : who in tokens ? tokens[who as keyof typeof tokens] : who;
     const answer = await same(token, call('amalit_list_memories'));
     expect(answer.status).toBe(status);
+  });
+
+  it('a REAL App key is an unknown key here: refused 401 as no credential is, before any tool code runs, and nothing of the App is written', async () => {
+    // This server has no App. A database that a full server also uses holds some, and the credential step resolves their keys.
+    const owner = await db.organization.findFirstOrThrow({ where: { urn: 'm6899.example' } });
+    const created = await db.app.create({ data: { organizationId: owner.id, name: 'Real App', urn: 'm6899.example:real-app' } });
+    const rawKey = `hdr_app_${generateId()}${generateId()}`;
+    const appKey = await db.appKey.create({ data: { id: generateId(), appId: created.id, keyHash: hashAppKey(rawKey), keyPreview: rawKey.slice(-4), label: 'k' } });
+    try {
+      // The full server serves it (the premise of the probe: the key is real).
+      const onFull = await raw(fullUrl, `Bearer ${rawKey}`, call('amalit_list_memories'));
+      expect(onFull.status).toBe(200);
+      for (const url of [on.url, off.url]) {
+        const answer = await raw(url, `Bearer ${rawKey}`, call('amalit_list_memories'));
+        const none = await raw(url, undefined, call('amalit_list_memories'));
+        expect(answer.status).toBe(401);
+        expect(answer).toEqual(none);
+        const write = await raw(url, `Bearer ${rawKey}`, call('amalit_create_memory', { name: 'By An App Key', memoryClass: 'private' }));
+        expect(write.status).toBe(401);
+      }
+      expect(await db.memory.count({ where: { name: 'By An App Key' } })).toBe(0);
+    } finally {
+      await db.appKey.delete({ where: { id: appKey.id } });
+      await db.app.delete({ where: { id: created.id } });
+    }
   });
 
   it('GET and DELETE answer 405 with the method that is allowed, nothing being held for a stream or a close', async () => {
