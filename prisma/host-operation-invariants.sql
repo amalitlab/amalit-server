@@ -15,7 +15,8 @@ LANGUAGE sql IMMUTABLE AS $$ SELECT host_operation_token_ok(t) AND length(t) <= 
 -- a host-operation token. There is no free-form or shell type, and no argument
 -- that could carry one. `workerId` is the operation's worker column.
 CREATE OR REPLACE FUNCTION host_operation_args_ok(op_type text, args jsonb, op_worker_id text) RETURNS boolean
-LANGUAGE plpgsql IMMUTABLE AS $$
+-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).
+LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$
 DECLARE
   required text[];
   optional text[] := '{}';

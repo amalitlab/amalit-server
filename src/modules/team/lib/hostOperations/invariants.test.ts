@@ -55,7 +55,10 @@ describe('the invariants file', () => {
     const argsFnNow = now8997.slice(now8997.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok'), now8997.indexOf('$$;', now8997.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok')) + 3);
     const reissue8997 = readFileSync(new URL('../../../../../prisma/migrations/20261228130000_worker_session_credential_reissue/migration.sql', import.meta.url), 'utf8');
     expect(reissue8997).toContain(argsFnNow);
-    const current4291 = now8997.replace(L8997, '');
+    // The same function now pins its own search path (newer than the #5096 loop); the older copies had the loop do it.
+    const SET8997 = "-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).\nLANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$\n";
+    expect(now8997).toContain(SET8997);
+    const current4291 = now8997.replace(L8997, '').replace(SET8997, () => 'LANGUAGE plpgsql IMMUTABLE AS $$\n'); // a function: '$$' in a replacement string is one '$'
     // #4291 (S14) widened worker.start once more (an optional `tier`: high, mid or low). 20261116210000_run_settings
     // carries host_operation_args_ok as it is now; every older copy is compared with the file as it was before, so the
     // S14 lines are taken out first and the comparisons below are unchanged.

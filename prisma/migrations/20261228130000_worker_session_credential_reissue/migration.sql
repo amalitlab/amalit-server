@@ -92,7 +92,8 @@ CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "worker_ses
   FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('s:$.session_id', 'w:$.worker_id');
 
 CREATE OR REPLACE FUNCTION host_operation_args_ok(op_type text, args jsonb, op_worker_id text) RETURNS boolean
-LANGUAGE plpgsql IMMUTABLE AS $$
+-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).
+LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$
 DECLARE
   required text[];
   optional text[] := '{}';
