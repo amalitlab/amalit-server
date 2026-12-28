@@ -256,7 +256,11 @@ export interface GrantCeremonyView {
   reasonAuthor: ReasonAuthor;
   /** Who asked for this SIGNATURE (the signing request's requester). Often a different account from the reason's author. */
   requester: { name: string; via: string | null };
-  holder: { kind: 'user' | 'agent' | 'worker' | 'app'; name: string | null };
+  /**
+   * #8368: the holder by its id (the value the signed payload binds, cor:acl:140:09) and its name, which can change and is shown only
+   * beside the id. A null name: the holder is gone or unnamed; the id still says who.
+   */
+  holder: { kind: 'user' | 'agent' | 'worker' | 'app'; id: string; name: string | null };
   app: { urn: string };
   startsAt: string | null;
   expiresAt: string | null;
@@ -462,7 +466,7 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
       requesterReason: g.reason,
       reasonAuthor: await reasonAuthorOf(tx, g),
       requester: await requesterOf(tx, row),
-      holder: { kind: holder.kind, name: await holderName(tx, holder) },
+      holder: { kind: holder.kind, id: holder.id, name: await holderName(tx, holder) },
       app: { urn: appUrn },
       startsAt: g.starts_at?.toISOString() ?? null,
       expiresAt: g.expires_at?.toISOString() ?? null,

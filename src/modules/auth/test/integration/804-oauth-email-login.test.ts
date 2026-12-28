@@ -613,6 +613,19 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
     expect(codeRes.headers.get('set-cookie') ?? '').not.toContain('amalit_token=');
   });
 
+  it.each(['ADMIN', 'OWNER'] as const)('the right code for an account with the platform role %s is the same generic 400, no cookie', async (role) => {
+    enableBypass();
+    await db.user.create({ data: { id: generateId(), handle: 'review-demo', email: DEMO_EMAIL, roles: [role] } });
+    const { res, returnTo } = await submitDemoEmail();
+    const { csrfToken, csrfCookieValue } = parseCodePage(await res.text(), res.headers.get('set-cookie'));
+    const codeRes = await postCode(
+      { _csrf: csrfToken, return_to: returnTo, email: DEMO_EMAIL, code: DEMO_CODE },
+      csrfCookieValue,
+    );
+    expect(codeRes.status).toBe(400);
+    expect(codeRes.headers.get('set-cookie') ?? '').not.toContain('amalit_token=');
+  });
+
   it('correct code signs into the EXISTING demo user and 302s to return_to', async () => {
     enableBypass();
     const demoUser = await createDemoUser();

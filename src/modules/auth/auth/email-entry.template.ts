@@ -78,7 +78,7 @@ export const SHARED_STYLE = `  <style>
     p.muted { color: var(--muted); font-size: 0.9em; }
     form { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1.5rem; }
     label { font-weight: 500; font-size: 0.95em; }
-    input[type="email"] {
+    input[type="email"], input[type="text"] {
       font: inherit;
       padding: 0.6rem 0.75rem;
       border-radius: 6px; border: 1px solid var(--input-border);
@@ -153,14 +153,12 @@ ${HADRON_HEADER_STYLE}
 `;
 
 /**
- * App Review demo bypass (env-gated; see `reviewDemoConfig` in
- * `oauth.ts`): rendered instead of EMAIL_SENT_TEMPLATE when the
- * submitted address IS the configured demo account. The reviewer types
- * the fixed code from the App Review notes; no email is sent. The form
- * POSTs to /oauth/authorize/email/code with the same hidden
- * return_to + email and a fresh CSRF token.
+ * App Review demo access (env-gated; see `reviewDemo.ts`): the page where
+ * the reviewer types the fixed code from the review notes; no email is
+ * sent. `hidden` maps a form field to the placeholder that fills it;
+ * `askEmail` shows the address as a field to fill in instead.
  */
-export const REVIEW_CODE_TEMPLATE = `<!doctype html>
+const reviewCodeTemplate = (action: string, hidden: Record<string, string>, askEmail = false) => `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -175,12 +173,13 @@ ${HADRON_HEADER_STYLE}
     {{brandHeader}}
     <h1>Enter access code</h1>
     <p>This account uses a pre-shared access code instead of an emailed link.</p>
-    <form method="post" action="/oauth/authorize/email/code">
-      <input type="hidden" name="_csrf" value="{{csrfToken}}">
-      <input type="hidden" name="return_to" value="{{returnTo}}">
-      <input type="hidden" name="email" value="{{email}}">
+    <form method="post" action="${action}">
+      ${Object.entries({ _csrf: 'csrfToken', ...hidden }).map(([name, value]) => `<input type="hidden" name="${name}" value="{{${value}}}">`).join('\n      ')}
+${askEmail ? `
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" required autofocus autocomplete="username" maxlength="320">` : ''}
       <label for="code">Access code</label>
-      <input type="text" id="code" name="code" required autofocus
+      <input type="text" id="code" name="code" required${askEmail ? '' : ' autofocus'}
              autocomplete="one-time-code" inputmode="numeric" maxlength="64">
       <button type="submit">Sign in</button>
     </form>
@@ -188,3 +187,9 @@ ${HADRON_HEADER_STYLE}
 </body>
 </html>
 `;
+
+/** The apps' sign-in: rendered instead of EMAIL_SENT_TEMPLATE for the demo address, inside /oauth/authorize. */
+export const REVIEW_CODE_TEMPLATE = reviewCodeTemplate('/oauth/authorize/email/code', { return_to: 'returnTo', email: 'email' });
+
+/** The portal's sign-in: carries the portal browser's nonce, which binds the login handoff code (#505). */
+export const PORTAL_REVIEW_CODE_TEMPLATE = reviewCodeTemplate('/auth/email/code', { client_state: 'clientState', redirect: 'redirect' }, true);
