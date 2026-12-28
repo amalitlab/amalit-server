@@ -4,6 +4,8 @@ import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
+import { appendChatMessage } from '../../modules/platform/lib/chatRoot.js';
+import { getMemoryEncryptionInfo } from '../../modules/core/lib/nodeCrypto.js';
 
 // #8892 (#6382 slice C7a; QAFQ = a; D-2026-12-11-002 and -004): a memory's Channels go with the memory's own acts.
 // Delete soft-deletes them; merge moves them with their nodes (same Channel id, members kept) after refusing what the
@@ -31,9 +33,16 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
 const mkNode = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, ...extra } });
 
+/** A message posted the way the Channel operation posts one: a `chat-message` with the Channel's next `seq`. */
+async function post(memoryId: string, rootId: string, loc: string) {
+  return appendChatMessage(db, { id: rootId, memoryId, loc }, await getMemoryEncryptionInfo(db, memoryId), async ({ tx, seq, msgNum }) =>
+    tx.node.create({ data: { id: generateId(), memoryId, loc: `${loc}:messages:${msgNum}`, name: msgNum, nodeType: 'chat-message', seq } }),
+  { asChannel: true });
+}
+
 async function channelIn(memoryId: string, loc = 'chats:team') {
   const { channel } = await ensureChannelWithRoot(db, { memoryId, loc, name: loc.split(':').pop()!, createdBy: admin.id });
-  await mkNode(memoryId, `${loc}:messages:m1`);
+  await post(memoryId, channel.chatRootNodeId, loc);
   await db.channelMember.create({ data: { channelId: channel.id, userId: admin.id } });
   return channel;
 }
@@ -87,10 +96,14 @@ describe('merge', () => {
     const row = await db.channel.findUniqueOrThrow({ where: { id: ch.id } });
     expect(row).toMatchObject({ memoryId: tgt.id, loc: 'chats:team', deletedAt: null, chatRootNodeId: ch.chatRootNodeId });
     expect((await db.node.findUniqueOrThrow({ where: { id: ch.chatRootNodeId } })).memoryId).toBe(tgt.id);
-    expect(await db.node.count({ where: { memoryId: tgt.id, loc: 'chats:team:messages:m1', deletedAt: null } })).toBe(1);
+    const msgs = await db.node.findMany({ where: { memoryId: { in: [src.id, tgt.id] }, nodeType: 'chat-message' } });
+    expect(msgs.map((m) => [m.memoryId, m.seq])).toEqual([[tgt.id, 1]]);
     expect(await db.channelMember.count({ where: { channelId: ch.id, userId: admin.id, removedAt: null } })).toBe(1);
     expect(await db.channel.count({ where: { memoryId: src.id } })).toBe(0);
     expect((await db.memory.findUniqueOrThrow({ where: { id: src.id } })).deletedAt).not.toBeNull();
+    // The moved Channel takes the next post in the target, in order.
+    expect((await post(tgt.id, ch.chatRootNodeId, 'chats:team')).seq).toBe(2);
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).lastSeq).toBe(2);
   });
 
   it('a target that hosts a Channel away from every source address takes the merge', async () => {

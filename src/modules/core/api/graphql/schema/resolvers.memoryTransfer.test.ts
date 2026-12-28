@@ -402,16 +402,18 @@ describe('transferMemoryOwnership', () => {
     }, { timeout: 10_000 });
     const [moved, created] = await Promise.allSettled([pendingTransfer!, pendingCreate!]);
     const current = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
-    if (moved.status === 'fulfilled') {
-      expect(moved.value).toMatchObject({ applied: true });
-      expect(created.status).toBe('rejected');
-      expect(await db.channel.count({ where: { memoryId: memory.id } })).toBe(0);
-      expect(current.organizationId).toBe(nextOrg.id);
+    // #8892: a transfer carries the memory's Channels, so it applies whichever comes first.
+    expect(moved.status).toBe('fulfilled');
+    expect(current.organizationId).toBe(nextOrg.id);
+    const channels = await db.channel.findMany({ where: { memoryId: memory.id } });
+    if (created.status === 'rejected') {
+      // The transfer went first: the former owner's create, judged again under the lock, is refused.
+      expect(channels).toHaveLength(0);
     } else {
-      expect(moved.reason).toMatchObject({ extensions: { code: 'MEMORY_TRANSFER_DEPENDENTS' } });
-      expect(created.status).toBe('fulfilled');
-      expect(await db.channel.count({ where: { memoryId: memory.id } })).toBe(1);
-      expect(current.organizationId).toBe(org.id);
+      // The create went first, while its caller still had the memory: the transfer wrote the memory after it, and
+      // carried the Channel.
+      expect(channels).toHaveLength(1);
+      expect(channels[0].createdAt.getTime()).toBeLessThanOrEqual(current.updatedAt!.getTime());
     }
   });
 
