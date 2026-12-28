@@ -244,21 +244,34 @@ describe('#9133 (BLIND item 6): outcomes the first suite left open', () => {
     expect(await db.user.findUniqueOrThrow({ where: { id: p.s.id } })).toMatchObject({ googleId: null, appleId: null });
   });
 
-  it('an older identity_provider that an earlier merge filled in still counts as strong for a merge approval', async () => {
-    // B (Google-made) merges into A, which names no provider: A now carries B\'s Google sign-in and identity_provider.
+  it('an identity_provider an earlier merge filled in: strong when no record says how the sign-in came, not strong once the merge is recorded', async () => {
+    // B (Google-made) merges into A, which names no provider: A now carries B's Google sign-in and identity_provider.
     const early = await pair({ identityProvider: 'GOOGLE', googleId: 'g-filled' }, { identityProvider: null });
     await early.approve('source', 'google');
     await early.approve('target', 'email');
     await early.execute();
     await early.merged();
     expect(await db.user.findUniqueOrThrow({ where: { id: early.t.id } })).toMatchObject({ identityProvider: 'GOOGLE', googleId: 'g-filled' });
-    // A is now the source of a later merge. The server cannot tell the filled value from a creating one, so it is strong here.
-    const later = await pair({ existing: early.t.id }, EMAIL_MADE);
-    await expect(later.approve('source', 'email')).rejects.toMatchObject(refused);
-    await later.approve('source', 'google');
-    await later.approve('target', 'email');
-    await later.execute();
-    await later.merged();
+    expect(await db.providerSignInRecord.findFirstOrThrow({ where: { userId: early.t.id, provider: 'google' } })).toMatchObject({ addedVia: 'merge' });
+
+    // A merge from before the records left none: the filled value cannot be told from a creating one, so for a merge
+    // approval it counts as strong (cor:aut:030:01, the stricter reading). A is the source of a later merge.
+    await db.providerSignInRecord.deleteMany({ where: { userId: early.t.id } });
+    const unrecorded = await pair({ existing: early.t.id }, EMAIL_MADE);
+    await expect(unrecorded.approve('source', 'email')).rejects.toMatchObject(refused);
+    await unrecorded.approve('source', 'google');
+  });
+
+  it('the same filled sign-in, with its merge recorded, is not strong: an emailed link approves', async () => {
+    const early = await pair({ identityProvider: 'GOOGLE', googleId: 'g-filled-2' }, { identityProvider: null });
+    await early.approve('source', 'google');
+    await early.approve('target', 'email');
+    await early.execute();
+    const recorded = await pair({ existing: early.t.id }, EMAIL_MADE);
+    await recorded.approve('source', 'email');
+    await recorded.approve('target', 'email');
+    await recorded.execute();
+    await recorded.merged();
   });
 
   it('a provider connected by another request, committed while the merge waits for the account locks, is judged when the merge runs', async () => {
