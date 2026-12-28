@@ -575,6 +575,7 @@ export const authTypeDefs = `#graphql
     "The App, for a collision keyed on an App and another resource together: on kind app-memory-link, resourceId is the memory. Null on every other kind."
     appId: String
   }
+  "A refusal the merge would give if it ran now, e.g. MERGE_SOURCE_HAS_PASSKEYS, MERGE_USER_IN_OPEN_ALARMS, or MERGE_STRONG_SIGN_IN_REQUIRED (an approval no longer enough for its account; count 1, naming no side)."
   type MergePreviewBlocker { code: String!, count: Int! }
   "Counts of source sign-ins ended, keys revoked, and authorization/handoff codes deleted."
   type MergeCredentialEffects { signIns: Int!, apiKeys: Int!, authCodes: Int!, handoffCodes: Int! }
@@ -827,11 +828,18 @@ export const authTypeDefs = `#graphql
     alarm, whose sealed chain cannot follow a merge yet. Acknowledge
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
+
+    Each approval is judged again, under the merge's locks, against its
+    account as it is now (#9068): an account that gained a strong sign-in
+    since it approved, or whose approving sign-in is gone or no longer strong,
+    refuses MERGE_STRONG_SIGN_IN_REQUIRED, nothing moves and the proof stays
+    unspent; that account approves again
+    (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
     """
     mergeUsers(input: MergeUsersInput!): User!
     "Either account's holder, or as support a platform admin or an org ADMIN or OWNER of an organization where both accounts are live members, using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; no platform role is required (hrn:node:hadronmemory.com:specs:cor:api:010:02). Only a person acting as themselves may begin; any other principal (API keys, Apps, impersonation, session-bound callers) refuses FORBIDDEN. A revoked membership or a deleted organization never counts. Any other person (an org admin of an org only one account belongs to, an org member), and a ref that names no live account for a caller who is not a platform admin, refuse FORBIDDEN too. Every attempt that passes that person gate by a caller who is not a platform admin is charged to the CREDENTIALS rate class before any ref resolves, refused or not; while that class is ENFORCING, it answers RATE_LIMITED once the budget is spent (in LOG_ONLY mode the charge is only counted). Returns its opaque proof once, bound to the caller: only the caller executes it (mergeUsers), and org administration approves nothing."
     beginMergeUsersConsent(source: String!, target: String!): UserMergeConsentRequest!
-    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). Only a person acting as themselves may approve; any other principal refuses FORBIDDEN, before the proof is read (hrn:node:hadronmemory.com:specs:cor:api:010:02). A missing, stale or mismatched login or proof refuses MERGE_CONSENT_REQUIRED. Source and target name the exact ordered pair. No admin substitute."
+    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). Only a person acting as themselves may approve; any other principal refuses FORBIDDEN, before the proof is read (hrn:node:hadronmemory.com:specs:cor:api:010:02). A missing, stale or mismatched login or proof refuses MERGE_CONSENT_REQUIRED. An account that has a strong sign-in approves with a strong one, else the approval refuses MERGE_STRONG_SIGN_IN_REQUIRED with a fixed text naming no provider and no account, and nothing is recorded; an account with none approves by emailed link or any provider sign-in on it (#9068, hrn:node:hadronmemory.com:specs:cor:aut:030:01). Source and target name the exact ordered pair. No admin substitute."
     approveMergeUsersConsent(proof: String!, source: String!, target: String!): Boolean!
     """
     Delete a user account (self-serve account deletion, Apple 5.1.1(v) /
