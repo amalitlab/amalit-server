@@ -233,6 +233,22 @@ describe('#8890 a chat started before its Channel existed is adopted on its next
     expect(engine).toBeTruthy();
   });
 
+  it('the seat is the Agent the chat list chooses, after a start and after an adoption (the list needs no seat arm)', async () => {
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const listedUnder = async (agent: string) =>
+      ((await Q.myChatsPage({}, { agentRef: agent, limit: 50 }, as(ann))).items as Array<{ loc: string }>).some((c) => c.loc === chatId);
+    const seatAgent = async () => {
+      const root = await chatNodeByLocOrThrow(db, chatId);
+      const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
+      return (await resolveChatHomeAgent(db, memory, undefined, root.id)).agent?.id;
+    };
+    expect([await seatAgent(), await listedUnder(agentId), await listedUnder(otherAgentId)]).toEqual([agentId, true, false]);
+    await unChannel(chatId);
+    await send(as(ann), chatId);
+    expect(membersOf((await channelOf(chatId))!)).toEqual([{ userId: ann }, { workerId: worker }]);
+    expect([await seatAgent(), await listedUnder(agentId), await listedUnder(otherAgentId)]).toEqual([agentId, true, false]);
+  });
+
   it('with its encrypted memory closed, the turn refuses and adopts nothing', async () => {
     const personal = await personalHome();
     await db.memory.update({ where: { id: personal }, data: { isEncrypted: true } });

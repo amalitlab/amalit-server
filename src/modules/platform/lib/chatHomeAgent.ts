@@ -170,24 +170,23 @@ export async function legacyChatHomeAgents(
  * `agentId`. Licence and install reach are NOT part of the choice (cor:acl:030:01, history survives a lapse).
  */
 export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonly string[]): Prisma.NodeWhereInput {
-  // #8890: the seated Worker first, as the turn reads it.
-  const seatedWins: Prisma.NodeWhereInput = {
-    channel: { is: { kind: 'AGENT_CHAT', members: { some: { workerId: { not: null }, removedAt: null } } } },
-  };
+  // #8890: no seat arm. A chat's seat is always the Agent this choice names: `startChat` seats a Worker of the Agent it
+  // records, and adopt-on-touch seats the Agent `resolveChatHomeAgent` answers before any seat exists, which is this order.
+  // So the turn (seat first) and the list agree, and the list keeps main's join count: a seat arm doubled the work the
+  // planner and JIT do on `myChats` (measured on #9206), with no row it would change.
   const recordedWins: Prisma.NodeWhereInput = {
     chatRootCounter: { is: { agentId: { not: null } } },
     memory: { appId: { not: null } },
   };
   return {
     OR: [
-      { channel: { is: { kind: 'AGENT_CHAT', members: { some: { removedAt: null, worker: { agentId } } } } } },
-      { AND: [{ NOT: seatedWins }, { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } }] },
+      { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } },
       {
-        AND: [{ NOT: seatedWins }, { NOT: recordedWins }],
+        NOT: recordedWins,
         memory: { OR: [{ sharedMemoryOfAgentId: agentId }, { sharedMemoryOfAgentId: null, userMemoryOfAgentId: agentId }] },
       },
       {
-        AND: [{ NOT: seatedWins }, { NOT: recordedWins }],
+        NOT: recordedWins,
         memory: { sharedMemoryOfAgentId: null, userMemoryOfAgentId: null, id: { in: [...legacyMemoryIds] } },
       },
     ],
