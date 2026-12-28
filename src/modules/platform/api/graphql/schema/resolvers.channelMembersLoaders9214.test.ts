@@ -48,7 +48,7 @@ function counted() {
   return { ops, proxy };
 }
 const ctxOf = (userId: string | undefined, extra: Record<string, unknown> = {}, client: unknown = db): Context =>
-  ({ db: client, userId, roles: ['READER'], workerCredential: null, ...extra }) as Context;
+  ({ db: client, userId, roles: ['READER'], workerCredential: null, membershipReadsCache: new Map(), ...extra }) as Context;
 
 /** What the page's fields answer for every row of the first page, the way a query would resolve them. */
 async function resolvePage(ctx: Context, first: number) {
@@ -178,12 +178,13 @@ describe('Channel member list fields are batched per request (#9214)', () => {
     const worker = await db.worker.findFirstOrThrow({ where: { agentId: privateAgent.id } });
     expect(await WorkerF.agent({ agentId: privateAgent.id, id: worker.id }, {}, asOutsider)).toMatchObject({ id: privateAgent.id });
     expect(await WorkerF.agent({ agentId: privateAgent.id, id: worker.id }, {}, asReader)).toBeNull();
-    // A copy of the context (as a transaction's) does not inherit the loaders' answers.
+    // A copy of the context (as a transaction's) loses the query memo and the loaders' answers: it reads the row itself.
     const { withoutRequestCaches } = await import('../../../../auth/lib/auth/authRequest.js');
     const counter = counted();
     const copy = withoutRequestCaches(ctxOf(reader.id, {}, counter.proxy));
     await WorkerF.agent({ agentId: orgAgent.id, id: worker.id }, {}, copy as never);
-    expect(counter.ops.filter((o) => o === 'agent.findMany').length).toBe(1);
+    expect(counter.ops.filter((o) => o === 'agent.findUnique').length).toBe(1);
+    expect(counter.ops.filter((o) => o === 'agent.findMany').length).toBe(0);
   });
 
   it('reads the caller\'s session once per request, and again for another request', async () => {
@@ -203,5 +204,49 @@ describe('Channel member list fields are batched per request (#9214)', () => {
     const other = counted();
     await Q.myChannelMembership({}, { channelRef: channel.id }, ctxOf(reader.id, { sessionId }, other.proxy));
     expect(other.ops.filter((o) => o === 'session.findUnique').length).toBe(1);
+  });
+
+  it('the licence filter still decides a Worker row the field is asked for directly', async () => {
+    await addRows(0, 4); // i=0 and i=3 are derived installs with a revoked licence; i=1 and i=2 are licensed
+    const hidden = await db.worker.findFirstOrThrow({ where: { agentId: derivedAgent.id, viaImportOfAgentId: orgAgent.id } });
+    const shown = await db.worker.findFirstOrThrow({ where: { agentId: orgAgent.id } });
+    const ctx = ctxOf(reader.id);
+    expect(await MemberF.worker({ workerId: hidden.id }, {}, ctx)).toBeNull();
+    expect(await MemberF.worker({ workerId: shown.id }, {}, ctx)).toMatchObject({ id: shown.id });
+    expect(await MemberF.worker({ workerId: 'no-such-worker' }, {}, ctx)).toBeNull();
+  });
+
+  it('a batch that failed is not remembered: the next ask sends it again', async () => {
+    const u = await db.user.create({ data: { handle: `retry-${t()}`, name: 'Retry' } });
+    const c = counted();
+    let fail = true;
+    const flaky = new Proxy(c.proxy, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        if (prop !== 'user') return v;
+        return new Proxy(v as object, {
+          get(m, op) {
+            if (op === 'findMany' && fail) return () => { fail = false; return Promise.reject(new Error('transient')); };
+            return Reflect.get(m, op);
+          },
+        });
+      },
+    });
+    const ctx = ctxOf(reader.id, {}, flaky);
+    await expect(MemberF.user({ userId: u.id }, {}, ctx)).rejects.toThrow('transient');
+    expect(await MemberF.user({ userId: u.id }, {}, ctx)).toEqual({ handle: expect.stringContaining('retry-'), displayName: 'Retry' });
+  });
+
+  it('in a mutation (no query memo on the context) each row reads the database as before, so a change in the same request shows', async () => {
+    await addRows(3, 0);
+    const c = counted();
+    const ctx = ctxOf(reader.id, { membershipReadsCache: undefined }, c.proxy);
+    const m = await db.channelMember.findFirstOrThrow({ where: { channelId: channel.id, userId: { not: null } } });
+    const before = await MemberF.user({ userId: m.userId }, {}, ctx);
+    await db.user.update({ where: { id: m.userId! }, data: { name: 'Renamed' } });
+    const after = await MemberF.user({ userId: m.userId }, {}, ctx);
+    expect(after).toEqual({ handle: before.handle, displayName: 'Renamed' });
+    expect(c.ops.filter((o) => o === 'user.findUnique').length).toBe(2);
+    expect(c.ops.filter((o) => o === 'user.findMany').length).toBe(0);
   });
 });
