@@ -43,7 +43,8 @@ import { selectsField } from '../../../../../shared/lib/selectsField.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { appendChatMessage } from '../../../lib/chatRoot.js';
+import { appendChatMessage, type ChatTxRunner } from '../../../lib/chatRoot.js';
+import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
 import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
@@ -987,6 +988,30 @@ function assertBody(body: unknown): asserts body is string {
  * is written through `chatRoot.appendChatMessage` (atomic seq, #919) as the
  * Channel's own operation, wiring a `replies-to` edge for replyToSeq.
  */
+/**
+ * #7802 PR 1 (plan revision 4, class order: authority anchors, then loc keys, then rows): the anchors a post's stamps rest on,
+ * taken BEFORE the chat-root lock. They are the set `lockStampAuthority` asks for under that lock: the App, then, as the App stands
+ * under its anchor, its organization, its owner and the caller. Taken here, that call finds them held and waits for none, so a post
+ * never holds the chat's loc keys while it waits for an anchor (which closes a cycle with a revoker holding the App anchor and an
+ * effect holding the org anchor, no hash collision needed). Every post by a person or worker takes them: a reply adds its target's
+ * author to the mentions under the lock (#1842), so which post needs them is only known there. All shared, as the stamps take them.
+ */
+async function lockPostAuthorityAnchors(ctx: Context, tx: Prisma.TransactionClient, app: AppRow): Promise<void> {
+  await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'shared');
+  const now = await tx.app.findUnique({ where: { id: app.id }, select: { organizationId: true, ownerUserId: true } });
+  if (!now) return;
+  await lockAuthorityAnchors(
+    tx,
+    [
+      { kind: 'app', id: app.id },
+      ...(now.organizationId ? [{ kind: 'org' as const, id: now.organizationId }] : []),
+      ...(now.ownerUserId ? [{ kind: 'user' as const, id: now.ownerUserId }] : []),
+      ...(ctx.userId ? [{ kind: 'user' as const, id: ctx.userId }] : []),
+    ],
+    'shared',
+  );
+}
+
 async function postToChannelRoot(
   ctx: Context,
   // #1196: null for a Channel whose host memory belongs to no App. Used only to
@@ -1061,6 +1086,13 @@ async function postToChannelRoot(
   // (a bug, a repaired-back row), the caller sees the typed refusal, never a
   // raw P2002.
   let appended: { seq: number; inserted: Date };
+  // #7802: the post's transaction takes its authority anchors first, then the chat-root lock (`lockPostAuthorityAnchors`).
+  const anchorsFirst: ChatTxRunner | undefined = !opts.system && app
+    ? (fn) => ctx.db.$transaction(async (tx) => {
+      await lockPostAuthorityAnchors(ctx, tx, app);
+      return fn(tx);
+    })
+    : undefined;
   try {
   appended = await mapChatSeqConflict(() => appendChatMessage(ctx.db, root, memEncInfo, async ({ tx, seq, msgNum }) => {
     // The Channel is re-checked LIVE under the lock (Copilot on PR #1169):
@@ -1269,7 +1301,7 @@ async function postToChannelRoot(
       });
     }
     return row.createdAt;
-  }, { asChannel: true }));
+  }, { asChannel: true, inTx: anchorsFirst }));
     } catch (e) {
       if (!(e instanceof PostRateLimited)) throw e;
       // #2014: the post is refused and nothing was stored; the alarm (once an hour) commits on its own.

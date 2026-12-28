@@ -46,7 +46,7 @@ const pidOf = async (c: Client) => Number((await c.query<{ pid: number }>('SELEC
 const post = (body: string) =>
   teamChatMutations.createTeamChatMessage({}, { appRef: app.id, body, replyToSeq: null, sessionRef: null }, ctx(manager.id));
 const settle = <T>(p: Promise<T>) => p.then((value) => ({ value }), (error: unknown) => ({ error }));
-const isDeadlock = (r: { error?: unknown }) => r.error !== undefined && /40P01|deadlock/i.test(String((r.error as Error)?.message ?? r.error));
+const isDeadlock = (r: object) => 'error' in r && /40P01|deadlock/i.test(String((r.error as Error)?.message ?? r.error));
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -83,17 +83,24 @@ async function chatKeysFree(): Promise<boolean> {
 class ProbeDone extends Error {}
 
 describe('#7802 a team chat post takes its anchors before the chat-root lock', () => {
-  it.each([
+  const anchors: Array<[string, 'app' | 'org' | 'user', () => string]> = [
+    ['the App', 'app', () => app.id],
+    ['its organization', 'org', () => org.id],
+    ['the caller', 'user', () => manager.id],
+  ];
+  const posts: Array<[string, string]> = [
     ['a post that mentions someone', 'please look @all'],
     ['a plain post, with no mention', 'a plain message'],
-  ])('%s: while the App anchor is held exclusively it waits holding no chat key, then posts', async (_label, body) => {
-    const dl = deadline(20_000);
+  ];
+  it.each(anchors.flatMap(([who, kind, id]) => posts.map(([what, body]) => [what, who, kind, id, body] as const)))(
+    '%s: while the anchor of %s is held exclusively it waits holding no chat key, then posts', async (_what, _who, kind, id, body) => {
+    const dl = deadline(15_000);
     const holder = await raw();
     const holderPid = await pidOf(holder);
     await holder.query('BEGIN');
-    await holder.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [authorityAnchorDomain('app'), app.id]);
+    await holder.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [authorityAnchorDomain(kind), id()]);
     const posted = settle(post(body));
-    // The post waits for the App anchor: it asks for it on every post, before anything else of its transaction.
+    // The post waits for that anchor: it asks for each one on every post, before anything else of its transaction.
     await waitBlocked(db, dl, { blockedBy: [holderPid] });
     // And it waits there holding none of the chat's keys: another writer of the chat is not held up behind it.
     expect(await chatKeysFree()).toBe(true);
