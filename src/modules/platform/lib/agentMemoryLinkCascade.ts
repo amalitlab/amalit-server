@@ -23,8 +23,10 @@ type Db = Pick<Prisma.TransactionClient, 'agentMemoryItem'>;
  * live before the delete committed inserts its row afterwards: the foreign key takes `FOR KEY SHARE`, which `FOR NO KEY
  * UPDATE` does not block and `FOR UPDATE` only delays, and the row it checks still exists. Such a link dangles. The reads
  * that filter on `AGENT_LINK_MEMORY_LIVE` leave it out: `Agent.memoryItems` (#8736), the App key's listing, chat retrieval
- * and chat scope (#8847), and the installed Apps' Agent links, the upload target, and the clone with its blockers (#8988). A
- * read not named here still filters on the memory's own `deletedAt` only. The backfill below removes it.
+ * and chat scope (#8847), the installed Apps' Agent links, the upload target, and the clone with its blockers (#8988), and the
+ * Agent-of-a-chat pick, the App's listed memories and the publish guards (#9075): every read that returns a link or judges what
+ * an Agent may publish. Locks and revocations see every live link row on purpose (the publish lock reads and
+ * `revokeLinksForeignToTenant`: a revocation that skipped one would leave it live). The backfill below removes it.
  */
 export async function removeAgentLinksOfMemory(tx: Db, memoryId: string): Promise<number> {
   return (await tx.agentMemoryItem.deleteMany({ where: { memoryId } })).count;

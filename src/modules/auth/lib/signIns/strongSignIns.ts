@@ -19,11 +19,14 @@ export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 
 export type SignInColumns = Pick<User, 'id' | 'identityProvider' | 'appleId' | 'googleId' | 'githubId' | 'githubUsername'>;
 
-/** GitHub sign-in also finds an account by its username, so either column is a GitHub sign-in. */
+/**
+ * GitHub sign-in also finds an account by its username, so either column is a GitHub sign-in. `!= null`: a column
+ * missing from a partial select reads as not connected, never as connected.
+ */
 const HAS: Record<SignInProvider, (u: Omit<SignInColumns, 'id' | 'identityProvider'>) => boolean> = {
-  apple: (u) => u.appleId !== null,
-  google: (u) => u.googleId !== null,
-  github: (u) => u.githubId !== null || u.githubUsername !== null,
+  apple: (u) => u.appleId != null,
+  google: (u) => u.googleId != null,
+  github: (u) => u.githubId != null || u.githubUsername != null,
 };
 
 /** The provider sign-ins connected to the account now. */

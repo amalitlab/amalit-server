@@ -28,6 +28,7 @@ import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import * as issuers from '../lib/grants/issuers.js';
 
+
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
 const REASON = 'Run the nightly <b>report</b> & mail it';
@@ -227,6 +228,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.view.summary).toBe(`Create a schedule in ${appUrn} that starts at the entry node ${entryNodeUrn}`);
     expect(p.json.view.requesterReason).toBe(REASON);
     expect(p.json.view.app.urn).toBe(appUrn);
+    // #8368: the holder by its id, the value the signature binds (cor:acl:140:09), beside its changeable name
+    expect(p.json.view.holder).toEqual({ kind: 'worker', id: workerId, name: 'gs-worker' });
     expect(p.json.view.maxUses).toBe(3);
     expect(p.json.signing.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });

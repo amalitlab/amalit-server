@@ -27,21 +27,37 @@ export interface MirrorFailureMetadata {
 }
 
 /** Own data properties only: no getters, conversion or prototype walk; throwing Proxy traps are contained. */
-function ownDataProperty(error: unknown, key: string): unknown {
+export function ownDataProperty(error: unknown, key: string): unknown {
   if ((typeof error !== 'object' || error === null) && typeof error !== 'function') return undefined;
   try { return Object.getOwnPropertyDescriptor(error, key)?.value; } catch { return undefined; }
 }
 function isBoundedInteger(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 }
-/** The origin of a native errno, read from own data fields only; the field values select a closed name and are never echoed. */
-function errnoOrigin(error: unknown): MirrorFailureOrigin | undefined {
+/**
+ * Codes only a socket or a pipe raises. A `read` or a `write` is a file system call and a socket call alike, and a socket one has no
+ * address to say so; one of these codes on it is the socket (#9076). A code the file system also raises (EACCES, EIO) is not in it.
+ */
+const SOCKET_ONLY_CODES: ReadonlySet<string> = new Set(['ECONNRESET', 'ECONNABORTED', 'ECONNREFUSED', 'EPIPE', 'ENOTCONN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN']);
+/** The error names an address, a port or any syscall: the runtime raised it, so its code is a real errno. */
+export function namesAnOrigin(error: unknown): boolean {
+  return ownDataProperty(error, 'address') !== undefined || ownDataProperty(error, 'port') !== undefined || typeof ownDataProperty(error, 'syscall') === 'string';
+}
+/**
+ * The origin of a native errno, read from own data fields only; the field values select a closed name and are never echoed. The ONE
+ * reader: the failure text (`checkoutFailureText`) and the log metadata both call it, so they cannot name two origins (#9076). An
+ * address or a port wins over the syscall, as a spawn's own syscall wins over both.
+ */
+export function errnoOrigin(error: unknown): MirrorFailureOrigin | undefined {
   const syscall = ownDataProperty(error, 'syscall');
   if (typeof syscall === 'string' && (syscall === 'spawn' || syscall.startsWith('spawn '))) return 'spawn';
   if (ownDataProperty(error, 'address') !== undefined || ownDataProperty(error, 'port') !== undefined) return 'socket';
   if (typeof syscall !== 'string') return undefined;
   if (SOCKET_SYSCALLS.has(syscall)) return 'socket';
-  if (FILESYSTEM_SYSCALLS.has(syscall)) return 'filesystem';
+  if (FILESYSTEM_SYSCALLS.has(syscall)) {
+    const code = ownDataProperty(error, 'code');
+    return (syscall === 'read' || syscall === 'write') && typeof code === 'string' && SOCKET_ONLY_CODES.has(code) ? 'socket' : 'filesystem';
+  }
   return undefined;
 }
 /** Caller supplies the fixed phase/class. The thrown value can supply only bounded numeric or closed-enum fields. */
