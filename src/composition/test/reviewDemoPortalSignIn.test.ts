@@ -124,6 +124,15 @@ describe('POST /auth/email with the demo address', () => {
 });
 
 describe('/auth/email/code', () => {
+  it('the code page takes the browser nonce as 64 hex digits only, so nothing else is ever put in its form', async () => {
+    for (const client_state of ['"><script>alert(1)</script>', 'a'.repeat(63), 'A'.repeat(64), 'a'.repeat(65)]) {
+      const res = await getCodePage({ client_state });
+      expect(res.status).toBe(400);
+      expect(await res.text()).not.toContain('<script>');
+    }
+    expect((await getCodePage({ client_state: NONCE })).status).toBe(200);
+  });
+
   it('the right code signs the existing user in to the portal browser that started, and only there', async () => {
     const user = await createDemoUser();
     const res = await submitCode(DEMO_CODE);
@@ -176,6 +185,7 @@ describe('/auth/email/code', () => {
     ['a wrong code', '999999999999', {}],
     ['an empty code', '', {}],
     ['no browser nonce', DEMO_CODE, { client_state: '' }],
+    ['a nonce that is not 64 hex digits', DEMO_CODE, { client_state: '"><script>x</script>' }],
     ['the right code without the address', DEMO_CODE, { email: '' }],
     ['the right code with another address', DEMO_CODE, { email: 'someone-else@example.test' }],
   ])('%s is one generic 400 and mints nothing', async (_label, code, overrides) => {

@@ -43,8 +43,9 @@ const portalCallbackUrl = () => new URL('/auth/callback', process.env.FRONTEND_U
 
 const localPathOr = (value: unknown, fallback: string): string => (isServerLocalPath(value) ? value : fallback);
 
-/** #505: the portal's browser nonce, without which no login handoff code may be minted. */
-const clientStateOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
+/** #505: the portal's browser nonce (64 hex, the form every other sign-in door takes), without which no login handoff code may be minted. */
+const CLIENT_STATE = /^[0-9a-f]{64}$/;
+const clientStateOf = (value: unknown): string | null => (typeof value === 'string' && CLIENT_STATE.test(value) ? value : null);
 
 export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, emailRecipientRateLimit, reviewCodeRateLimit }: EmailSendLimits): void {
   // #4675: the verification navigation may answer a refusal with the page; the API routes never do.
