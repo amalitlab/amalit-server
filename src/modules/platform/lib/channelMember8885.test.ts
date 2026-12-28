@@ -152,13 +152,24 @@ describe('#8885 a merge maps the source\'s rows to the target and keeps the furt
     expect(after[0]).toMatchObject({ id: kept.id, userId: target.id, notify: 'NONE', lastSeenSeq: 9, channelIncarnation: 9 });
   });
 
-  it('does not lose a live membership to a target that had left: the target is a member again, mark kept', async () => {
+  it('does not lose a live membership to a target who left by themselves: the target is a member again, mark kept', async () => {
     const [c, source, target] = [await channel(), await user('l-src'), await user('l-tgt')];
     await member(c.id, { userId: source.id }, { lastSeenSeq: 5 });
     await member(c.id, { userId: target.id }, { lastSeenSeq: 2, removedAt: new Date(), removedBy: target.id });
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
     const [only] = await db.channelMember.findMany();
     expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 5, removedAt: null, removedBy: null });
+  });
+
+  it('never undoes a removal someone else made: a target a moderator removed stays removed, with the further mark', async () => {
+    const [c, source, target, moderator] = [await channel(), await user('x-src'), await user('x-tgt'), await user('x-mod')];
+    await member(c.id, { userId: source.id }, { lastSeenSeq: 5 });
+    const removedAt = new Date();
+    await member(c.id, { userId: target.id }, { lastSeenSeq: 2, removedAt, removedBy: moderator.id });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const [only] = await db.channelMember.findMany();
+    expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 5, removedBy: moderator.id });
+    expect(only.removedAt).not.toBeNull();
   });
 
   it('leaves a target who is a member, and a source who had left, as the target is', async () => {
