@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { retryOnSerializationFailure, TransactionRetrySignal } from '../../../../shared/lib/serializableRetry.js';
-import { AuthoritySnapshotStale, authorityAnchorDomain, lockAuthorityAnchors, lockAuthorityAnchorsMixed } from './authorityAnchors.js';
+import { AuthoritySnapshotStale, authorityAnchorDomain, lockAuthorityAnchors, lockAuthorityAnchorsMixed, type AuthorityAnchor } from './authorityAnchors.js';
 
 describe('authorization anchor locks', () => {
   it.each(['org', 'memory', 'app', 'user', 'connection', 'agent', 'invitation'] as const)(
@@ -33,6 +33,24 @@ describe('authorization anchor locks', () => {
       await Promise.allSettled([grant, revoke]);
     }
     expect(revoked).toBe(true);
+  });
+});
+
+describe('authorityAnchorDomain', () => {
+  // The one acquisition order rests on every kind having its own domain key, `hashtext('authorization:<kind>')`. A Record over the
+  // kind union is the list: a kind added to the union is a type error here until it is listed, so the pin cannot miss it.
+  const KINDS: Record<AuthorityAnchor['kind'], true> = { org: true, memory: true, app: true, user: true, connection: true, invitation: true, agent: true };
+
+  it('gives every kind its own hashtext key, so two kinds never share a domain', async () => {
+    const kinds = Object.keys(KINDS) as Array<AuthorityAnchor['kind']>;
+    const keys = new Map<number, string>();
+    for (const kind of kinds) {
+      const [row] = await db.$queryRaw<Array<{ key: number }>>`SELECT hashtext(${authorityAnchorDomain(kind)})::int AS key`;
+      expect(keys.get(row.key), `${kind} shares its domain key with ${keys.get(row.key)}`).toBeUndefined();
+      keys.set(row.key, kind);
+    }
+    expect(keys.size).toBe(kinds.length);
+    expect(kinds).toHaveLength(7);
   });
 });
 
