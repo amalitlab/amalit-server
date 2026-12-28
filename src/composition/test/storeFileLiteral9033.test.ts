@@ -109,7 +109,7 @@ describe('the reference node of a stored file is literal (#9033)', () => {
     const served = await readGraphql(w.ctx, 'files:one');
     expect(served.content).toBe(row.content);
     const mcp = await readMcp(w.ctx.userId!, 'files:one');
-    expect(mcp).toContain(JSON.stringify(row.content).slice(1, -1));
+    expect(mcp).toContain(row.content);
     if (spliced) { expect(served.content).not.toContain(spliced); expect(mcp).not.toContain(spliced); }
   });
 
