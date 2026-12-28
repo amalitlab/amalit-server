@@ -358,8 +358,9 @@ const READ_DOORS: Door[] = [
   g('questions(logRef)', 'query($r: ID) { questions(logRef: $r) { total items { id title } } }', (t) => ({ r: node(t, 'questions') })),
   g('channelMessages', 'query($r: ID!) { channelMessages(channelRef: $r) { total items { seq body } } }', (t) => ({ r: t.channelId })),
   // #8888: the caller's own member row; the owner reaches her Channel (her row, or null), a stranger gets the no-match answer.
+  // The field is nullable, so a refusal also carries `"myChannelMembership":null`: reaching is that answer with no error.
   g('myChannelMembership', 'query($r: ID!) { myChannelMembership(channelRef: $r) { id } }', (t) => ({ r: t.channelId }),
-    { reach: (out) => /"myChannelMembership":(null|\{"id")/.test(out) }),
+    { reach: (out) => !out.includes('"errors"') && /"myChannelMembership":(null|\{"id")/.test(out) }),
   g('channelMessageSearch', 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', (t) => ({ r: t.channelId }),
     { reach: (out) => out.includes('"nodeId"') }),
   g('chatHistory', 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', (t) => ({ r: t.chatId })),
