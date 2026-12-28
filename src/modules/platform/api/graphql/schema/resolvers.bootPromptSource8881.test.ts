@@ -419,6 +419,7 @@ describe('#8881 the App-level write takes the pair\'s locks in the bind\'s order
   });
 
   it('a move into the pair waits for the pair lock an App-level write holds, then adopts the pointer that write committed', async () => {
+    const iris = await worker('Iris', 10);
     const first = await appCompile();
     const mem2 = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'b-sys', urn: 'ps8881:b-sys', organizationId: orgId } });
     const other = await db.agent.create({ data: { id: generateId(), name: 'Bea', urn: 'ps8881:bea', organizationId: orgId, systemMemoryId: mem2.id, personaRole: 'engineer' } });
@@ -426,10 +427,12 @@ describe('#8881 the App-level write takes the pair\'s locks in the bind\'s order
     await createDbAppAgent(db, appId, other.id);
     const mover = await worker('Mover', 4, other.id);
     const second = await compiledInInstall('boot:other', 'SECOND text');
-    // The target pair has no Worker, so its App pointer is the old home: an App-level write holds the pair lock and moves it.
+    // The Workers' half of an App-level write: the pair lock, then the pair's APP Workers (marked as the App-level writer). It locks
+    // no AppAgent row (a derived install has none), so only the move's own pair lock makes it wait.
     const release = await holding(async (tx) => {
       await lockInstallWorkers(tx, appId, agent.id);
-      await tx.appAgent.update({ where: { appId_agentId: { appId, agentId: agent.id } }, data: { bootPromptNodeId: second, bootPromptUrn: 'x' } });
+      await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', 'on', true)`;
+      await tx.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${second}, boot_prompt_urn = 'x' WHERE id = ${iris}`;
     });
     let done = false;
     const moving = M.changeWorkerAgent(null, { workerRef: mover, agentRef: agent.id }, ctx()).then(() => { done = true; });
