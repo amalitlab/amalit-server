@@ -83,6 +83,32 @@ describe('connect', () => {
     expect((await row(id)).googleId).toBeNull();
   });
 
+  it('attaches nothing once the started connection has expired, or the account got that provider meanwhile', async () => {
+    const id = await user({ appleId: 'a-1' });
+    const expire = () => db.$executeRaw`UPDATE provider_link_legs SET created_at = created_at - interval '1 hour', expires_at = expires_at - interval '1 hour'`;
+    const start = async (name: string) => {
+      await fresh(id, 'apple');
+      expect(await beginConnect(db, { userId: id, provider: 'google', browserNonceHash: BROWSER, legBrowserNonceHash: h(name) })).toEqual({ ok: true });
+      return () => recordConnectCallback(db, { legBrowserNonceHash: h(name), provider: 'google', subject: 'g-late' });
+    };
+    const late = await start('late-callback');
+    await expire();
+    expect(await late()).toBe('refused');
+
+    const confirmLate = await (await start('late-confirm'))();
+    if (typeof confirmLate === 'string') throw new Error(confirmLate);
+    await expire();
+    expect(await finishConnect(db, { legSecret: confirmLate.legSecret, legBrowserNonceHash: h('late-confirm'), provider: 'google' }))
+      .toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+
+    const overtaken = await (await start('overtaken'))();
+    if (typeof overtaken === 'string') throw new Error(overtaken);
+    await db.user.update({ where: { id }, data: { googleId: 'g-first' } });
+    expect(await finishConnect(db, { legSecret: overtaken.legSecret, legBrowserNonceHash: h('overtaken'), provider: 'google' }))
+      .toEqual({ refused: 'ALREADY_CONNECTED' });
+    expect((await row(id)).googleId).toBe('g-first');
+  });
+
   it('refuses without a fresh sign-in, with one from another browser, or with one of another account', async () => {
     const id = await user({ appleId: 'a-1' });
     const other = await user({ appleId: 'a-2' });
@@ -194,6 +220,13 @@ describe('disconnect', () => {
     await fresh(id, 'github');
     expect(await disconnect(id, 'github')).toEqual({ ok: true });
     expect(await row(id)).toMatchObject({ githubId: null, githubUsername: null });
+  });
+
+  it('takes a GitHub username alone as a GitHub sign-in, because it signs in', async () => {
+    const id = await user({ githubUsername: 'only9061', email: 'v@example.test' });
+    await fresh(id, 'github');
+    expect(await disconnect(id, 'github')).toEqual({ ok: true });
+    expect((await row(id)).githubUsername).toBeNull();
   });
 
   it('two concurrent removals never leave the account with no way in', async () => {

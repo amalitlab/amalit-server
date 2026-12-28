@@ -14,6 +14,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from '../lib/passkeys/freshSignIn.js';
 import { mountProviderSignInRoutes } from './providerSignInRoutes.js';
 import { mountSignInLinkRoutes, signInPages } from './signInLinkRoutes.js';
+import { connectableProviders } from '../lib/signIns/waysIn.js';
 
 const ORIGIN = 'https://sign.example.test';
 const PORTAL = 'https://portal.example.test';
@@ -150,6 +151,24 @@ describe('connect', () => {
     await me.send('GET', `${CONNECT}?account=${id}`);
     expect((await me.send('POST', CONNECT, { origin: 'https://evil.example' })).status).toBe(403);
     expect(await db.providerLinkLeg.count()).toBe(0);
+  });
+
+  it('asks for no confirmation when the page was not told which account', async () => {
+    expect((await new Browser().send('GET', CONNECT)).text).toContain('signIn=account_mismatch');
+  });
+
+  it('refuses the confirming request from another origin', async () => {
+    const id = await user('ana', { appleId: 'a-1' });
+    const me = await new Browser().confirm(id);
+    await me.send('GET', `${CONNECT}?account=${id}`);
+    await callback(me, await me.send('POST', CONNECT));
+    expect((await me.send('POST', `${CONNECT}/confirm`, { origin: 'https://evil.example' })).text).toContain('signIn=fresh_sign_in_required');
+    expect(await googleIdOf(id)).toBeNull();
+  });
+
+  it('offers nothing to connect while the fresh sign-in is not served', () => {
+    vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+    expect(connectableProviders()).toEqual([]);
   });
 
   it('serves no GitHub page, and publishes only the addresses it serves', async () => {
