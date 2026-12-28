@@ -24,6 +24,7 @@ import { backfillDerivedInstallWorkers } from '../../../lib/derivedInstallWorker
 import { publishAgentImport } from '../../../controller/operations/publishAgentImport.js';
 import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 import { grantLiveSql } from '../../../lib/grants/live.js';
+import { workerKind } from './resolvers.urnKinds.js';
 import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
@@ -248,6 +249,30 @@ describe('an Agent soft delete retires its Workers for good (AGENT_DELETED)', ()
   });
 });
 
+describe('deleteAgent takes the App rows before the Agent row (security review of #9144)', () => {
+  it('while another transaction holds the App row, the delete has not yet locked the Agent row (the order a reinstall takes)', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await licence(b.id);
+    await publish(p.id, b.id);
+    await removeImport(p.id, b.id); // stranded: the Agent is installed nowhere, so the delete is allowed and its Worker is live
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let deleted: Promise<string> | undefined;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR NO KEY UPDATE`;
+      deleted = codeOf(M.deleteAgent({}, { ref: b.id }, ctx()));
+      await new Promise((r) => setTimeout(r, 500));
+      // A delete that had taken the Agent row first would hold it FOR SHARE here, and this NOWAIT lock would fail.
+      await tx.$queryRaw`SELECT id FROM agents WHERE id = ${b.id} FOR NO KEY UPDATE NOWAIT`;
+      release();
+    });
+    await gate;
+    expect(await deleted).toBe('OK');
+    expect(await db.worker.count({ where: { agentId: b.id, retiredAt: null } })).toBe(0);
+  });
+});
+
 describe('App uninstall and reinstall (cor:dmo:050:21)', () => {
   it('retires no Worker: row-installed and derived Workers are the same non-retired rows after the reinstall', async () => {
     const [p, b] = [await agent('Parent'), await agent('Beta')];
@@ -315,6 +340,35 @@ describe('an unlicensed derived Worker is a row that an ordinary reader does not
     expect(await codeOf(Q.worker({}, { ref: generateId() }, asReader))).toBe('WORKER_NOT_FOUND');
   });
 
+  it('it stays hidden after its edge is removed (stranded, still nameless): the staff list, the by-id read and resolveUrn (#9144 review)', async () => {
+    const { p, b, w } = await unlicensedDerived();
+    await removeImport(p.id, b.id);
+    expect((await read(w.id)).strandedAt).not.toBeNull();
+    const asReader = ctx(reader.id);
+    expect((await Q.workers({}, { appRef: app.id, includeRetired: true }, asReader)).items.map((x: { id: string }) => x.id)).not.toContain(w.id);
+    expect(await codeOf(Q.worker({}, { ref: w.id }, asReader))).toBe('WORKER_NOT_FOUND');
+    expect(await workerKind.resolveForCaller(asReader, { baseUrn: w.id } as never)).toBeNull();
+  });
+
+  it('resolveUrn\'s worker arm answers null for it and resolves a licensed one', async () => {
+    const { w } = await unlicensedDerived();
+    expect(await workerKind.resolveForCaller(ctx(reader.id), { baseUrn: w.id } as never)).toBeNull();
+    const [p2, b2] = [await agent('Parent2'), await agent('Beta2')];
+    await install(p2.id);
+    await licence(b2.id);
+    await publish(p2.id, b2.id);
+    const [w2] = await liveOf(b2.id);
+    expect(await workerKind.resolveForCaller(ctx(reader.id), { baseUrn: w2.id } as never)).toMatchObject({ kind: 'worker', id: w2.id });
+  });
+
+  it('the team reads do not show it: teamRoster, teamHealth, teamComposition, teamWorkerLoad (BLIND, #9144)', async () => {
+    const { w } = await unlicensedDerived();
+    const asReader = ctx(reader.id);
+    for (const q of ['teamRoster', 'teamHealth', 'teamComposition'])
+      expect(JSON.stringify(await Q[q]({}, { appRef: app.id }, asReader))).not.toContain(w.id);
+    expect(await codeOf(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: w.id }, asReader))).toBe('WORKER_NOT_FOUND');
+  });
+
   it('a licensed one is shown, and so is a stranded named Worker the App\'s own people cast (not an unlicensed derived install)', async () => {
     const [p, b] = [await agent('Parent'), await agent('Beta')];
     await install(p.id);
@@ -325,6 +379,9 @@ describe('an unlicensed derived Worker is a row that an ordinary reader does not
     expect((await Q.workers({}, { appRef: app.id }, asReader)).items.map((x: { id: string }) => x.id)).toContain(w.id);
     expect((await Q.worker({}, { ref: w.id }, asReader)).id).toBe(w.id);
     await removeImport(p.id, b.id);
+    // stranded and still nameless: the platform's own, hidden (Leander, #9144); once the App's people name it, it is theirs and shown
+    expect((await Q.workers({}, { appRef: app.id }, asReader)).items.map((x: { id: string }) => x.id)).not.toContain(w.id);
+    await db.worker.update({ where: { id: w.id }, data: { name: 'Cast', slug: 'cast' } });
     expect((await Q.workers({}, { appRef: app.id }, asReader)).items.map((x: { id: string }) => x.id)).toContain(w.id);
   });
 

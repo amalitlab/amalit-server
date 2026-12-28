@@ -1153,6 +1153,8 @@ export const agentMutations = {
         }
         let lockedMemoryIds: string[] = [];
         if (visibility === 'PUBLIC') {
+          // #9075, left on purpose: this chooses WHICH memories to lock before publishing and returns nothing, so it sees every live
+          // link row (a link to a memory of a soft-deleted organization included): locking one row more is harmless.
           const linked = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1225,6 +1227,7 @@ export const agentMutations = {
           // narrowing of that new memory). The suite stays green without it;
           // the hole it closes is a PUBLIC agent linked to non-public
           // knowledge.
+          // #9075, left on purpose: the same set as the first read (every live link row), compared with it; see above.
           const afterLock = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1478,6 +1481,10 @@ export const agentMutations = {
       const agent = await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      // #8878 (security review of #9144): the Apps holding a live Worker of this Agent are anchored with it, so `withAuthorizedTx` takes
+      // their rows (app, rank 2) BEFORE the Agent row (rank 4), the order an App reinstall takes them in (App row, then Agent rows).
+      // Reaching the App rows only after the Agent row was held crossed that order and deadlocked against a reinstall.
+      const workerApps = (await ctx.db.worker.findMany({ where: { agentId: id, retiredAt: null }, select: { appId: true }, distinct: ['appId'] })).map((w) => w.appId);
       // Soft-delete the agent and its owned system memory (if any) in the
       // same pass. System memories are owned by the agent and cannot be
       // detached, so deleting the agent is the only way they get cleaned up.
@@ -1485,6 +1492,7 @@ export const agentMutations = {
       // Question containment is checked in the same transaction.
       await withAuthorizedTx(ctx, [
         { kind: 'agent', id },
+        ...workerApps.map((appId) => ({ kind: 'app' as const, id: appId })),
         ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
         ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
         ...(agent.systemMemoryId ? [{ kind: 'memory' as const, id: agent.systemMemoryId }] : []),
@@ -1505,7 +1513,7 @@ export const agentMutations = {
         // deleted parent never witnesses a derived install there; pinned in resolvers.agentUninstallDeparture4172.test.ts.
         await tx.agent.update({ where: { id }, data: { deletedAt } });
         // #8878 (#6382 W5): its Workers are retired for good (AGENT_DELETED), under a retirement's locks, before the grant rows below.
-        const retiredWorkers = await retireWorkersOfDeletedAgent(tx, { agentId: id, byUserId: ctx.userId ?? null });
+        const retiredWorkers = await retireWorkersOfDeletedAgent(tx, { agentId: id, byUserId: ctx.userId ?? null, anchoredAppIds: new Set(workerApps) });
         // #3690 / ruling 0259: any agent delete, soft delete included, is a departure. No FK action fires on a soft delete, so the grants
         // the agent HOLDS end here, after the `agents FOR UPDATE` lock (afterLock below): the grant row lock is the last one.
         await endHeldGrants(tx, 'agent', id, 'AGENT_DELETED');
@@ -1522,6 +1530,8 @@ export const agentMutations = {
         // the same SHARE row locks concurrently. Memory precedes Agent, as in
         // publication/attachment; set-base and install/import writers share Agent.
         lockMode: 'exclusive', allowDeletedMemory: true,
+        // The Apps anchored for their Workers' sake may be uninstalled or deleted: their Workers are retired all the same.
+        allowInactiveApp: true,
         afterLock: async tx => {
           if (agent.systemMemoryId) {
             await tx.$queryRaw`SELECT id FROM memories WHERE id = ${agent.systemMemoryId} FOR UPDATE`;

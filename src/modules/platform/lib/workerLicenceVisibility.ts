@@ -6,8 +6,8 @@
  * the Worker doors that exist today; the doors the later slices add apply it too (W6a, plan 4.4). Who manages the App sees such a
  * Worker only when Holger rules it (Q17); until then nobody does.
  *
- * A Worker is hidden when it carries an importer marker, is not stranded, and the pair is not licensed-installed, and it is capacity
- * of the install (not retired) or nameless (the platform's own, which names nothing but the other Agent). A stranded Worker is the App's
+ * A Worker is hidden when it carries an importer marker, and the pair is not licensed-installed, and it is nameless (the platform's own,
+ * which names nothing but the other Agent, stranded or retired or not) or capacity of the install (not stranded, not retired). A stranded Worker is the App's
  * own team member left behind by an import's removal (QAGL = b); a retired named one is that member's history. Neither is shown or
  * hidden by this predicate.
  */
@@ -18,10 +18,11 @@ type Db = Pick<PrismaClient, 'app' | 'appAgent' | 'agentImport' | 'organization'
 
 type Candidate = { id: string; appId: string; agentId: string };
 
+// A nameless Worker is the platform's own whatever its state (stranded, retired): it names nothing but the other Agent. A named one is
+// hidden only while it is capacity of the install (not stranded, not retired).
 const candidateWhere: Prisma.WorkerWhereInput = {
   viaImportOfAgentId: { not: null },
-  strandedAt: null,
-  OR: [{ retiredAt: null }, { name: null }],
+  OR: [{ name: null }, { strandedAt: null, retiredAt: null }],
 };
 
 /** The ids among an App's Workers that an ordinary reader must not see (see the file comment). */

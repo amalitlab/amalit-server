@@ -252,14 +252,19 @@ export async function reconcileAppInstallWorkers(tx: Tx, args: { appId: string; 
  *
  * Takes, per App in id order, a retirement's locks in `retireWorker`'s order (the stop fence, the reports-to graph, the App
  * tickers), then the install structure and the pair lock, before the pair's Worker rows. The caller ends the returned Workers'
- * grants last, with `endRetiredWorkersGrants`.
+ * grants last, with `endRetiredWorkersGrants`. `anchoredAppIds` are the Apps whose rows the caller already holds (see the lock-order
+ * note in the loop); the Apps are taken in id order, after the Agent row only for the `lockAppInstallation` re-take, a no-wait.
  */
-export async function retireWorkersOfDeletedAgent(tx: Tx, args: { agentId: string; byUserId: string | null }): Promise<string[]> {
+export async function retireWorkersOfDeletedAgent(tx: Tx, args: { agentId: string; byUserId: string | null; anchoredAppIds: ReadonlySet<string> }): Promise<string[]> {
   const { agentId } = args;
   const apps = await tx.worker.findMany({ where: { agentId, retiredAt: null }, select: { appId: true }, distinct: ['appId'], orderBy: { appId: 'asc' } });
   const retired: string[] = [];
   const now = new Date();
   for (const { appId } of apps) {
+    // Lock order (#9144 security review): the caller took every App row before the Agent row (`deleteAgent` anchors them), the order
+    // an App reinstall takes them in. An App this Agent got a live Worker in since is not held, and taking its row now, after the
+    // Agent row, would cross that order: refuse, the delete retries.
+    if (!args.anchoredAppIds.has(appId)) throw new Error('Agent Workers changed; retry the deletion');
     await lockStopFence(tx, appId, 'exclusive');
     await lockAppReportsTo(tx, appId);
     await lockAppTickers(tx, appId);
