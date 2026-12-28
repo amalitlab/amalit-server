@@ -262,13 +262,13 @@ describe('which fresh sign-in can confirm a change', () => {
     expect(await disconnect(id, 'google')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
   });
 
-  it('takes only a counting provider while the account has one', async () => {
+  it('takes only a strong sign-in while the account has one', async () => {
     const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 's@example.test', identityProvider: 'GOOGLE' });
     await record(id, 'apple', 'emailed_link');
     await fresh(id, 'apple');
     expect(await disconnect(id, 'apple')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
-    await fresh(id, 'google', h('counting'));
-    expect(await disconnect(id, 'apple', h('counting'))).toEqual({ ok: true });
+    await fresh(id, 'google', h('strong'));
+    expect(await disconnect(id, 'apple', h('strong'))).toEqual({ ok: true });
   });
 
   it('takes the weaker provider itself when the account has no stronger one', async () => {

@@ -4,7 +4,8 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { LinkProvider } from './records.js';
-import { anotherWayIn, connectableProviders, connectedProviders, emailIsAWayIn } from './waysIn.js';
+import { connectedSignIns } from './strongSignIns.js';
+import { anotherWayIn, connectableProviders, emailIsAWayIn } from './waysIn.js';
 
 const PUBLIC_NAME = { apple: 'APPLE', google: 'GOOGLE', github: 'GITHUB' } as const satisfies Record<LinkProvider, string>;
 
@@ -20,7 +21,7 @@ export async function readMySignIns(db: PrismaClient, userId: string) {
   });
   const addedAt = new Map(user.providerSignInRecords.map((r) => [r.provider, r.addedAt]));
   return {
-    signIns: connectedProviders(user).map((p) => {
+    signIns: connectedSignIns(user).map((p) => {
       const canDisconnect = anotherWayIn(user, p);
       return {
         provider: PUBLIC_NAME[p], addedAt: addedAt.get(p) ?? null, canDisconnect,

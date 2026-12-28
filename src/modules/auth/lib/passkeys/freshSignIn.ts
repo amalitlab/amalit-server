@@ -101,20 +101,20 @@ export async function confirmFreshSignIn(
  * anchor for `actingUserId` and rechecked the live user; this takes no anchor and starts no transaction. It spends
  * the newest qualifying row: same browser, the acting user's own (Ruth's §10 condition 4), confirmed, unspent, at
  * most 10 minutes after its identity proof by the database clock now. A magic link never counts for `revoke`. For
- * connecting or removing a sign-in, `counting` is the account's sign-ins that count, read by the caller under the
+ * connecting or removing a sign-in, `strong` is the account's strong sign-ins, read by the caller under the
  * anchor: only those qualify, or any method when it is empty; unread (absent), a magic link does not qualify. Null is
  * the one uniform refusal; the caller must not distinguish its causes to the client.
  */
 export async function consumeFreshSignIn(
   tx: Prisma.TransactionClient,
-  input: { browserNonceHash: string; actingUserId: string; purpose: FreshSignInPurpose; counting?: readonly FreshSignInMethod[] },
+  input: { browserNonceHash: string; actingUserId: string; purpose: FreshSignInPurpose; strong?: readonly FreshSignInMethod[] },
 ): Promise<{ id: string; method: FreshSignInMethod } | null> {
   if (!HEX64.test(input.browserNonceHash)) return null;
   const providers: readonly FreshSignInMethod[] = ['github', 'google', 'apple'];
   const any: readonly FreshSignInMethod[] = [...providers, 'email'];
   const allowed = input.purpose === 'register' || input.purpose === 'end-window' ? any
-    : input.purpose === 'revoke' || input.counting === undefined ? providers
-      : input.counting.length === 0 ? any : input.counting;
+    : input.purpose === 'revoke' || input.strong === undefined ? providers
+      : input.strong.length === 0 ? any : input.strong;
   const rows = await tx.$queryRaw<Array<{ id: string; method: FreshSignInMethod }>>`UPDATE fresh_sign_ins
      SET consumed_at = clock_timestamp() AT TIME ZONE 'UTC', consumed_for = ${input.purpose}
    WHERE id = (

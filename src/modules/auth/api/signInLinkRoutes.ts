@@ -31,7 +31,8 @@ import { signingSurfacePolicy } from '../lib/signing/surface.js';
 import {
   beginConnect, disconnectSignIn, finishConnect, recordConnectCallback, type ConnectProvider, type SignInLinkRefusal,
 } from '../lib/signIns/signInLinks.js';
-import { countingProviders, anotherWayIn, connectableProviders, connectedProviders } from '../lib/signIns/waysIn.js';
+import { anotherWayIn, connectableProviders } from '../lib/signIns/waysIn.js';
+import { connectedSignIns, signInIsEnough, strongSignIns } from '../lib/signIns/strongSignIns.js';
 import { LINK_PROVIDERS, type LinkProvider } from '../lib/signIns/records.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { LAST_WAY_IN_REASON } from '../lib/signIns/mySignIns.js';
@@ -209,10 +210,9 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
       const hash = browserHash(req);
       const live = hash ? await peekFreshSignInUser(db, { browserNonceHash: hash }) : null;
       const user = live ? await db.user.findFirst({ where: { id: live.userId, deletedAt: null } }) : null;
-      // While the account has a sign-in that counts, only one of those confirms a change (cor:aut:030:01).
-      const counting = user ? await countingProviders(db, user) : [];
-      if (user && live && counting.length > 0 && !(counting as readonly string[]).includes(live.method)) {
-        return void ownProvidersOnly(res, title, `${step}-${provider}` as NextPage, counting);
+      // While the account has a strong sign-in, only a strong one confirms a change (cor:aut:030:01).
+      if (user && live && !await signInIsEnough(db, user, live.method)) {
+        return void ownProvidersOnly(res, title, `${step}-${provider}` as NextPage, await strongSignIns(db, user));
       }
       if (!user) {
         return void send(res, title, `<main data-page="sign-ins">
@@ -224,7 +224,7 @@ ${backLink()}
       }
       const account = asked ?? accountCookie(req);
       if (account !== user.id) return void resultPage(res, 'account_mismatch', provider);
-      const connected = connectedProviders(user).includes(provider);
+      const connected = connectedSignIns(user).includes(provider);
       if (step === 'connect' && connected) return void resultPage(res, 'already_connected', provider);
       if (step === 'disconnect' && !connected) return void resultPage(res, 'not_connected', provider);
       if (step === 'disconnect' && !anotherWayIn(user, provider)) return void resultPage(res, 'last_way_in', provider);

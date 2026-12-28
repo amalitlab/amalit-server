@@ -5,23 +5,13 @@
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { FreshSignInMethod } from '../passkeys/freshSignIn.js';
+import { isStrongSignIn, SIGN_IN_PROVIDERS, type SignInProvider } from './strongSignIns.js';
 
 /** The providers, in the order `mySignIns` lists them. */
-export const LINK_PROVIDERS = ['apple', 'google', 'github'] as const;
-export type LinkProvider = (typeof LINK_PROVIDERS)[number];
+export const LINK_PROVIDERS = SIGN_IN_PROVIDERS;
+export type LinkProvider = SignInProvider;
 
 export type SignInVia = 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown';
-
-/**
- * Whether a provider sign-in is as strong as a provider check (QAJX = as-email, QAJV = creating): it made the account,
- * or was connected after a sign-in that counts. The record decides. With no record ('unknown'), only the kind of
- * provider that made the account counts. One that does not count still signs in; it confirms no more than an emailed
- * link does.
- */
-export function signInCounts(addedVia: string | undefined, provider: LinkProvider, identityProvider: string | null): boolean {
-  if (addedVia === undefined || addedVia === 'unknown') return identityProvider === provider.toUpperCase();
-  return addedVia === 'signup' || addedVia === 'provider_fresh_sign_in';
-}
 
 /** Record that `provider` came to the account now, replacing what an earlier stay of the same provider left. */
 export async function recordSignIn(
@@ -69,7 +59,7 @@ export async function connectedVia(
     where: { userId_provider: { userId: input.userId, provider: input.method } },
     select: { addedVia: true },
   });
-  if (!signInCounts(helper?.addedVia, input.method, identityProvider)) return 'helped';
+  if (!isStrongSignIn(helper?.addedVia, input.method, identityProvider)) return 'helped';
   // With no record, the strength comes from identityProvider alone, and a past merge may have filled that in: the
   // account was a merge target of one with the same value, or of one that says nothing any more (erased). Such a sign-in
   // still confirms a change, but what is added with its help is stored for good, so it takes the stricter reading.
