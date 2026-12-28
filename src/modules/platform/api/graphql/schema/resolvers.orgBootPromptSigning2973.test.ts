@@ -15,6 +15,7 @@ import { clearSignatureVerifyCache } from '../../../../auth/lib/signing/verify.j
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from '../../../../core/lib/signing/requests.js';
 import { dbNowMs, mintSigningPreviewToken, SIGNING_PREVIEW_TOKEN_TTL_MS } from '../../../lib/bootPrompt/signingSwitch.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -81,7 +82,8 @@ async function installed(agentName: string, content: string, opts: { sign?: bool
   await db.appAgent.create({ data: { appId: app.id, agentId } as never });
   const nodeId = await compiledIn(memoryId, agentId, content);
   if (opts.sign) await sign(nodeId, memoryId, { firstWindow: opts.pending });
-  await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId } }, data: { bootPromptNodeId: nodeId, bootPromptUrn: `u:${nodeId}` } });
+  // #8881: the App-level pointer lives on the pair's Workers (the install's own Worker, source APP) and in its old home.
+  await setAppBootPromptPointer(db, app.id, agentId, nodeId, `u:${nodeId}`);
   return { agentId, nodeId, memoryId };
 }
 
@@ -209,12 +211,13 @@ describe('the preview', () => {
     const { agentId: foreignAgent, memoryId: foreignMem } = await mkAgent('Shared', other);
     const foreignNode = await compiledIn(foreignMem, foreignAgent, 'foreign v1');
     await db.appAgent.create({ data: { appId: app.id, agentId: foreignAgent } as never });
-    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: foreignAgent } }, data: { bootPromptNodeId: foreignNode, bootPromptUrn: `u:${foreignNode}` } });
+    await setAppBootPromptPointer(db, app.id, foreignAgent, foreignNode, `u:${foreignNode}`);
     // The other organisation's OWN App and its prompt are not this organisation's to see.
     const otherApp = await db.app.create({ data: { id: generateId(), organizationId: other.id, name: 'Theirs', urn: `${other.urn}:theirs` } });
     const { agentId: theirAgent, memoryId: theirMem } = await mkAgent('Theirs', other);
     const theirNode = await compiledIn(theirMem, theirAgent, 'theirs');
-    await db.appAgent.create({ data: { appId: otherApp.id, agentId: theirAgent, bootPromptNodeId: theirNode, bootPromptUrn: `u:${theirNode}` } as never });
+    await db.appAgent.create({ data: { appId: otherApp.id, agentId: theirAgent } as never });
+    await setAppBootPromptPointer(db, otherApp.id, theirAgent, theirNode, `u:${theirNode}`);
     const p = await preview();
     expect(p.rows.map((r: any) => r.agentId)).toEqual([foreignAgent]);
     expect(p.rows[0]).toMatchObject({ appId: app.id, state: 'UNSIGNED_STOPS' });
