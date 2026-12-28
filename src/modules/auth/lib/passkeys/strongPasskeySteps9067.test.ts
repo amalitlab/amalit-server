@@ -127,6 +127,25 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       });
     }
 
+    it('the same account cannot end a window with it either (end-window and its preview)', async () => {
+      ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', null]] });
+      const id = await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true, registrationMethod: 'github' });
+      await mergedInto(ana, 'GOOGLE');
+      await idp(ana, 'google');
+      expect(isNotStrong(await previewWindowEnd(db, { signInBrowserHash: h(S) }))).toBe(true);
+      expect(isNotStrong(await endWindowEarly(db, { signInBrowserHash: h(S) }))).toBe(true);
+      expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id } })).windowOutcome).toBeNull();
+    });
+
+    it('a first passkey registered with it is recorded as an emailed link\'s', async () => {
+      ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', null]] });
+      await mergedInto(ana, null);
+      const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
+      await idp(ana, 'google');
+      await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S) });
+      expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('email');
+    });
+
     it('a recorded signup sign-in stays strong after a merge', async () => {
       ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
       await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });

@@ -10,6 +10,7 @@
  * still has a passkey they hold, or support).
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { mergeMayHaveFilledIdentityProvider } from './records.js';
 import { strongSignIns, type SignInProvider } from './strongSignIns.js';
 
 export const SIGN_IN_NOT_STRONG = 'SIGN_IN_NOT_STRONG';
@@ -39,10 +40,7 @@ export async function strongProviders(db: Prisma.TransactionClient | PrismaClien
     return via === undefined || via === 'unknown';
   });
   if (unrecorded.length === 0) return strong;
-  const merged = await db.userMerge.findFirst({
-    where: { targetUserId: userId, source: { OR: [{ identityProvider: user.identityProvider }, { identityProvider: null }] } },
-    select: { sourceUserId: true },
-  });
+  const merged = await mergeMayHaveFilledIdentityProvider(db, userId, user.identityProvider);
   return merged ? strong.filter((p) => !unrecorded.includes(p)) : strong;
 }
 

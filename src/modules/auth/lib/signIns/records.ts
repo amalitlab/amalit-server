@@ -3,7 +3,7 @@
  * account. Every path that connects, carries over or removes a provider id keeps these rows. A sign-in with no row is
  * one that was there before rows were kept: no date, and how it came is unknown.
  */
-import type { Prisma } from '../../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient, User } from '../../../../generated/prisma/index.js';
 import type { FreshSignInMethod } from '../passkeys/freshSignIn.js';
 import { isStrongSignIn, SIGN_IN_PROVIDERS, type SignInProvider } from './strongSignIns.js';
 
@@ -48,6 +48,21 @@ export async function forgetSignIns(
   await tx.providerSignInRecord.deleteMany({ where: { userId, provider: { in: [...providers] } } });
 }
 
+/**
+ * Whether a past merge may have filled in the account's `identity_provider`: it was the target of one whose source had the
+ * same value, or none any more (erased). The ONE reading, for `connectedVia` and for the passkey steps (#9067).
+ */
+export async function mergeMayHaveFilledIdentityProvider(
+  tx: Prisma.TransactionClient | PrismaClient,
+  userId: string,
+  identityProvider: User['identityProvider'],
+): Promise<boolean> {
+  return (await tx.userMerge.findFirst({
+    where: { targetUserId: userId, source: { OR: [{ identityProvider }, { identityProvider: null }] } },
+    select: { sourceUserId: true },
+  })) !== null;
+}
+
 /** How a sign-in connected with this fresh sign-in came to the account. */
 export async function connectedVia(
   tx: Prisma.TransactionClient,
@@ -63,9 +78,6 @@ export async function connectedVia(
   // With no record, the strength comes from identityProvider alone, and a past merge may have filled that in: the
   // account was a merge target of one with the same value, or of one that says nothing any more (erased). Such a sign-in
   // still confirms a change, but what is added with its help is stored for good, so it takes the stricter reading.
-  if ((!helper || helper.addedVia === 'unknown') && await tx.userMerge.findFirst({
-    where: { targetUserId: input.userId, source: { OR: [{ identityProvider }, { identityProvider: null }] } },
-    select: { sourceUserId: true },
-  })) return 'helped';
+  if ((!helper || helper.addedVia === 'unknown') && await mergeMayHaveFilledIdentityProvider(tx, input.userId, identityProvider)) return 'helped';
   return 'provider_fresh_sign_in';
 }
