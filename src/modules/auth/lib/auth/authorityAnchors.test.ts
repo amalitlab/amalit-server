@@ -128,6 +128,10 @@ describe('#7802 same-kind anchors are ordered by resolved hash (P5e)', () => {
     };
     await lockAuthorityAnchorsMixed(tx as never, [{ kind: 'user', id: P }], [{ kind: 'user', id: Q }]);
     expect(issued).toEqual([`exclusive authorization:user ${P}`]);
+    // and when the exclusive one comes first and the shared one after it, the lock stays exclusive
+    issued.length = 0;
+    await lockAuthorityAnchorsMixed(tx as never, [{ kind: 'user', id: P }, { kind: 'user', id: Q }], [{ kind: 'user', id: P }]);
+    expect(issued).toEqual([`exclusive authorization:user ${P}`]);
   });
 
   it('a kind with one anchor asks for no hash: no extra round trip on the common path', async () => {
