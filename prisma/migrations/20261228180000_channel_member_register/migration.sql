@@ -28,7 +28,7 @@
 --    nothing, B7), in a live App of the rule's owner (an organization rule: every App of that organization; the register never grants,
 --    so a Worker whose memory is not readable is still a member that reads and posts nothing).
 --
--- 5. A trigger on `register_entries` (INSERT or UPDATE) applies the written rule to the Workers it covers in the writer's own
+-- 5. A trigger on `register_entries` (INSERT, UPDATE or DELETE) applies the written rule to the Workers it covers in the writer's own
 --    transaction (B1: both homes are written until C8): the register's write doors, the install row, an older release still running,
 --    a script and a test seed all land in the member rows through the ONE function the migration's copy uses. A new member's mark is
 --    whatever a read state already holds (the doors seed the Channel's head into `channel_read_states` first, as they always did), else
@@ -150,14 +150,21 @@ $$;
 CREATE OR REPLACE FUNCTION channel_member_register_trigger_8887()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
-  PERFORM channel_member_after_rule_change(c.wid, NEW.channel_id, COALESCE(NEW.deleted_by, NEW.updated_by, NEW.created_by))
-    FROM (SELECT wid FROM channel_member_rule_workers(NEW) AS wid ORDER BY wid) c;
+  -- The Workers the rule covered before the write (a changed or removed rule) and after it are each decided again from the live rules.
+  IF TG_OP IN ('UPDATE', 'DELETE') THEN
+    PERFORM channel_member_after_rule_change(c.wid, OLD.channel_id, COALESCE(OLD.deleted_by, OLD.updated_by, OLD.created_by))
+      FROM (SELECT wid FROM channel_member_rule_workers(OLD) AS wid ORDER BY wid) c;
+  END IF;
+  IF TG_OP IN ('INSERT', 'UPDATE') THEN
+    PERFORM channel_member_after_rule_change(c.wid, NEW.channel_id, COALESCE(NEW.deleted_by, NEW.updated_by, NEW.created_by))
+      FROM (SELECT wid FROM channel_member_rule_workers(NEW) AS wid ORDER BY wid) c;
+  END IF;
   RETURN NULL;
 END;
 $$;
 
 DROP TRIGGER IF EXISTS channel_member_register_8887 ON "register_entries";
-CREATE TRIGGER channel_member_register_8887 AFTER INSERT OR UPDATE ON "register_entries"
+CREATE TRIGGER channel_member_register_8887 AFTER INSERT OR UPDATE OR DELETE ON "register_entries"
   FOR EACH ROW EXECUTE FUNCTION channel_member_register_trigger_8887();
 
 -- Data step 1: a row a mark made is not a membership.

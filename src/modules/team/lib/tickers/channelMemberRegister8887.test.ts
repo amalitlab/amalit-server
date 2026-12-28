@@ -74,6 +74,9 @@ beforeEach(async () => {
   const made = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: manager.id, asDefaultOfAppId: app.id });
   team = { id: made.channel.id, memoryId: memory.id, loc: 'chats:team', chatRootNodeId: made.rootId };
   other = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:other', name: 'other', createdBy: manager.id })).channel;
+  // Start with no rules and no members: the default Channel's install row (written when it is made) and what it covered are not under test.
+  await db.registerEntry.deleteMany();
+  await db.channelMember.deleteMany();
 });
 
 describe('#8887 a row a read mark makes is a left row, not a membership', () => {

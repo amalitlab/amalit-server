@@ -144,7 +144,6 @@ export async function seedWorld(): Promise<World> {
   await memory('team-shared', { class: 'app', appId: app, sharedMemoryOfAgentId: id('agent:first') });
   const made = await ensureChannelWithRoot(db, { memoryId: id('memory:team-shared'), loc: 'chats:team', name: 'team', createdBy: orgAdmin.userId });
   const channel: Channel = { id: made.channel.id, memoryId: id('memory:team-shared'), loc: 'chats:team', chatRootNodeId: made.rootId };
-  await db.registerEntry.create({ data: { id: id('register:team'), appId: app, channelId: channel.id, role: 'BOTH' } });
 
   const world: World = {
     appId: app,
@@ -158,6 +157,8 @@ export async function seedWorld(): Promise<World> {
   };
   const holderOf = (i: number) => (i === 0 || i === 1 ? admin.userId : i === MEMBER_WORKER ? member.userId : null);
   await addWorkers(world, WORKERS, holderOf);
+  // #8887: a rule becomes member rows for the Workers that exist when it is written (a seeded Worker is not cast), so the team rule follows them.
+  await db.registerEntry.create({ data: { id: id('register:team'), appId: app, channelId: channel.id, role: 'BOTH' } });
   // #7188: the member's worker session, open and bound to the member's own worker (the session binding reads this row).
   world.sessions['member-session'] = id('session:member');
   await db.session.create({ data: { id: id('session:member'), appId: app, userId: member.userId, workerId: world.ownWorker.member, agentId: id('agent:first') } });
