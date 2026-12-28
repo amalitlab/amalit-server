@@ -55,9 +55,10 @@ export interface EdgeForGit {
   /**
    * #6742 (cor:dmo:010:04): a soft-deleted edge is not-found, so the builder never writes it. The loaders
    * (`loadNodeForGit`, the whole-memory push, the node move) carry the column and this one builder is the filter, so every route
-   * (and the node export) answers the same.
+   * (and the node export) answers the same. Required (#8982): a loader that leaves it out no longer type-checks, so it cannot
+   * mirror a deleted edge again by omission.
    */
-  deletedAt?: Date | null;
+  deletedAt: Date | null;
   /** `INCLUDE` marks an edge derived from an include tag (#2040); it is never mirrored (the tag in the content is the source). */
   governedKind?: string | null;
   target: { id: string; loc?: string | null };

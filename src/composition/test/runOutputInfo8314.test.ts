@@ -16,6 +16,8 @@ import { mintAppRun } from '../../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunDeps.js';
 import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
 import { isIncludeLiteralNode } from '../../modules/core/lib/includes/spliceIncludes.js';
+import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
+import { censusRawChatVectors } from '../../modules/platform/jobs/purgeRawChatVectors.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -90,18 +92,17 @@ describe('headless run output', () => {
     expect((await read(w.ctx, 'plain'))?.content).toContain('B-BODY');
   });
 
-  it('a run writing onto an EXISTING plain info node (writeTo) makes that node the run\'s output: info, stamped, literal', async () => {
+  it('a run writing onto an EXISTING plain info node (writeTo) leaves it as it is: not stamped, still a template (#9012, QAJA = refuse)', async () => {
     const w = await world();
     const deps = makeProdRunDeps(db);
     await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:existing', name: 'existing', nodeType: 'info', content: 'was {{> b}}' } });
     expect((await read(w.ctx, 'out:existing'))?.content).toContain('B-BODY'); // a template before the run writes it
     await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: 'hrn:node:plain.test:flow:out:existing' } } } });
-    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'now {{> b}}');
+    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'now plain');
     const row = await db.node.findUniqueOrThrow({ where: { id: id! } });
     expect(row.loc).toBe('out:existing');
     expect(row.nodeType).toBe('info');
-    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
-    expect((await read(w.ctx, 'out:existing'))?.content).toBe('now {{> b}}');
+    expect((row.data as Record<string, unknown> | null)?.appRunId).toBeUndefined();
   });
 
   it('a run writing onto an existing legacy RECORD target keeps it a record (existing rows stay), stamped, and literal', async () => {
@@ -195,5 +196,69 @@ describe('a node a run creates', () => {
     const w = await world();
     await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:rec', name: 'rec', content: 'x', nodeType: 'record' });
     expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'rec', memoryId: w.memory.id } } })).nodeType).toBe('record');
+  });
+});
+
+// #9013 item 2 and #9016 item 3 (the Channel part): one pin. A run's `amalit_create_node` cannot append to a Channel, whatever the
+// type: the Channel's addresses are its own operations' (LOC_PROTECTED), so the `info` default of #8314 reaches no Channel and
+// changes nothing there. (The tool text's advice to pass `nodeType record` for a Channel is not how a message is posted; see
+// the issue filed with this pin.)
+describe('a run appending a chat message to a Channel (#9013, #9016)', () => {
+  const toolCtx = (w: Awaited<ReturnType<typeof world>>) => ({ log: () => {}, db, run: w.run, principal: runContext(db, w.run) });
+  const codeOf = (e: unknown) => (e as { code?: string; extensions?: { code?: string } }).code ?? (e as { extensions?: { code?: string } }).extensions?.code;
+
+  it.each([['the info default', undefined], ['an explicit record', 'record'], ['an explicit chat-message', 'chat-message']])(
+    'amalit_create_node with %s in a Channel is refused LOC_PROTECTED, with or without a seq, and writes nothing', async (_label, nodeType) => {
+      const w = await world();
+      await ensureChannelWithRoot(db, { memoryId: w.memory.id, loc: 'chats:ops', name: 'ops', createdBy: null } as never);
+      const before = await db.node.count({ where: { memoryId: w.memory.id } });
+      for (const [i, extra] of [[1, { seq: 1 }], [2, {}]] as const) {
+        const err = await amalitCreateNode.execute(toolCtx(w), {
+          urn: `hrn:node:plain.test:flow:chats:ops:messages:00${i}-r`, name: `00${i}`, content: 'hello', ...(nodeType ? { nodeType } : {}), ...extra,
+        }).then(() => null, (e: unknown) => e);
+        expect(err, `${i}`).not.toBeNull();
+        expect(codeOf(err) ?? (err as Error).message).toMatch(/LOC_PROTECTED/);
+      }
+      expect(await db.node.count({ where: { memoryId: w.memory.id } })).toBe(before);
+      expect(await db.node.count({ where: { memoryId: w.memory.id, loc: { startsWith: 'chats:ops:messages:' } } })).toBe(0);
+    });
+});
+
+// #9016 item 4: the raw-chat-vector census (purgeRawChatVectors.ts; `CENSUS_EXCLUDED_TYPES` holds `record`) counts nodes that carry
+// a vector. Run output goes to `runs:<id>` or an author-chosen `writeTo`, not to a raw turn loc (`:messages:<atom>`), so a run's
+// `info` output moves no figure even once it is embedded. Run here against the test database, a copy: every row the run wrote gets a
+// vector, and the census is compared whole. The control embeds an `info` row at a turn loc, which the census does count.
+const DIM = 768;
+const unit = `[${Array.from({ length: DIM }, (_, i) => (i === 0 ? 1 : 0)).join(',')}]`;
+async function embed(nodeId: string, memoryId: string) {
+  await db.$executeRawUnsafe(
+    `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
+     VALUES ($1, $2, $3, 'chunk', 'test', 'stub', ${DIM}, 0, 0, 10, 'x', '${unit}'::vector, now())`, generateId(), nodeId, memoryId);
+}
+
+describe('the raw-chat census does not move for a run\'s output (#9016)', () => {
+  const toolCtx = (w: Awaited<ReturnType<typeof world>>) => ({ log: () => {}, db, run: w.run, principal: runContext(db, w.run) });
+
+  it('headless output (default loc and writeTo) and an in-run create, all embedded, leave every figure as it was', async () => {
+    const w = await world();
+    const deps = makeProdRunDeps(db);
+    const before = await censusRawChatVectors(db);
+    await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'first result');
+    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: 'hrn:node:plain.test:flow:out:latest' } } } });
+    await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'second result');
+    await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:runs:made', name: 'made', content: 'x' });
+    const written = await db.node.findMany({ where: { memoryId: w.memory.id, nodeType: 'info', data: { path: ['appRunId'], equals: w.run.id } }, select: { id: true, loc: true } });
+    expect(written.length).toBeGreaterThanOrEqual(3);
+    expect(written.some((n) => n.loc.includes(':messages:'))).toBe(false);
+    for (const n of written) await embed(n.id, w.memory.id);
+    expect(await censusRawChatVectors(db)).toEqual(before);
+  });
+
+  it('control: an embedded info row at a raw turn loc does move the census, so the comparison can see a change', async () => {
+    const w = await world();
+    const before = await censusRawChatVectors(db);
+    const row = await db.node.create({ data: { memoryId: w.memory.id, loc: 'x:messages:t1', name: 't1', nodeType: 'info', content: 'turn' } });
+    await embed(row.id, w.memory.id);
+    expect(await censusRawChatVectors(db)).not.toEqual(before);
   });
 });

@@ -118,6 +118,7 @@ describe('#2044 install memory — uninstall, reinstall, App deletion (ruling A)
     const f = await fixture();
     await f.create(f.admin);
     const [row] = await f.installRows();
+    await releaseMainAgent(db, f.app.id, f.agent.id); // #9011: the subject is the uninstall, not the main Agent
     await M.uninstallAgentFromApp({}, { appRef: f.app.id, agentRef: f.agent.id }, ctxOf(f.admin.id));
     expect((await Q.installMemory({}, f.install, ctxOf(f.member.id)))?.id).toBe(row!.id);
     await expect(f.create(f.admin, 'prompts:more')).rejects.toMatchObject({ extensions: { code: 'AGENT_NOT_INSTALLED' } });
@@ -462,6 +463,7 @@ describe('#2044 install memory — a first write never outlives the authority it
 // ── MCP: `install: { app, agent }` on amalit_create_node / amalit_update_node ──────────────────
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 describe('#2044 install memory — MCP target', () => {
   const mcpAuth = (userId: string) => ({ workerCredential: null, userId, organizationId: orgId, roles: [], clientId: `user:${userId}` }) as AuthContext;

@@ -127,15 +127,17 @@ describe('action-register and grant GraphQL surface inventory', () => {
     expect(found.sort()).toEqual(BASELINE);
   });
 
-  // A LIMITED regression check (it recognises a few client names and SQL spellings, under src only, and skips src/lib/grants and the grant fixtures in platform/test):
+  // A LIMITED regression check (it recognises a few client names and SQL spellings, under src only, and skips src/modules/platform/lib/grants and the one grant fixture
+  // src/modules/platform/test/grantFixtures3668.ts):
   // the real guarantees are the database permission pins (verify-runtime-role.test.ts, revoke-runtime-migrations.test.ts) and the
   // GraphQL surface pins above.
-  it('limited scan: no non-test source outside src/lib/grants names the actions table in a write', () => {
+  it('limited scan: no non-test source outside platform/lib/grants and the grantFixtures3668 fixture names the actions table in a write', () => {
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) { if (name !== 'generated' && name !== 'node_modules') walk(p); continue; }
+        // The fixture below is exempt by its exact path, NOT the whole of platform/test: another fixture there that writes actions rows needs its own exemption on this line.
         if (!/\.(ts|mjs|js)$/.test(name) || /\.test\.ts$/.test(name) || p.includes(join('src', 'modules', 'platform', 'lib', 'grants') + '/') || p.endsWith(join('src', 'modules', 'platform', 'test', 'grantFixtures3668.ts'))) continue;
         if (/\b(?:db|tx|prisma|client)\.action\.|\b(?:FROM|INTO|UPDATE|JOIN)\s+"?actions\b/i.test(readFileSync(p, 'utf8'))) offenders.push(p);
       }
@@ -161,7 +163,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
 const BASELINE = [
   'Mutation.addAgentToAppWithGrantReport', 'Mutation.blankGrantUseNote', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
   'Mutation.createConnectionGrant', 'Mutation.createGrant', 'Mutation.createPrincipalGrant', 'Mutation.grantApp', 'Mutation.grantAppKeyScope',
-  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
+  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.redeemLaunchGrant', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
   'Mutation.requestGrantSignature', 'Mutation.revokeAgentOrgGrant', 'Mutation.revokeAppGrant', 'Mutation.revokeAutomationTeamSnapshotGrant', 'Mutation.revokeConnectionGrant',
   'Mutation.revokeGrant', 'Mutation.revokePrincipalGrant', 'Mutation.setAutomationTeamSnapshotGrant', 'Mutation.withdrawGrant', 'Mutation.withdrawGrantSigningRequest',
   'Mutation.withdrawGrantSigningSelection', 'Query.action', 'Query.actionRegisterIndex', 'Query.actionTickets', 'Query.appGrants', 'Query.appWorkerGrants',
@@ -176,6 +178,6 @@ const BASELINE = [
   'TYPE GrantSignature', 'TYPE GrantSignatureState', 'TYPE GrantSignatureStatus', 'TYPE GrantSigningRequest', 'TYPE GrantSigningRequestState',
   'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUse', 'TYPE GrantUseReceipt', 'TYPE GrantUsesPage', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
   'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE PrProtocolAction',
-  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
+  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE RedeemLaunchGrantInput', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
   'TYPE TickAction', 'TYPE TickActionState',
 ];

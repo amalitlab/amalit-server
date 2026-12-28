@@ -59,8 +59,8 @@ export interface NodeForGit {
   authoredByTask: string | null;
   authoredByRevision: number | null;
   outgoingEdges: Array<{
-    /** #6742: a soft-deleted edge is not written (`buildEdgeFrontmatter` filters it). */
-    deletedAt?: Date | null;
+    /** #6742: a soft-deleted edge is not written (`buildEdgeFrontmatter` filters it). Required (#8982): every loader names it. */
+    deletedAt: Date | null;
     /** `INCLUDE` edges are derived from content and never mirrored (#2040). */
     governedKind?: string | null;
     target: { id: string; loc?: string | null };

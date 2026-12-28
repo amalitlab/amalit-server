@@ -459,7 +459,6 @@ export const chatMutations = {
       // Load agent with system memory
       const agent = await ctx.db.agent.findUniqueOrThrow({
         where: { id: resolvedAgentId },
-        include: { memoryItems: { include: { memory: true } } },
       });
 
       const systemMemoryId = (agent as any).systemMemoryId as string | null;
@@ -851,7 +850,7 @@ export const chatMutations = {
               throw new UserNotFoundError(actingUserId);
             }
           }, async (tx, txCtx) => {
-            const agent = await txCtx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: { memoryItems: { include: { memory: true } } } });
+            const agent = await txCtx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId } });
             if (agent.systemMemoryId !== systemMemoryId) throw new AgentNotFoundError(agentRef);
             // #3957/#3960: validate the prospective App choice before reads or provisioning.
             const chatAppId = target.appId;

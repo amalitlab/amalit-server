@@ -35,6 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
+import { memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
@@ -911,6 +912,8 @@ export async function canReadMemoryRecord(
     // resources (the target-as-owner check below would otherwise admit them).
     if (ctx.impersonation) return false;
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
+    // #9041 (QGV = A): a user's session of App B does not reach the person's own personal or private memory of App A.
+    if (await outsideSessionApp(ctx, memory)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
     if (memory.class === 'personal' && (await (batch
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
@@ -1695,7 +1698,55 @@ export async function accessibleMemoryIdsAmong(ctx: Context, memoryIds: Iterable
  * memories (absent: the full set). `namedPublic` are the PUBLIC knowledge targets a caller with no user may be
  * admitted (0114 B).
  */
+/**
+ * #9041 (QGV = A, Holger 2026-12-14: a session confines, over MCP): a user's call bound to a session of App B reaches only what
+ * App B reaches, as the MCP node tools already hold it (`strictOwnerCallAppId`, `core/mcp/access-control.ts`): the person's own
+ * personal or private memory of App A is not reachable from it. The call-App rule is that one's, here for every GraphQL gate the
+ * comment, object, scope-listing and signing tools go through.
+ *
+ * It narrows and never widens, and only the person's own such memory: a share, a pure App key (judged by `boundSessionReach`),
+ * an impersonation and a run keep their own rules, and a call with no session is unchanged (an explicit reference to the
+ * person's own memory of another App, ruling (c) of #1503, is allowed there).
+ */
+function userSessionConfines(ctx: ContextBase): boolean {
+  return !!(ctx.userId && ctx.appId && ctx.sessionId && !ctx.impersonation && !isRunPrincipal(ctx)); // session-binding-sweep-ok: the USER shape (the opposite of the App-key shape that sweep guards); it only narrows
+}
+
+/** True if `memory` is the session user's own personal or private memory that belongs to an App other than the session's. */
+async function outsideSessionApp(
+  ctx: ContextBase,
+  memory: { class: string; userId: string | null; appId: string | null; userMemoryOfAgentId: string | null },
+): Promise<boolean> {
+  if (!userSessionConfines(ctx) || (memory.class !== 'personal' && memory.class !== 'private') || !isStrictOwner(ctx, memory.userId)) return false;
+  if (memory.appId !== null) return memory.appId !== ctx.appId;
+  // A free-standing memory (no App, no Agent) is owner-only with no App scope; a legacy Agent-scoped row is the call App's
+  // only when that App has the Agent installed.
+  if (memory.userMemoryOfAgentId === null) return false;
+  return !(await memoryAccessRules().strictOwnerHold.legacyRowHeld({ db: ctx.db, callAppId: ctx.appId!, userMemoryOfAgentId: memory.userMemoryOfAgentId }));
+}
+
+/** `ids` without the session user's own memory of another App ({@link outsideSessionApp}); `ids` itself for any other caller. */
+async function narrowToSessionApp(ctx: ContextBase, ids: string[]): Promise<string[]> {
+  if (ids.length === 0 || !userSessionConfines(ctx)) return ids;
+  const own = await ctx.db.memory.findMany({
+    where: { userId: ctx.userId, class: { in: ['personal', 'private'] }, deletedAt: null },
+    select: { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true },
+  });
+  const out = new Set<string>();
+  for (const row of own) if (await outsideSessionApp(ctx, row)) out.add(row.id);
+  return out.size === 0 ? ids : ids.filter((id) => !out.has(id));
+}
+
 async function accessibleMemoryIdsWithin(
+  ctx: ContextBase,
+  only: OnlyMemoryIds | undefined,
+  namedPublic: readonly string[],
+  excludeAppDerived?: boolean,
+): Promise<string[]> {
+  return narrowToSessionApp(ctx, await accessibleMemoryIdsBeforeSession(ctx, only, namedPublic, excludeAppDerived));
+}
+
+async function accessibleMemoryIdsBeforeSession(
   ctx: ContextBase,
   only: OnlyMemoryIds | undefined,
   namedPublic: readonly string[],
@@ -1742,6 +1793,10 @@ async function accessibleMemoryIdsWithin(
   // every node read surface (memoryAccessFilter / nodeSearch) — otherwise an
   // operator could read another user's private memory's nodes.
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
+    // #8991 (cor:acl:010:01): the filter below also drops the team space and install memory of a person's App the caller is a
+    // member of; they come back as candidates in the same query and the row gate judges them (an admin who is no member gets none).
+    const memberArm = memberAppSpaceWhere(ctx);
+    const foreign = foreignIdentityScopedMemoryFilter(ctx.userId);
     const all = await ctx.db.memory.findMany({
       where: {
         ...scope,
@@ -1749,7 +1804,7 @@ async function accessibleMemoryIdsWithin(
         // #1217 — one predicate shared with MCP browse/task discovery and both
         // global-search slices. The strict owner of personal/private is userId;
         // ownerUserId is only authoritative for the other classes.
-        NOT: foreignIdentityScopedMemoryFilter(ctx.userId),
+        ...(memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }),
       },
       select: { id: true },
     });
