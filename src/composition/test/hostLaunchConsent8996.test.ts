@@ -7,14 +7,16 @@
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
-import { hashWorkerSessionCredential, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { acceptWorkerSessionCredential, hashWorkerSessionCredential, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
+import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -123,6 +125,15 @@ const give = (token: string, hostId = 'orca1') => gql(token, GIVE, { appRef: app
 const WITHDRAW = 'mutation($id: ID!) { withdrawHostLaunchConsent(id: $id) { id withdrawnAt withdrawnReason } }';
 const withdraw = (token: string, id: string) => gql(token, WITHDRAW, { id });
 const spent = async (opId: string) => (await db.launchGrant.findFirstOrThrow({ where: { operationId: opId } })).consumedAt !== null;
+const grantRow = (opId: string) => db.launchGrant.findFirstOrThrow({ where: { operationId: opId } });
+/** A start's grant is dead after a refused start: revoked (the SDL: a failed start revokes its grant), never spent. */
+async function expectGrantRevoked(opId: string, grant: string) {
+  const row = await grantRow(opId);
+  expect(row.revokedAt).not.toBeNull();
+  expect(row.consumedAt).toBeNull();
+  // And it is not redeemable a second time: one answer, the same as for a grant never issued.
+  expect(codeOf(await redeem(grant))).toBe('LAUNCH_GRANT_INVALID');
+}
 const opStatus = async (opId: string) => (await db.hostOperation.findUniqueOrThrow({ where: { id: opId } })).status;
 
 describe('the invariants files', () => {
@@ -217,6 +228,7 @@ describe('redemption with no personal token on the host', () => {
     expect(r.json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
     expect(await opStatus(opId)).toBe('failed');
     expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
+    await expectGrantRevoked(opId, grant);
   });
 
   it('item 1: a permission for another host of the App is no permission for this one', async () => {
@@ -236,6 +248,7 @@ describe('redemption with no personal token on the host', () => {
     expect(await opStatus(opId)).toBe('failed');
     expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
     expect(await db.workerSessionCredential.count()).toBe(0);
+    await expectGrantRevoked(opId, grant);
   });
 
   it('item 1: a changed hold still fails the start with its reason (LAUNCH_REFUSED)', async () => {
@@ -245,6 +258,7 @@ describe('redemption with no personal token on the host', () => {
     const r = await redeem(grant);
     expect(codeOf(r)).toBe('LAUNCH_REFUSED');
     expect(await opStatus(opId)).toBe('failed');
+    await expectGrantRevoked(opId, grant);
   });
 });
 
@@ -409,5 +423,203 @@ describe('the credential row', () => {
         keyHash: 'f'.repeat(64), keyPreview: 'ffff', issuedVia: 'bind', lineageKind: 'token', lineageLaunchConsentId: row.lineageLaunchConsentId,
       },
     })).rejects.toThrow(/chk_worker_session_credential_shape/);
+  });
+});
+
+// ── amalit-server#9019 (follow-up pins of #9006; tests only, no production line changed) ─────────────────────────────
+
+/** A gate: `open()` releases every `wait`. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, open };
+}
+
+/**
+ * Whether a transaction of this database waits for a row lock now, seen in pg_locks (not a sleep): a statement that is
+ * only slow is not taken for contention. Polls for up to 2 s.
+ */
+async function waitsOnARow(): Promise<boolean> {
+  for (let tries = 0; tries < 40; tries++) {
+    const [{ waiting }] = await db.$queryRaw<Array<{ waiting: number }>>`
+      SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE a.datname = current_database() AND NOT l.granted AND l.locktype IN ('transactionid', 'tuple')`;
+    if (waiting > 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+describe('#9019 item 6: a redemption reads the holder\'s OWN permission', () => {
+  it('another holder of the same App and host having given it is no permission for this grant\'s holder', async () => {
+    // B holds a worker of the same App and gives the permission for the same host; A (the holder of Kit) gave none.
+    const bea = (await db.user.create({ data: { handle: `bea-${generateId().slice(-6).toLowerCase()}`, roles: ['READER'] } })).id;
+    await db.appMember.create({ data: { appId: app.id, userId: bea, role: 'member' } });
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Bea', slug: 'bea', heldByUserId: bea, heldAt: new Date() } });
+    const beaKey = (await mintUserApiKey(db, { userId: bea, label: 't', createdBy: bea, issuedVia: 'portal' })).rawKey;
+    const theirs = (await give(beaKey)).json.data.giveHostLaunchConsent;
+    expect(theirs.hostId).toBe('orca1');
+    const { opId, grant } = await collectedStart(kit);
+    const r = await redeem(grant);
+    expect(codeOf(r)).toBe('LAUNCH_REFUSED');
+    expect(r.json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
+    // Nothing is issued or bound under B's permission, and B's permission stands untouched.
+    expect(await opStatus(opId)).toBe('failed');
+    expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
+    expect(await db.workerSessionCredential.count()).toBe(0);
+    expect((await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: theirs.id } })).withdrawnAt).toBeNull();
+  });
+});
+
+describe('#9019 item 7: the locked check inside the transaction decides the refusal', () => {
+  it('a permission withdrawn while the write waits on its permission row is refused (lineage-withdrawn), and nothing is written', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const { grant } = await collectedStart();
+    const s = (await redeem(grant)).json.data.redeemLaunchGrant;
+    const row = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: s.id } });
+    // The request-time check (the token step) passes.
+    expect((await acceptWorkerSessionCredential(db, s.credential)).live).toBe(true);
+    const asCredential = { db, userId: holder, roles: [], appId: app.id, sessionId: s.id, workerCredential: { id: row.id, sessionId: s.id, workerId: kit } } as unknown as Context;
+    // A withdrawal in flight: the permission row is locked and updated, not committed. Direct SQL: it stamps nothing else, so
+    // only the permission says the credential is over.
+    const inside = gate(); const commit = gate();
+    const withdrawing = db.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE host_launch_consents SET withdrawn_at = now(), withdrawn_reason = 'withdrawn' WHERE id = ${consentId}`;
+      inside.open();
+      await commit.wait;
+    }, { timeout: 30_000 });
+    await inside.wait;
+    let wrote = false;
+    let logged: unknown[][] = [];
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const writing = withAuthorizedTx(asCredential, [{ kind: 'user', id: holder }], async () => {}, async () => { wrote = true; }, { timeout: 30_000 })
+        .then(() => 'OK', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e));
+      // The locked check waits for the withdrawal (it takes the permission FOR SHARE); it does not answer from a stale read.
+      expect(await waitsOnARow()).toBe(true);
+      expect(await Promise.race([writing, new Promise((resolve) => setTimeout(() => resolve('waiting'), 300))])).toBe('waiting');
+      commit.open();
+      await withdrawing;
+      expect(await writing).toBe('FORBIDDEN');
+      logged = info.mock.calls.map((c) => [...c]);
+    } finally {
+      commit.open();
+      await withdrawing.catch(() => undefined);
+      info.mockRestore();
+    }
+    expect(wrote).toBe(false);
+    expect(logged.filter(([line]) => line === 'worker-session-credential.refused-in-tx'))
+      .toEqual([['worker-session-credential.refused-in-tx', { reason: 'lineage-withdrawn' }]]);
+  }, 30_000);
+});
+
+describe('#9019 item 8: a signed-in person\'s token is no way to redeem', () => {
+  it('a sign-in JWT (and a user API key) answers REDEEM_TAKES_NO_BEARER and leaves the grant unspent', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    const jwt = await signJwt({ sub: holder, roles: ['READER'] });
+    expect(codeOf(await redeem(grant, {}, jwt))).toBe('REDEEM_TAKES_NO_BEARER');
+    expect(codeOf(await redeem(grant, {}, holderKey))).toBe('REDEEM_TAKES_NO_BEARER');
+    expect(await spent(opId)).toBe(false);
+    expect((await grantRow(opId)).revokedAt).toBeNull();
+    expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
+    expect((await redeem(grant)).json.data.redeemLaunchGrant.workerId).toBe(kit);
+  });
+
+  it('a session cookie is no credential on /graphql (bearer-only by design): it is not read, so it makes no one the caller', async () => {
+    await give(holderKey);
+    const { grant } = await collectedStart();
+    const cookie = `amalit_token=${await signJwt({ sub: holder, roles: ['READER'] })}`;
+    const res = await http('/graphql', null, { query: REDEEM, variables: { input: { id: generateId(), tool: 'vitest', launchGrant: grant, hostId: 'orca1' } } }, { cookie });
+    // Read as no one: the grant alone redeems, on the holder's behalf under their permission, as it does with no cookie.
+    expect(res.json.errors).toBeUndefined();
+    expect(res.json.data.redeemLaunchGrant).toMatchObject({ workerId: kit, userId: holder });
+    // And the cookie reads nothing as the holder.
+    const me = await http('/graphql', null, { query: STATUS }, { cookie });
+    expect(me.json.data.authenticationStatus).not.toBe('AUTHENTICATED');
+  });
+});
+
+describe('#9019 item 3: withdrawing and ending a session never wait on each other in a cycle', () => {
+  it('the session lock held by an end in progress: the withdrawal waits at it holding no credential lock, and both commit', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const { grant } = await collectedStart();
+    const sessionId = (await redeem(grant)).json.data.redeemLaunchGrant.id as string;
+    // One side held open: a session's own end (the order `revoke_worker_session_credentials_on_end` takes), stopped after it
+    // locked the session and before it ends it (which stamps the credential).
+    const locked = gate(); const proceed = gate();
+    const ending = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
+      locked.open();
+      await proceed.wait;
+      await tx.$executeRaw`UPDATE sessions SET ended_at = now(), end_reason = 'ended' WHERE id = ${sessionId}`;
+    }, { timeout: 30_000 });
+    await locked.wait;
+    const withdrawing = withdraw(holderKey, consentId);
+    let seen = false;
+    try {
+      // The other side is seen waiting (on the session row), not assumed to be.
+      seen = await waitsOnARow();
+    } finally {
+      proceed.open();
+    }
+    expect(seen).toBe(true);
+    const settled = await Promise.allSettled([ending, withdrawing]);
+    expect(settled.map((r) => (r.status === 'rejected' ? String((r.reason as Error).message).slice(0, 160) : 'ok'))).toEqual(['ok', 'ok']);
+    expect((await withdrawing).json.errors).toBeUndefined();
+    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).endedAt).not.toBeNull();
+    expect((await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } })).revokedAt).not.toBeNull();
+    expect((await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: consentId } })).withdrawnReason).toBe('withdrawn');
+  }, 30_000);
+});
+
+describe('#9019 item 10: the anonymous door', () => {
+  it('GraphQL admission covers redeemLaunchGrant: an over-long document is refused before any resolver, the grant unspent', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    const padded = `${REDEEM}\n# ${'x'.repeat(40 * 1024)}`;
+    const res = await http('/graphql', null, { query: padded, variables: { input: { id: generateId(), tool: 'vitest', launchGrant: grant, hostId: 'orca1' } } });
+    expect(res.status).toBe(413);
+    expect(codeOf(res)).toBe('QUERY_TOO_LARGE');
+    expect(await spent(opId)).toBe(false);
+    expect((await grantRow(opId)).revokedAt).toBeNull();
+  });
+
+  it('LAUNCH_REDEEM_UNAVAILABLE tells any caller whether the switch is on: intended, the switch state is no secret', async () => {
+    const nonsense = `hlg_${'0'.repeat(64)}`;
+    process.env[SWITCH] = 'false';
+    expect(codeOf(await redeem(nonsense))).toBe('LAUNCH_REDEEM_UNAVAILABLE');
+    process.env[SWITCH] = 'true';
+    expect(codeOf(await redeem(nonsense))).toBe('LAUNCH_GRANT_INVALID');
+  });
+});
+
+describe('#9019 item 11: only redeemLaunchGrant passes `redeemed` to startSession', () => {
+  const root = new URL('../../', import.meta.url);
+  const files = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const next = new URL(e.name + (e.isDirectory() ? '/' : ''), dir);
+    if (e.isDirectory()) return e.name === 'generated' || e.name === 'node_modules' ? [] : files(next);
+    return /\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && !/\.d\.ts$/.test(e.name) ? [next] : [];
+  });
+
+  it('is passed by one call, inside redeemLaunchGrant, and is not in the SDL', () => {
+    const hits: string[] = [];
+    for (const file of files(root)) {
+      const text = readFileSync(file, 'utf8');
+      for (const m of text.matchAll(/\bstartSession\(/g)) {
+        const call = text.slice(m.index!, m.index! + 300);
+        if (/\bredeemed\b/.test(call)) hits.push(`${file.pathname.split('/src/')[1]}@${text.slice(0, m.index!).split('\n').length}`);
+      }
+    }
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatch(/^modules\/platform\/api\/graphql\/schema\/resolvers\.mutation\.session\.ts@/);
+    const source = readFileSync(new URL('modules/platform/api/graphql/schema/resolvers.mutation.session.ts', root), 'utf8');
+    const start = source.indexOf('redeemLaunchGrant: async');
+    const end = source.indexOf('// #931: set a live session', start);
+    expect(start).toBeGreaterThan(0);
+    expect(source.slice(start, end)).toContain('redeemed: { grant,');
+    // Outside the SDL: no client can send it.
+    const sdl = readFileSync(new URL('composition/api/graphql/schema/typeDefs.ts', root), 'utf8');
+    expect(sdl).not.toMatch(/\bredeemed\s*[:(]/);
   });
 });
