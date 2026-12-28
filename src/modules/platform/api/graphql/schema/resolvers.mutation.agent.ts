@@ -1152,6 +1152,8 @@ export const agentMutations = {
         }
         let lockedMemoryIds: string[] = [];
         if (visibility === 'PUBLIC') {
+          // #9075, left on purpose: this chooses WHICH memories to lock before publishing and returns nothing, so it sees every live
+          // link row (a link to a memory of a soft-deleted organization included): locking one row more is harmless.
           const linked = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1224,6 +1226,7 @@ export const agentMutations = {
           // narrowing of that new memory). The suite stays green without it;
           // the hole it closes is a PUBLIC agent linked to non-public
           // knowledge.
+          // #9075, left on purpose: the same set as the first read (every live link row), compared with it; see above.
           const afterLock = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
