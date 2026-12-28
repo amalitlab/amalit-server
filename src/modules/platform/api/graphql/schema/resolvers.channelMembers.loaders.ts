@@ -16,7 +16,6 @@
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { workerLicenceFilter } from '../../../lib/channelMembers.js';
-import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 
 /** Asks for ids in one tick; the first ask of the tick sends one batch for all of them. */
 function batched<K extends string, V>(load: (keys: K[]) => Promise<Map<K, V>>): (key: K) => Promise<V | undefined> {
@@ -49,11 +48,14 @@ export type MemberWorkerRow = {
 
 const WORKER_SELECT = { id: true, name: true, slug: true, runBy: true, appId: true, agentId: true, app: { select: { urn: true } } } as const;
 
+/** The Agent read gate a caller passes in (`readableNestedAgent`): it stays named in the resolver file, where the cross-parent manifest looks for it. */
+export type AgentGate = (ctx: Context, row: any) => Promise<unknown>;
+
 type Loaders = {
   workerId?: Promise<string | null>;
   user: (id: string) => Promise<MemberUserView | undefined>;
   worker: (id: string) => Promise<MemberWorkerRow | null | undefined>;
-  agent: (id: string) => Promise<unknown>;
+  agent: (id: string, gate: AgentGate) => Promise<unknown>;
 };
 
 const loaders = new WeakMap<object, Loaders>();
@@ -86,10 +88,10 @@ function loadersOf(ctx: Context): Loaders {
         return w && (await visible(w)) ? w : null;
       };
     })(),
-    agent: (id: string) => {
+    agent: (id: string, gate: AgentGate) => {
       let answer = agents.get(id);
       if (!answer) {
-        answer = agentRows(id).then((row) => readableNestedAgent(ctx, row));
+        answer = agentRows(id).then((row) => gate(ctx, row));
         agents.set(id, answer);
         answer.catch(() => { if (agents.get(id) === answer) agents.delete(id); });
       }
@@ -111,10 +113,10 @@ export const memberUser = (ctx: Context, userId: string) =>
   inQuery(ctx) ? loadersOf(ctx).user(userId).then((v) => v ?? null) : directUser(ctx, userId);
 export const memberWorker = (ctx: Context, workerId: string) =>
   inQuery(ctx) ? loadersOf(ctx).worker(workerId).then((v) => v ?? null) : directWorker(ctx, workerId);
-export const memberAgent = (ctx: Context, agentId: string) =>
+export const memberAgent = (ctx: Context, agentId: string, gate: AgentGate) =>
   inQuery(ctx)
-    ? loadersOf(ctx).agent(agentId)
-    : ctx.db.agent.findUnique({ where: { id: agentId } }).then((row) => readableNestedAgent(ctx, row));
+    ? loadersOf(ctx).agent(agentId, gate)
+    : ctx.db.agent.findUnique({ where: { id: agentId } }).then((row) => gate(ctx, row));
 
 async function directUser(ctx: Context, userId: string): Promise<MemberUserView> {
   const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { handle: true, name: true } });

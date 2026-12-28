@@ -249,4 +249,17 @@ describe('Channel member list fields are batched per request (#9214)', () => {
     expect(c.ops.filter((o) => o === 'user.findUnique').length).toBe(2);
     expect(c.ops.filter((o) => o === 'user.findMany').length).toBe(0);
   });
+
+  it('in a mutation the Worker licence filter and the Agent read gate still decide each row', async () => {
+    await addRows(0, 6);
+    const hidden = await db.worker.findFirstOrThrow({ where: { agentId: derivedAgent.id, viaImportOfAgentId: orgAgent.id } });
+    const shown = await db.worker.findFirstOrThrow({ where: { agentId: orgAgent.id } });
+    const personal = await db.worker.findFirstOrThrow({ where: { agentId: privateAgent.id } });
+    const ctx = ctxOf(reader.id, { membershipReadsCache: undefined });
+    expect(await MemberF.worker({ workerId: hidden.id }, {}, ctx)).toBeNull();
+    expect(await MemberF.worker({ workerId: shown.id }, {}, ctx)).toMatchObject({ id: shown.id });
+    expect(await WorkerF.agent({ agentId: privateAgent.id, id: personal.id }, {}, ctx)).toBeNull();
+    expect(await WorkerF.agent({ agentId: orgAgent.id, id: shown.id }, {}, ctx)).toMatchObject({ id: orgAgent.id });
+    expect(await WorkerF.agent({ agentId: privateAgent.id, id: personal.id }, {}, ctxOf(outsider.id, { membershipReadsCache: undefined }))).toMatchObject({ id: privateAgent.id });
+  });
 });

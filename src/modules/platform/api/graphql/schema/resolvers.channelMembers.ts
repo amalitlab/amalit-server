@@ -30,6 +30,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveMembershipChannel } from './resolvers.teamChat.js';
 import { resolveReadableWorkerRef, workerNotFound } from './resolvers.worker.js';
+import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 import { memberAgent, memberUser, memberWorker, memoCallerWorkerId } from './resolvers.channelMembers.loaders.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import {
@@ -358,6 +359,6 @@ export const channelMemberFieldResolvers = {
   ChannelMemberWorker: {
     displayName: (w: { id: string; name: string | null; slug: string; app: { urn: string } }) => workerDisplayName(w, w.app.urn),
     // #9214: the Agent row is batched per request; `readableNestedAgent` still gates each one, once per Agent.
-    agent: (w: { agentId: string }, _: unknown, ctx: Context) => memberAgent(ctx, w.agentId),
+    agent: (w: { agentId: string }, _: unknown, ctx: Context) => memberAgent(ctx, w.agentId, readableNestedAgent),
   },
 };
