@@ -15,7 +15,8 @@ LANGUAGE sql IMMUTABLE AS $$ SELECT host_operation_token_ok(t) AND length(t) <= 
 -- a host-operation token. There is no free-form or shell type, and no argument
 -- that could carry one. `workerId` is the operation's worker column.
 CREATE OR REPLACE FUNCTION host_operation_args_ok(op_type text, args jsonb, op_worker_id text) RETURNS boolean
-LANGUAGE plpgsql IMMUTABLE AS $$
+-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).
+LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$
 DECLARE
   required text[];
   optional text[] := '{}';
@@ -35,6 +36,8 @@ BEGIN
     -- #2162 (cor:agt:050:27): reset a worker's context, a shed and never a session end.
     -- #4225: the task is named only when there is one (a context-cap reset has none), and the cause is a closed set.
     WHEN 'worker.reset-context' THEN required := ARRAY['workerId', 'sessionId', 'resetId']; optional := ARRAY['taskId', 'cause'];
+    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.
+    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];
     ELSE RETURN false;
   END CASE;
   FOREACH k IN ARRAY required LOOP
