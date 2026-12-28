@@ -146,6 +146,39 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('email');
     });
 
+    // #9165 (Riana, Eike): the record `unknown` reads as no record, and the filter drops only the unrecorded ones.
+    for (const [name, sourceIdp, strong] of [
+      ['a source with the same identityProvider', 'GOOGLE', false],
+      ['a source with another identityProvider', 'GITHUB', true],
+    ] as const) {
+      it(`a sign-in whose record says unknown is read as unrecorded: ${name}: ${strong ? 'still strong' : 'not strong'}`, async () => {
+        ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'unknown']] });
+        await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
+        await mergedInto(ana, sourceIdp);
+        await idp(ana, 'google');
+        expect(isNotStrong(await revokeBind())).toBe(!strong);
+      });
+    }
+
+    describe('one account with a sign-in strong only through identityProvider and one with a recorded strong sign-in, after a merge', () => {
+      const mixed = async () => {
+        // github: no record, the provider that made the account; google: added after a fresh strong sign-in (recorded).
+        ana = await account({ identityProvider: 'GITHUB', signIns: [['github', null], ['google', 'provider_fresh_sign_in']] });
+        await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
+        await mergedInto(ana, 'GITHUB');
+      };
+      it('the one strong only through identityProvider goes', async () => {
+        await mixed();
+        await idp(ana, 'github');
+        expect(isNotStrong(await revokeBind())).toBe(true);
+      });
+      it('the one with a recorded strong sign-in stays', async () => {
+        await mixed();
+        await idp(ana, 'google');
+        expect(isNotStrong(await revokeBind())).toBe(false);
+      });
+    });
+
     it('a recorded signup sign-in stays strong after a merge', async () => {
       ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
       await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
