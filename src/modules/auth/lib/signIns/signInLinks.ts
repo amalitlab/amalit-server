@@ -23,8 +23,15 @@ export type SignInLinkRefusal =
 export type SignInLinkResult = { ok: true } | { refused: SignInLinkRefusal };
 const refused = (reason: SignInLinkRefusal): SignInLinkResult => ({ refused: reason });
 
+/**
+ * The account, locked: its authority anchor, then its row FOR UPDATE, then the read. #9145: the row lock makes the
+ * judgement wait for any write already holding the row (a merge into this account) and read what it committed, so
+ * ALREADY_CONNECTED is judged on the merged row and nothing the merge wrote is overwritten. Lock order: anchor, then
+ * the user row, as every account-control path takes them.
+ */
 async function lockedUser(tx: Prisma.TransactionClient, userId: string) {
   await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
   return tx.user.findFirst({ where: { id: userId, deletedAt: null } });
 }
 

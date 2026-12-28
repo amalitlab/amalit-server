@@ -341,6 +341,15 @@ describe('S3 filter audience and transport boundaries', () => {
     // Mutual exclusivity and the metadata-forbidden refusal keep their order ahead of the head check.
     await expect(Q.teamChatMessages({}, {appRef: app.id, teamHeadRef: liam.id, untagged: true, limit: 0}, ctx(holderA.id))).rejects.toMatchObject({extensions: {code: 'BAD_USER_INPUT'}});
   });
+  it('a derived Worker the App\'s licence cannot use is no team head (#8878, BLIND of #9144)', async () => {
+    vi.stubEnv('TEAM_TAGS_ENABLED', 'true');
+    const { writeReportsTo } = await import('../../../lib/workerReportsTo.js');
+    const imported = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Imported', urn: `${org.urn}:imported`, visibility: 'ORGANIZATION' } });
+    const ghost = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: imported.id, name: 'Ghost', slug: 'ghost', viaImportOfAgentId: agent.id }, select: { id: true } });
+    await db.$transaction(tx => writeReportsTo(tx, { appId: app.id, workerId: liam.id, to: ghost.id, actor: { userId: manager.id, workerId: null, agentId: null }, setBy: 'app-manager' }));
+    // It has a live report, so it would be a head; the licence read filter makes it read like an id that names no worker.
+    await expect(Q.teamChatMessages({}, { appRef: app.id, teamHeadRef: ghost.id, limit: 0 }, ctx(holderA.id))).rejects.toMatchObject({ extensions: { code: 'TEAM_CHAT_TEAM_HEAD_INVALID' } });
+  });
   describe('teamHeadRef scope and history (#2592 review pins)', () => {
     const readAs = (ref: string, who = holderA) => Q.teamChatMessages({}, {appRef: app.id, teamHeadRef: ref, limit: 0}, ctx(who.id));
     const refusalOf = async (run: () => Promise<unknown>) => { try { await run(); } catch (e: any) { return {message: e.message, extensions: e.extensions}; } return null; };
