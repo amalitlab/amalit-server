@@ -195,6 +195,8 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
    * setting took wherever it runs. Today the local role and CI's `postgres` user are both superusers, so nothing is skipped there.
    * `assertOutcome` gets what the two backends answered; it opens its own connection (`afterwards`) for what it checks after.
    */
+  /** #9149: how long the test waits to see the migration blocked on `memories`; the test's own budget (120 s) is well above it. */
+  const MIGRATION_WAIT_OBSERVED_MS = 30_000;
   type Outcome = { migrationErr: { code?: string } | null; readerErr: { code?: string } | null };
   const afterwards = async (check: (c: PgClient) => Promise<void>) => {
     const c = await connect();
@@ -226,10 +228,14 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       // `startDelayMs` stages a migration whose backend is late to start (a stalled runner, #9149): the wait below must cover it.
       const migration = (startDelayMs > 0 ? new Promise((r) => setTimeout(r, startDelayMs)) : Promise.resolve()).then(() => b.query(sql)).then(() => null, (e: { code?: string }) => e);
       // Wait until the migration is blocked on memories (it then holds apps).
-      for (let i = 0; i < 100; i++) {
+      // #9149: until it is OBSERVED waiting, however long a stalled runner takes (not a fixed number of tries: 100 x 50 ms gave up after
+      // about 5 s and the control below then failed with "expected 0 to be 1"). The deadline is generous and says what it waited for.
+      const waitDeadline = Date.now() + MIGRATION_WAIT_OBSERVED_MS;
+      for (;;) {
         const w = await a.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'memories'::regclass AND pid = $1`, [bPid]);
         if (w.rows[0].n > 0) break;
+        if (Date.now() > waitDeadline) throw new Error(`the migration (backend ${bPid}) was not observed waiting for a lock on memories in pg_locks within ${MIGRATION_WAIT_OBSERVED_MS} ms`);
         await new Promise((r) => setTimeout(r, 50));
       }
       const held = await a.query<{ n: number }>(
