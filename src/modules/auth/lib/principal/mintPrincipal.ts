@@ -175,10 +175,10 @@ function isNameLowerCheckViolation(err: unknown): boolean {
 export type RootAvailability = 'free' | 'invalid' | 'taken';
 
 /**
- * The single availability seam (federation hook, D-2026-07-15-003). Today it
- * consults the local pool; a federated server later swaps this for a call to the
- * global name registry (#701) without touching any callsite. Returns true when
- * `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
+ * The single availability seam (federation hook, D-2026-07-15-003). It consults the
+ * local pool only, also on a server that has joined the name registry: availability
+ * stays local, and the claim is what asks the registry (amalit-server#8921, through
+ * `auth`'s `reserveRoot` slot). Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
  * refuses (however free), `'taken'` for a reserved word or a claimed row.
  */
 export async function checkRootAvailable(db: PrincipalDb, name: string): Promise<RootAvailability> {

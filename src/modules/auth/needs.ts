@@ -17,6 +17,29 @@
  *
  * QOJ: both answers are read-only and awaited after the proof and caller gate; no writes or row locks.
  *
+ * ## Asking the registry (amalit-server#8921; the list is Bo's ruling on that issue)
+ *
+ * A server that has joined a registry asks it before it gives out a name. `fed` holds what that takes, and `auth` asks
+ * through these slots. Each has the answer of a server with no registry (an island), except the erasure slot, which is
+ * required like every slot of an erasure. A slot that is not in this table is raised on the issue before it is built.
+ *
+ * | Slot | What `auth` asks | When nothing fills it |
+ * |---|---|---|
+ * | `registryMode` | Has this server joined a registry? Read on every use. | `'island'` |
+ * | `erasePersonRegistryRows` | A deleted or merged account's registry rows, in `auth`'s transaction. | Required: the server does not start. |
+ * | `reserveRoot` | Reserve a name, before the transaction that claims it (a network call). | No reservation (`null`). |
+ * | `confirmRootInTx` | Record the reservation, in the claiming transaction. | Nothing. |
+ * | `reportRoot` | Tell the registry, after the commit. | Nothing. |
+ * | `releaseRoot` | Give the reservation back when the claim was rolled back. | Nothing. |
+ * | `rootHolderServer` | Which server holds this name's receipt? | None (`null`): the name is local. |
+ * | `registryFeedSilent` | Has the suspension feed been silent too long? | `false`. |
+ * | `accountLinkedServers` | The servers this account asked links to. | None. |
+ *
+ * `confirmRootInTx` and `erasePersonRegistryRows` run in `auth`'s transaction, which may be run again after a
+ * serialization failure: they touch the database only, make no registry call, and are idempotent on a rerun. The three
+ * questions about what is recorded answer from local tables, never from a registry call: `auth` reads them on request
+ * paths.
+ *
  * ## Deleting an owner (slice D; Holger, 2026-12-08, turn 140 of the discussion)
  *
  * Erasing a person (`controller/operations/deleteUser.ts`) and deleting an organization
@@ -134,7 +157,24 @@ export type WorkerSessionCredentialAnswer =
   | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string } }
   | { live: false; reason: WorkerSessionCredentialNotLiveReason };
 
+/** A name reserved at the registry, as `reserveRoot` answered it. A rerun of the claiming transaction reuses it. */
+export interface RootReservation {
+  readonly name: string;
+  readonly token: string;
+}
+
 export interface AuthNeeds {
+  // Asking the registry: see the head of this file.
+  registryMode: () => 'island' | 'registry';
+  erasePersonRegistryRows: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  reserveRoot: (name: string) => Promise<RootReservation | null>;
+  confirmRootInTx: (tx: Prisma.TransactionClient, reservation: RootReservation | null, kind: 'user' | 'org') => Promise<void>;
+  reportRoot: (reservation: RootReservation | null) => Promise<void>;
+  releaseRoot: (reservation: RootReservation | null) => Promise<void>;
+  rootHolderServer: (db: PrismaClient, name: string) => Promise<string | null>;
+  registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
+  accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
+
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
   userMergeCollisions: (ctx: AuthRequest, sourceId: string, targetId: string) => Promise<UserMergeCollision[]>;
   /** QOJ / #838: proj counts unacknowledged alarm chains for the pair; no IDs, writes or locks. */
@@ -224,4 +264,13 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   personAccessReduced: { required: true },
   checkWorkerSessionCredential: { required: true },
   workerSessionCredentialLiveInTx: { required: true },
+  registryMode: { otherwise: () => 'island' },
+  erasePersonRegistryRows: { required: true },
+  reserveRoot: { otherwise: async () => null },
+  confirmRootInTx: { otherwise: async () => {} },
+  reportRoot: { otherwise: async () => {} },
+  releaseRoot: { otherwise: async () => {} },
+  rootHolderServer: { otherwise: async () => null },
+  registryFeedSilent: { otherwise: async () => false },
+  accountLinkedServers: { otherwise: async () => [] },
 });
