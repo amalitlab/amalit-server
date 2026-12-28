@@ -86,6 +86,7 @@ import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, setAppMainAgentCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
@@ -791,8 +792,12 @@ export const appMutations = {
           },
           include: APP_INCLUDE,
         });
-          // #8876 (#6382 W3): the App's row install makes its default Worker, in this transaction (derived installs: W5).
+          // #8876 (#6382 W3): the App's row install makes its default Worker, in this transaction.
           await reconcileInstallWorkers(tx, { appId: app.id, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          // #8878 (W5): and each Agent it imports is installed here by derivation, so it has its Worker too.
+          for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [app.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+            await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          }
           // #2553: the App's reserved project AT0, in the transaction that creates the App.
           await ensureProjectZero(tx, app.id, { userId: app.ownerUserId ?? ctx.userId ?? null });
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
@@ -965,8 +970,11 @@ export const appMutations = {
                   },
                 },
               });
-              // #8876 (#6382 W3): the dependency App's row install makes its default Worker too.
+              // #8876 (#6382 W3): the dependency App's row install makes its default Worker too, and (#8878) one for each Agent it imports.
               await reconcileInstallWorkers(tx, { appId: cascaded.id, agentId: imp.importedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              for (const pair of [...(await importedPairsOfParent(tx, imp.importedAgentId, [cascaded.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+                await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              }
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
               // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).

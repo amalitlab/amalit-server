@@ -1,6 +1,7 @@
 import { importMarkerOf, lockInstallWorkers, requireNotLastOfInstall, retireWorkerEffects } from '../../../lib/installWorkers.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { canReadSession } from '../../../lib/sessionSuperseded.js';
+import { isUnlicensedDerivedWorker, unlicensedDerivedWorkerIds } from '../../../lib/workerLicenceVisibility.js';
 import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, type AppRow } from '../../../lib/auth/workerRead.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 export { requireWorkerReadAccess, locateTeamAgent, ROLES_BRANCH_PREFIX } from '../../../lib/auth/workerRead.js';
@@ -429,6 +430,10 @@ async function resolveProfileWorkerRef(ctx: Context, workerRef: string): Promise
     if (!isAppGateRefusal(e)) throw e;
     throw workerNotFound(workerRef);
   }
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is absent, like any Worker the caller may not know about.
+  // The read door only: the staff acts (retire, rename, release) resolve through `resolveReadableWorkerRef` and keep reaching it, so
+  // the App's managers can still end what the install made (Q17 decides what they SEE; W6a).
+  if (await isUnlicensedDerivedWorker(ctx.db, worker.id)) throw workerNotFound(workerRef);
   return worker;
 }
 
@@ -581,7 +586,9 @@ export async function resolveWorkerIdByNameGated(
     if (!isAppGateRefusal(e)) throw e;
     return null;
   }
-  return resolveWorkerIdByName(ctx.db, appId, name);
+  const found = await resolveWorkerIdByName(ctx.db, appId, name);
+  // #8878 (plan 4.4): absent, like a Worker that is not there, when it is a derived Worker the App's licence cannot use.
+  return found !== null && (await isUnlicensedDerivedWorker(ctx.db, found)) ? null : found;
 }
 
 /**
@@ -2254,9 +2261,12 @@ export const workerQueries = {
     const { id: appId } = await resolveAppRefConcealed(ctx.db, appRef);
     const app = await ctx.db.app.findUniqueOrThrow({ where: { id: appId } });
     await requireWorkerReadAccess(ctx, app);
+    // #8878 (plan 4.4): the staff list leaves out a derived Worker whose licence the App cannot use, in the page and the total.
+    const hidden = [...(await unlicensedDerivedWorkerIds(ctx.db, appId))];
     const where = {
       appId,
       ...(includeRetired ? {} : { retiredAt: null }),
+      ...(hidden.length ? { id: { notIn: hidden } } : {}),
     };
     const [items, total] = await Promise.all([
       ctx.db.worker.findMany({

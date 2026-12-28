@@ -232,11 +232,11 @@ export async function publishAgentImport(
           createdBy: actorId,
         },
       });
-      // #8920 E003 P2 (#8876, plan 4.2): in each App where the parent is installed, the imported agent's Workers record the importer
-      // (unless a row install witnesses them) and a strand an earlier import removal left is cleared. Marker and strand only, before
-      // the grant rows: W5 (#8878) makes the derived Workers.
+      // #8878 (#6382 W5) and #8920 E003 P2 (plan 4.2): in each App where the parent is installed, the imported agent is installed by
+      // derivation now, so it has a Worker: its Workers record the importer (unless a row install witnesses them), a strand an earlier
+      // import removal left is cleared, and an App with none gets the nameless PLATFORM one. Before the grant rows.
       for (const appId of parentApps) {
-        await reconcileInstallWorkers(tx, { appId, agentId: importedAgentId, byUserId: actorId ?? null, make: false, onNoWitness: 'strand' });
+        await reconcileInstallWorkers(tx, { appId, agentId: importedAgentId, byUserId: actorId ?? null, make: true, onNoWitness: 'strand' });
       }
       // #4175 (cor:acl:140:01): each App that now installs the imported agent by derivation gets its grant requests as pending grants.
       // AgentImport! carries no report: a stated limit of #4175, follow-up #5525.

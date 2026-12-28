@@ -6,6 +6,7 @@ import { softDeleteMemoryAssets } from '../../../../core/lib/asset/memoryDelete.
 import { assertHoldsNoSpec } from '../../../../core/lib/specPlacement.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
+import { endRetiredWorkersGrants, retireWorkersOfDeletedAgent } from '../../../lib/installWorkers.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { refuseLegacyBaseUrl, requireEndpointFor, requireKeyFor, validateApiStyle, validateEndpoint } from '../../../lib/aiEndpoint.js';
 import { testAiServiceConfig, type AiConfigTestOverride } from '../../../controller/operations/testAiServiceConfig.js';
@@ -1152,8 +1153,6 @@ export const agentMutations = {
         }
         let lockedMemoryIds: string[] = [];
         if (visibility === 'PUBLIC') {
-          // #9075, left on purpose: this chooses WHICH memories to lock before publishing and returns nothing, so it sees every live
-          // link row (a link to a memory of a soft-deleted organization included): locking one row more is harmless.
           const linked = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1226,7 +1225,6 @@ export const agentMutations = {
           // narrowing of that new memory). The suite stays green without it;
           // the hole it closes is a PUBLIC agent linked to non-public
           // knowledge.
-          // #9075, left on purpose: the same set as the first read (every live link row), compared with it; see above.
           const afterLock = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1506,9 +1504,12 @@ export const agentMutations = {
         // #4172 D4 is vacuous on main: assertNoLiveAgentReferences (above) refuses deleting an agent installed in a live App, so a
         // deleted parent never witnesses a derived install there; pinned in resolvers.agentUninstallDeparture4172.test.ts.
         await tx.agent.update({ where: { id }, data: { deletedAt } });
+        // #8878 (#6382 W5): its Workers are retired for good (AGENT_DELETED), under a retirement's locks, before the grant rows below.
+        const retiredWorkers = await retireWorkersOfDeletedAgent(tx, { agentId: id, byUserId: ctx.userId ?? null });
         // #3690 / ruling 0259: any agent delete, soft delete included, is a departure. No FK action fires on a soft delete, so the grants
         // the agent HOLDS end here, after the `agents FOR UPDATE` lock (afterLock below): the grant row lock is the last one.
         await endHeldGrants(tx, 'agent', id, 'AGENT_DELETED');
+        await endRetiredWorkersGrants(tx, retiredWorkers);
         if (agent.systemMemoryId) {
           await tx.memory.updateMany({ where: { id: agent.systemMemoryId }, data: { deletedAt } });
           // #5124: the system memory's files go with it, at the same instant.
