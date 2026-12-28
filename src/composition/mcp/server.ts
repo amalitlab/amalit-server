@@ -674,7 +674,8 @@ export function createMcpServerInstance(
    */
   /**
    * amalit-server#9074 (QGV = A; cor:aut:020:02): before each tool call, a user's call inside a session of an App is marked
-   * with that App (`auth.sessionAppId`), which the MCP memory gates read to refuse the person's own personal and private memory of
+   * with that App (held per call in the dispatch-boundary holder, `shared/lib/callSessionApp.ts`; never a field of the shared
+   * `auth`), which the MCP memory gates read to refuse the person's own personal and private memory of
    * another App. The session is the one the request is in (named on it, or stored on the connection); a request that names none
    * is credited to the one session the connection started and still holds. A connection that holds several is not credited
    * (the #1701 gate already refuses its unnamed writes) and the call stays as it was. MCP only: nothing sets this for GraphQL.
@@ -685,6 +686,8 @@ export function createMcpServerInstance(
     if (!named && !mcpRequestSessionContext(auth).sessionId) {
       const mcpSessionId = getSessionId();
       if (mcpSessionId) {
+        // #9126 (choice: a note, no cache): one indexed read of the connection's live bindings per call that names no session.
+        // Cache it per request only if it is ever measured as a cost.
         const live = await liveConnectionBindings(mcpSessionId, auth);
         if (live.length === 1 && !connectionIsAmbiguous(mcpSessionId, live)) credited = live[0].sessionId;
       }
@@ -870,6 +873,9 @@ export function createMcpServerInstance(
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
           if (asHuman && !(typeof named === 'string' && named.length > 0)) {
+            // #9126: this early return skips this wrapper's own attachCallSessionApp below. The call is still bound: the dispatch
+            // boundary attaches the request's session App before any wrapper runs (pinned in sessionAlone9126.test.ts). Both tools
+            // are registered off today; an issue that re-enables them must keep a case for an asMe post in a session of another App.
             publishActor({ workerId: null, agentId: null });
             return await callWarned(input, extra);
           }
