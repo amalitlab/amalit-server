@@ -996,6 +996,15 @@ function assertBody(body: unknown): asserts body is string {
  * never holds the chat's loc keys while it waits for an anchor (which closes a cycle with a revoker holding the App anchor and an
  * effect holding the org anchor, no hash collision needed). Every post by a person or worker takes them: a reply adds its target's
  * author to the mentions under the lock (#1842), so which post needs them is only known there. All shared, as the stamps take them.
+ *
+ * The invariant this rests on (#9167): both calls derive the set from the App row read under the App's own anchor, so they ask for
+ * the same anchors unless the row's owner columns changed between them. An App's organization is never rewritten after it is
+ * created. Its owner changes in one place only: `mergeUsers` (`mergeOwnerNamespacedUrns`) re-owns a merged-away person's Apps while
+ * holding the source's and the target's user anchors exclusively, not the App anchor. A post that read the source as owner waits
+ * at the source's anchor until the merge commits; under the chat lock `lockStampAuthority` then reads the target and takes its anchor
+ * there, the one case in which that call takes an anchor this one did not; only an exclusive holder of the target's anchor (another
+ * merge, an erasure) can then make it wait. Keep both readers on the same columns, and give any new writer of an App's owner the App
+ * anchor exclusively.
  */
 async function lockPostAuthorityAnchors(ctx: Context, tx: Prisma.TransactionClient, app: AppRow): Promise<void> {
   await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'shared');
