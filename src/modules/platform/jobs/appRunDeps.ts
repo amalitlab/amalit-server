@@ -363,7 +363,8 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         // #1328: generated output states no task, so a governed target refuses.
         {
           ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run),
-          ...(exists ? { includeTagPolicy: spec.mode === 'append' ? 'no-more' : 'none' } as const : {}),
+          // #9104 (QAJF = yes): a replace and an append alike keep the page's own tags and add none.
+          ...(exists ? { includeTagPolicy: 'no-more' } as const : {}),
         },
       );
       return written.id as string;
