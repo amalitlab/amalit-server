@@ -2,7 +2,7 @@
  * O_NOFOLLOW separately closes the final-open race. No host-writer guarantee. */
 import {
   constants, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
-  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
+  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync, ftruncateSync,
 } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve, relative, isAbsolute, sep, dirname, basename, parse, join } from 'node:path';
@@ -222,7 +222,8 @@ export function copyCheckoutPath(root: string, source: string, destination: stri
   // Both trees are validated once, whole, before anything is created. The entries below then keep the checks that
   // guard their own use (each path, just before it is opened, listed or created) and do not re-walk their subtree.
   preflightCheckoutTree(root, source, { regularFiles: true });
-  preflightCheckoutTree(root, destination);
+  // A pipe, socket or device already at the destination is refused too: opening one for writing can block as well.
+  preflightCheckoutTree(root, destination, { regularFiles: true });
   copyValidatedEntry(root, source, destination);
 }
 
@@ -242,8 +243,21 @@ function copyValidatedEntry(root: string, source: string, destination: string): 
     if (!fstatSync(input).isFile()) throw new UnsafeCheckoutPathError();
     ensureCheckoutDirectory(root, dirname(destination));
     confinedCheckoutPath(root, destination);
-    const output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, stat.mode & 0o777);
+    // Non-blocking, like the source: a leaf swapped for a pipe after the up-front check is refused (ENXIO with no reader, the
+    // descriptor check with one), never waited on.
+    let output: number;
     try {
+      output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, stat.mode & 0o777);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENXIO') throw new UnsafeCheckoutPathError();
+      throw err;
+    }
+    try {
+      // Opened without O_TRUNC: a destination with another hard link would be written through to that link's file, which may
+      // sit outside the checkout. Refuse it before anything is cut, then truncate the descriptor we checked.
+      const outStat = fstatSync(output);
+      if (!outStat.isFile() || outStat.nlink > 1) throw new UnsafeCheckoutPathError();
+      ftruncateSync(output, 0);
       writeFileSync(output, readFileSync(input));
     } finally {
       closeSync(output);

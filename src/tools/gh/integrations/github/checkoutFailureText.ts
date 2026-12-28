@@ -1,17 +1,33 @@
-import { mirrorFailureMetadata, type MirrorFailureMetadata, type MirrorFailurePhase } from './mirrorFailureMetadata.js';
+import { FILESYSTEM_SYSCALLS, mirrorFailureMetadata, type MirrorFailureMetadata, type MirrorFailurePhase } from './mirrorFailureMetadata.js';
 type MirrorFailureClass = MirrorFailureMetadata['class'];
 
 const CHECKOUT_IO_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'ENOSPC', 'EIO', 'EMFILE', 'ENFILE', 'EROFS', 'ENAMETOOLONG', 'EBUSY', 'EEXIST', 'ENOTEMPTY', 'ELOOP', 'EINVAL', 'EDQUOT', 'ESTALE', 'EFBIG']);
-// The calls Node's file system API reports an errno from. Any other syscall (a spawn, a socket connect) names another origin.
-const FILESYSTEM_SYSCALLS = new Set(['open', 'close', 'read', 'write', 'fstat', 'lstat', 'stat', 'statfs', 'mkdir', 'mkdtemp', 'rmdir', 'rm', 'unlink', 'rename', 'copyfile', 'cp', 'scandir', 'opendir', 'readlink', 'realpath', 'symlink', 'link', 'chmod', 'fchmod', 'chown', 'fchown', 'lchown', 'utime', 'futime', 'lutime', 'access', 'truncate', 'ftruncate', 'fsync', 'fdatasync']);
 
 function ownValue(error: unknown, key: string): unknown {
-  return error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, key)?.value : undefined;
+  try { return error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, key)?.value : undefined; } catch { return undefined; }
 }
-/** A native errno from the finite set, whatever raised it. */
+// A POSIX errno name, bounded: ECONNREFUSED, EHOSTUNREACH, EADDRINUSE. Node's own ERR_* codes and Prisma's P-codes do not match.
+const ERRNO_NAME = /^E[A-Z0-9]{1,31}$/;
+/** The error names an address, a port or a syscall outside the file system: it did not come from a checkout read or write. */
+function namesAnotherOrigin(error: unknown): boolean {
+  if (ownValue(error, 'address') !== undefined || ownValue(error, 'port') !== undefined) return true;
+  const syscall = ownValue(error, 'syscall');
+  return typeof syscall === 'string' && !FILESYSTEM_SYSCALLS.has(syscall);
+}
+/** The error carries a syscall, an address or a port: the runtime raised it, so its code is a real errno. */
+function namesAnOrigin(error: unknown): boolean {
+  return namesAnotherOrigin(error) || typeof ownValue(error, 'syscall') === 'string';
+}
+/**
+ * A native errno: a code from the finite checkout set, or any other errno name on an error that names its origin (a
+ * syscall, an address or a port): EXDEV, ETXTBSY, EAGAIN, EMLINK on a file system call and ECONNREFUSED, EHOSTUNREACH on a
+ * socket are all native, so none puts a path or an address into a published text. An errno name with no origin field at
+ * all (a synthetic or wrapped error) keeps the caller's text.
+ */
 function isNativeErrno(error: unknown): boolean {
   const code = ownValue(error, 'code');
-  return typeof code === 'string' && CHECKOUT_IO_CODES.has(code);
+  if (typeof code !== 'string') return false;
+  return CHECKOUT_IO_CODES.has(code) || (ERRNO_NAME.test(code) && namesAnOrigin(error));
 }
 
 /**
