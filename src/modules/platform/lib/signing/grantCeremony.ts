@@ -698,8 +698,8 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   return { g, pins, credential, rpId };
 }
 
-/** #8365 item 1: whether the signer, as themself on this transaction, can read every node, memory and ref the summary names. */
-async function signerCanReadSummary(tx: Prisma.TransactionClient, signerId: string, g: GrantRow): Promise<boolean> {
+/** #8365 item 1: whether the signer, as themself on this transaction, can read every node, memory and ref the summary names. Also the selection's per-item judgement. */
+export async function signerCanReadSummary(tx: Prisma.TransactionClient, signerId: string, g: GrantRow): Promise<boolean> {
   const signer = await personContext(tx, signerId);
   const app = await tx.app.findUnique({ where: { id: g.app_id }, select: { urn: true } });
   if (!signer || !app) return false;

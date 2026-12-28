@@ -48,7 +48,7 @@ import {
 } from './grantSelectionPayload.js';
 import {
   GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, ENDED_REASON, endedAnswer, unsignableReasonOf, workerAskedForPerson, grantNotSignable, personHolderOutsideApp,
-  personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, spendJudgedCeremony, summaryFor, type CredentialRow, type GrantRow,
+  personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, signerCanReadSummary, spendJudgedCeremony, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
 export { CeremonyRefused };
@@ -410,6 +410,8 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
       else if (!sameIssuerInputs(pre.get(item.grantId)!, g)) outcome = 'STALE';
       else if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) outcome = 'SIGNER_NOT_ELIGIBLE';
       else if (await grantNotSignable(tx, g)) outcome = 'SIGNER_NOT_ELIGIBLE'; // hadron-internal#121, #248
+      // #8365 item 1 (cor:acl:140:07; #9224 QA F1): the signer must still read what this item names, judged again at completion.
+      else if (!(await signerCanReadSummary(tx, loc.signerId, g))) outcome = 'SIGNER_NOT_ELIGIBLE';
       else {
         try {
           if (g.action === 'secret.reveal') {

@@ -369,6 +369,23 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     const touch = (await db.grantSelectionSignature.findFirstOrThrow({ where: { selectionId: sel.id } })).items as Array<{ grantId: string }>;
     expect(touch.map((i) => i.grantId)).toEqual([ok]);
   });
+
+  it('#9224 QA F1 (#8365 item 1, cor:acl:140:07): a node made unreadable between proof and completion is SIGNER_NOT_ELIGIBLE for that item; the others activate', async () => {
+    const node = (await createDbNode(db, { loc: `flows:later-hidden-${generateId().slice(0, 6)}`, memoryId, name: 'Later hidden', content: 'x' })).id;
+    const ok = await scheduleGrant();
+    const later = await scheduleGrant(node);
+    const sel = await openSelection([ok, later]);
+    const p = await prove(sel.id, admin);
+    expect([...p.json.offered].sort()).toEqual([ok, later].sort());
+    const { graph } = await createDbOrgAndGraph(db, { orgName: `sel-other-${generateId().slice(0, 6)}`, graphName: 'other' });
+    await db.node.update({ where: { id: node }, data: { memoryId: graph.id } });
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    expect(r.status).toBe(200);
+    const outcomes = ((await r.json()) as { outcomes: Array<{ grantId: string; outcome: string }> }).outcomes;
+    expect(Object.fromEntries(outcomes.map((o) => [o.grantId, o.outcome]))).toEqual({ [ok]: 'ACTIVATED', [later]: 'SIGNER_NOT_ELIGIBLE' });
+    expect((await grantRow(later)).activated_at).toBeNull();
+    expect((await grantRow(ok)).activated_at).not.toBeNull();
+  });
 });
 
 describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', () => {

@@ -728,6 +728,24 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     expect(status.signatures.map((v) => v.payloadVersion)).toEqual([V2]);
   });
 
+  it('#9224 LOCAL (b), SECURITY P3-3: /challenge answers the live ceremony whose stored challenge is this request\'s attempt, not a newer one of the same browser', async () => {
+    const g = await insertGrant();
+    const req = await requestPinned(g, V2, 'V2pinnedRequest0000002');
+    const p = await prove(req.id, owner);
+    const mine = p.json.signing.ceremonyId as string;
+    // A newer live GRANT_SIGN ceremony under the same browser nonce whose challenge is some other attempt's.
+    await db.$executeRawUnsafe(`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind, created_at)
+      SELECT $2, purpose, browser_nonce_hash, $3, expires_at, user_id, kind, created_at + interval '1 second' FROM passkey_ceremonies WHERE id = $1`,
+      mine, 'B'.repeat(43), 'c'.repeat(64));
+    const again = await post(req.id, 'challenge', {}, p.cookie);
+    expect(again.status).toBe(200);
+    const body = await again.json() as { ceremonyId: string; challenge: string };
+    expect(body.ceremonyId).toBe(mine);
+    expect(body.challenge).toBe(p.json.signing.challenge);
+    const ok = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(ok.status).toBe(200);
+  });
+
   it('this release: a new request still pins amalit v1 and completes on v1 bytes; its record keeps no attempt', async () => {
     const g = await insertGrant();
     const req = await openRequest(g);
