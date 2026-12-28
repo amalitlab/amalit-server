@@ -317,6 +317,37 @@ describe('#8890 the two surfaces take one kind each', () => {
     expect(await refusal(M.createChannelMessage({}, { channelRef: ch.id, body: 'x' }, as(dan)))).toEqual(missing);
   });
 
+  it('a shared chat\'s Channel: a reader of the memory who is not its member gets the missing Channel\'s no match, never the kind', async () => {
+    const dan = (await db.user.create({ data: { handle: 'dan8890s' } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: dan, role: 'ADMIN' } });
+    await db.appMember.create({ data: { appId, userId: dan, role: 'member' } });
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    const missing = await refusal(M.createChannelMessage({}, { channelRef: generateId(), body: 'x' }, as(dan)));
+    expect(await refusal(M.createChannelMessage({}, { channelRef: ch.id, body: 'x' }, as(dan)))).toEqual(missing);
+    // the chat's own person does learn the kind
+    expect((await refusal(M.createChannelMessage({}, { channelRef: ch.id, body: 'x' }, as(ann)))).code).toBe('CHANNEL_KIND_MISMATCH');
+  });
+
+  it('updateChannel and deleteChannel never change a chat\'s Channel: the person is told the kind, others get no match, nothing is written', async () => {
+    const dan = (await db.user.create({ data: { handle: 'dan8890w' } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: dan, role: 'ADMIN' } });
+    await db.appMember.create({ data: { appId, userId: dan, role: 'member' } });
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    const before = await footprint();
+    expect((await refusal(M.deleteChannel({}, { ref: ch.id }, as(ann)))).code).toBe('CHANNEL_KIND_MISMATCH');
+    expect((await refusal(M.updateChannel({}, { ref: ch.id, input: { name: 'renamed' } }, as(ann)))).code).toBe('CHANNEL_KIND_MISMATCH');
+    const missing = await refusal(M.deleteChannel({}, { ref: generateId() }, as(dan)));
+    expect(await refusal(M.deleteChannel({}, { ref: ch.id }, as(dan)))).toEqual(missing);
+    expect(await refusal(M.updateChannel({}, { ref: ch.id, input: { name: 'renamed' } }, as(dan)))).toEqual(
+      await refusal(M.updateChannel({}, { ref: generateId(), input: { name: 'renamed' } }, as(dan))));
+    expect(await footprint()).toEqual(before);
+    const after = (await channelOf(chatId))!;
+    expect(after.deletedAt).toBeNull();
+    expect(after.name).toBe(ch.name);
+  });
+
   it('the membership doors (C4) take a chat\'s Channel on the host memory\'s gate (QAGQ = A): myChannels lists it, the person reads their row', async () => {
     const { chatId } = await start(as(ann), { scope: 'shared' });
     const ch = (await channelOf(chatId))!;
