@@ -3,7 +3,7 @@
  * name the identifiers, a fixed error class and, for a known Prisma request error, its code. Never the message, `meta`, another
  * property or the error object. Each case throws an error carrying a marker everywhere an error can carry text, and asserts the
  * marker appears nowhere in what was logged; handling is unchanged. No database: the failing client is a stub.
- * The #7006 follow-ups: the revoked-Proxy case covers every site, and the helper's `P` and four digits shape is pinned.
+ * The #7006 follow-ups: the revoked-Proxy case covers every #7006 site and all four of these, and the helper's `P` and four digits shape is pinned.
  */
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -51,21 +51,38 @@ describe.each([['an Error', markedError, 'Error'], ['a known Prisma request erro
 });
 
 describe('#9237 the helper and the hostile thrown value', () => {
-  it('a plain Error carrying a P-shaped code logs no code: only a known Prisma request error does', () => {
+  it('only a known Prisma request error with a code of the P and four digits shape logs a code', () => {
     expect(hostKeyErrorDiagnostic(Object.assign(new Error('x'), { code: 'P9999' }))).toEqual(['Error']);
     expect(hostKeyErrorDiagnostic(markedPrismaError())).toEqual(['PrismaClientKnownRequestError', 'P2002']);
+    for (const code of [MARKER, 'P20022', 'p2002', 'P202', `P2002 ${MARKER}`]) {
+      expect(hostKeyErrorDiagnostic(new Prisma.PrismaClientKnownRequestError('x', { code, clientVersion: 'x' })), code).toEqual(['PrismaClientKnownRequestError']);
+    }
   });
 
-  it('a revoked Proxy thrown at every site of #7006 and the first three of #9237: handling is unchanged, the log names NonError', async () => {
+  it('handling is unchanged: a use is still written when the aborted-transaction read fails, and both uses are written one by one when the row is refused', async () => {
+    logged();
+    const kept = vi.fn(async () => ({}));
+    await settle(asDb({ $queryRaw: async () => { throw markedError(); }, hostKeyUse: { create: kept } }), [{ ...use('read'), xid: '7' }]);
+    expect(kept).toHaveBeenCalledTimes(1);
+    const each = vi.fn(async (arg: { data: { actions: string[] } }) => { if (arg.data.actions.length > 1) throw Object.assign(markedError(), { message: `chk_host_key_uses ${MARKER}` }); return {}; });
+    await settle(asDb({ hostKeyUse: { create: each } }), [use('read'), use('issue')]);
+    expect(each.mock.calls.map(([a]) => a.data.actions.join(','))).toEqual(['read,issue', 'read', 'issue']);
+  });
+
+  it('a revoked Proxy thrown at every site of #7006 and #9237: handling is unchanged, the log names NonError', async () => {
     const spy = logged();
     await expect(launchForAssignment(asDb({ app: { findUnique: async () => { throw revoked(); } } }), { appId: 'a', taskId: 't', workerId: 'w' })).resolves.toBeNull();
     await expect(launchAfterTeamResume(asDb({ $queryRaw: async () => { throw revoked(); } }), 'a', new Date())).resolves.toEqual([]);
     await expect(sweepSessionEndRequests(asDb({ taskSessionEndRequest: { findMany: async () => [{ id: 'req1' }], findUnique: async () => { throw revoked(); } } }))).resolves.toBe(0);
     await expect(sweepUnreportedHostOperations(asDb({ $queryRaw: async () => [{ id: 'op1', appId: 'a' }], $transaction: async () => { throw revoked(); } }))).resolves.toBe(0);
-    // The fourth site is reached only after the catch reads the thrown value's `message` (outside this issue, handling unchanged), so a revoked Proxy cannot reach it.
     for (const [, run] of SITES.slice(0, 3)) await expect(run(revoked)).resolves.toBeUndefined();
+    // The fourth site: the row is refused by an ordinary error (the catch reads its `message`), then each single write throws a revoked Proxy.
+    let calls = 0;
+    const fourth = asDb({ hostKeyUse: { create: async () => { throw calls++ === 0 ? new Error(`chk_host_key_uses ${MARKER}`) : revoked(); } } });
+    await expect(settle(fourth, [use('read'), use('issue')])).resolves.toBeUndefined();
+    expect(calls).toBe(3);
     const out = text(spy);
     for (const line of ['launching an assigned worker failed: a t w NonError', 'after a team pause was lifted failed: a NonError', 'resolving request failed: req1 NonError', 'unreported operation failed: op1 NonError',
-      'none is recorded centrally: NonError', 'their uses are kept: NonError', "recording a request's use failed: read NonError"]) expect(out).toContain(line);
+      'none is recorded centrally: NonError', 'their uses are kept: NonError', "recording a request's use failed: read NonError", 'it is left out: issue NonError']) expect(out).toContain(line);
   });
 });
