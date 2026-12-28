@@ -272,18 +272,21 @@ describe('(b) the re-attach', () => {
     expect(await db.triggerDetachment.count()).toBe(12);
   });
 
-  it('puts back only what the detach set: a poll cancelled since, or a trigger deleted since, is left alone and the record says so', async () => {
+  it('puts back only what the detach set: a poll cancelled since, a trigger deleted since or one the organization has switched on since is left alone and the record says so', async () => {
     const s = await seed();
     await detachLeftBehindTriggers(db, opts);
     const laterCancel = new Date('2026-12-30T08:00:00Z');
     await db.webFetchPollBinding.update({ where: { jobId: s.poll.jobId }, data: { cancelledAt: laterCancel } });
     await db.agentSchedule.update({ where: { id: s.byId.id }, data: { deletedAt: new Date() } });
+    await db.agentSchedule.update({ where: { id: s.disabled.id }, data: { enabled: true } }); // prior state false: not ours to change
     const report = await reattachDetachedTriggers(db, { actor: 'op:undo' });
     const note = (kind: string, id: string) => report.results.find((r) => r.kind === kind && r.triggerId === id)?.note;
     expect(note('poll', s.poll.jobId)).toBe('changed-since-detach');
     expect(note('schedule', s.byId.id)).toBe('trigger-gone');
     expect((await db.webFetchPollBinding.findUniqueOrThrow({ where: { jobId: s.poll.jobId } })).cancelledAt).toEqual(laterCancel);
     expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: s.byId.id } })).enabled).toBe(false);
+    expect(note('schedule', s.disabled.id)).toBe('changed-since-detach');
+    expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: s.disabled.id } })).enabled).toBe(true);
     expect(note('webhook', s.hook.id)).toBe('restored');
   });
 
