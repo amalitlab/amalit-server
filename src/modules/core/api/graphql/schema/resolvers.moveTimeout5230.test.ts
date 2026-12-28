@@ -27,8 +27,24 @@ const pad = (n: number) => Array.from({ length: n }, (_, i) => `absent-${i}`);
 // Two tests here seed tens of thousands of rows, and clearing them outlasts the 10 s default hook timeout on a CI
 // runner: both the next test's cleanup and the one that leaves the worker's database empty for the next file get longer.
 const CLEANUP_TIMEOUT = 120_000;
-// The move transaction's limit in the one test that rebases 16,500 edges (see there); the move's own is 120 s.
+// The move transaction's limit in the two tests that hold it open for about a minute (see there); the move's own is 120 s.
 const LOADED_MOVE_LIMIT = 300_000;
+/**
+ * Gives every move transaction (the one with the move's own 120 s limit) LOADED_MOVE_LIMIT instead, for the rest of the test, and
+ * returns the limits it replaced. The move's own limit is product behaviour, pinned by the expiry tests below; the long tests here
+ * are about the planner and the rebase, so on a loaded runner (amalit-server#9129: 124 s, rolled back) they must not fail on it. The
+ * test's own timeout still bounds the run. Callers assert the returned list, so a spy that took nothing cannot pass unnoticed.
+ */
+function roomyMoveTransactions(): unknown[] {
+  const transaction = db.$transaction.bind(db);
+  const limits: unknown[] = [];
+  vi.spyOn(db, '$transaction').mockImplementation(((work: any, options: any) => {
+    if (typeof work !== 'function' || !(options?.timeout > 100_000)) return transaction(work, options);
+    limits.push(options.timeout);
+    return transaction(work, { ...options, timeout: LOADED_MOVE_LIMIT });
+  }) as never);
+  return limits;
+}
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -76,11 +92,14 @@ describe('the content-link target lookup at any size', () => {
     await db.node.update({ where: { id: root.id }, data: { content: locs.map((l) => `[[${l}]]`).join(' ') } });
     const args = { sourceRef: root.id, targetUrn: nodeUrn(dest, 'linker') };
     // Each of these holds one transaction open for up to a minute on a CI runner. #8569: that no longer holds another
-    // worker's horizon, so the #6101 gate that used to wrap them is retired.
+    // worker's horizon, so the #6101 gate that used to wrap them is retired. Both run on the move's 120 s limit (the planner's
+    // read-only transaction carries it too), so both get the roomier one (#9140).
+    const limits = roomyMoveTransactions();
     const plan: any = await M.planNodeMove(null, args, ctx());
     expect(plan.linkWarnings).toHaveLength(33_000);
     const moved: any = await M.moveNode(null, args, ctx());
     expect(moved.moveLinkWarnings).toHaveLength(33_000);
+    expect(limits).toEqual([120_000, 120_000]); // the spy took the planner's transaction and the move's, each on the 120 s limit
     expect(new Set(moved.moveLinkWarnings.map((w: { status: string }) => w.status))).toEqual(new Set(['RETARGETED']));
     expect((await db.node.findUniqueOrThrow({ where: { id: root.id } })).memoryId).toBe(dest.id);
   });
@@ -124,19 +143,14 @@ describe('the edge-slot lookup at any size', () => {
     // A soft-deleted edge already holds one landing slot in the LAST chunk: its mover takes the numbered suffix.
     const heldBase = deriveEdgeLoc('moved', 'n16499', 'moved:c');
     await db.edge.create({ data: { id: generateId(), memoryId: src.id, sourceId: child.id, targetId: root.id, loc: heldBase, name: 'held', deletedAt: new Date() } });
-    // One move transaction of about a minute on a CI runner (#8569: no longer under the retired #6101 gate). The move's own 120 s limit
-    // is product behaviour, pinned by the expiry tests below; this test is about the rebase, so on a loaded runner (amalit-server#9129:
-    // 124 s, rolled back) its transaction gets a roomier limit, and the test's own timeout above still bounds the run.
-    const transaction = db.$transaction.bind(db);
-    const limits: unknown[] = [];
-    vi.spyOn(db, '$transaction').mockImplementation(((work: any, options: any) => {
-      if (typeof work !== 'function' || !(options?.timeout > 100_000)) return transaction(work, options);
-      limits.push(options.timeout);
-      return transaction(work, { ...options, timeout: LOADED_MOVE_LIMIT });
-    }) as never);
+    // One move transaction of about a minute on a CI runner (#8569: no longer under the retired #6101 gate); it gets the roomier limit.
+    const limits = roomyMoveTransactions();
     await M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx());
     const rows = await db.edge.findMany({ where: { sourceId: root.id }, select: { name: true, loc: true } });
-    expect(limits).toHaveLength(1); // the spy took the move's transaction
+    // The spy took the move's one transaction, on the move's own 120 s limit. Pinned on purpose (#9140): a change of that limit breaks
+    // this test as well as the expiry tests below, and that is wanted: the spy's `> 100_000` filter and this test's premise are
+    // about that number, so they should be looked at when it moves.
+    expect(limits).toEqual([120_000]);
     expect(rows).toHaveLength(16_500);
     const wrong = rows.filter((r) => r.loc !== deriveEdgeLoc('moved', r.name!, 'moved:c') + (r.name === 'n16499' ? ':2' : ''));
     expect(wrong).toEqual([]);
