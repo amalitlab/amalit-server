@@ -47,7 +47,15 @@ beforeEach(async () => {
 
 describe('the invariants file', () => {
   it('the migration carries a byte-identical copy, and post-push includes it after the file whose token function it uses', () => {
-    const current4291 = readFileSync(new URL('../../../../../prisma/host-operation-invariants.sql', import.meta.url), 'utf8');
+    const now8997 = readFileSync(new URL('../../../../../prisma/host-operation-invariants.sql', import.meta.url), 'utf8');
+    // amalit-server#8997 (S6 of #1880) gave host_operation_args_ok a type, worker.relaunch. 20261228130000 carries the
+    // function as it is now; every older copy is compared with the file as it was before (the two #8997 lines taken out).
+    const L8997 = "    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.\n    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];\n";
+    expect(now8997).toContain(L8997);
+    const argsFnNow = now8997.slice(now8997.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok'), now8997.indexOf('$$;', now8997.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok')) + 3);
+    const reissue8997 = readFileSync(new URL('../../../../../prisma/migrations/20261228130000_worker_session_credential_reissue/migration.sql', import.meta.url), 'utf8');
+    expect(reissue8997).toContain(argsFnNow);
+    const current4291 = now8997.replace(L8997, '');
     // #4291 (S14) widened worker.start once more (an optional `tier`: high, mid or low). 20261116210000_run_settings
     // carries host_operation_args_ok as it is now; every older copy is compared with the file as it was before, so the
     // S14 lines are taken out first and the comparisons below are unchanged.
@@ -244,7 +252,11 @@ describe('cor:agt:070:03 — the closed set, with exactly its typed arguments', 
     await expect(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1', resetId: 'r1' } })).resolves.toBeTruthy();
     await expectCheck(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1' } }));
     await expectCheck(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1', resetId: 'r1', command: 'kill' } }));
-    expect(HOST_OPERATION_TYPES).toHaveLength(6);
+    // amalit-server#8997: the relaunch, with exactly its ids.
+    await expect(op({ type: 'worker.relaunch', args: { workerId: kit.id, sessionId: 's1' } })).resolves.toBeTruthy();
+    await expectCheck(op({ type: 'worker.relaunch', args: { workerId: kit.id } }));
+    await expectCheck(op({ type: 'worker.relaunch', args: { workerId: kit.id, sessionId: 's1', grant: 'x' } }));
+    expect(HOST_OPERATION_TYPES).toHaveLength(7);
   });
 
   it('a shell type, an extra or missing argument, a non-string, a bad token or another worker\'s id is refused', async () => {
