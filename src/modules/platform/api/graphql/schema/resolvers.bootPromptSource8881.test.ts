@@ -163,6 +163,29 @@ describe('#8881 the App-level pointer lives on the Workers', () => {
     expect(served.content).not.toContain('IRIS');
   });
 
+  it('one Agent installed in two Apps: neither App\'s pointer reaches the other\'s Workers or its Worker-less serve', async () => {
+    const mine = await worker('Iris', 10);
+    const app2 = (await db.app.create({ data: { id: generateId(), name: 'App2', urn: 'ps8881:app2', organizationId: orgId } })).id;
+    await createDbAppAgent(db, app2, agent.id);
+    const theirs = (await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app2, agentId: agent.id, name: 'Theo', slug: 'theo', createdAt: new Date(Date.now() - 60 * 60_000) },
+      select: { id: true },
+    })).id;
+    const appNode = await appCompile();
+    expect(await pointerOf(mine)).toEqual({ node: appNode, source: 'APP' });
+    expect(await pointerOf(theirs)).toEqual({ node: null, source: null });
+    // App2's Worker is the oldest Worker of the Agent anywhere and holds an APP pointer of its own App: App1 never serves it.
+    const other = await compiledInInstall('boot:app2', 'APP2 text');
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', 'on', true)`;
+      await tx.$executeRaw`UPDATE workers SET boot_prompt_node_id = ${other}, boot_prompt_urn = 'o', boot_prompt_source = 'APP' WHERE id = ${theirs}`;
+    });
+    await clearOldHome();
+    expect(await chat()).toMatchObject({ compiledNodeId: appNode });
+    const served2 = await resolveServedBootPrompt(db, { surface: 'chat', appId: app2, agent: { id: agent.id, name: agent.name }, workerId: null });
+    expect(served2.compiledNodeId).not.toBe(appNode);
+  });
+
   it('a Worker-less chat is served the OLDEST APP Worker\'s pointer, not a newer one\'s', async () => {
     const oldest = await worker('Iris', 10);
     const newer = await worker('Otto', 5);
