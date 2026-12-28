@@ -348,6 +348,41 @@ describe('#8890 the two surfaces take one kind each', () => {
     expect(after.name).toBe(ch.name);
   });
 
+  it('a writer of the host memory cannot move a chat\'s seat through the membership doors (security P2-1): the Agent that answers stays', async () => {
+    const dan = (await db.user.create({ data: { handle: 'dan8890m' } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: dan, role: 'ADMIN' } });
+    await db.appMember.create({ data: { appId, userId: dan, role: 'member' } });
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    const seatRow = ch.members.find((m) => m.workerId === worker && !m.removedAt)!;
+    const otherWorker = await db.worker.findFirstOrThrow({ where: { appId, agentId: otherAgentId, retiredAt: null } });
+    const seatAgent = async () => {
+      const root = await chatNodeByLocOrThrow(db, chatId);
+      const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
+      return (await resolveChatHomeAgent(db, memory, undefined, root.id)).agent?.id;
+    };
+    const before = await footprint();
+    expect((await refusal(M.removeChannelMember({}, { memberId: seatRow.id }, as(dan)))).code).toBe('FORBIDDEN');
+    expect((await refusal(M.addChannelMember({}, { channelRef: ch.id, workerRef: otherWorker.id }, as(dan)))).code).toBe('FORBIDDEN');
+    expect(await footprint()).toEqual(before);
+    expect(await seatAgent()).toBe(agentId);
+    // people's membership stays on the host memory's gate: the person may leave, and the seat is untouched
+    expect(await M.leaveChannel({}, { channelRef: ch.id }, as(ann))).toBe(true);
+    expect(await seatAgent()).toBe(agentId);
+  });
+
+  it('the team read doors take no chat Channel: the person is told the kind, another reader gets the missing Channel\'s no match', async () => {
+    const dan = (await db.user.create({ data: { handle: 'dan8890r' } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: dan, role: 'ADMIN' } });
+    await db.appMember.create({ data: { appId, userId: dan, role: 'member' } });
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    expect((await refusal(Q.channelMessages({}, { channelRef: ch.id }, as(ann)))).code).toBe('CHANNEL_KIND_MISMATCH');
+    expect((await refusal(Q.channelMessageSearch({}, { channelRef: ch.id, query: 'hello' }, as(ann)))).code).toBe('CHANNEL_KIND_MISMATCH');
+    const missing = await refusal(Q.channelMessages({}, { channelRef: generateId() }, as(dan)));
+    expect(await refusal(Q.channelMessages({}, { channelRef: ch.id }, as(dan)))).toEqual(missing);
+  });
+
   it('the membership doors (C4) take a chat\'s Channel on the host memory\'s gate (QAGQ = A): myChannels lists it, the person reads their row', async () => {
     const { chatId } = await start(as(ann), { scope: 'shared' });
     const ch = (await channelOf(chatId))!;
