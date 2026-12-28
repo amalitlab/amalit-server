@@ -224,8 +224,11 @@ describe('the gate is AUTHORITATIVE, not a point-in-time read (@codex + @copilot
     // Channel is present from the start (so the preflight would also catch it),
     // but with the preflight removed this still refuses — which is what pins
     // the per-batch call rather than the preflight.
+    // #8892: a target Channel refuses only a row that lands AT its address (here the fold of `chats:team:messages`
+    // onto the Channel's own `:messages` child); a fold elsewhere (`shared`) no longer refuses.
     await mkNode(srcMem.id, 'shared');
     await mkNode(tgtMem.id, 'shared');
+    await mkNode(srcMem.id, 'chats:team:messages');
     await ensureChannelWithRoot(db, {
       memoryId: tgtMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
     });

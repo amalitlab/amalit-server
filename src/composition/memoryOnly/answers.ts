@@ -15,6 +15,7 @@
  * | `auth.workerSessionCredentialLiveInTx` | `false` | it is asked only for a credential the token step accepted, which never happens here; `false` refuses, never admits |
  * | `core.beforeMemoryRemoved`, `core.beforeMemoryReconfigured` | nothing | nothing holds a memory: the question logs are `platform`'s |
  * | `core.afterMemorySoftDeleted` | nothing | the links to a deleted memory are the Agents' (`agent_memory_items`), `platform`'s; there is no Agent |
+ * | `core.channelsOfMemory` | a record that finds no Channel (`memoryOnlyChannelsOfMemory`) | Channels are `platform`'s; this server writes none |
  * | `core.ownedNodeFamilies` | the empty list | the node families above `core` (boot prompts, questions, messages, chat roots) are `platform`'s, and their nodes are not in a database this server may serve (the start check) |
  * | `core.agentListsTask` | `false` | there is no Agent |
  * | `core.clientErrorMappings` | `../api/graphql/memoryOnlyErrorMappings.ts`: the entries of `shared`, `auth`, `core` and the composition, in the full list's order; the full list is built from the same entries | the classes of a module above `core` are never thrown here |
@@ -44,6 +45,7 @@ import {
   memoryOnlyEncryptionHeldBack,
   memoryOnlyNodeEncrypted,
   memoryOnlyVisibilityChanged,
+  memoryOnlyChannelsOfMemory,
 } from '../memoryOnlyMemoryChanges.js';
 
 /** The provider name every answer here is registered under. */
@@ -132,6 +134,7 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   coreNeeds.provide('beforeMemoryVisibilityChange', p, memoryOnlyBeforeVisibilityChange);
   coreNeeds.provide('memoryVisibilityChanged', p, memoryOnlyVisibilityChanged);
   coreNeeds.provide('afterMemorySoftDeleted', p, nothingToDo);
+  coreNeeds.provide('channelsOfMemory', p, () => memoryOnlyChannelsOfMemory);
   // The database client.
   dbClientNeeds.provide('refusalOfDatabaseError', p, () => null);
 }

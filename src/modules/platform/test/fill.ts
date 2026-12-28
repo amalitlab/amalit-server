@@ -33,6 +33,7 @@ import { skillExportMergedKeys } from '../lib/skilldoc/exportsMerge.js';
 import { agentTaskCreateExtras } from '../lib/taskCreateExtras.js';
 import { appInstallTargetWrites } from '../lib/installTarget.js';
 import { platformActorGates } from '../lib/actorGates.js';
+import { platformChannelsOfMemory } from '../lib/channelsOfMemory.js';
 
 export function fillPlatformForTests(): void {
   const handlers = () => import('../lib/ownerRootHandlers.js');
@@ -154,6 +155,7 @@ export function fillPlatformForTests(): void {
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
   coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
   coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await (await agentMemoryLinks()).removeAgentLinksOfMemory(tx, memoryId); });
+  coreNeeds.provide('channelsOfMemory', 'platform', () => platformChannelsOfMemory);
 
   // `core`'s answer slot `memoryInheritance`, `platform`'s record under the composition's name. The record imports only
   // types at load and loads `platform/lib/effectiveSystemMemory.ts` when a member is asked, so importing it here loads
