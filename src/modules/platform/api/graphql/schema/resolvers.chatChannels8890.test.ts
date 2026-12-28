@@ -301,18 +301,12 @@ describe('#8890 the two surfaces take one kind each', () => {
     expect(await refusal(M.createChannelMessage({}, { channelRef: ch.id, body: 'x' }, as(dan)))).toEqual(missing);
   });
 
-  it('the membership doors (C4) do not take a chat\'s Channel yet: no match, even for its person, and myChannels leaves it out', async () => {
+  it('the membership doors (C4) take a chat\'s Channel on the host memory\'s gate (QAGQ = A): myChannels lists it, the person reads their row', async () => {
     const { chatId } = await start(as(ann), { scope: 'shared' });
     const ch = (await channelOf(chatId))!;
-    for (const p of [
-      Q.myChannelMembership({}, { channelRef: ch.id }, as(ann)),
-      M.joinChannel({}, { channelRef: ch.id }, as(ann)),
-      M.leaveChannel({}, { channelRef: ch.id }, as(ann)),
-      M.addChannelMember({}, { channelRef: ch.id, userRef: carol }, as(ann)),
-    ]) expect((await refusal(p)).code).toBe('CHANNEL_NOT_FOUND');
     const mine = await Q.myChannels({}, {}, as(ann));
-    expect((mine.items as Array<{ channelId: string }>).map((m) => m.channelId)).not.toContain(ch.id);
-    expect(membersOf((await channelOf(chatId))!)).toEqual([{ userId: ann }, { workerId: worker }]);
+    expect((mine.items as Array<{ channelId: string; userId: string | null }>).filter((m) => m.channelId === ch.id).map((m) => m.userId)).toEqual([ann]);
+    expect(await Q.myChannelMembership({}, { channelRef: ch.id }, as(ann))).toMatchObject({ channelId: ch.id, userId: ann });
   });
 
   it('a chat turn\'s exemption is its own Channel only: a team Channel on the path still refuses it', async () => {
