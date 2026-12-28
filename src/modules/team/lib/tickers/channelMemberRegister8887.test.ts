@@ -130,6 +130,24 @@ describe('#8887 acceptance: a Worker cast after the step is a member of the App\
   });
 });
 
+describe('#8887 a person adding a Worker starts its mark at the head', () => {
+  it('addChannelMember of a Worker with no row: a member with its mark at the head', async () => {
+    await say('one'); await say('two'); await say('three');
+    const row = await M.addChannelMember({}, { channelRef: team.id, workerRef: kit.id }, ctx(manager.id));
+    expect(row).toMatchObject({ workerId: kit.id, removedAt: null, lastSeenSeq: 3 });
+  });
+
+  it('a row only a read mark made (never added, never read through) starts at the head when added; a row that was read through keeps its mark', async () => {
+    await say('one'); await say('two'); await say('three');
+    await advanceReadState(db, { workerId: kit.id }, team.id, 1);
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 1 });
+    expect(await M.addChannelMember({}, { channelRef: team.id, workerRef: kit.id }, ctx(manager.id))).toMatchObject({ lastSeenSeq: 3, removedAt: null });
+    await advanceReadState(db, { workerId: rook.id }, team.id, 1);
+    await db.channelMember.update({ where: { channelId_workerId: { channelId: team.id, workerId: rook.id } }, data: { lastCheckedAt: new Date() } });
+    expect(await M.addChannelMember({}, { channelRef: team.id, workerRef: rook.id }, ctx(manager.id))).toMatchObject({ lastSeenSeq: 1, removedAt: null });
+  });
+});
+
 describe('#8887 first naming joins the default Channel at the head; an install adds no one', () => {
   it('a nameless Worker an install made is a member of no team Channel; once named it is a member of the default Channel at the head', async () => {
     const nameless = await worker(null, { runBy: 'PLATFORM' });
