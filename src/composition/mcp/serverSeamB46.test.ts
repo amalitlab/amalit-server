@@ -47,6 +47,43 @@ const FAMILIES: Record<string, Family> = {
       amalit_restore_node: 'server.tool',
     },
   },
+  'resumeAndCastTools.ts': {
+    register: 'registerResumeAndCastTools',
+    tools: {
+      amalit_create_resume_claim: 'off',
+      amalit_resume_session: 'off',
+      amalit_cast_worker: 'off',
+    },
+  },
+  'teamChatTools.ts': {
+    register: 'registerTeamChatTools',
+    tools: {
+      amalit_channel_post: 'off',
+      amalit_channel_read: 'off',
+      amalit_team_chat_post: 'off',
+      amalit_team_chat_read: 'off',
+      amalit_team_chat_search: 'off',
+      amalit_team_chat_mark_read: 'off',
+    },
+  },
+  'workerRosterTools.ts': {
+    register: 'registerWorkerRosterTools',
+    tools: {
+      amalit_list_workers: 'off',
+      amalit_get_worker: 'off',
+      amalit_delete_worker: 'off',
+      amalit_update_worker: 'off',
+      amalit_change_worker_agent: 'off',
+      amalit_set_worker_reports_to: 'off',
+    },
+  },
+  'workRecordTools.ts': {
+    register: 'registerWorkRecordTools',
+    tools: {
+      amalit_record_work: 'off',
+      amalit_team_work_items: 'off',
+    },
+  },
   'channelTools.ts': {
     register: 'registerChannelTools',
     tools: { amalit_list_channels: 'off', amalit_create_channel: 'off' },
@@ -224,5 +261,11 @@ describe('hadron-server#46 seam B', () => {
         expect(callsOf(other, register), `${register} calls in ${other}`).toBe(0);
       }
     }
+  });
+
+  // #46 slice 4 (the last): the line pin. server.ts held 3,637 lines before the disabled team-cut tools moved out; a tool
+  // added inline again starts the climb back, so the file stays under 3,000 and a new tool goes in a family module.
+  it('server.ts stays under 3,000 lines', () => {
+    expect(read('server.ts').split('\n').length).toBeLessThan(3000);
   });
 });
