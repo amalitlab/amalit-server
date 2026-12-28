@@ -1,7 +1,7 @@
 /**
- * hadron-internal#174 (cor:acl:010:01 "Stays out", cor:acl:100:03): the grantee's own removal of a share
+ * cor:acl:010:01 "Stays out", cor:acl:100:03: the grantee's own removal of a share
  * (`deleteMemoryShare` with no `granteeRef`, or one naming the caller) takes the share arm's refusal as every other
- * share door does (#149, #150). A context the refusal names (an impersonation, a session bound at init or per request,
+ * share door does. A context the refusal names (an impersonation, a session bound at init or per request,
  * a refused binding, an App key, a run, a context `userPrincipalOnly` narrowed from one) holds no share there, so it is
  * answered exactly as someone with no share is, and the share row stays.
  *
@@ -37,15 +37,15 @@ const serverBuilt = (userId: string): Context => ({ workerCredential: null, db, 
 
 beforeEach(async () => {
   await cleanDb(db);
-  orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org174.example' } })).id;
-  appId = (await db.app.create({ data: { id: generateId(), name: 'a', urn: 'org174.example:app-a', organizationId: orgId } })).id;
-  [owner, grantee, stranger] = await Promise.all(['owner174', 'grantee174', 'stranger174']
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org.example' } })).id;
+  appId = (await db.app.create({ data: { id: generateId(), name: 'a', urn: 'org.example:app-a', organizationId: orgId } })).id;
+  [owner, grantee, stranger] = await Promise.all(['owner', 'grantee', 'stranger']
     .map(async (handle) => (await db.user.create({ data: { handle } })).id));
   for (const userId of [owner, grantee, stranger]) {
     await db.orgMember.create({ data: { organizationId: orgId, userId, role: userId === owner ? 'CONTRIBUTOR' : 'READER' } });
   }
   const memory = (name: string) => db.memory.create({
-    data: { id: generateId(), urn: `org174.example:${name}`, name, class: 'personal', userId: owner, organizationId: orgId },
+    data: { id: generateId(), urn: `org.example:${name}`, name, class: 'personal', userId: owner, organizationId: orgId },
     select: { id: true, urn: true },
   });
   shared = await memory('shared');
@@ -80,7 +80,7 @@ const refused: ReadonlyArray<readonly [string, (who: string) => Context]> = [
   ['a context narrowed from a refused one', (who) => ({ ...userPrincipalOnly(ctxOf(userKey(who, { sessionId: generateId() })) as never), db, roles: [] }) as unknown as Context],
 ];
 
-describe('hadron-internal#174 the grantee\'s own removal of a share asks the share arm\'s refusal', { timeout: CASE_TIMEOUT }, () => {
+describe('the grantee\'s own removal of a share asks the share arm\'s refusal', { timeout: CASE_TIMEOUT }, () => {
   it('the grantee acting as themselves leaves, and cannot leave twice (control)', async () => {
     await expect(leave(ctxOf(userKey(grantee)))).resolves.toEqual({ memoryId: shared.id, granteeId: grantee });
     expect(await shareRows()).toBe(0);
@@ -102,10 +102,10 @@ describe('hadron-internal#174 the grantee\'s own removal of a share asks the sha
 
   describe.each([['omitting the grantee', undefined], ['naming the caller', null]] as const)('%s', (_how, ref) => {
     // `null` stands for "name the caller": the id is only known inside the test, so it is filled in at the call.
-    const call = (auth: Context, memory = shared) => leave(auth, memory, ref === null ? grantee : undefined);
+    const call = (auth: Context, memory = shared, named = grantee) => leave(auth, memory, ref === null ? named : undefined);
 
     it.each(refused)('%s is answered as the stranger is, and the share stays', async (_n, make) => {
-      const strangerFailure = await failure(() => call(ctxOf(userKey(stranger))));
+      const strangerFailure = await failure(() => call(ctxOf(userKey(stranger)), shared, stranger));
       expect(strangerFailure, 'the stranger is refused (control)').toMatchObject({ code: 'FORBIDDEN' });
       expect(await failure(() => call(make(grantee)))).toEqual(strangerFailure);
       expect(await shareRows(), 'the share row is still there').toBe(1);
