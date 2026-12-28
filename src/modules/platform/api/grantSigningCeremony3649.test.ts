@@ -28,7 +28,6 @@ import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import * as issuers from '../lib/grants/issuers.js';
 
-
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
 const REASON = 'Run the nightly <b>report</b> & mail it';
