@@ -189,6 +189,7 @@ describe('a file system errno outside the listed codes is still native', () => {
 });
 
 describe('an errno that names an address, a port or a syscall outside the file system is another origin, whatever its code', () => {
+  const errno = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(`${code} native text`), { code, ...extra });
   const socketError = (code: string, extra: Record<string, unknown> = {}) =>
     Object.assign(new Error(`connect ${code} 10.9.8.7:5432 /var/run/secret.sock`), { code, syscall: 'connect', address: '10.9.8.7', port: 5432, ...extra });
   const CODES = ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRINUSE', 'EAFNOSUPPORT'];
@@ -214,7 +215,19 @@ describe('an errno that names an address, a port or a syscall outside the file s
     expect(checkoutFailureText(Object.assign(new Error('x'), { code: 'P1001', address: '10.9.8.7' }), 'ordinary text')).toBe('ordinary text');
     expect(checkoutFailureText(Object.assign(new Error('x'), { code: 'ERR_SOCKET_CLOSED', syscall: 'connect' }), 'ordinary text')).toBe('ordinary text');
   });
-  const errno = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(`${code} native text`), { code, ...extra });
+  it('an errno name whose only origin field is `path` stays non-native: the caller\'s text, no checkout classification, no diagnostic', () => {
+    const err = errno('EXDEV', { path: '/srv/checkouts/secret/a' });
+    expect(isCheckoutFilesystemFailure(err)).toBe(false);
+    expect(checkoutFailureText(err, 'ordinary text')).toBe('ordinary text');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(reportCheckoutFailure(err, { phase: 'push', failureClass: 'PUSH_FAILED' })).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
+  it.each([['ECONNRESET', 'read'], ['EPIPE', 'write']])('%s on a %s syscall with no address is checkout I/O with the fixed text', (code, syscall) => {
+    const err = errno(code, { syscall });
+    expect(isCheckoutFilesystemFailure(err)).toBe(true);
+    expect(checkoutFailureText(err, 'ordinary text')).toBe('Git checkout operation failed');
+  });
 });
 
 describe('the diagnostic of a replaced failure text', () => {
