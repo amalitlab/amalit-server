@@ -66,6 +66,56 @@ const output = async (w: W, loc: string, spec: Record<string, unknown>, text: st
 
 beforeEach(async () => { await cleanDb(db); });
 
+describe('#9104 (QAJF = yes; cor:dmo:150:04): a run\'s replace keeps an include tag the page already holds', () => {
+  type Site = (w: W, loc: string, content: string) => Promise<boolean>;
+  const viaTool: Site = async (w, loc, content) => (await upd(w, loc, { content })).updated;
+  const viaOutput: Site = (w, loc, content) => output(w, loc, {}, content).then(() => true, (e) => {
+    if (!/RUN_INCLUDE_TAG_REFUSED|can't write include tags/.test(String(e?.extensions?.code ?? '') + String(e?.message))) throw e;
+    return false;
+  });
+  describe.each([['amalit_update_node', viaTool], ['headless output (replace)', viaOutput]] as const)('%s', (_name, write) => {
+    it('keeps a tag whose target the run cannot read: accepted, and the page\'s INCLUDE edge stays', async () => {
+      const w = await world();
+      const org = await db.organization.create({ data: { name: 'Else', urn: 'else.test' } });
+      const secret = await db.memory.create({ data: { name: 'S', urn: 'else.test:s', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
+      const hidden = await db.node.create({ data: { memoryId: secret.id, loc: 'hidden', name: 'hidden', content: 'H-BODY' } });
+      const tag = '{{> hrn:node:else.test:s:hidden}}';
+      const page = await put(w, 'out:p', `Mine ${tag}`);
+      await db.edge.create({ data: { id: generateId(), memoryId: w.memory.id, sourceId: page.id, targetId: hidden.id, loc: `inc-${page.id}`, name: 'includes', governedKind: 'INCLUDE' } });
+      expect(await write(w, 'out:p', `Rewritten ${tag}`)).toBe(true);
+      expect((await row(w, 'out:p')).content).toBe(`Rewritten ${tag}`);
+      const edges = await db.edge.findMany({ where: { sourceId: page.id, governedKind: 'INCLUDE' } });
+      expect(edges.map((e) => e.targetId)).toEqual([hidden.id]);
+    });
+
+    it.each([
+      ['a new tag', `Hello ${TAG}`, `Hello ${TAG} {{> entry}}`],
+      ['a second copy', `Hello ${TAG}`, `Hello ${TAG} ${TAG}`],
+      ['a changed setting (rev)', `Hello ${TAG}`, 'Hello {{> b rev=1}}'],
+      ['a changed setting (approved)', `Hello ${TAG}`, 'Hello {{> b approved}}'],
+      ['a tag the page held only in Markdown code', 'Hello `{{> b}}`', `Hello ${TAG}`],
+    ])('refuses %s, and writes nothing', async (_case, stored, next) => {
+      const w = await world();
+      await put(w, 'out:p', stored);
+      const before = await row(w, 'out:p');
+      expect(await write(w, 'out:p', next)).toBe(false);
+      const after = await row(w, 'out:p');
+      expect(after.content).toBe(stored);
+      expect(after.revSeq).toBe(before.revSeq);
+    });
+  });
+
+  it('the refusal says to keep the page\'s own tags and leave out only the ones the run added; the tool says the same', async () => {
+    const w = await world();
+    await put(w, 'page', `Hello ${TAG}`);
+    const out = await upd(w, 'page', { content: `Hello ${TAG} {{> entry}}` });
+    expect(out.error?.message).toMatch(/keep the page's own tags/i);
+    expect(out.error?.message).toMatch(/only the ones you added/i);
+    expect(amalitUpdateNode.description).toMatch(/keep the page's own include tags/i);
+    expect(amalitUpdateNode.description).not.toMatch(/without the tag/);
+  });
+});
+
 describe.each([['with an on-behalf-of user', true], ['without one', false]])('a run writes into an existing page %s (#9012, QAJA = refuse)', (_n, withUser) => {
   const mk = async () => {
     const w = await world(withUser);
@@ -93,11 +143,11 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
     });
 
   describe('amalit_update_node', () => {
-    it.skipIf(!withUser)('refuses a live tag, whether the page held that tag or not; nothing is written, and the refusal does not name a target\'s existence', async () => {
+    it.skipIf(!withUser)('refuses a live tag the page did not hold; nothing is written, and the refusal does not name a target\'s existence', async () => {
       const w = await mk();
       await put(w, 'page', `Hello ${TAG}`);
       const before = await row(w, 'page');
-      for (const content of ['new {{> b}}', 'new {{> missing:nowhere}}', 'Hello {{> b}} again']) {
+      for (const content of ['new {{> missing:nowhere}}', `${TAG} and {{> entry}}`]) {
         const out = await upd(w, 'page', { content });
         expect(out.updated).toBe(false);
         expect(out.error?.code).toBe('RUN_INCLUDE_TAG_REFUSED');
@@ -106,6 +156,18 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       const after = await row(w, 'page');
       expect(after.content).toBe(before.content);
       expect(after.revSeq).toBe(before.revSeq);
+    });
+
+    // #9104 (QAJF = yes): a replace keeps a tag the page already holds; it was refused under #9012.
+    it.skipIf(!withUser)('accepts a replace that keeps a tag the page already holds, moved or not (turned around by #9104)', async () => {
+      const w = await mk();
+      for (const content of ['new {{> b}}', 'Hello {{> b}} again']) {
+        await db.node.deleteMany({ where: { memoryId: w.memory.id, loc: 'page' } });
+        await put(w, 'page', `Hello ${TAG}`);
+        expect((await upd(w, 'page', { content })).updated).toBe(true);
+        expect((await row(w, 'page')).content).toBe(content);
+        expect((await read(w.ctx, 'page'))?.content).toContain('B-BODY');
+      }
     });
 
     it.skipIf(!withUser)('accepts text without a tag, a tag in code, and a write that leaves the text alone; a person\'s page still resolves its own tag', async () => {
@@ -193,6 +255,14 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       await put(w, 'out:fence', 'open\n\n```\ncode');
       await expect(output(w, 'out:fence', { mode: 'append' }, '```\n\n{{> b}}')).rejects.toThrow(/can't write include tags/);
       expect((await row(w, 'out:fence')).content).toBe('open\n\n```\ncode');
+    });
+
+    it.skipIf(!withUser)('replace: keeping the page\'s own tag is accepted and the page still resolves it (#9104)', async () => {
+      const w = await mk();
+      await put(w, 'out:kept', `Log ${TAG}`);
+      await output(w, 'out:kept', {}, `Rewritten, still ${TAG}`);
+      expect((await row(w, 'out:kept')).content).toBe(`Rewritten, still ${TAG}`);
+      expect((await read(w.ctx, 'out:kept'))?.content).toContain('B-BODY');
     });
 
     it.skipIf(!withUser)('append: a second copy of a tag the page already holds is a tag the page did not hold, and is refused', async () => {
