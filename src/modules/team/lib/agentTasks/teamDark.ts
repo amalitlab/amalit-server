@@ -41,6 +41,7 @@
  * cannot be acknowledged; nothing is sent to a human and no recovery is chosen.
  */
 
+import { unlicensedDerivedWorkerIds } from '../../../platform/lib/workerLicenceVisibility.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { loadLastEventBySession, OPEN_SESSION_SCAN_CAP, sessionActivityAt, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
@@ -159,7 +160,9 @@ async function oldestQueuedSeconds(db: PrismaClient, appId: string, floorAt: Dat
  */
 export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date, /** Read here when left out; a pass reads it once for all its Apps. */ lastGapEnd?: Date | null): Promise<TeamDarkState> {
   const windowSeconds = teamDarkWindowSeconds(app);
-  const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true, role: true, reportsToWorkerId: true, retiredAt: true }, orderBy: { id: 'asc' } });
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is not on the team teamHealth reports (BLIND, #9144).
+  const hidden = [...(await unlicensedDerivedWorkerIds(db, app.id))];
+  const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null, ...(hidden.length ? { id: { notIn: hidden } } : {}) }, select: { id: true, role: true, reportsToWorkerId: true, retiredAt: true }, orderBy: { id: 'asc' } });
   const leadIds = computeLeadIds(workers);
   const base: TeamDarkState = { dark: false, reason: null, windowSeconds, workers: workers.map((w) => ({ workerId: w.id, role: w.role, oldestWakeAgeSeconds: null })), darkWorkerIds: [], waitingSeconds: null };
   if (workers.length === 0) return base;
