@@ -27,6 +27,7 @@ import { collectRegisterRows, initializeNewRegisterHeads, parseRunRegisterSnapsh
 import { ensureInstallRegisterRows } from './registerInstall.js';
 import { mintAppRun } from '../jobs/appRuns.js';
 import { serveAgentBootPrompt, serveEveryAgent } from '../test/servedBootPrompt.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -359,6 +360,7 @@ describe('#6398 new worker channel positions', () => {
     await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
     await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
     await db.channelMember.deleteMany({ where: { workerId: worker.id, channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
     await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
     expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: channel.id } })).lastSeenSeq).toBe(11);
@@ -393,15 +395,15 @@ describe('#6398 new worker channel positions', () => {
     }
   });
 
-  it('preserves a legacy worker-specific row selected by the register even if its owner differs', async () => {
+  it('a worker-specific rule of ANOTHER App does not make the Worker a member (the reader no longer follows a rule whose owner differs)', async () => {
     const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'other', urn: `${org.urn}:other-owner` } });
     const ch = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:worker-owner-parity', name: 'parity', createdBy: admin.id })).channel;
     await db.channel.update({ where: { id: ch.id }, data: { lastSeq: 17 } });
-    // The Worker-specific arm of collectRegisterRows does not constrain the row's owner.
+    // #8887: the Worker-specific arm of the old reader did not constrain the row's owner; a member row is made from a rule of the Worker's own App or organization.
     await db.registerEntry.create({ data: { id: generateId(), appId: otherApp.id, channelId: ch.id, attendeeWorkerId: worker.id } });
-    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(true);
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(false);
     await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: ch.id, attendeeRef: worker.id } }, ctx(admin.id));
-    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: ch.id } })).toBeNull();
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(true);
   });
 
   it('initializes all affected workers but does not advance one already attending through another row', async () => {
@@ -476,12 +478,11 @@ describe('#6398 new worker channel positions', () => {
   });
 
   // Without the early return the empty channel list reaches `Prisma.join([])`, which throws, so the cast would fail.
-  it('P2: a cast with no inherited channel succeeds and writes no read state', async () => {
+  it('P2: a cast joins the App\'s default Channel even when no rule names it, and only that Channel', async () => {
     await db.registerEntry.deleteMany({ where: { appId: app.id } });
-    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows).toEqual([]);
     const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Bare' }, ctx(admin.id));
     expect(await db.worker.findUnique({ where: { id: cast.id } })).not.toBeNull();
-    expect(await db.channelReadState.count({ where: { workerId: cast.id } })).toBe(0);
+    expect((await db.channelMember.findMany({ where: { workerId: cast.id } })).map((m) => [m.channelId, m.active, m.removedAt])).toEqual([[channel.id, true, null]]);
   });
 
   it('P3: a post uncommitted when a cast starts: the cast waits for it, and the seeded head includes that message', async () => {
@@ -520,6 +521,7 @@ describe('#6398 new worker channel positions', () => {
     await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
     await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
     await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
     // Every worker of the App, so a third one cannot slip past: the seeded set is exactly the set the register says attends.

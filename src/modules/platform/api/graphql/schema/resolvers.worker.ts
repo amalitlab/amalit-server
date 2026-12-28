@@ -2032,7 +2032,9 @@ export const workerMutations = {
           where: { id: worker.id },
           data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null },
         });
-        // #8887: a moved Worker keeps its memberships and their marks; the new Agent's rules add nothing.
+        // #8887: a moved Worker becomes a member of the Channels the rules give its new Agent (a new row at the head, an old one keeping its mark)
+        // and leaves those only its old Agent's rules gave it.
+        await tx.$executeRaw`SELECT channel_member_resync_worker(${worker.id}, ${before.agentId}, ${ctx.userId ?? null})`;
         await instantiateAgentTickerTemplates(tx, {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });

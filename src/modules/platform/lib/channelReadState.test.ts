@@ -34,6 +34,7 @@ import { serveEveryAgent } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 import { mintAppRun, executeAppRun, type RunExecutionDeps } from '../jobs/appRuns.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -135,6 +136,7 @@ describe('read-state', () => {
     // Start the Agent's own run of marks from none, in both homes.
     await db.channelReadState.deleteMany();
     await db.channelMember.deleteMany();
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     expect(await advanceReadState(db, { agentId: agent.id, appId: app.id }, channel.id, 1)).toBe(1);
     await post('one'); await post('two');
     const view = await resolveRegister(db, { attendee: { agentId: agent.id, appId: app.id }, actor: ctx(admin.id) });

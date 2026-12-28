@@ -76,6 +76,14 @@ BEGIN
     notify = EXCLUDED.notify, can_post = EXCLUDED.can_post, active = true,
     removed_at = NULL, removed_by = NULL,
     added_by = COALESCE(cm.added_by, EXCLUDED.added_by),
+    -- A row only a read mark made, never read through and never added, has no position of its own to keep: added at the head, it
+    -- starts there (first naming of a Worker an install seeded). Any other returning row keeps its mark.
+    last_seen_seq = CASE WHEN p_at_head AND cm.removed_at IS NOT NULL AND cm.added_by IS NULL
+                              AND cm.last_checked_at IS NULL AND cm.last_responded_at IS NULL
+                         THEN GREATEST(cm.last_seen_seq, head) ELSE cm.last_seen_seq END,
+    channel_incarnation = CASE WHEN p_at_head AND cm.removed_at IS NOT NULL AND cm.added_by IS NULL
+                                    AND cm.last_checked_at IS NULL AND cm.last_responded_at IS NULL
+                               THEN inc ELSE cm.channel_incarnation END,
     updated_at = EXCLUDED.updated_at
   WHERE cm.removed_at IS NOT NULL OR cm.active IS NOT TRUE
      OR cm.notify IS DISTINCT FROM EXCLUDED.notify OR cm.can_post IS DISTINCT FROM EXCLUDED.can_post;
@@ -97,13 +105,20 @@ $$;
 -- The Worker's standing on the Channel from the live rules that cover it: true when one does (and the member is made or updated from
 -- the winner: notify NONE for a POST row, MENTIONS for a mention-only row, else ALL; can_post true: the register never granted), false
 -- when none does (nothing is changed).
+-- The organization of an App. Its own function: the check that refuses to drop apps.role (migration 20261222010000) reads any function
+-- body naming both of those words, and the rule function below names the register's own `role` column.
+CREATE OR REPLACE FUNCTION channel_member_org_of_app(p_app text)
+RETURNS text LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+  SELECT a.organization_id FROM apps a WHERE a.id = p_app
+$$;
+
 CREATE OR REPLACE FUNCTION channel_member_from_rules(p_worker text, p_channel text, p_at_head boolean, p_added_by text)
 RETURNS boolean LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE w workers; org text; r register_entries;
 BEGIN
   SELECT * INTO w FROM workers WHERE id = p_worker;
   IF NOT FOUND THEN RETURN false; END IF;
-  SELECT a.organization_id INTO org FROM apps a WHERE a.id = w.app_id;
+  org := channel_member_org_of_app(w.app_id);
   SELECT e.* INTO r FROM register_entries e
     WHERE e.channel_id = p_channel AND e.deleted_at IS NULL
       AND (e.attendee_worker_id = w.id
@@ -134,16 +149,58 @@ BEGIN
 END;
 $$;
 
+-- A Worker moved to another Agent (changeWorkerAgent): it becomes a member of the Channels the live rules now give it, a new row starting
+-- at the Channel's head and a row it has keeping its mark (an unused mark-only row starts at the head, see channel_member_add), and
+-- it leaves the Channels only its old Agent's rules gave it. A membership no rule ever made (a cast's default Channel) is not touched.
+CREATE OR REPLACE FUNCTION channel_member_resync_worker(p_worker text, p_old_agent text, p_actor text)
+RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE w workers; org text; ch text;
+BEGIN
+  SELECT * INTO w FROM workers WHERE id = p_worker;
+  IF NOT FOUND OR w.name IS NULL OR w.retired_at IS NOT NULL THEN RETURN; END IF;
+  org := channel_member_org_of_app(w.app_id);
+  FOR ch IN
+    SELECT DISTINCT e.channel_id FROM register_entries e
+      WHERE e.deleted_at IS NULL AND (e.app_id = w.app_id OR (org IS NOT NULL AND e.organization_id = org))
+        AND (e.attendee_worker_id = w.id OR e.attendee_agent_id = w.agent_id
+             OR (e.attendee_worker_id IS NULL AND e.attendee_agent_id IS NULL))
+      ORDER BY e.channel_id
+  LOOP
+    IF NOT EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = ch AND m.worker_id = p_worker AND m.removed_at IS NULL AND m.active) THEN
+      -- The read-state backup (dual-written until C8) starts at the head too; the C3a trigger carries it to the member row as a left row,
+      -- which channel_member_add below brings back.
+      PERFORM 1 FROM channels c WHERE c.id = ch FOR UPDATE;
+      INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+        SELECT gen_random_uuid()::text, p_worker, c.id, c.last_seq, c.incarnation, (now() AT TIME ZONE 'UTC')
+          FROM channels c WHERE c.id = ch AND c.deleted_at IS NULL
+        ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL DO NOTHING;
+    END IF;
+    PERFORM channel_member_from_rules(p_worker, ch, true, p_actor);
+  END LOOP;
+  FOR ch IN
+    SELECT DISTINCT e.channel_id FROM register_entries e
+      WHERE e.deleted_at IS NULL AND e.attendee_agent_id = p_old_agent AND e.attendee_worker_id IS NULL
+        AND (e.app_id = w.app_id OR (org IS NOT NULL AND e.organization_id = org))
+      ORDER BY e.channel_id
+  LOOP
+    PERFORM channel_member_after_rule_change(p_worker, ch, p_actor);
+  END LOOP;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION channel_member_register_trigger_8887()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE actor text;
 BEGIN
+  actor := CASE WHEN TG_OP = 'DELETE' THEN COALESCE(OLD.deleted_by, OLD.updated_by, OLD.created_by)
+                ELSE COALESCE(NEW.deleted_by, NEW.updated_by, NEW.created_by) END;
   -- The Workers the rule covered before the write (a changed or removed rule) and after it are each decided again from the live rules.
   IF TG_OP IN ('UPDATE', 'DELETE') THEN
-    PERFORM channel_member_after_rule_change(c.wid, OLD.channel_id, COALESCE(OLD.deleted_by, OLD.updated_by, OLD.created_by))
+    PERFORM channel_member_after_rule_change(c.wid, OLD.channel_id, actor)
       FROM (SELECT wid FROM channel_member_rule_workers(OLD) AS wid ORDER BY wid) c;
   END IF;
   IF TG_OP IN ('INSERT', 'UPDATE') THEN
-    PERFORM channel_member_after_rule_change(c.wid, NEW.channel_id, COALESCE(NEW.deleted_by, NEW.updated_by, NEW.created_by))
+    PERFORM channel_member_after_rule_change(c.wid, NEW.channel_id, actor)
       FROM (SELECT wid FROM channel_member_rule_workers(NEW) AS wid ORDER BY wid) c;
   END IF;
   RETURN NULL;

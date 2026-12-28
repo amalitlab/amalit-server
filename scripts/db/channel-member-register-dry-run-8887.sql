@@ -32,7 +32,7 @@ SELECT 'workers a rule names that are skipped: nameless / retired / in a deleted
  WHERE EXISTS (SELECT 1 FROM live e WHERE e.attendee_worker_id = w.id OR ((e.app_id = w.app_id OR e.organization_id = a.organization_id)
         AND (e.attendee_agent_id = w.agent_id OR (e.attendee_worker_id IS NULL AND e.attendee_agent_id IS NULL))))
 UNION ALL
-SELECT 'channel_members rows now / functions of this migration present (expect 0 of 5)',
+SELECT 'channel_members rows now / functions of this migration present (expect 0 of 7)',
        (SELECT count(*) FROM channel_members),
        (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN
-         ('channel_member_add', 'channel_member_rule_workers', 'channel_member_from_rules', 'channel_member_after_rule_change', 'channel_member_register_trigger_8887')), 0;
+         ('channel_member_add', 'channel_member_rule_workers', 'channel_member_from_rules', 'channel_member_org_of_app', 'channel_member_after_rule_change', 'channel_member_resync_worker', 'channel_member_register_trigger_8887')), 0;

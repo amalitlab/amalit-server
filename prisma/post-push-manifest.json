@@ -1414,7 +1414,19 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "channel_member_org_of_app",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "channel_member_register_trigger_8887",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_resync_worker",
       "kind": "function",
       "file": "channel-member-register-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."

@@ -52,10 +52,10 @@ const rule = (data: Record<string, unknown>) => db.registerEntry.create({ data: 
 const channelsOf = async (workerId: string) =>
   (await db.channelMember.findMany({ where: { workerId, removedAt: null, active: true }, select: { channelId: true } })).map((m) => m.channelId).sort();
 
-async function say(body: string) {
+async function say(body: string, mentions: string[] = []) {
   const enc = await getMemoryEncryptionInfo(db, team.memoryId);
   return appendChatMessage(db, { id: team.chatRootNodeId, memoryId: team.memoryId, loc: team.loc }, enc, async ({ tx, seq, msgNum }) =>
-    tx.node.create({ data: { id: generateId(), memoryId: team.memoryId, loc: `${team.loc}:messages:${msgNum}`, name: msgNum, nodeType: 'chat-message', seq, messageChannelId: team.id, content: body, tags: [] } }),
+    tx.node.create({ data: { id: generateId(), memoryId: team.memoryId, loc: `${team.loc}:messages:${msgNum}`, name: msgNum, nodeType: 'chat-message', seq, messageChannelId: team.id, content: body, tags: [], data: { mentions } } }),
     { asChannel: true });
 }
 
@@ -134,7 +134,7 @@ describe('#8887 first naming joins the default Channel at the head; an install a
   it('a nameless Worker an install made is a member of no team Channel; once named it is a member of the default Channel at the head', async () => {
     const nameless = await worker(null, { runBy: 'PLATFORM' });
     await ensureInstallRegisterRows(db, app.id); // the install row for the Agent: it covers Workers by Agent, and a nameless one is none
-    expect(await db.channelMember.count({ where: { workerId: nameless.id } })).toBe(0);
+    expect(await db.channelMember.count({ where: { workerId: nameless.id, removedAt: null } })).toBe(0); // the install's seeded mark is a left row
     await say('one'); await say('two');
     await M.renameWorker({}, { workerRef: nameless.id, name: 'Wren' }, ctx(manager.id));
     expect(await memberOf(nameless.id)).toMatchObject({ active: true, canPost: true, lastSeenSeq: 2, removedAt: null });
@@ -243,7 +243,7 @@ describe('#8887 every reader reads member rows', () => {
   });
 
   it('the wake scan reads member rows: a Worker that is a member and has not read the mention is due, one that only read is not', async () => {
-    await say('@kit hello');
+    await say('@kit hello', ['kit']);
     await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: team.id, attendeeWorkerId: kit.id } });
     const due = async () => (await computeDueWakes({ ctx: ctx(manager.id), app: { id: app.id, organizationId: org.id, ownerUserId: null }, reader: { manager: true, userId: manager.id }, requester: { userId: manager.id }, preview: true })).wakes.map((w) => w.workerId);
     expect(await due()).toContain(kit.id);
