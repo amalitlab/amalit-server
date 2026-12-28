@@ -202,6 +202,12 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
     return out;
   };
   var TOO_MANY = 'Too many attempts. Wait a minute and try again.';
+  // amalit-server#9067: a provider sign-in that is not strong gets one fixed text from the server; show it as it is.
+  var notStrongOr = function (r, fallback) {
+    return r.json().catch(function () { return {}; }).then(function (b) {
+      throw new Error(b && b.code === 'SIGN_IN_NOT_STRONG' && typeof b.message === 'string' ? b.message : fallback);
+    });
+  };
   var post = function (path, body) {
     return fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
       .then(function (r) { if (r.status === 429) throw new Error(TOO_MANY); return r; });
@@ -478,7 +484,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
         });
     }).then(function (r) {
       if (!viaPasskey) idpSpent();
-      if (!r.ok) throw new Error(viaPasskey ? 'That passkey can\'t prove it: it may be removed.' : 'Confirm with your identity provider first, in this browser, within the last 10 minutes.');
+      if (!r.ok) return notStrongOr(r, viaPasskey ? 'That passkey can\'t prove it: it may be removed.' : 'Confirm with your identity provider first, in this browser, within the last 10 minutes.');
       return r.json();
     }).then(function (b) { renderList(b.passkeys); $('passkey-list').focus && $('passkey-list').focus(); })
       .catch(function (e) {
@@ -493,7 +499,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
   if ($('end-window')) $('end-window').addEventListener('click', function () {
     say('status-window', '');
     post('/passkeys/window/preview').then(function (r) {
-      if (!r.ok) throw new Error('Confirm who you are first, with a different method than you used to add the passkey, within the last 10 minutes. If you have, no passkey of yours is in its cooling-off window.');
+      if (!r.ok) return notStrongOr(r, 'Confirm who you are first, with a different method than you used to add the passkey, within the last 10 minutes. If you have, no passkey of yours is in its cooling-off window.');
       return r.json();
     }).then(function (p) {
       var w = $('window-passkey'); var b = $('confirm-window');
@@ -511,8 +517,8 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       b.onclick = function () {
         b.hidden = true; $('not-mine-window').hidden = true;
         post('/passkeys/window/end').then(function (r) {
-          say('status-window', r.ok ? 'The cooling-off window has ended. Anything the passkey signed is no longer pending. Next: nothing more to do here; you can close this page.' : 'Not ended. Confirm who you are again, then press Continue.',
-            r.ok ? null : { label: 'Confirm again', run: restartWindow });
+          if (!r.ok) return notStrongOr(r, 'Not ended. Confirm who you are again, then press Continue.').catch(function (e) { say('status-window', e.message, { label: 'Confirm again', run: restartWindow }); });
+          say('status-window', 'The cooling-off window has ended. Anything the passkey signed is no longer pending. Next: nothing more to do here; you can close this page.');
         }).catch(function (e) { say('status-window', e.message); });
       };
     }).catch(function (e) { say('status-window', e.message); });

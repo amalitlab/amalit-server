@@ -1,4 +1,5 @@
 /** #1631 PR3 (cor:aut:040:08 S1-S5, S10; 040:07 S8): an owner revokes a passkey, proving with another passkey or an IdP. */
+import { strongSignIns } from '../../test/strongSignIn.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -23,6 +24,7 @@ beforeEach(async () => {
   await cleanDb(db);
   vi.stubEnv('PASSKEY_RP_ID', RP);
   ana = (await db.user.create({ data: { handle: 'rev-ana', roles: [] } })).id;
+  await strongSignIns(db, ana); // #9067: a provider sign-in must be strong to remove a passkey or end a window
   laptop = softPasskey(); laptopId = await insertSoftPasskey(db, ana, laptop, { label: 'Laptop' });
   phone = softPasskey(); phoneId = await insertSoftPasskey(db, ana, phone, { label: 'Phone' });
 });
@@ -100,7 +102,7 @@ describe('proving with an identity-provider sign-in (040:08 S2, S10)', () => {
     await idp();
     const id = await ceremony();
     const b = await bindRevokeByIdp(db, { ceremonyId: id, ceremonyNonceHash: h(C), signInBrowserHash: h(S) });
-    expect(b!.passkeys.every((p) => !p.prover)).toBe(true);
+    expect((b as { passkeys: Array<{ prover: boolean }> }).passkeys.every((p) => !p.prover)).toBe(true);
     expect(await finish(id, phone, { signInCookie: S })).toMatchObject({ passkeyId: phoneId });
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedFor).toBe('revoke');
   });
