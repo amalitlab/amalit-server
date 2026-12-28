@@ -542,7 +542,11 @@ async function runMergeTxn(
     // (not $queryRawUnsafe) so the ids are bound, never interpolated.
     // #1631 PR3: the source's authority anchor (anchors before row locks, as deleteUserAccount takes them), so a
     // passkey registration can't race the live-passkey refusal below.
-    await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }], 'exclusive');
+    // #9145: the target's anchor too, so a connection or a sign-in removal on the target (they hold its anchor, then
+    // its row) is either done before the merge locks any row or waits for the merge whole. With the source's alone, a
+    // connection that also locks the source row (a GitHub login taken over) could hold the target row while the merge
+    // held the source row: a deadlock.
+    await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }, { kind: 'user', id: targetUserId }], 'exclusive');
     // #6799: both dashboard layouts, before the user rows (a tile save takes this lock, then the user row).
     await lockDashboardLayouts(tx, [sourceUserId, targetUserId]);
     await tx.$queryRaw`SELECT id FROM users WHERE id IN (${sourceUserId}, ${targetUserId}, ${actorUserId ?? ''}) ORDER BY id FOR UPDATE`;
