@@ -27,5 +27,7 @@ export async function listedChannelsWhere(ctx: Context, narrowing: ListedChannel
   if (narrowing.scopedOrgId) memoryWhere.push({ organizationId: { not: null } }, { organizationId: narrowing.scopedOrgId });
   if (narrowing.memoryId) memoryWhere.push({ id: narrowing.memoryId });
   if (narrowing.appId) memoryWhere.push({ appId: { not: null } }, { appId: narrowing.appId });
-  return { deletedAt: null, memory: { AND: memoryWhere } };
+  // #8890: a team Channel only. A chatbot chat (`AGENT_CHAT`) is listed by `myChats`, and its root stays on the App page's
+  // list of other chat roots. `kind` is not nullable, so NOT of the conjunction stays exact.
+  return { deletedAt: null, kind: 'CHAT', memory: { AND: memoryWhere } };
 }

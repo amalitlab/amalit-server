@@ -15,7 +15,7 @@
  *   - `myChats` still lists the chat; the team-channel surface never does (`channels`, `channel`) and refuses to post into
  *     it (CHANNEL_KIND_MISMATCH);
  *   - the turn's Agent is the seated Worker's;
- *   - a start whose Agent has no Worker in the App is refused and writes nothing.
+ *   - a start whose Agent has no Worker in the App (data the Worker reconcile has not reached) seats none and still runs.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -27,6 +27,11 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolveChatHomeAgent } from '../../../lib/chatHomeAgent.js';
+import { publishAgentImport } from '../../../controller/operations/publishAgentImport.js';
+import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
+import { assertLocWritable } from '../../../../core/lib/protectedLoc.js';
+import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { resolveChannelForOwner } from '../../../../team/lib/register.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -75,12 +80,16 @@ const refusal = async (p: Promise<unknown>) => {
   expect(err, 'expected a refusal').not.toBeNull();
   return { code: err.extensions?.code ?? err.code, message: String(err.message) };
 };
+/** The chat's Channel, its root found live or deleted (a deleted chat's Channel is asked about too). */
 const channelOf = async (chatId: string) => {
-  const root = await chatNodeByLocOrThrow(db, chatId);
-  return db.channel.findUnique({ where: { chatRootNodeId: root.id }, include: { members: { orderBy: { createdAt: 'asc' } } } });
+  const root = await db.node.findFirstOrThrow({ where: { loc: chatId, nodeType: 'record' }, orderBy: { createdAt: 'asc' } }); // loc-scope-ok: chat ids are unique in these fixtures
+  return db.channel.findUnique({ where: { chatRootNodeId: root.id }, include: { members: true } });
 };
+/** Its live members, the person first (both rows are written in one statement, so their timestamps tie). */
 const membersOf = (ch: { members: Array<{ userId: string | null; workerId: string | null; removedAt: Date | null }> }) =>
-  ch.members.filter((m) => !m.removedAt).map((m) => (m.userId ? { userId: m.userId } : { workerId: m.workerId }));
+  ch.members.filter((m) => !m.removedAt)
+    .map((m) => (m.userId ? { userId: m.userId } : { workerId: m.workerId }))
+    .sort((a, b) => Number('workerId' in a) - Number('workerId' in b));
 const footprint = async () => ({
   nodes: await db.node.count(), channels: await db.channel.count(), members: await db.channelMember.count(),
   counters: await db.chatRootCounter.count(),
@@ -122,11 +131,12 @@ describe('#8890 a new chat is a Channel with its members', () => {
     expect(membersOf((await channelOf(chatId))!)).toEqual([{ userId: ann }, { workerId: second }]);
   });
 
-  it('a start whose Agent has no Worker in the App is refused and writes nothing', async () => {
+  it('a start whose Agent has no Worker in the App (data W3 to W5 have not reached) opens the Channel with the person alone', async () => {
     await db.worker.updateMany({ where: { agentId }, data: { retiredAt: new Date() } });
-    const before = await footprint();
-    expect((await refusal(start(as(ann), { scope: 'shared' }))).code).toBe('AGENT_NOT_FOUND');
-    expect(await footprint()).toEqual(before);
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    expect(membersOf(ch)).toEqual([{ userId: ann }]);
+    expect((await send(as(ann), chatId)).systemMessage).toContain('CHANNEL STAGE');
   });
 });
 
@@ -149,6 +159,23 @@ describe('#8890 the script state lives on the seated Worker', () => {
     const member = await db.channelMember.findFirstOrThrow({ where: { workerId: worker, channel: { chatRootNodeId: root.id } } });
     expect(Object.keys(member.scriptState as object)).toEqual(['__enc']);
     expect(JSON.stringify(member.scriptState)).not.toContain('flow');
+    expect((await send(as(ann), chatId)).systemMessage).toContain('CHANNEL STAGE');
+  });
+
+  it('encrypting the memory later seals the member\'s state with the engine row\'s, and a turn still reads it', async () => {
+    // Only a private memory is encrypted (D-2026-07-06-B); #5027 takes one as a named home.
+    const personal = (await M.createMemoryInApp({}, { appRef: appId, agentRef: agentId, memoryClass: 'private' }, as(ann))).id as string;
+    const { chatId } = await start(as(ann), { memoryRef: personal });
+    const root = await chatNodeByLocOrThrow(db, chatId);
+    const dataKey = generateDataKey();
+    await encryptWithSecret(null, { memoryRef: personal, dataKey: dataKey.raw.toString('base64') }, as(ann));
+    const member = await db.channelMember.findFirstOrThrow({ where: { workerId: worker, channel: { chatRootNodeId: root.id } } });
+    const engine = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } });
+    for (const state of [member.scriptState, engine.state]) {
+      expect(Object.keys(state as object)).toEqual(['__enc']);
+      expect(JSON.stringify(state)).not.toContain('flow');
+    }
+    sessionKeyCache.set(generateId(), personal, dataKey);
     expect((await send(as(ann), chatId)).systemMessage).toContain('CHANNEL STAGE');
   });
 
@@ -227,6 +254,17 @@ describe('#8890 deleteChat deletes the Channel with the chat; its gate does not 
     expect((await channelOf(chatId))!.deletedAt).not.toBeNull();
   });
 
+  it('a deleted chat is still restored from the trash, and its next turn makes the Channel live again', async () => {
+    const { recoveryMutations } = await import('../../../../core/api/graphql/schema/resolvers.recovery.js');
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    await M.deleteChat({}, { chatId }, as(ann));
+    const root = await db.node.findFirstOrThrow({ where: { loc: chatId, nodeType: 'record' } }); // loc-scope-ok: unique in this fixture
+    await recoveryMutations.restoreNode(null, { nodeRef: root.id }, as(ann, { roles: ['ADMIN'] }));
+    expect((await db.node.findUniqueOrThrow({ where: { id: root.id } })).deletedAt).toBeNull();
+    await send(as(ann), chatId);
+    expect((await channelOf(chatId))!.deletedAt).toBeNull();
+  });
+
   it('a person who could not delete it before still cannot', async () => {
     const { chatId } = await start(as(ann), { scope: 'shared' });
     expect((await refusal(M.deleteChat({}, { chatId }, as(carol)))).code).toBe('CHAT_NOT_FOUND');
@@ -253,11 +291,48 @@ describe('#8890 the two surfaces take one kind each', () => {
     expect(await footprint()).toEqual(before);
   });
 
+  it('a chat turn\'s exemption is its own Channel only: a team Channel on the path still refuses it', async () => {
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const root = await chatNodeByLocOrThrow(db, chatId);
+    const team = await ensureChannelWithRoot(db, { memoryId: root.memoryId, loc: 'chats:team', name: 'team', createdBy: ann });
+    await expect(assertLocWritable(db, root.memoryId, [`${chatId}:messages`], 'create under', undefined, root.id)).resolves.toBeUndefined();
+    await expect(assertLocWritable(db, root.memoryId, ['chats:team:messages'], 'create under', undefined, root.id))
+      .rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
+    await expect(assertLocWritable(db, root.memoryId, ['chats:team:messages'], 'create under', undefined, team.rootId)).resolves.toBeUndefined();
+  });
+
+  it('a register entry cannot name the chat\'s Channel: the same no match as a Channel that does not exist', async () => {
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    const ch = (await channelOf(chatId))!;
+    const missing = await refusal(resolveChannelForOwner(as(ann) as never, generateId(), { appId, organizationId: null } as never));
+    expect(await refusal(resolveChannelForOwner(as(ann) as never, ch.id, { appId, organizationId: null } as never))).toEqual(missing);
+  });
+
   it('the turn\'s Agent is the seated Worker\'s, whatever the chat\'s recorded Agent says', async () => {
     const { chatId } = await start(as(ann), { scope: 'shared' });
     const root = await chatNodeByLocOrThrow(db, chatId);
     await db.chatRootCounter.update({ where: { chatRootNodeId: root.id }, data: { agentId: otherAgentId } });
     const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
     expect((await resolveChatHomeAgent(db, memory, undefined, root.id)).agent?.id).toBe(agentId);
+  });
+});
+
+describe('#8890 x W5 (Holger\'s gap 4): a chat with a licensed imported Agent seats its Worker', () => {
+  it('the importer\'s App has the derived Worker (W5), and the chat seats it', async () => {
+    const parent = await M.createAgent({}, { orgRef: orgId, name: 'Parent', visibility: 'ORGANIZATION' }, as(ann));
+    await M.installAgentIntoApp({}, { appRef: appId, agentRef: parent.id }, as(ann));
+    const child = await M.createAgent({}, { orgRef: orgId, name: 'Child', visibility: 'ORGANIZATION' }, as(ann));
+    for (const row of [
+      { loc: 'conversations:flow', data: { stageOrder: ['step'], isSetup: false } },
+      { loc: 'conversations:flow:step', data: { promptRef: 'prompts:step' } },
+      { loc: 'prompts:step', content: 'CHILD STAGE', data: {} },
+    ]) await db.node.create({ data: { memoryId: child.systemMemoryId, name: row.loc, nodeType: 'system', ...row } });
+    await db.agentOrgGrant.create({ data: { orgId, agentId: child.id, activatedAt: new Date() } });
+    await publishAgentImport(db, { parentAgentId: parent.id, importedAgentId: child.id, position: 100, actorId: ann } as never);
+    await serveEveryAgent(db);
+    const derived = await db.worker.findFirstOrThrow({ where: { appId, agentId: child.id, retiredAt: null } });
+    expect(derived.viaImportOfAgentId).toBe(parent.id);
+    const { chatId } = await M.startChat({}, { agentRef: child.id, conversationName: 'flow', appRef: appId, scope: 'shared' }, as(ann));
+    expect(membersOf((await channelOf(chatId))!)).toEqual([{ userId: ann }, { workerId: derived.id }]);
   });
 });

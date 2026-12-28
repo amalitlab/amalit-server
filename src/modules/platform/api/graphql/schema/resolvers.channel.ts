@@ -9,6 +9,7 @@
  * exists (§8.5 / §12 item 7).
  */
 
+import { channelKindMismatchError } from '../../../lib/chatChannel.js';
 import { GraphQLError } from 'graphql';
 import type { Channel, Prisma } from '../../../../../generated/prisma/index.js';
 import {
@@ -58,11 +59,17 @@ async function writableChannel(ctx: Context, ref: string): Promise<Channel> {
   const row = await readableChannel(ctx, ref);
   if (!row) throw new GraphQLError('No match for channelRef.', { extensions: { code: 'NOT_FOUND' } });
   await requireMemoryWriteAccess(ctx, row.memoryId);
+  // #8890 (plan 5.1): a chatbot chat is changed only through its own surface (`deleteChat`, its turns).
+  if (row.kind !== 'CHAT') throw channelKindMismatchError('team');
   return row;
 }
 
 export const channelQueries = {
-  channel: async (_: unknown, { ref }: { ref: string }, ctx: Context) => readableChannel(ctx, ref),
+  // #8890: a team Channel only; a chatbot chat reads through `chatHistory`.
+  channel: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    const row = await readableChannel(ctx, ref);
+    return row?.kind === 'CHAT' ? row : null;
+  },
 
   channels: async (
     _: unknown,

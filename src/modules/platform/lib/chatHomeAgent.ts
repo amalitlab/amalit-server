@@ -85,9 +85,18 @@ export async function resolveChatHomeAgent(
   // reach and licence checks on the result are unchanged. Read only while the home still carries an App: every home
   // startChat accepts does, and a home that lost its App (the erasure detach, #4105) keeps today's answer, which
   // routes nothing once the pointer is cleared.
-  const recorded = chatRootId && memory.appId
-    ? (await db.chatRootCounter.findUnique({ where: { chatRootNodeId: chatRootId }, select: { agentId: true } }))?.agentId ?? null
+  // #8890 (#6382 C6a): the chat's seated Worker comes first: its Agent is the chat's. A chat with no Channel yet (before its
+  // first turn adopts it), or one whose Channel seats no Worker, resolves as before.
+  const seated = chatRootId
+    ? (await db.channelMember.findFirst({
+      where: SEATED_WORKER_MEMBER(chatRootId),
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { worker: { select: { agentId: true } } },
+    }))?.worker?.agentId ?? null
     : null;
+  const recorded = seated ?? (chatRootId && memory.appId
+    ? (await db.chatRootCounter.findUnique({ where: { chatRootNodeId: chatRootId }, select: { agentId: true } }))?.agentId ?? null
+    : null);
   const pointer = recorded ?? memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;
   let agent: any | null = null;
   let deletedAgentId: string | null = null;
@@ -161,21 +170,31 @@ export async function legacyChatHomeAgents(
  * `agentId`. Licence and install reach are NOT part of the choice (cor:acl:030:01, history survives a lapse).
  */
 export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonly string[]): Prisma.NodeWhereInput {
+  // #8890: the seated Worker first, as the turn reads it.
+  const seatedWins: Prisma.NodeWhereInput = {
+    channel: { is: { kind: 'AGENT_CHAT', members: { some: { workerId: { not: null }, removedAt: null } } } },
+  };
   const recordedWins: Prisma.NodeWhereInput = {
     chatRootCounter: { is: { agentId: { not: null } } },
     memory: { appId: { not: null } },
   };
   return {
     OR: [
-      { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } },
+      { channel: { is: { kind: 'AGENT_CHAT', members: { some: { removedAt: null, worker: { agentId } } } } } },
+      { AND: [{ NOT: seatedWins }, { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } }] },
       {
-        NOT: recordedWins,
+        AND: [{ NOT: seatedWins }, { NOT: recordedWins }],
         memory: { OR: [{ sharedMemoryOfAgentId: agentId }, { sharedMemoryOfAgentId: null, userMemoryOfAgentId: agentId }] },
       },
       {
-        NOT: recordedWins,
+        AND: [{ NOT: seatedWins }, { NOT: recordedWins }],
         memory: { sharedMemoryOfAgentId: null, userMemoryOfAgentId: null, id: { in: [...legacyMemoryIds] } },
       },
     ],
   };
+}
+
+/** #8890: the live Worker member of a chat's own Channel (its seat). */
+function SEATED_WORKER_MEMBER(chatRootId: string): Prisma.ChannelMemberWhereInput {
+  return { channel: { chatRootNodeId: chatRootId, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null };
 }

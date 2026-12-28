@@ -1,3 +1,4 @@
+import { channelKindMismatchError } from '../../../lib/chatChannel.js';
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { listAppInstallations } from '../../../lib/appInstallations.js';
@@ -864,6 +865,7 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
       chatRootNodeId: true,
       incarnation: true,
       lastSeq: true,
+      kind: true,
       memory: {
         select: {
           appId: true,
@@ -953,6 +955,10 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   // with no App it is the ENTIRE gate, and the reason a Channel may now live in
   // a `personal` memory without every AppMember of some App reading it.
   if (!(await hostMemoryReadable(gateCaller, channel.memoryId, app))) throw channelNotFound(ref);
+  // #8890 (plan 5.1): every team-channel surface behind this gate (post, read, search, a run's channel read) takes a team
+  // Channel only. A chatbot chat is read and written through its own surface; judged after the read gate, so only a caller
+  // who may read the host memory learns which kind it is.
+  if (channel.kind !== 'CHAT') throw channelKindMismatchError('team');
   if (mode === 'post') await requireChannelPostAccess(gateCaller, app, channel.memoryId);
   return {
     channelId: channel.id,
