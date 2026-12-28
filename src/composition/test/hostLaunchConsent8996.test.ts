@@ -8,6 +8,8 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -16,6 +18,7 @@ import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../modules/auth/m
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
 import { acceptWorkerSessionCredential, hashWorkerSessionCredential, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
+import { GRAPHQL_ADMISSION_DEFAULTS } from '../api/graphql/admission.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
@@ -126,7 +129,7 @@ const WITHDRAW = 'mutation($id: ID!) { withdrawHostLaunchConsent(id: $id) { id w
 const withdraw = (token: string, id: string) => gql(token, WITHDRAW, { id });
 const spent = async (opId: string) => (await db.launchGrant.findFirstOrThrow({ where: { operationId: opId } })).consumedAt !== null;
 const grantRow = (opId: string) => db.launchGrant.findFirstOrThrow({ where: { operationId: opId } });
-/** A start's grant is dead after a refused start: revoked (the SDL: a failed start revokes its grant), never spent. */
+/** A start's grant is dead after a refused start (note: it makes a second redemption, a state-changing call, to prove it): revoked (the SDL: a failed start revokes its grant), never spent. */
 async function expectGrantRevoked(opId: string, grant: string) {
   const row = await grantRow(opId);
   expect(row.revokedAt).not.toBeNull();
@@ -468,6 +471,7 @@ describe('#9019 item 6: a redemption reads the holder\'s OWN permission', () => 
     expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
     expect(await db.workerSessionCredential.count()).toBe(0);
     expect((await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: theirs.id } })).withdrawnAt).toBeNull();
+    await expectGrantRevoked(opId, grant);
   });
 });
 
@@ -536,7 +540,7 @@ describe('#9019 item 8: a signed-in person\'s token is no way to redeem', () => 
     expect(res.json.data.redeemLaunchGrant).toMatchObject({ workerId: kit, userId: holder });
     // And the cookie reads nothing as the holder.
     const me = await http('/graphql', null, { query: STATUS }, { cookie });
-    expect(me.json.data.authenticationStatus).not.toBe('AUTHENTICATED');
+    expect(me.json.data.authenticationStatus).toBe('ANONYMOUS');
   });
 });
 
@@ -577,7 +581,7 @@ describe('#9019 item 10: the anonymous door', () => {
   it('GraphQL admission covers redeemLaunchGrant: an over-long document is refused before any resolver, the grant unspent', async () => {
     await give(holderKey);
     const { opId, grant } = await collectedStart();
-    const padded = `${REDEEM}\n# ${'x'.repeat(40 * 1024)}`;
+    const padded = `${REDEEM}\n# ${'x'.repeat(GRAPHQL_ADMISSION_DEFAULTS.maxQueryBytes + 1)}`;
     const res = await http('/graphql', null, { query: padded, variables: { input: { id: generateId(), tool: 'vitest', launchGrant: grant, hostId: 'orca1' } } });
     expect(res.status).toBe(413);
     expect(codeOf(res)).toBe('QUERY_TOO_LARGE');
@@ -595,31 +599,55 @@ describe('#9019 item 10: the anonymous door', () => {
 });
 
 describe('#9019 item 11: only redeemLaunchGrant passes `redeemed` to startSession', () => {
-  const root = new URL('../../', import.meta.url);
-  const files = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const next = new URL(e.name + (e.isDirectory() ? '/' : ''), dir);
-    if (e.isDirectory()) return e.name === 'generated' || e.name === 'node_modules' ? [] : files(next);
-    return /\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && !/\.d\.ts$/.test(e.name) ? [next] : [];
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) return e.name === 'generated' || e.name === 'node_modules' ? [] : files(join(dir, e.name));
+    return /\.ts$/.test(e.name) && !/\.(test|d)\.ts$/.test(e.name) ? [join(dir, e.name)] : [];
   });
+  /** Code only: line and block comments blanked, so prose that says "redeemed" is not a use. */
+  const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, '');
+  /** The text of the block that opens at the first `{` after `from`, by brace matching. */
+  const block = (text: string, from: number): string => {
+    let depth = 0;
+    for (let i = text.indexOf('{', from); i < text.length; i++) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}' && --depth === 0) return text.slice(from, i + 1);
+    }
+    throw new Error('unbalanced braces');
+  };
 
-  it('is passed by one call, inside redeemLaunchGrant, and is not in the SDL', () => {
+  it('is a property of one object in all of the source, and that object is inside redeemLaunchGrant', () => {
+    // Any `redeemed:` key or `redeemed` shorthand in an object literal (an argument of any call, however it is named or split).
+    const use = /[{,]\s*redeemed\s*(?::|(?=[,}]))/g;
     const hits: string[] = [];
     for (const file of files(root)) {
-      const text = readFileSync(file, 'utf8');
-      for (const m of text.matchAll(/\bstartSession\(/g)) {
-        const call = text.slice(m.index!, m.index! + 300);
-        if (/\bredeemed\b/.test(call)) hits.push(`${file.pathname.split('/src/')[1]}@${text.slice(0, m.index!).split('\n').length}`);
-      }
+      const text = code(readFileSync(file, 'utf8'));
+      for (const m of text.matchAll(use)) hits.push(`${relative(root, file)}@${text.slice(0, m.index!).split('\n').length}`);
     }
-    expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatch(/^modules\/platform\/api\/graphql\/schema\/resolvers\.mutation\.session\.ts@/);
-    const source = readFileSync(new URL('modules/platform/api/graphql/schema/resolvers.mutation.session.ts', root), 'utf8');
+    // The resolver's own destructuring of its argument (`{ input: given, agentBindGate, redeemed }`) is the one other shape.
+    const resolver = 'modules/platform/api/graphql/schema/resolvers.mutation.session.ts';
+    const source = code(readFileSync(join(root, resolver), 'utf8'));
     const start = source.indexOf('redeemLaunchGrant: async');
-    const end = source.indexOf('// #931: set a live session', start);
     expect(start).toBeGreaterThan(0);
-    expect(source.slice(start, end)).toContain('redeemed: { grant,');
-    // Outside the SDL: no client can send it.
-    const sdl = readFileSync(new URL('composition/api/graphql/schema/typeDefs.ts', root), 'utf8');
+    const bodyStart = source.indexOf('=> {', start);
+    const body = block(source, bodyStart);
+    expect(body).toMatch(/startSession\(\{\}, \{[^]*?\bredeemed\s*:/);
+    const inBody = [...body.matchAll(use)].length;
+    expect(inBody).toBe(1);
+    const lineOf = (index: number) => source.slice(0, index).split('\n').length;
+    const allowed = new Set([`${resolver}@${lineOf(bodyStart + body.search(use))}`, `${resolver}@${lineOf(source.search(/agentBindGate,\s*redeemed\s*\}/))}`]);
+    expect(hits.filter((h) => !allowed.has(h))).toEqual([]);
+  });
+
+  it('is not in the SDL, and a client that sends it in the input is refused before any resolver', async () => {
+    const sdl = readFileSync(join(root, 'composition/api/graphql/schema/typeDefs.ts'), 'utf8');
     expect(sdl).not.toMatch(/\bredeemed\s*[:(]/);
+    const holderToken = holderKey;
+    const res = await gql(holderToken, 'mutation($input: SessionInput!) { startSession(input: $input) { id } }', {
+      input: { id: generateId(), tool: 'vitest', redeemed: { consentId: 'x' } },
+    });
+    expect(res.json.errors?.length).toBeGreaterThan(0);
+    expect(res.json.data?.startSession ?? null).toBeNull();
+    expect(await db.session.count()).toBe(0);
   });
 });
