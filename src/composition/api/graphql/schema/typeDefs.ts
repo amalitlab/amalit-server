@@ -7252,11 +7252,11 @@ const restTypeDefs = `#graphql
 
     """
     #9117 (hrn:node:hadronmemory.com:specs:cor:agt:040:12): for each compiled boot prompt, which parts of its last compile a
-    compile run now would change. nodeIds are node ids of compiled prompts; an id the caller cannot read, or that names no
-    compiled prompt, gets no entry. Answers in the order asked, repeats once. At most 50 ids holding at most 5000 recorded
+    compile run now would change. nodeRefs name compiled prompts by node id or node URN; a ref the caller cannot read, or that
+    names no compiled prompt, gets no entry. Answers in the order asked, repeats once. At most 50 refs holding at most 5000 recorded
     parts; more is refused with BOOT_PROMPT_CHANGES_LIST_TOO_LARGE and nothing is computed. Writes nothing and returns no text.
     """
-    compiledPromptPartChanges(nodeIds: [ID!]!): [CompiledPromptPartChanges!]!
+    compiledPromptPartChanges(nodeRefs: [ID!]!): [CompiledPromptPartChanges!]!
     "#1719: review exact automation graph bytes and digest. triggerRef is the trigger row ID; MANUAL uses the origin AppRun ID. Only its run-as user or the manager of an App-only trigger may preview."
     previewAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): JSON!
     "#3457: what a schedule would do before it exists (org ADMIN of the App, checked first; writes nothing). Admin, App, Agent and timing refusals are createAgentSchedule's errors; an entry create would store UNADOPTED is the typed outcome CANNOT_BE_ADOPTED."

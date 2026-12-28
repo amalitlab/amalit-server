@@ -7,6 +7,8 @@
  * are unchanged.
  */
 import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope, requireRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { nodeRevisionsScope } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { readCompiledRevision } from '../../../lib/bootCompile/provenance.js';
@@ -80,19 +82,29 @@ export const compiledPromptQueries = {
         ...pageEnvelope(items, revision.occurrenceCount, skip) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }),
     /** #9117: which recorded parts of each compiled prompt a compile run now would change. Reads; compiles nothing. */
-    compiledPromptPartChanges: async (_: unknown, args: { nodeIds: string[] }, ctx: Context) => {
+    compiledPromptPartChanges: async (_: unknown, args: { nodeRefs: string[] }, ctx: Context) => {
       requireRole(ctx, 'READER');
       const tooLarge = () => new GraphQLError(
         `At most ${MAX_PART_CHANGE_PROMPTS} compiled prompts, with at most ${MAX_PART_CHANGE_PARTS} recorded parts between them, in one call.`,
         { extensions: { code: 'BOOT_PROMPT_CHANGES_LIST_TOO_LARGE' } },
       );
-      if (args.nodeIds.length > MAX_PART_CHANGE_PROMPTS) throw tooLarge();
+      if (args.nodeRefs.length > MAX_PART_CHANGE_PROMPTS) throw tooLarge();
       try {
         return await ctx.db.$transaction(async (tx) => {
           await tx.$executeRaw`SET TRANSACTION READ ONLY`;
           const fresh = await liveReadSnapshotContext(ctx, tx);
           const accessible = new Set(await getAccessibleMemoryIds(fresh));
-          return compiledPromptPartChanges(tx, args.nodeIds, (memoryId) => accessible.has(memoryId));
+          // A node id holds no ':', so a list of ids costs no read here; a URN is resolved as the single provenance read resolves it.
+          const ids: string[] = [];
+          for (const ref of args.nodeRefs) {
+            if (!ref.includes(':')) { ids.push(ref); continue; }
+            try {
+              ids.push((await resolveNodeRefForCaller(fresh, ref)).id);
+            } catch (e) {
+              if (!(e instanceof NodeNotFoundError)) throw e;
+            }
+          }
+          return compiledPromptPartChanges(tx, ids, (memoryId) => accessible.has(memoryId));
         }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       } catch (e) {
         if (e instanceof PartChangesTooLarge) throw tooLarge();

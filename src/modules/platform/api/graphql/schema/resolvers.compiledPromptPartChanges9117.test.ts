@@ -56,7 +56,7 @@ type Answer = { nodeId: string; revNo: number | null; change: string; parts: Par
 
 async function ask(userId: string, nodeIds: string[], client: unknown = db) {
   const response = await graphql({
-    schema: buildSchema(typeDefs), source: `query($ids:[ID!]!){ compiledPromptPartChanges(nodeIds:$ids){ ${FIELDS} } }`,
+    schema: buildSchema(typeDefs), source: `query($ids:[ID!]!){ compiledPromptPartChanges(nodeRefs:$ids){ ${FIELDS} } }`,
     variableValues: { ids: nodeIds }, contextValue: ctxOf(userId, client),
     fieldResolver: (parent, args, context, info) => {
       const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
@@ -121,6 +121,14 @@ describe('compiledPromptPartChanges (#9117)', () => {
     expect(denied.json).toBe(missing.json);
     expect((await ask(f.admin, [f.rule.id, generateId()])).data).toEqual([]);
     expect((await ask(f.admin, [generateId(), nodeId, nodeId])).data!.map((a) => a.nodeId)).toEqual([nodeId]);
+  });
+
+  it('takes a node URN as it takes an id, and a URN that names nothing has no entry', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    const r = await ask(f.admin, ['hrn:node:pc-org:agent-sys:boot:compiled', 'hrn:node:pc-org:agent-sys:no:such']);
+    expect(r.errors).toBeUndefined();
+    expect(r.data!.map((a) => a.nodeId)).toEqual([nodeId]);
   });
 
   it('returns no source text and no node name', async () => {

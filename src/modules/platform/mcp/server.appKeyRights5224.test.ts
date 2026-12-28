@@ -340,7 +340,7 @@ const READ_DOORS: Door[] = [
   // The node has no compiled prompt, so the owner's answer is an empty one, where the key's is a refusal.
   g('compiledPromptProvenance', 'query($r: ID!) { compiledPromptProvenance(nodeRef: $r, revNo: 1) { total } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.trim() === '{"data":{"compiledPromptProvenance":null}}' }),
-  g('compiledPromptPartChanges', 'query($r: ID!) { compiledPromptPartChanges(nodeIds: [$r]) { nodeId change } }', (t) => ({ r: node(t) }),
+  g('compiledPromptPartChanges', 'query($r: ID!) { compiledPromptPartChanges(nodeRefs: [$r]) { nodeId change } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.trim() === '{"data":{"compiledPromptPartChanges":[]}}' }),
   g('assetDownloadUrl', 'query($r: ID!) { assetDownloadUrl(assetId: $r) { url filename } }', (t) => ({ r: t.assetId })),
   // #5404 / #5446: `automationReadGrants` left this table (retired, then removed with the other unsigned-grant doors).
