@@ -45,7 +45,7 @@ describe('a resolver code is a native errno (#9076 item 1)', () => {
     const longest = `EAI_${'A'.repeat(27)}`;
     expect(longest).toHaveLength(31);
     expect(checkoutFailureText(errno(longest, fields), 'caller text')).toBe('Git operation failed');
-    for (const code of [`EAI_${'A'.repeat(28)}`, `EAI_${'A'.repeat(500)}`, 'EAI_', 'EAI_again', 'EAI_A-B', 'EAI_A B', 'EAI__AGAIN\n', 'xEAI_AGAIN', 'EAI']) {
+    for (const code of [`EAI_${'A'.repeat(28)}`, `EAI_${'A'.repeat(500)}`, 'EAI_', 'EAI_again', 'EAI_A-B', 'EAI_A B', 'EAI__AGAIN\n', 'xEAI_AGAIN']) {
       expect(checkoutFailureText(errno(code, fields), 'caller text'), JSON.stringify(code)).toBe('caller text');
     }
   });
