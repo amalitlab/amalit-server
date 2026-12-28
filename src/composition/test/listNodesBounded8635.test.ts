@@ -106,6 +106,23 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
       expect(b.text).toContain('top:c0 — top:c0 [info] (16 children)');
     }
   });
+
+  // amalit-server#8849: `depth` is `z.number()`, so a fraction reaches `listingWindow`, which floors it. Nothing else decided
+  // floor against ceil: with `ceil`, 1.5 would read the rows of depth 2 and 2.9 those of depth 3.
+  it.each([[1.5, 1], [2.9, 2], [1.01, 1]])('depth %f reads the same statements and rows as depth %i (the window floors)', async (fraction, whole) => {
+    // Four levels of window-sized chains and a subtree below, so each whole depth reads a different number of rows.
+    const w = await world(3, 2, 2);
+    const args = { memoryUrn: w.memoryUrn, parentRel: 'top' };
+    const exact = await measured(w.srv, { ...args, depth: whole });
+    const next = await measured(w.srv, { ...args, depth: whole + 1 });
+    const fractional = await measured(w.srv, { ...args, depth: fraction });
+    // The two whole depths differ in rows read and in what they show, so the pin can tell floor from ceil.
+    expect(next.rows).toBeGreaterThan(exact.rows);
+    expect(next.text).not.toBe(exact.text);
+    expect(fractional.ops).toBe(exact.ops);
+    expect(fractional.rows).toBe(exact.rows);
+    expect(fractional.text).toBe(exact.text);
+  });
 });
 
 describe('#8635 slice B: the same answer as before, literally', () => {
