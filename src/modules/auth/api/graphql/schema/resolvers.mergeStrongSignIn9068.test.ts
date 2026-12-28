@@ -23,7 +23,7 @@ const STRONG = 'MERGE_STRONG_SIGN_IN_REQUIRED';
 const refused = { extensions: { code: STRONG } };
 const hash = (proof: string) => createHash('sha256').update(proof).digest('hex');
 type Method = 'email' | 'google' | 'apple' | 'github';
-type Sign = { identityProvider?: IdentityProvider | null; googleId?: string | null; appleId?: string | null; githubId?: number | null };
+type Sign = { identityProvider?: IdentityProvider | null; googleId?: string | null; appleId?: string | null; githubId?: number | null; githubUsername?: string | null };
 
 /** An email-made account (no strong sign-in). */
 const EMAIL_MADE: Sign = { identityProvider: 'EMAIL' };
@@ -133,6 +133,15 @@ describe('#9068 approving a merge: an account with a strong sign-in approves wit
     await expect(p.approve('target', 'google')).rejects.toMatchObject(refused); // not a sign-in the target has
     await p.approve('source', 'google');
     await p.approve('target', 'apple');
+    await p.execute();
+    await p.merged();
+  });
+
+  it('a GitHub-made account whose GitHub sign-in is held by username only has it as its strong sign-in (SECURITY P3-1)', async () => {
+    const p = await pair({ identityProvider: 'GITHUB', githubId: null, githubUsername: 'octo-9068-username' }, EMAIL_MADE);
+    await expect(p.approve('source', 'email')).rejects.toMatchObject(refused);
+    await p.approve('source', 'github');
+    await p.approve('target', 'email');
     await p.execute();
     await p.merged();
   });
