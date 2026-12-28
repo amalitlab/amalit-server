@@ -76,11 +76,14 @@ export type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
 /**
  * amalit-server#9063: the next pages that are SERVED, which is what a confirm or refusal page may link to. Today's six lead
  * to passkey steps, so they are served exactly when passkey registration is on; a page for a step that is not a passkey step
- * (connect and disconnect a sign-in, S1) is served whenever the legs are (`freshSignInSurface().served`) and is added here.
- * With registration off and the legs on, no page is served and the pages name no next step and link to none.
+ * (connect and disconnect a sign-in, amalit-server#9061) is served whenever the legs are (`freshSignInSurface().served`).
+ * With registration off and the legs on, only those are, and the pages link to no passkey page.
  */
 export function servedNextPages(env: NodeJS.ProcessEnv = process.env): readonly NextPage[] {
-  return freshSignInSurface(env).registration ? (Object.keys(CEREMONY_NEXT_PAGES) as NextPage[]) : [];
+  const { registration, served } = freshSignInSurface(env);
+  const all = Object.keys(CEREMONY_NEXT_PAGES) as NextPage[];
+  if (registration) return all;
+  return served ? all.filter((p) => p.startsWith('connect-') || p.startsWith('disconnect-')) : [];
 }
 /** The page a `next` value names when it is served, else the default served page ('register'), else none. */
 export function nextPageOf(v: unknown, env: NodeJS.ProcessEnv = process.env): NextPage | null {

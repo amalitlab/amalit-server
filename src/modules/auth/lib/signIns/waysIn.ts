@@ -5,7 +5,7 @@
 import type { User } from '../../../../generated/prisma/index.js';
 import { isEmailSenderConfigured } from '../../auth/email.js';
 import { isSignInProviderConfigured } from '../../auth/signInProviders.js';
-import { signingSurfacePolicy } from '../signing/surface.js';
+import { freshSignInSurface } from '../signing/surface.js';
 import type { LinkProvider } from './records.js';
 import { connectedSignIns } from './strongSignIns.js';
 
@@ -29,10 +29,10 @@ export function anotherWayIn(user: ProviderColumns, removing: LinkProvider): boo
 export const CONNECT_PROVIDERS: readonly LinkProvider[] = ['apple', 'google', 'github'];
 
 /**
- * The providers this server can connect now: configured, and with the fresh sign-in served (the passkey-registration
- * switch until amalit-server#9063 changes that). The one list behind `mySignIns.connectable` and `serverInfo`.
+ * The providers this server can connect now: configured, and with the fresh sign-in served (amalit-server#9063).
+ * The one list behind `mySignIns.connectable` and `serverInfo`.
  */
 export function connectableProviders(): LinkProvider[] {
-  if (!signingSurfacePolicy().registration) return [];
+  if (!freshSignInSurface().served) return [];
   return CONNECT_PROVIDERS.filter((p) => isSignInProviderConfigured(p));
 }

@@ -28,7 +28,7 @@ import { buildGoogleAuthUrl } from '../auth/google.js';
 import { createPendingLoginState } from '../auth/pendingLoginState.js';
 import { mintProviderNonce } from '../auth/providerNonce.js';
 import { peekFreshSignInUser } from '../lib/passkeys/freshSignIn.js';
-import { signingSurfacePolicy } from '../lib/signing/surface.js';
+import { freshSignInSurface } from '../lib/signing/surface.js';
 import {
   beginConnect, disconnectSignIn, finishConnect, recordConnectCallback, type ConnectProvider, type SignInLinkRefusal,
 } from '../lib/signIns/signInLinks.js';
@@ -114,7 +114,7 @@ async function accountName(userId: string): Promise<string> {
  */
 const SERVED = {
   connect: (): readonly LinkProvider[] => connectableProviders(),
-  disconnect: (): readonly LinkProvider[] => (signingSurfacePolicy().registration ? LINK_PROVIDERS : []),
+  disconnect: (): readonly LinkProvider[] => (freshSignInSurface().served ? LINK_PROVIDERS : []),
 };
 
 /**
@@ -149,7 +149,7 @@ export async function completeConnectCallback(
     legBrowserNonceHash: input.ceremonyNonceHash, provider: input.provider, subject: input.subject,
   });
   if (back === 'NOT_A_LINK') return false;
-  if (back === 'refused' || !signingSurfacePolicy().registration) {
+  if (back === 'refused' || !freshSignInSurface().served) {
     resultPage(res, 'fresh_sign_in_required', input.provider);
     return true;
   }
@@ -167,7 +167,7 @@ ${backLink()}`);
 }
 
 export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = process.env): void {
-  if (!signingSurfacePolicy(env).registration) return;
+  if (!freshSignInSurface(env).served) return;
   const limiter = rateLimit({
     windowMs: 60_000, limit: 30, standardHeaders: false, legacyHeaders: false,
     handler: (_req, res) => { res.status(429).end(); },
