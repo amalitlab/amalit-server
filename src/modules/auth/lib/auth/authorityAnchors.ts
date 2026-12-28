@@ -22,7 +22,7 @@ export class AuthoritySnapshotStale extends TransactionRetrySignal {
 
 type LockTx = Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw'>;
 
-/** One lock to take: an anchor kind, its id, and, when the kind had several anchors, the resolved second half of its key. */
+/** One lock to take: an anchor kind, its id, and, when the kind had several anchors, the resolved second half of its key (which orders it). */
 interface PlannedLock { kind: AuthorityAnchor['kind']; id: string; key2: number | null; exclusive: boolean }
 
 /**
@@ -60,7 +60,10 @@ async function plannedLocks(tx: LockTx, shared: readonly AuthorityAnchor[], excl
       const key2 = resolved.get(lock.id);
       if (key2 === undefined) throw new Error('Authority anchor key was not resolved');
       const prev = byKey.get(key2);
-      byKey.set(key2, { ...lock, key2, exclusive: lock.exclusive || (prev?.exclusive ?? false) });
+      // Ids that resolve to one key are one lock: taken once, by the smallest id (any of them names the same key), exclusive
+      // when any of them is.
+      const id = prev && prev.id.localeCompare(lock.id) < 0 ? prev.id : lock.id;
+      byKey.set(key2, { ...lock, id, key2, exclusive: lock.exclusive || (prev?.exclusive ?? false) });
     }
     ordered.push(...[...byKey.values()].sort((a, b) => (a.key2 as number) - (b.key2 as number)));
   }
@@ -76,16 +79,10 @@ export function authorityAnchorDomain(kind: AuthorityAnchor['kind']): string {
 }
 
 async function lockAnchor(tx: LockTx, lock: PlannedLock): Promise<void> {
+  // The statement is the one key scheme (`authorityAnchorDomain`) for every lock, resolved or not: the resolved key only orders.
   const domain = authorityAnchorDomain(lock.kind);
-  // A resolved key is locked as resolved; an unresolved one (its kind's only anchor) is hashed in the statement, the same key.
-  if (lock.key2 !== null) {
-    if (lock.exclusive) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${domain}), ${lock.key2}::int)`;
-    else await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${domain}), ${lock.key2}::int)`;
-  } else if (lock.exclusive) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${domain}), hashtext(${lock.id}))`;
-  } else {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${domain}), hashtext(${lock.id}))`;
-  }
+  if (lock.exclusive) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${domain}), hashtext(${lock.id}))`;
+  else await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${domain}), hashtext(${lock.id}))`;
 }
 
 /** Acquire every anchor in one order so multi-anchor operations cannot cycle. */

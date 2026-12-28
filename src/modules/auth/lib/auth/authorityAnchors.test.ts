@@ -127,8 +127,7 @@ describe('#7802 same-kind anchors are ordered by resolved hash (P5e)', () => {
       $queryRaw: db.$queryRaw.bind(db),
     };
     await lockAuthorityAnchorsMixed(tx as never, [{ kind: 'user', id: P }], [{ kind: 'user', id: Q }]);
-    const [{ h }] = await db.$queryRaw<Array<{ h: number }>>`SELECT hashtext(${P}) AS h`;
-    expect(issued).toEqual([`exclusive authorization:user ${h}`]);
+    expect(issued).toEqual([`exclusive authorization:user ${P}`]);
   });
 
   it('a kind with one anchor asks for no hash: no extra round trip on the common path', async () => {

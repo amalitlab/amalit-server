@@ -325,8 +325,9 @@ describe('#6153 lockAuthorityAnchorsMixed (unit)', () => {
       'shared authorization:agent g-1',
       'exclusive authorization:app p-1',
       'shared authorization:org o-1',
-      // the two user anchors in the order of their resolved keys, each once, as resolved keys
-      ...[[h.u1, 'exclusive'], [h.u2, 'shared']].sort((a, b) => (a[0] as number) - (b[0] as number)).map(([k, m]) => `${m} authorization:user ${k}`),
+      // the two user anchors in the order of their resolved keys, each once
+      ...[[h.u1, 'exclusive u-1'], [h.u2, 'shared u-2']].sort((a, b) => (a[0] as number) - (b[0] as number))
+        .map(([, m]) => `${(m as string).split(' ')[0]} authorization:user ${(m as string).split(' ')[1]}`),
     ]);
     issued.length = 0;
     await lockAuthorityAnchorsMixed(tx as never, [], [{ kind: 'user', id: 'u-9' }]);
