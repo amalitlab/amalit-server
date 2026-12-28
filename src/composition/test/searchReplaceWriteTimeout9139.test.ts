@@ -7,10 +7,10 @@
  * old 5 s default whatever the machine's speed. The trigger is dropped after each test.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const NODES = 101; // the smallest write that goes past the 100-node lint cap of amalit_replace_text (bulkWriteTools.ts)
 const SLEEP_SECONDS = 0.06; // 101 rows x 60 ms = 6.1 s of waiting: past the 5 s default, far under the explicit limit
