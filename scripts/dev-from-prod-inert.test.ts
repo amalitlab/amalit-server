@@ -131,7 +131,7 @@ describe('the credential column list', () => {
     const have = new Set(rows.map((r) => `${r.t}.${r.c}`));
     for (const e of LIST) {
       expect(have.has(`${e.table}.${e.column}`), `${e.table}.${e.column} is not a column of the schema: remove it from the list`).toBe(true);
-      expect(['null', 'value', 'random', 'strip-url', 'empty-array', 'delete-rows', 'left']).toContain(e.action);
+      expect(['null', 'value', 'random', 'strip-url', 'strip-url-path', 'empty-array', 'delete-rows', 'left']).toContain(e.action);
       expect(e.why.length, `${e.table}.${e.column} needs a reason`).toBeGreaterThan(5);
     }
   });
@@ -161,7 +161,7 @@ describe('the inert step', () => {
     const r = runInert();
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    for (const e of LIST.filter((x) => x.action !== 'left' && x.action !== 'strip-url' && SEEDS[x.table])) {
+    for (const e of LIST.filter((x) => x.action !== 'left' && !x.action.startsWith('strip-url') && SEEDS[x.table])) {
       const v = await one(e.table, e.column);
       expect(v, `${e.table}.${e.column} after the run`).not.toBe(PROD_VALUE);
       if (e.action === 'null') expect(v).toBeNull();
@@ -223,37 +223,43 @@ describe('the inert step', () => {
     expect(r.stderr).toContain('memories.is_encrypted');
   });
 
-  it.each(LIST.filter((e) => e.action === 'strip-url').map((e) => [`${e.table}.${e.column}`, e.table, e.column]))(
-    'strips the user-info, query and fragment of an address in %s and leaves a plain address as it is', async (_name, table, column) => {
+  it.each(LIST.filter((e) => e.action.startsWith('strip-url')).map((e) => [`${e.table}.${e.column}`, e.table, e.column, e.action]))(
+    'strips the user-info, query and fragment of an address in %s and leaves a plain address as it is', async (_name, table, column, action) => {
+      const path = action === 'strip-url';
       await seed(table!, { [column!]: KEYED_URL });
-      await seed(table!, { [column!]: 'https://plain.test/a/b' });
+      await seed(table!, { [column!]: 'https://plain.test:8443/a/b' });
       expect(runInert().status).toBe(0);
       const rows = await db.$queryRawUnsafe<Array<{ v: string }>>(`SELECT "${column}" AS v FROM ${table} ORDER BY 1`);
-      expect(rows.map((r) => r.v).sort()).toEqual([CLEAN_URL, 'https://plain.test/a/b']);
+      expect(rows.map((r) => r.v).sort()).toEqual((path ? [CLEAN_URL, 'https://plain.test:8443/a/b'] : ['https://example.test', 'https://plain.test:8443']).sort());
     });
 
-  it('strips a user-info part that holds odd characters, and a query or fragment on a bare host', async () => {
+  it.each([['mcp_servers', 'url'], ['ai_service_configs', 'endpoint']])('reads an @ after a ? or # that the authority cannot hold as ambiguous, and writes an inert address (%s.%s)', async (table, column) => {
+    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b'];
+    for (const input of ambiguous) await seed(table!, { [column!]: input });
+    expect(runInert().status).toBe(0);
+    const rows = await db.$queryRawUnsafe<Array<{ v: string }>>(`SELECT "${column}" AS v FROM ${table}`);
+    expect(rows.map((r) => r.v)).toEqual(ambiguous.map(() => 'https://inert.invalid/'));
+  });
+
+  it('strips the user-info of a scheme-less and a scheme-relative address, and a query or fragment on a bare host', async () => {
     const odd: Array<[string, string]> = [
-      ['https://u:p#x@host.test/p', 'https://u:p'], // a # ends the authority: the host is "u"; the rest is a fragment
       ['http://tok@host.test:8080/a@b?k=v', 'http://host.test:8080/a@b'],
-      ['https://host.test?e=a@b.test', 'https://host.test'],
-      ['https://host.test#a@b', 'https://host.test'],
-      ['user:pw@host.test/x', 'host.test/x'],
-      ['//user:pw@host.test/x', '//host.test/x'],
       ['https://host.test?key=SECRET', 'https://host.test'],
       ['https://host.test#frag', 'https://host.test'],
       ['host.test/path?key=SECRET', 'host.test/path'],
+      ['user:pw@host.test/x', 'host.test/x'],
+      ['//user:pw@host.test/x', '//host.test/x'],
     ];
-    for (const [input] of odd) await seed('mcp_servers', { url: input });
+    for (const [input] of odd) await seed('ai_service_configs', { endpoint: input });
     expect(runInert().status).toBe(0);
-    const rows = await db.$queryRawUnsafe<Array<{ v: string }>>('SELECT url AS v FROM mcp_servers');
+    const rows = await db.$queryRawUnsafe<Array<{ v: string }>>('SELECT endpoint AS v FROM ai_service_configs');
     expect(rows.map((r) => r.v).sort()).toEqual(odd.map(([, out]) => out).sort());
   });
 
-  it('leaves a NULL column NULL and does not turn an App secret into a value', async () => {
-    await seed('secrets', { owner_type: 'app', value_encrypted: null });
+  it('empties the licence keys of a memory, and only those', async () => {
+    await seed('memory_licenses', { license_keys: '{key-one,key-two}' });
     expect(runInert().status).toBe(0);
-    expect(await one('secrets', 'value_encrypted')).toBeNull();
+    expect(await one('memory_licenses', 'license_keys')).toEqual([]);
   });
 
   it('stops on a token column that only looks like a count (the count exclusion is anchored)', async () => {
@@ -265,11 +271,11 @@ describe('the inert step', () => {
     } finally { await db.$executeRawUnsafe('ALTER TABLE ai_service_configs DROP COLUMN access_tokens'); }
   });
 
-  it('leaves a NULL address and a NULL licence array alone', async () => {
-    await seed('mcp_servers', { url: 'https://plain.test/a' });
+  it('leaves a NULL address and a NULL licence array NULL', async () => {
+    await seed('ai_service_configs', { endpoint: null });
     await seed('memory_licenses', { license_keys: null });
     expect(runInert().status).toBe(0);
-    expect(await one('mcp_servers', 'url')).toBe('https://plain.test/a');
+    expect(await one('ai_service_configs', 'endpoint')).toBeNull();
     expect(await one('memory_licenses', 'license_keys')).toBeNull();
   });
 

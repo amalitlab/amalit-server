@@ -246,8 +246,10 @@ pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--
 its name rule reach.
 
 - **Made inert.** Every column on `scripts/dev-from-prod-credential-columns.tsv` with an action: `null`; `value`, a fixed text, where a
-  constraint demands a value; `random`, a new unique value (the rows stay); `strip-url`, an address a person typed keeps its scheme, host and path and loses its
-  user-info, query and fragment (a key can ride in any of them); `empty-array`; `delete-rows`.
+  constraint demands a value; `random`, a new unique value (the rows stay); `strip-url`, an address a person typed keeps its scheme, host, port and path and loses its
+  user-info, query and fragment (a key can ride in any of them; for the path see "Still unsafe"); `strip-url-path`, the same without the path
+  (`mcp_servers.url`, `webfetch_poll_bindings.url`: hook addresses, bot tokens and a hosted tool's secret segment live there); an address whose
+  `@` could be read as user-info or as query text is replaced by `https://inert.invalid/`; `empty-array`; `delete-rows`.
 - **Left, with the reason.** A column that holds a name, a flag, a count or data stays and says why on its line. The content and asset
   bytes of an `is_encrypted` memory are data and stay as restored, and so does free-form Json (`ai_service_configs.params`, `secrets.metadata`,
   `secret_change_requests.metadata`, `auth_handoff_codes.login_evidence`): no rule reads Json content, so a person who knows of a credential
@@ -260,8 +262,9 @@ its name rule reach.
 - **Left-out tables.** `secret_app_keys`, `secret_versions`, `secret_change_requests` and `secret_root_check` must come back empty, or the run stops.
 - **When the copy is dropped.** Any exit between the restore and the end of the inert step drops it. A hard kill (`SIGKILL`) skips the
   trap: drop `$TARGET_DB` by hand. The triggers of the listed tables fire during the step, as they do for any update.
-- **Still unsafe.** A key carried in the PATH of an address (a hook address, a bot token, a hosted tool's secret segment) stays: `strip-url`
-  keeps scheme, host and path. Free-form Json stays too. The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
+- **Still unsafe.** A key carried in the PATH of an address stays in the
+  three columns that keep it (`hadron_server.url`, `home_assistant_instances.url`, `ai_service_configs.endpoint`: an address by design; the
+  key is a header there). Free-form Json stays too. The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
   mail or call web addresses with the developer's own settings. Treat it as production-classified.
 - **Manual check of the drop** (the shell path has no automated test): point `PROD_DATABASE_URL` at a scratch database with the schema, add
   a column such as `ALTER TABLE ai_service_configs ADD COLUMN extra_token text` to it, and run the script; it must stop on that column,
