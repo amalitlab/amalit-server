@@ -182,7 +182,7 @@ import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/gra
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertRunCreateIncludePolicy, assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
 import { isUserlessRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges, writtenRowOptions } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -1285,7 +1285,7 @@ async function writeNodeCoreRaw(
           if (opts?.includeTagPolicy && created) {
             assertRunCreateIncludePolicy(await storedRowIsLiteral(tx, writtenNode.id), input.content);
           }
-          const stored = { storedPlaintext, rowIsWritten: true as const };
+          const stored = writtenRowOptions(storedPlaintext);
           const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
           await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, { ...stored, noNewEdges: noNewIncludeEdges });
@@ -4062,7 +4062,7 @@ export const nodeMutations = {
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(txCtx) : null;
-            const stored = { storedPlaintext: p.storedContent, rowIsWritten: true as const };
+            const stored = writtenRowOptions(p.storedContent);
             const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
@@ -5392,7 +5392,7 @@ export const nodeMutations = {
             // The target's text before the fold: tgtPt, revalidated against the
             // locked row above (revisionStateMatches), so only the source's tags
             // and any the fold changes count as added (#2041 S2b).
-            const stored = { storedPlaintext: tgtPt.content ?? null, rowIsWritten: true as const };
+            const stored = writtenRowOptions(tgtPt.content ?? null);
             const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
             await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
@@ -5947,7 +5947,7 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null, rowIsWritten: true as const };
+          const stored = writtenRowOptions((logicalCurrent.content as string | null) ?? null);
           const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
           await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }

@@ -67,6 +67,8 @@ beforeEach(async () => {
   holdingId = root.memoryId;
   await db.memory.update({ where: { id: holdingId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
   await db.app.delete({ where: { id: seedApp.id } });
+  // The retired route's holdings predate #8890: their chats have no Channel, so a generic write still reaches the root.
+  await db.channel.deleteMany({ where: { chatRootNodeId: root.id } });
   nodeId = root.id;
   nodeLoc = root.loc;
   chatType = root.nodeType;
