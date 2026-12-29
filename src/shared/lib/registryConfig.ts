@@ -1,0 +1,112 @@
+/**
+ * amalit-server#8921 — the registry settings: this server is an island (the three variables unset) or has joined a
+ * registry (all three set). Read from the environment only. No message here ever holds a value: the keyring carries
+ * private keys.
+ *
+ * It lives in `shared` because the memory-only server checks it at boot and loads nothing of `fed`
+ * (`composition/test/memoryOnlyImports6899.test.ts`); `fed/lib/registryConfig.ts` is `fed`'s name for it.
+ */
+import { createHash, createPrivateKey, createPublicKey, type JsonWebKey } from 'node:crypto';
+
+export interface RegistryConfig {
+  url: string;
+  serverId: string;
+  /** One or two. The first signs; a second is kept during a key change. */
+  keys: Array<{ kid: string; privateJwk: JsonWebKey }>;
+}
+
+export class RegistryConfigError extends Error {
+  constructor(message: string) {
+    super(`${message} See docs/engineering/registry-mode.md.`);
+    this.name = 'RegistryConfigError';
+  }
+}
+
+const NAMES = ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING'] as const;
+/** The registry's own rule for a server's id. */
+const SERVER_ID = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+
+/** The RFC 7638 SHA-256 thumbprint of an Ed25519 public key `x`. */
+const thumbprint = (x: string): string =>
+  createHash('sha256').update(JSON.stringify({ crv: 'Ed25519', kty: 'OKP', x })).digest('base64url');
+
+function parseUrl(raw: string, production: boolean): string {
+  const bad = new RegistryConfigError(
+    'REGISTRY_URL must be an https address with no path, query or credentials (outside production, http://localhost is allowed).',
+  );
+  let url: URL;
+  try { url = new URL(raw); } catch { throw bad; }
+  const localDev = !production && url.protocol === 'http:' && url.hostname === 'localhost';
+  if (url.protocol !== 'https:' && !localDev) throw bad;
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw bad;
+  return url.origin;
+}
+
+function parseKey(entry: unknown): RegistryConfig['keys'][number] {
+  const notAKey = new RegistryConfigError('REGISTRY_SERVER_KEYRING holds a key that is not an Ed25519 private JWK.');
+  if (typeof entry !== 'object' || entry === null) throw notAKey;
+  const jwk = entry as JsonWebKey & { kid?: unknown };
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.d !== 'string' || typeof jwk.x !== 'string') throw notAKey;
+  const privateJwk: JsonWebKey = { kty: 'OKP', crv: 'Ed25519', d: jwk.d, x: jwk.x };
+  let publicX: unknown;
+  // Node's error text can quote the key, so it never travels.
+  try { publicX = createPublicKey(createPrivateKey({ key: privateJwk, format: 'jwk' })).export({ format: 'jwk' }).x; }
+  catch { throw notAKey; }
+  if (publicX !== jwk.x) throw notAKey;
+  if (jwk.kid !== thumbprint(jwk.x)) {
+    throw new RegistryConfigError("REGISTRY_SERVER_KEYRING holds a key whose kid is not the key's RFC 7638 thumbprint.");
+  }
+  return { kid: jwk.kid, privateJwk };
+}
+
+function parseKeyring(raw: string): RegistryConfig['keys'] {
+  const bad = new RegistryConfigError('REGISTRY_SERVER_KEYRING must be a JSON array of one or two Ed25519 private JWKs.');
+  let parsed: unknown;
+  // A JSON parse error quotes the text it failed on.
+  try { parsed = JSON.parse(raw); } catch { throw bad; }
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 2) throw bad;
+  const keys = parsed.map(parseKey);
+  if (keys.length === 2 && keys[0].kid === keys[1].kid) {
+    throw new RegistryConfigError('REGISTRY_SERVER_KEYRING holds the same key twice.');
+  }
+  return keys;
+}
+
+/** null = island (all three unset). Throws {@link RegistryConfigError} when only some are set or a value is malformed. */
+export function readRegistryConfig(env: NodeJS.ProcessEnv = process.env): RegistryConfig | null {
+  const [url, serverId, keyring] = NAMES.map((name) => env[name]?.trim() ?? '');
+  if (!url && !serverId && !keyring) return null;
+  const missing = NAMES.filter((name) => !env[name]?.trim());
+  if (missing.length > 0) {
+    throw new RegistryConfigError(`The registry settings are all set or all unset; not set: ${missing.join(', ')}.`);
+  }
+  if (!SERVER_ID.test(serverId)) {
+    throw new RegistryConfigError(
+      'REGISTRY_SERVER_ID must be 1 to 32 lower-case letters, digits or hyphens, with no hyphen at either end.',
+    );
+  }
+  return { url: parseUrl(url, env.NODE_ENV === 'production'), serverId, keys: parseKeyring(keyring) };
+}
+
+/**
+ * The settings as a running server acts on them. Production throws what {@link readRegistryConfig} throws; elsewhere a
+ * half-set or malformed configuration is an island.
+ */
+export function activeRegistryConfig(env: NodeJS.ProcessEnv = process.env): RegistryConfig | null {
+  try {
+    return readRegistryConfig(env);
+  } catch (error) {
+    if (env.NODE_ENV !== 'production' && error instanceof RegistryConfigError) return null;
+    throw error;
+  }
+}
+
+/** Production: throws on a half-set or malformed configuration. Elsewhere: warns and the server runs as an island. */
+export function assertProductionRegistryConfig(env: NodeJS.ProcessEnv = process.env): void {
+  try {
+    readRegistryConfig(env);
+  } catch (error) {
+    if (env.NODE_ENV === 'production' || !(error instanceof RegistryConfigError)) throw error;
+    console.warn(`registry.config_ignored: ${error.message} This server runs as an island.`);
+  }
+}

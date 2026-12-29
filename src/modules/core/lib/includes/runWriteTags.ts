@@ -17,6 +17,9 @@
  * created itself is stamped and literal, so a tag in it is accepted (QYZ = A). A tag in code is not live
  * (`parseIncludeTags`, cor:dmo:150:02), and a malformed tag is left to the writer's own `INVALID_INCLUDE`.
  *
+ * A node a run CREATES is judged on the row as written (`assertRunCreateIncludePolicy`, #9109): the run doors stamp it, so it is
+ * literal and takes any tag as text; one that is not literal takes no live tag, since every tag in it is one the run added.
+ *
  * `core` knows no runs: the run paths pass `includeTagPolicy` and nothing else sets it.
  */
 import { GraphQLError } from 'graphql';
@@ -103,5 +106,18 @@ export function assertRunIncludePolicy(_policy: IncludeTagPolicy, prior: NodeSta
     const left = had.get(key) ?? 0;
     if (left === 0) throw refusal(`A run can't add an include tag the page did not already hold: ${KEEP_OWN_TAGS}`, t.raw);
     had.set(key, left - 1);
+  }
+}
+
+/**
+ * #9109: a node the run CREATED, judged after it is written, on the stored row (`writtenLiteral`, from `storedRowIsLiteral`).
+ * A literal one takes its tags as text (#9105); in any other, each live tag is one the run added to a page, and a malformed one
+ * counts as a tag, since nothing else would judge it there.
+ */
+export function assertRunCreateIncludePolicy(writtenLiteral: boolean, content: string | null | undefined): void {
+  if (writtenLiteral) return;
+  const tags = liveTags(content);
+  if (tags === null || tags.length > 0) {
+    throw refusal("A run can't write include tags into a page it creates that is not literal: write the text without them.", tags?.[0]?.raw);
   }
 }

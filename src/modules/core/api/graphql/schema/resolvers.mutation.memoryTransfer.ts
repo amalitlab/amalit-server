@@ -26,7 +26,8 @@ import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.j
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { heldSpecRefusal } from '../../../lib/specPlacement.js';
-import { anyUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
+import { memoryEntryNodePrefixes } from '../../../lib/memory/entryNodePrefixes.js';
+import { memoryTransferLogMessage } from '../../../lib/memory/transferLog.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
@@ -269,10 +270,7 @@ async function transferPreview(
   });
   const entryUrns = [...new Set([memory.urn, memory.legacyUrn, ...oldAliases.map((a) => a.urn)]
     .filter((urn): urn is string => !!urn))];
-  const entryPrefixes = entryUrns.flatMap((urn) => [
-    `${urn}:`, `${urn.replace(':', '::')}::`,
-    ...anyUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
-  ]);
+  const entryPrefixes = memoryEntryNodePrefixes(entryUrns);
   const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } })) };
   // Only the source tenant's triggers are dependents the source owner can
   // manage. Counting foreign tenants' refs would leak their trigger inventory
@@ -459,7 +457,7 @@ export const memoryTransferMutations = {
         await tx.memoryLogEntry.create({
           data: {
             memoryId: id, level: 'INFO', eventType: 'OTHER',
-            message: `Memory transferred from ${plan.fromOwner} to ${plan.toOwner}.`,
+            message: memoryTransferLogMessage(plan.fromOwner, plan.toOwner),
             detail: {
               oldUrn: current.urn, newUrn: plan.newUrn,
               fromOwner: plan.fromOwner, toOwner: plan.toOwner,
