@@ -505,3 +505,19 @@ it('counts a content-only file reference inside a verified encrypted foreign mem
  expect(preview.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[row.id]});
  expect(JSON.stringify(preview)).not.toContain('Foreign content sentinel');
 });
+
+describe('#9356 a refused table lock names its holders',()=>{
+ it('reports the 55P03, its cause and who holds the table, when a second connection holds org_members',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  let release!:()=>void;const released=new Promise<void>(r=>{release=r;});let ready!:()=>void;const isReady=new Promise<void>(r=>{ready=r;});
+  const holder=db.$transaction(async tx=>{await tx.$executeRawUnsafe('LOCK TABLE org_members IN ROW EXCLUSIVE MODE');ready();await released;},{timeout:30_000,maxWait:10_000});
+  await isReady;
+  let err:any;
+  try{await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});}catch(e){err=e;}finally{release();await holder;}
+  expect(err).toBeInstanceOf(Error);
+  expect(err.message).toMatch(/55P03|could not obtain lock/);
+  expect(err.message).toContain('lock holders on org_members');
+  expect(err.message).toContain('LOCK TABLE org_members');
+  expect(err.cause).toBeDefined();
+ },30_000);
+});
