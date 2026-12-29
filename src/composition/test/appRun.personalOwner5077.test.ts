@@ -7,6 +7,7 @@
  * it covers. Red on main: the `owner` argument, the owner columns on `app_runs` and every `isOwnedBy` site do not exist
  * there; a person's App passes main's `null !== null` comparisons and its `where: { organizationId: null }` filters.
  */
+import { inPinScheme } from '../../shared/lib/urnScheme.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../modules/core/integrations/objectstore/index.js', () => ({
@@ -74,7 +75,7 @@ async function person(handle: string, opts: { memberRow?: boolean } = {}): Promi
   const memory = await db.memory.create({ data: { name: `${handle} flow`, urn: `${handle}:flow`, class: 'app', appId: app.id, ownerUserId: user.id } });
   await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
   await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'Say ok.' } });
-  return { user, app, agent, memory, entryUrn: `hrn:node:${handle}:flow:entry` };
+  return { user, app, agent, memory, entryUrn: `ama:node:${handle}:flow:entry` };
 }
 
 const mintFor = (p: Person, extra: Partial<Parameters<typeof mintAppRun>[1]> = {}) => mintAppRun(db, {
@@ -181,17 +182,17 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
       throw new Error('refused');
     }],
     ['amalit_read_node', async (_a, b, run) => { const out = await call(amalitReadNode, run, { urn: b.entryUrn }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['amalit_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `hrn:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `ama:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
     ['amalit_update_node', async (_a, b, run) => { const out = await call(amalitUpdateNode, run, { urn: b.entryUrn, content: 'pwned' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['amalit_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `hrn:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `ama:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
     ['amalit_find_nodes (named memory)', async (_a, b, run) => {
-      const out = await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${b.memory.urn}` });
+      const out = await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `ama:mem:${b.memory.urn}` });
       // The tool answers `hits`; an empty list is the fence's answer for a memory outside the run's owner.
       if (out?.error || out?.isError || !(out.hits?.length > 0)) throw new Error('refused');
       return out;
     }],
     ['writeTo', async (_a, b, run) => {
-      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: (await db.memory.findFirstOrThrow({ where: { ownerUserId: run.ownerUserId! } })).id } }, data: { data: { output: { writeTo: `hrn:node:${b.memory.urn}:out` } } } });
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: (await db.memory.findFirstOrThrow({ where: { ownerUserId: run.ownerUserId! } })).id } }, data: { data: { output: { writeTo: `ama:node:${b.memory.urn}:out` } } } });
       return makeProdRunDeps(db).writeOutput(run, run.entryNodeUrn, 'text');
     }],
     ['amalit_record_content_validation', async (_a, b, run) => {
@@ -213,7 +214,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
         .catch((e: Error) => e);
       if (pin instanceof Error) return `followed, then: ${pin.message}`;
       const bEntry = await db.node.findFirstOrThrow({ where: { memoryId: b.memory.id, loc: 'entry' }, select: { id: true } });
-      if (pin.absentPartials.some((p) => p.urn === b.entryUrn) && !(bEntry.id in pin.nodes)) {
+      if (pin.absentPartials.some((p) => p.urn === inPinScheme(b.entryUrn)) && !(bEntry.id in pin.nodes)) {
         throw new Error('recorded as absent');
       }
       return pin;
@@ -253,7 +254,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
     await expect(loadFlowNode(db, a.entryUrn, { userId: a.user.id }, runContext(db, run))).resolves.toBeTruthy();
     expect(await runReadsNode(db, runContext(db, run), run, a.memory.id, 'entry')).toBe(true);
     expect(await foreignIncludeReader(db, runContext(db, run))(a.memory.id)).toBe(true);
-    expect((await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${a.memory.urn}` })).hits).toHaveLength(1);
+    expect((await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `ama:mem:${a.memory.urn}` })).hits).toHaveLength(1);
     const own = await db.node.findFirstOrThrow({ where: { memoryId: a.memory.id, loc: 'entry' } });
     await expect(call(amalitRecordContentValidation, run, { nodeRef: own.id, nodeRevision: 1, validationTaskRef: own.id, validationTaskRevision: 1, outcome: 'PASS' }))
       .rejects.toThrow(/No validation task is configured/);
@@ -523,7 +524,7 @@ describe('#5077 acceptance 12: an organization\'s App is unchanged', () => {
     const memory = await db.memory.create({ data: { name: 'f', urn: 'org5077.test:flow', class: 'knowledge', organizationId: org.id } });
     await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'ok' } });
     delete process.env[ON];
-    const run = await mintAppRun(db, { owner: { organizationId: org.id }, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:org5077.test:flow:entry', publish: false });
+    const run = await mintAppRun(db, { owner: { organizationId: org.id }, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn: 'ama:node:org5077.test:flow:entry', publish: false });
     expect(run).toMatchObject({ organizationId: org.id, ownerUserId: null });
     expect(billableAccountOfRun(run)).toEqual({ organizationId: org.id });
     expect((await db.quotaCounter.findFirst({ where: { scopeKind: 'org', scopeId: org.id, action: 'run.execute' } }))?.used).toBe(1);

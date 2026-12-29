@@ -58,7 +58,7 @@ describe('createAgent — user-owned (no orgId)', () => {
     // Round-trip (Codex P2, #720): the emitted v2 URN resolves back to this row.
     // A stored `@owner-one:...` would emit bare (sigil stripped) and then MISS.
     const emitted = emitEntityUrnV2('agent', agent.urn);
-    expect(emitted).toBe('hrn:agent:owner-one:my-helper');
+    expect(emitted).toBe('ama:agent:owner-one:my-helper');
     expect(await resolveAgentRef(db, emitted)).toEqual({ id: agent.id });
 
     const sys = await db.memory.findUniqueOrThrow({ where: { id: agent.systemMemoryId! } });
@@ -201,7 +201,7 @@ describe('user-owned agent — read/list/audit surfaces are owner-only', () => {
 
   it('effectiveAccess: owner has full access; a platform admin has none', async () => {
     const agent = await makeUserOwnedAgent();
-    const agentUrn = `hrn:agent:${agent.urn}`;
+    const agentUrn = `ama:agent:${agent.urn}`;
 
     const asOwner = await resolvers.Query.effectiveAccess(
       null,

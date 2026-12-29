@@ -91,13 +91,13 @@ describe('#3307 instructed acts',()=>{
    const foreign=await db.app.create({data:{organizationId:f.org.id,name:'Other',urn:'instruct3307.test:other'}});
    await db.agentTask.create({data:{appId:foreign.id,title:'other',ownerUserId:f.other.id}});
    const before=await snapshot();
-   const missing=await answer(call({kind:'TASK',ref:'hrn:agenttask:instruct3307.test:team:AT999'}));
-   const cross=await answer(call({kind:'TASK',ref:'hrn:agenttask:instruct3307.test:other:AT1'}));
+   const missing=await answer(call({kind:'TASK',ref:'ama:agenttask:instruct3307.test:team:AT999'}));
+   const cross=await answer(call({kind:'TASK',ref:'ama:agenttask:instruct3307.test:other:AT1'}));
    expect(missing).toEqual(cross);expect(missing.code).toBe('FORBIDDEN');expect(await snapshot()).toEqual(before);
   });
   it(`${door}: readable same-App TASK URN succeeds`,async()=>{
    const task=await db.agentTask.create({data:{appId:f.app.id,title:'instruction',ownerUserId:f.holder.id}});
-   const ref=`hrn:agenttask:${f.app.urn}:${task.handle}`;
+   const ref=`ama:agenttask:${f.app.urn}:${task.handle}`;
    await call({kind:'TASK',ref});expect((await instructionEvents())[0].payload).toMatchObject({instruction:{kind:'TASK',ref}});
   });
   it(`${door}: missing, unreadable and foreign messages use the same refusal`,async()=>{
@@ -109,14 +109,14 @@ describe('#3307 instructed acts',()=>{
    await db.appMember.create({data:{appId:foreign.id,userId:f.holder.id,role:'owner'}});
    const visible=await M.createTeamChatMessage({}, {appRef:foreign.id,body:'other App'},ctx());
    const before=await snapshot();
-   const absent=await answer(call({kind:'TEAM_CHAT_MESSAGE',ref:'hrn:node:instruct3307.test:private:missing'}));
+   const absent=await answer(call({kind:'TEAM_CHAT_MESSAGE',ref:'ama:node:instruct3307.test:private:missing'}));
    expect(await answer(call({kind:'TEAM_CHAT_MESSAGE',ref:secret.urn}))).toEqual(absent);
    expect(await answer(call({kind:'TEAM_CHAT_MESSAGE',ref:visible.urn}))).toEqual(absent);
    expect(absent.code).toBe('FORBIDDEN');expect(await snapshot()).toEqual(before);
   });
   it(`${door}: same-App team message URN succeeds`,async()=>{
    const msg=await M.createTeamChatMessage({}, {appRef:f.app.id,body:'fixture instruction'},ctx());
-   expect(msg.urn).toMatch(/^hrn:node:/);await call({kind:'TEAM_CHAT_MESSAGE',ref:msg.urn});expect(await instructionEvents()).toHaveLength(1);
+   expect(msg.urn).toMatch(/^ama:node:/);await call({kind:'TEAM_CHAT_MESSAGE',ref:msg.urn});expect(await instructionEvents()).toHaveLength(1);
   });
  }
  it('a claimed worker actor without a persisted session stays headless',async()=>{
@@ -206,7 +206,7 @@ it('#3307 the instruction ref length boundary is inclusive',async()=>{
  await calls.signature({kind:'LIVE_CHAT',ref:'x'.repeat(512)});expect(await instructionEvents()).toHaveLength(1);
 });
 it('#3307 a malformed or missing message URN gives the same refusal',async()=>{
- expect(await answer(calls.signature({kind:'TEAM_CHAT_MESSAGE',ref:'hrn:node:bad'}))).toEqual(await answer(calls.signature({kind:'TEAM_CHAT_MESSAGE',ref:'hrn:node:instruct3307.test:absent:missing'})));
+ expect(await answer(calls.signature({kind:'TEAM_CHAT_MESSAGE',ref:'ama:node:bad'}))).toEqual(await answer(calls.signature({kind:'TEAM_CHAT_MESSAGE',ref:'ama:node:instruct3307.test:absent:missing'})));
 });
 it('#3307 a refused mixed signature update records no instruction or partial change',async()=>{
  const before=await snapshot();expect((await answer(M.updateWorker({}, {workerRef:f.target.id,signature:'new',trailer:null,instruction:live},bound()))).code).toBe('BAD_USER_INPUT');expect(await snapshot()).toEqual(before);
@@ -425,7 +425,7 @@ it('#3307 task instructions reuse the caller task-read gate even at the right Ap
  const outsider=await db.user.create({data:{handle:'instruction-outsider',roles:['READER']}});
  const task=await db.agentTask.create({data:{appId:f.app.id,title:'private task',ownerUserId:f.holder.id}});
  const {readActInstruction}=await import('./resolvers.instruction.js');
- const claim={kind:'TASK' as const,ref:`hrn:agenttask:${f.app.urn}:${task.handle}`};
+ const claim={kind:'TASK' as const,ref:`ama:agenttask:${f.app.urn}:${task.handle}`};
  expect(await readActInstruction(ctx(),f.app.id,claim)).toBe(true);
  expect(await readActInstruction(ctx({userId:outsider.id}),f.app.id,claim)).toBe(false);
 });
@@ -532,7 +532,7 @@ describe('#3314 BLIND P2: person controls and instruction-claim limits', () => {
             input: { appRef: f.app.id, title: 'worker-authored instruction claim' },
           }, bound()));
           expect(task.createdByWorkerId).toBe(f.worker.id);
-          ref = `hrn:agenttask:${f.app.urn}:${task.handle}`;
+          ref = `ama:agenttask:${f.app.urn}:${task.handle}`;
         } else {
           const message = await runAsActor(actor, () => M.createTeamChatMessage({}, {
             appRef: f.app.id, body: 'worker-authored instruction claim', sessionRef: f.session.id,

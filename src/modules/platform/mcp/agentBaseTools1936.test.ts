@@ -123,10 +123,10 @@ describe('amalit_agent_set_base — set, change, clear (cor:dmo:050:14)', () => 
     const set = await call(adminA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: engineer.id });
     expect(set.isError).toBe(false);
     expect(await baseOf(backend.id)).toBe(engineer.id);
-    expect(set.text).toContain(`hrn:agent:${backend.urn}`);
-    expect(set.text).toContain(`Base: hrn:agent:${engineer.urn}`);
+    expect(set.text).toContain(`ama:agent:${backend.urn}`);
+    expect(set.text).toContain(`Base: ama:agent:${engineer.urn}`);
 
-    const changed = await call(adminA, 'amalit_agent_set_base', { agentRef: `hrn:agent:${backend.urn}`, baseRef: `hrn:agent:${other.urn}` });
+    const changed = await call(adminA, 'amalit_agent_set_base', { agentRef: `ama:agent:${backend.urn}`, baseRef: `ama:agent:${other.urn}` });
     expect(changed.isError).toBe(false);
     expect(await baseOf(backend.id)).toBe(other.id);
 
@@ -229,7 +229,7 @@ describe('amalit_agent_set_base — every refusal, as the resolver gives it, in 
 describe('amalit_agent_set_index_refs — the three states (cor:dmo:050:15, :16)', () => {
   let backend: Awaited<ReturnType<typeof orgAgent>>;
   const ids: Record<string, string> = {};
-  const nodeUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
+  const nodeUrn = (loc: string) => `ama:node:${backend.memUrn}:${loc}`;
 
   beforeEach(async () => {
     backend = await orgAgent(orgA, 'backend-engineer');
@@ -322,7 +322,7 @@ describe('amalit_agent_set_index_refs — refusals, as the resolver gives them',
 
 describe('codes the GraphQL formatter assigns reach the tool exactly as on the wire (Andi\'s P2 on #1943)', () => {
   let backend: Awaited<ReturnType<typeof orgAgent>>;
-  const legacy = () => `hrn:agent:old-${n}.example::dup`;
+  const legacy = () => `ama:agent:old-${n}.example::dup`;
 
   beforeEach(async () => {
     backend = await orgAgent(orgA, 'backend-engineer');
@@ -357,12 +357,12 @@ describe('codes the GraphQL formatter assigns reach the tool exactly as on the w
 describe('#1944 — an Agent the caller can\'t read answers like an absent one, through both tools', () => {
   it('another org\'s ADMIN reads the same text for a real non-PUBLIC child and a guessed one', async () => {
     const secret = await orgAgent(orgA, 'secret');
-    const nobody = `hrn:agent:${orgA.urn}:nobody`;
+    const nobody = `ama:agent:${orgA.urn}:nobody`;
     for (const [tool, args] of [
       ['amalit_agent_set_base', (ref: string) => ({ agentRef: ref, baseRef: null })],
       ['amalit_agent_set_index_refs', (ref: string) => ({ agentRef: ref, tasksIndexRef: null })],
     ] as const) {
-      const real = await call(adminB, tool, args(`hrn:agent:${secret.urn}`));
+      const real = await call(adminB, tool, args(`ama:agent:${secret.urn}`));
       const guessed = await call(adminB, tool, args(nobody));
       // #5168: one fixed text for both; the ref is no longer quoted back.
       expect(guessed).toEqual({ isError: true, text: '[AGENT_NOT_FOUND] AGENT_NOT_FOUND: nothing found for the given ref.' });

@@ -13,7 +13,7 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
-import { inEmittedScheme } from '../../../../shared/lib/urnScheme.js';
+import { inPinScheme } from '../../../../shared/lib/urnScheme.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, requireOwnerRefOf } from '../../../auth/lib/owner.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
@@ -151,7 +151,7 @@ export async function captureAutomationPin(db: DbClient, appId: string, userId: 
     // Routing targets and instruction partials are definitions; document
     // and dot-reference inputs are mutable data, authorized at their read boundary.
     const { outgoingEdges, ...rowState } = node;
-    nodes[id] = { urn: emitNodeUrnV2(node.memory.urn, node.loc), hash: definitionHash(format, rowState), state: json(stripAddresses(format, rowState)) };
+    nodes[id] = { urn: inPinScheme(emitNodeUrnV2(node.memory.urn, node.loc)), hash: definitionHash(format, rowState), state: json(stripAddresses(format, rowState)) };
     // Include tombstones in the edge fingerprint: add/delete/revive must not
     // erase evidence of a post-adoption graph edit.
     if (flow) {
@@ -175,9 +175,9 @@ export async function captureAutomationPin(db: DbClient, appId: string, userId: 
       let urn: string;
       if (tag.kind === 'urn') {
         const parts = splitNodeUrn(tag.target);
-        // Keyed under the scheme the server writes (hadron-server#4534): an `ama:` and an `hrn:` tag for one partial are
+        // Keyed under the scheme a pin keeps, `hrn:` (hadron-server#4534, #7852): an `ama:` and an `hrn:` tag for one partial are
         // one entry, and the key a pin hashes for it is the one every stored pin holds.
-        urn = inEmittedScheme(tag.target);
+        urn = inPinScheme(tag.target);
         const mem = await db.memory.findUnique({
           where: { urn: parts.memoryUrn },
           select: { id: true, organizationId: true, ownerUserId: true, isEncrypted: true, deletedAt: true },
@@ -188,7 +188,7 @@ export async function captureAutomationPin(db: DbClient, appId: string, userId: 
           loc = parts.loc;
         }
       } else {
-        urn = emitNodeUrnV2(node.memory.urn, loc);
+        urn = inPinScheme(emitNodeUrnV2(node.memory.urn, loc));
       }
       if (partialRefs.has(urn)) continue;
       partialRefs.add(urn);

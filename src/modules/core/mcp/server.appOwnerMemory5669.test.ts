@@ -58,19 +58,19 @@ describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (
       const own = memories[who];
       const other = memories[who === 'owner' ? 'member' : 'owner'];
       const mcp = client(user.id);
-      const ownUrn = `hrn:mem:${own.urn}`;
+      const ownUrn = `ama:mem:${own.urn}`;
       expect(await mcp.callToolText('amalit_list_memories', {})).toContain(own.urn);
       expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: ownUrn })).toContain(`Active memory set to: ${ownUrn}`);
-      const node = `hrn:node:${own.urn}:probe`;
+      const node = `ama:node:${own.urn}:probe`;
       expect(await mcp.callToolText('amalit_create_node', { urn: node, name: 'probe', content: 'sentinel' })).toContain('Node saved:');
       expect(await mcp.callToolText('amalit_get_node', { urn: node })).toContain('sentinel');
       const missingUrn = `${other.urn}-missing`;
-      expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${other.urn}:secret` }))
-        .toBe(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${missingUrn}:secret` }));
-      expect(await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${other.urn}:intrusion`, name: 'intrusion' }))
-        .toBe(await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${missingUrn}:intrusion`, name: 'intrusion' }));
-      expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: `hrn:mem:${other.urn}` }))
-        .toBe(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: `hrn:mem:${missingUrn}` }));
+      expect(await mcp.callToolText('amalit_get_node', { urn: `ama:node:${other.urn}:secret` }))
+        .toBe(await mcp.callToolText('amalit_get_node', { urn: `ama:node:${missingUrn}:secret` }));
+      expect(await mcp.callToolText('amalit_create_node', { urn: `ama:node:${other.urn}:intrusion`, name: 'intrusion' }))
+        .toBe(await mcp.callToolText('amalit_create_node', { urn: `ama:node:${missingUrn}:intrusion`, name: 'intrusion' }));
+      expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${other.urn}` }))
+        .toBe(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${missingUrn}` }));
       expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(other.urn);
     });
 
@@ -91,7 +91,7 @@ describe('#5885 amalit_update_node_data carries the request binding', () => {
     const node = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'bound', name: 'bound', content: 'c', data: { k: 'before' } } });
     const subscription = await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date(), revokedAt: new Date() } });
     const session = await db.session.create({ data: { id: generateId(), appId: app.id, userId: owner.id, agentId: agent.id, memoryId: mem.id } });
-    return { mem, node, session, urn: `hrn:node:${mem.urn}:bound`, subscription };
+    return { mem, node, session, urn: `ama:node:${mem.urn}:bound`, subscription };
   };
   const ownerClient = (extra: Record<string, unknown> = {}) =>
     // an `hdr_user` key: apiKeyId is a field the tool sets itself, so the owner stays a verified direct owner even without the spread
