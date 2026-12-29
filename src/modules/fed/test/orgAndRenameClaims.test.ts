@@ -212,6 +212,8 @@ describe('updateMyProfile: a handle rename', () => {
     const User = (resolvers as any).User;
     expect(await User.renameServer({ id: u.id, principalId: row.principalId }, {}, ctxOf(u.id))).toEqual({ id: 'us', url: 'https://us.example.test', state: 'joined' });
     expect(await User.renameServer({ id: u.id, principalId: row.principalId }, {}, ctxOf(user.id))).toBeNull();
+    // nor while an admin acts as the person: ctx.userId is then the person's id
+    expect(await User.renameServer({ id: u.id, principalId: row.principalId }, {}, { ...ctxOf(u.id), impersonation: { orgId: 'o', adminUserId: 'a' } } as never)).toBeNull();
   });
 
   it('a name whose claim is open is refused REGISTRY_CLAIM_OPEN before any registry call', async () => {

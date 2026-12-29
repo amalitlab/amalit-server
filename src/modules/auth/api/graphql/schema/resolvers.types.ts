@@ -81,7 +81,8 @@ export const authTypeResolvers = {
       sharedOrganizations(u.id, args, ctx),
     // amalit-server#8926: shown to the person themselves only (a profile read by anyone else, or an admin acting as them, gets null).
     renameServer: async (u: { id: string; principalId?: string | null }, _: unknown, ctx: AuthRequest) => {
-      if (!ctx.userId || ctx.userId !== u.id || !u.principalId) return null;
+      // Not while an admin acts as the person: `ctx.userId` is then the person's id (Victor's FIT on #9451).
+      if (!ctx.userId || ctx.impersonation || ctx.userId !== u.id || !u.principalId) return null;
       return authNeeds.use('rootHolderServer')(ctx.db, u.principalId);
     },
     // Canonical hrn:user:<handle> URN (spec cor:urn:010:01) — lowercase, and
