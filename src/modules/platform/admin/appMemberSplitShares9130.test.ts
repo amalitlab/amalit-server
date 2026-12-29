@@ -294,6 +294,17 @@ describe('#9130 row 8 (QAKP "creating", QANW): a share survives a split only whe
     expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'OTHER_ORGANIZATION' });
   });
 
+  it('the preview names as dropped only the Apps that take this old memory\'s nodes, not every other App', async () => {
+    const c = (await db.app.create({ data: { name: 'c', urn: `${org.urn}:c`, organizationId: org.id } })).id;
+    await db.appAgent.create({ data: { appId: c, agentId } });
+    await db.appMember.create({ data: { appId: c, userId: owner, role: 'member' } });
+    // App c is part of the group through a second old memory created there; the shared old memory sends nothing to it
+    await secondSource(c);
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const d = await decisionOf(a);
+    expect(d).toMatchObject({ appId: a, droppedAppIds: [b] });
+  });
+
   it('a share added to an existing App memory after the preview makes the proof stale', async () => {
     const h = await holdingRow();
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
