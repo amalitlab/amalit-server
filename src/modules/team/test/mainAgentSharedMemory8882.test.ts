@@ -318,8 +318,8 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
   it('17b. a bind never writes into another tenant\'s shared row: it gets no node and no Worker is pointed at it', async () => {
     const ada = await cast('Ada');
     const other = await db.organization.create({ data: { id: generateId(), name: 'w8-other-b', urn: `w8-other-b-${Date.now()}-${Math.floor(Math.random() * 100_000)}.com` } });
-    // The admin is a member there, so the access layer would let them write to that row. What refuses the bind is the tenant check on the
-    // shared memory (a row of another tenant is no workspace of this App); this pin holds the outcome, and pin 17 alone holds the check.
+    // The admin is a member there. Without the tenant check the bind would start, and the access layer's write gate (Forbidden) would then
+    // refuse the handoff: two guards, so this pin holds the outcome. The check itself is held by pins 17, 17b and 21e (each goes red without it).
     await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: adminId, role: 'ADMIN' } });
     await db.memory.update({ where: { id: sharedId }, data: { organizationId: other.id } });
     const nodes = () => db.node.count({ where: { memoryId: sharedId } });
