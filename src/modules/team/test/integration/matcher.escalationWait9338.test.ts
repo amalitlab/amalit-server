@@ -113,7 +113,7 @@ describe('#9338 the wait in the queue pass', () => {
     await wait(10);
     const t = await queued({ role: 'reviewer', minTier: 'mid' });
     expect(await pass('10:04')).toEqual([]);
-    await db.agentTask.update({ where: { id: held.id }, data: { status: 'finished', finishedAt: at('10:05') } });
+    await db.agentTask.delete({ where: { id: held.id } });
     expect(await pass('10:05')).toEqual([{ taskId: t.id, workerId: liam.id, family: 'claude' }]);
   });
 
@@ -151,6 +151,14 @@ describe('#9338 the wait in the queue pass', () => {
     await wait(10);
     const t = await queued({ role: 'reviewer', minTier: 'mid' });
     expect(await pass('10:01')).toEqual([{ taskId: t.id, workerId: baloo.id, family: 'claude' }]);
+  });
+
+  it('a busy mid worker outside the task\'s team is not waited for', async () => {
+    await cast();
+    await db.worker.update({ where: { id: liam.id }, data: { reportsToWorkerId: anne.id } });
+    await wait(10);
+    const outside = await queued({ role: 'reviewer', minTier: 'mid', teamWorkerId: baloo.id });
+    expect(await pass('10:01')).toEqual([{ taskId: outside.id, workerId: baloo.id, family: 'claude' }]);
   });
 
   it('a later queued task the free high worker may take is not held up behind the waiting one', async () => {
