@@ -18,7 +18,7 @@
  * `urnSchemeGuard4534.test.ts` pins what each set accepts.
  */
 // The library itself, not `./urn.js`: that file wraps the library with what is defined here.
-import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME, TYPE_MARKERS } from '@amalit/urn-lib-js';
+import { CANONICAL_SCHEME, DISPLAY_URN_TYPES, LEGACY_SCHEME, PRE_RENAME_SCHEME, TYPE_MARKERS, URN_TYPES, V2_URN_TYPES } from '@amalit/urn-lib-js';
 
 /**
  * The scheme of every URN the server writes: still `hrn:` (hadron-server#4534, PR 2). The library's composers write
@@ -35,8 +35,13 @@ const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME, PRE_RENAME_SCHEME]
 const ANY_SCHEMES: readonly string[] = [...CURRENT_SCHEMES, LEGACY_SCHEME];
 
 const oneOf = (schemes: readonly string[]) => `(?:${schemes.join('|')})`;
-/** `abc` as `[Aa][Bb][Cc]`: matches in any case inside a pattern whose other parts are case-sensitive. */
-const inAnyCase = (word: string) => [...word].map((c) => `[${c.toUpperCase()}${c.toLowerCase()}]`).join('');
+/**
+ * `abc` as `[Aa][Bb][Cc]`: matches in any case inside a pattern whose other parts are case-sensitive. Each character
+ * stands in its own class, so `.` is a literal dot; the four characters a class still reads (`\\`, `]`, `^`, `-`) are
+ * escaped, so any word is safe here.
+ */
+const inAnyCase = (word: string) =>
+  [...word].map((c) => `[${[c.toUpperCase(), c.toLowerCase()].map((x) => (/[\\\]^-]/.test(x) ? `\\${x}` : x)).join('')}]`).join('');
 
 /*
  * The three `*_SCHEME_PATTERN` values are pattern source for `new RegExp`, not schemes to compare with `===`: one
@@ -123,13 +128,16 @@ export const FORMER_ORG_ROOTS: ReadonlyMap<string, string> = new Map(
   ['hrn:org:hadronmemory.com'].map((urn) => [urn.slice('hrn:org:'.length), CURRENT_ORG_ROOT]),
 );
 
-const escapeForPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Any former root, in any letter case (the parser is case-lenient on roots). */
 const FORMER_ROOT_PATTERN = `(?:${[...FORMER_ORG_ROOTS.keys()].map(inAnyCase).join('|')})`;
 /** What may follow a root inside a URN: the next segment, a fragment, or the end. */
 const AFTER_ROOT = '(?=:|#|$)';
-/** A URN's type word (`node`, `mem`, `org`): letters, digits and dashes, never a dot, so it can never take in a root. */
-const TYPE_WORD = '[A-Za-z][A-Za-z0-9-]*';
+/**
+ * A URN's type word: any type the library knows, in any letter case (the long `memory`, the v2 `mem`, `apprun`,
+ * `app-user`). Only a real type: `hrn:org-a:<root>` is not a URN under that root, so it is neither read nor rewritten
+ * (#8290 item 9). Longest first, so a type that starts another (`app`, `apprun`) never stops the match short.
+ */
+const TYPE_WORD = `(?:${[...new Set([...URN_TYPES, ...V2_URN_TYPES, ...DISPLAY_URN_TYPES])].sort((a, b) => b.length - a.length).map(inAnyCase).join('|')})`;
 /** A whole input: an optional scheme and type, then a former root (`hrn:node:<root>:…`, `<root>:dev`, `<root>`). */
 const FORMER_ROOT_AT_START = new RegExp(`^((?:${ANY_SCHEME_PATTERN_IN_ANY_CASE}:(?:${TYPE_WORD}:)?)?)(${FORMER_ROOT_PATTERN})${AFTER_ROOT}`);
 
@@ -138,7 +146,7 @@ const FORMER_ROOT_AT_START = new RegExp(`^((?:${ANY_SCHEME_PATTERN_IN_ANY_CASE}:
  * `…::<app>::<root>:<agent>` or `…::app:<app>::agent:<root>:<agent>`. It is a root too,
  * the Agent's owner, so it is read and rewritten like the first one.
  */
-const FORMER_ROOT_QUALIFIER = new RegExp(`(?<=::(?:(?:${[...TYPE_MARKERS].join('|')}):)?)(${FORMER_ROOT_PATTERN})(?=:[^:])`, 'g');
+const FORMER_ROOT_QUALIFIER = new RegExp(`(?<=::(?:(?:${[...TYPE_MARKERS].map(inAnyCase).join('|')}):)?)(${FORMER_ROOT_PATTERN})(?=:[^:])`, 'g');
 
 /** The current root a former root (any letter case) is read as; `undefined` for any other text. */
 export const currentRootOf = (root: string): string | undefined => FORMER_ORG_ROOTS.get(root.toLowerCase());
@@ -161,8 +169,10 @@ export const inCurrentForm = (input: string): string =>
 
 /**
  * Text with every URN under a former root rewritten to the current root, and the count of rewrites: the move script's
- * matcher (hadron-server#8229). It shares its parts with {@link inCurrentForm}, so the parser and the rewrite cannot
- * disagree on what a root is. Rewritten:
+ * matcher (hadron-server#8229). It shares the root, type and qualifier patterns with {@link inCurrentForm}, but not its
+ * edges: the parser reads one whole input, so a root ends at `:`, `#` or the end; text has neighbours, so here a root
+ * must not run on into a word or a further label, and must not follow a word, a dot or an `@`. On a whole URN the two
+ * agree (`urnRoot8229.test.ts` holds that for its table); on other text only this one applies. Rewritten:
  *   - a former root right after a scheme and an optional type, at the start of a word or after a `/` (a portal link's
  *     `…/app/u/<URN>`; its host is left alone), followed by `:`, `#` or the end of the URN;
  *   - a former root qualifying a slug inside a `::` path (`…::<app>::<root>:<agent>`);

@@ -591,8 +591,9 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       const byUrn = await matchRunTaskMemoryUrn(mems, hint);
       if (byUrn) return { memory: byUrn };
       // #8229 (cor:urn:030:01): a bare `<former root>:<memory>` is not typed, so the parser above passes it on; rank it
-      // in the current form, or it would be compared, as written, with URNs that carry the current root.
-      const matches = rankByHint(mems.map(asRankable), inCurrentForm(hint.trim()));
+      // in the current form, or it would be compared, as written, with URNs that carry the current root. Only the root
+      // changes: the whitespace around the hint is kept, so the ranking reads it as it did before (#8290 item 11).
+      const matches = rankByHint(mems.map(asRankable), hint.replace(/^(\s*)([\s\S]*?)(\s*)$/, (_m, lead: string, ref: string, trail: string) => `${lead}${inCurrentForm(ref)}${trail}`));
       if (matches.length === 1) return { memory: matches[0] };
       if (matches.length === 0) {
         return {

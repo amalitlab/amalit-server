@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  assertFullyQualifiedUrn, normalizeUrnForLookup, parseDisplayUrn, parseNodeRevUrnV2, parseSecretUrnV2, parseUrn,
+  assertFullyQualifiedUrn, normalizeUrnForLookup, readingCurrentForm, parseDisplayUrn, parseNodeRevUrnV2, parseSecretUrnV2, parseUrn,
   parseUrnInput, parseUrnV2, splitEdgeUrn, splitNodeUrn,
 } from '../lib/urn.js';
 import {
@@ -39,8 +39,22 @@ describe('#8229 the root rule on input (inCurrentForm)', () => {
   it.each([
     'hadronmemory.community', 'x.hadronmemory.com', 'hadronmemory.com.x', `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`,
     `a@${OLD}`, `https://${OLD}/app`, `hrn:org:${OLD}x`, `${NEW}:dev`, 'org-a:dev', '',
+    // #8290 item 9: `org-a` is not a URN type, so this is no URN under the root.
+    `hrn:org-a:${OLD}`, `hrn:org-a:${OLD}:dev`,
   ])('a near-miss or another root is left alone: %s', (input) => {
     expect(inCurrentForm(input)).toBe(input);
+  });
+
+  // #8290 item 16: the shape, not only the one value: each former root and the root it is read as are lower case, the
+  // current root is the one read, and no root is both.
+  it('the root map is lower case, maps to the current root, and never maps a root to itself', () => {
+    expect(FORMER_ORG_ROOTS.size).toBeGreaterThan(0);
+    for (const [from, to] of FORMER_ORG_ROOTS) {
+      expect(from).toBe(from.toLowerCase());
+      expect(to).toBe(to.toLowerCase());
+      expect(to).toBe(NEW);
+      expect(FORMER_ORG_ROOTS.has(to)).toBe(false);
+    }
   });
 
   it('the former root is reserved, the current one is not', () => {
@@ -70,6 +84,7 @@ describe('#8229 every parse wrapper in urn.ts applies the rule', () => {
   });
 
   it('an old-root URN parses exactly as its new-root twin, for every kind', () => {
+    const parsed: string[] = [];
     for (const tail of ['org:R', 'mem:R:dev', 'node:R:dev:preflight', 'agent:R:a', 'app:R:a', 'worker:R:a:w', 'apprun:R:a:01a2', 'grant:R:a:01a2']) {
       const [kind, ...rest] = tail.split(':');
       const old = `hrn:${kind}:${rest.join(':').replace('R', OLD)}`;
@@ -82,7 +97,24 @@ describe('#8229 every parse wrapper in urn.ts applies the rule', () => {
         continue;
       }
       expect(parseUrnV2(old)).toEqual(parsedNow);
+      parsed.push(kind!);
     }
+    // #8290 item 8: not vacuous. These kinds parse; a refusal of every kind would pass the loop above alone.
+    expect(parsed).toEqual(expect.arrayContaining(['org', 'mem', 'node', 'agent', 'app']));
+  });
+
+  // #8290 item 3: a result is only ever the mapped input's; on its refusal the original's error is raised.
+  it('the fallback raises the original error and never returns the original result', () => {
+    const refuseMapped = readingCurrentForm((input: string) => {
+      if (input.includes(NEW)) throw new Error(`mapped ${input}`);
+      return `parsed ${input}`;
+    });
+    expect(() => refuseMapped(`${OLD}:dev`)).toThrow(`mapped ${NEW}:dev`);
+    const refuseBoth = readingCurrentForm((input: string): string => {
+      throw new Error(`refused ${input}`);
+    });
+    expect(() => refuseBoth(`${OLD}:dev`)).toThrow(`refused ${OLD}:dev`);
+    expect(readingCurrentForm((input: string) => input)(`${OLD}:dev`)).toBe(`${NEW}:dev`);
   });
 
   it('a refusal echoes the URN as the client sent it', () => {
@@ -108,14 +140,19 @@ describe('#8229 the move script matcher (rewriteFormerRootsInText)', () => {
   it.each([
     `mail a@${OLD} now`, `mail a@${OLD}:dev`, `hrn:org:hadronmemory.community`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
     `${OLD}:other`, `https://${OLD}:443/x`, `a::${OLD}::b`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`, `${OLD}:dev`,
+    `hrn:org-a:${OLD}`, `see hrn:org-a:${OLD}:dev`,
   ])('leaves a near-miss alone: %s', (text) => {
     const bare = text === `${OLD}:dev` ? new Set<string>() : new Set(['dev']);
     expect(rewriteFormerRootsInText(text, bare)).toEqual({ text, count: 0 });
   });
 
-  it('agrees with the parser rule on a whole URN', () => {
-    for (const urn of [`hrn:node:${OLD}:dev:x`, `ama:org:${OLD}`, `urn:mem:${OLD}::dev`]) {
-      expect(rewriteFormerRootsInText(urn).text).toBe(inCurrentForm(urn));
+  it('agrees with the parser rule on a whole URN, and both give the written answer', () => {
+    for (const [urn, want] of [
+      [`hrn:node:${OLD}:dev:x`, `hrn:node:${NEW}:dev:x`], [`ama:org:${OLD}`, `ama:org:${NEW}`], [`urn:mem:${OLD}::dev`, `urn:mem:${NEW}::dev`],
+      [`hrn:agent:org-a::app-x::${OLD}:coder`, `hrn:agent:org-a::app-x::${NEW}:coder`],
+    ] as const) {
+      expect(rewriteFormerRootsInText(urn).text).toBe(want);
+      expect(inCurrentForm(urn)).toBe(want);
     }
   });
 

@@ -18,7 +18,10 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../../src/modules/c
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from '../../src/modules/core/lib/signing/requests.js';
 import { loadSignatureStatuses } from '../../src/modules/core/lib/signing/status.js';
 import { resolveNodeRef } from '../../src/modules/core/lib/entityRef/nodeRef.js';
-import { CollisionError, ExpectMismatchError, applyMove, countsOf, planMove } from './moveOrgRoot.js';
+import { generateId } from '../../src/shared/lib/id.js';
+import {
+  CollisionError, ExpectMismatchError, ModeMismatchError, applyMove, expectedOf, planMove, readExpected, type ApplyMode, type ExpectedPlan,
+} from './moveOrgRoot.js';
 
 const OLD = 'hadronmemory.com';
 const NEW = 'us.amalit.ai';
@@ -50,7 +53,7 @@ async function sign(nodeId: string) {
 
 const signatureState = async (nodeId: string) => (await loadSignatureStatuses(db, [nodeId])).get(nodeId)!.signatures.map((s) => s.state);
 
-beforeEach(async () => {
+async function seed() {
   await cleanDb(db);
   clearSignatureVerifyCache();
   process.env.SIGNING_CEREMONY_ORIGINS = ORIGIN;
@@ -82,11 +85,29 @@ beforeEach(async () => {
   ids.agent = agent.id;
   await db.urnAlias.create({ data: { urn: `${OLD}:old-dev`, entityType: 'MEMORY', entityId: memoryId, reason: 'RENAME', replacedByUrn: mem.urn } });
   await db.memory.update({ where: { id: memoryId }, data: { legacyUrn: `urn:memory:${OLD}:dev-v1` } });
-});
+  ids.edge = (await db.edge.create({ data: { memoryId, sourceId: ids.plain, targetId: ids.signed, loc: 'refs:signed', data: { see: `hrn:node:${OLD}:${ids.slug}:notes:signed` } } })).id;
+}
+
+beforeEach(seed);
 
 afterEach(() => {
   delete process.env.SIGNING_CEREMONY_ORIGINS;
   delete process.env.PASSKEY_RP_ID;
+});
+
+/** A dry run's expectations, then the apply in `mode` against them. */
+const run = async (mode: ApplyMode, opts: { pageSize?: number; interrupt?: (step: string) => void } = {}) =>
+  applyMove(db, expectedOf(await planMove(db, opts)), { mode, ...opts });
+
+/** What the move leaves, keyed by loc and table (not by id), so two seeded databases compare. */
+const outcome = async () => ({
+  nodes: await db.$queryRaw`SELECT loc, name, abstract, content, description, tags, properties, data FROM nodes ORDER BY loc`,
+  edges: await db.$queryRaw`SELECT loc, data, condition FROM edges ORDER BY loc`,
+  orgs: await db.$queryRaw`SELECT urn FROM organizations ORDER BY urn`,
+  memories: await db.$queryRaw`SELECT urn, legacy_urn FROM memories ORDER BY urn`,
+  agents: await db.$queryRaw`SELECT urn, boot_prompt_urn FROM agents ORDER BY urn`,
+  aliases: await db.$queryRaw`SELECT urn, replaced_by_urn FROM urn_aliases ORDER BY urn`,
+  principals: await db.$queryRaw`SELECT name, status FROM principals ORDER BY name`,
 });
 
 const snapshot = async () => ({
@@ -118,7 +139,7 @@ describe('#8229 move-org-root', () => {
     const plan = await planMove(db);
     const revisionsBefore = await db.nodeRevision.count();
     const aliasesBefore = await db.urnAlias.count();
-    const done = await applyMove(db, countsOf(plan));
+    const done = await applyMove(db, expectedOf(plan), { mode: 'apply' });
     expect(done.nodesWritten).toBe(plan.nodes.length);
 
     expect(await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { urn: true } })).toEqual({ urn: NEW });
@@ -136,7 +157,7 @@ describe('#8229 move-org-root', () => {
     expect(again.nodes).toEqual([]);
     expect(again.columns.every((c) => c.changes.length === 0)).toBe(true);
     const before = await snapshot();
-    const rerun = await applyMove(db, countsOf(again));
+    const rerun = await applyMove(db, expectedOf(again), { mode: 'resume' });
     expect(rerun.nodesWritten).toBe(0);
     expect(await snapshot()).toEqual(before);
   });
@@ -144,16 +165,16 @@ describe('#8229 move-org-root', () => {
   // #8274 BLIND F1 (Axel): the identity step commits first, so a resumed or repeated run sees the memories under the
   // current root only; a bare `<old root>:<slug>` left in a node (skipped, or the run stopped) must still be found.
   it('a rerun after the identity step still finds and rewrites a bare old-root ref', async () => {
-    await applyMove(db, countsOf(await planMove(db)));
+    await run('apply');
     const left = (await createDbNode(db, { memoryId, loc: 'notes:left', name: 'Left', content: `Bare ${OLD}:${ids.slug} here.` })).id;
     const again = await planMove(db);
     expect(again.nodes.map((n) => n.id)).toEqual([left]);
-    await applyMove(db, countsOf(again));
+    await applyMove(db, expectedOf(again), { mode: 'resume' });
     expect((await db.node.findUniqueOrThrow({ where: { id: left }, select: { content: true } })).content).toBe(`Bare ${NEW}:${ids.slug} here.`);
   });
 
   it('(1) a rewritten approved node reads SUPERSEDED, never TAMPERED; an untouched one stays APPROVED', async () => {
-    await applyMove(db, countsOf(await planMove(db)));
+    await run('apply');
     for (const [id, want] of [[ids.approved, 'SUPERSEDED'], [ids.untouched, 'APPROVED']] as const) {
       const n = await db.node.findUniqueOrThrow({ where: { id } });
       expect(approvalStateOf(n)).toBe(want);
@@ -165,7 +186,7 @@ describe('#8229 move-org-root', () => {
   it('(1) a rewritten signed node reads EARLIER, never CURRENT; its content revision moved', async () => {
     expect(await signatureState(ids.signed)).toEqual(['CURRENT']);
     const before = await db.node.findUniqueOrThrow({ where: { id: ids.signed }, select: { contentRevSeq: true } });
-    await applyMove(db, countsOf(await planMove(db)));
+    await run('apply');
     expect(await signatureState(ids.signed)).toEqual(['EARLIER']);
     // (2) its open request ends stale: only the signer, signing anew, makes the node current again.
     expect(await db.signingRequest.findUniqueOrThrow({ where: { id: ids.openRequest }, select: { state: true } })).toEqual({ state: 'stale' });
@@ -174,15 +195,16 @@ describe('#8229 move-org-root', () => {
   });
 
   it('an old-root URN still resolves after the move', async () => {
-    await applyMove(db, countsOf(await planMove(db)));
+    await run('apply');
     await expect(resolveNodeRef(db, `hrn:node:${OLD}:${ids.slug}:notes:plain`)).resolves.toEqual({ id: ids.plain });
     await expect(resolveNodeRef(db, `hrn:node:${NEW}:${ids.slug}:notes:plain`)).resolves.toEqual({ id: ids.plain });
   });
 
   it('the apply refuses counts that differ from the dry run, and writes nothing', async () => {
-    const counts = countsOf(await planMove(db));
+    const expected = expectedOf(await planMove(db));
     const before = await snapshot();
-    await expect(applyMove(db, { ...counts, nodes: counts.nodes + 1 })).rejects.toBeInstanceOf(ExpectMismatchError);
+    await expect(applyMove(db, { ...expected, counts: { ...expected.counts, nodes: expected.counts.nodes! + 1 } }, { mode: 'apply' }))
+      .rejects.toBeInstanceOf(ExpectMismatchError);
     expect(await snapshot()).toEqual(before);
   });
 
@@ -191,6 +213,139 @@ describe('#8229 move-org-root', () => {
     const plan = await planMove(db);
     expect(plan.collisions.join('\n')).toContain(`organization ${NEW} already exists`);
     expect(plan.collisions.join('\n')).toContain(`memories.urn: ${NEW}:${ids.slug} is already held`);
-    await expect(applyMove(db, countsOf(plan))).rejects.toBeInstanceOf(CollisionError);
+    await expect(applyMove(db, expectedOf(plan), { mode: 'apply' })).rejects.toBeInstanceOf(CollisionError);
+  });
+  // #8290 item 2: each mode is checked against the database, and a resume takes the counts of a fresh dry run.
+  it('apply refuses once the move has run, resume refuses before it; neither writes', async () => {
+    const before = await snapshot();
+    await expect(run('resume')).rejects.toBeInstanceOf(ModeMismatchError);
+    expect(await snapshot()).toEqual(before);
+    await run('apply');
+    const after = await snapshot();
+    await expect(run('apply')).rejects.toBeInstanceOf(ModeMismatchError);
+    expect(await snapshot()).toEqual(after);
+  });
+
+  // #8290 items 1 and 2 (the acceptance's resumed run): a run stopped after the identity step, then resumed from a fresh
+  // dry run, leaves exactly what one uninterrupted run leaves; the first dry run's expectations no longer fit.
+  it('an interrupted apply, resumed from a fresh dry run, writes every rewrite a fresh run would', async () => {
+    await run('apply');
+    const fresh = await outcome();
+
+    await seed();
+    const first = expectedOf(await planMove(db));
+    await expect(applyMove(db, first, { mode: 'apply', interrupt: (step) => { if (step === 'identity') throw new Error('stopped'); } }))
+      .rejects.toThrow('stopped');
+    await expect(applyMove(db, first, { mode: 'resume' })).rejects.toBeInstanceOf(ExpectMismatchError);
+    const resumed = await run('resume');
+    expect(resumed.nodesSkipped + resumed.edgesSkipped).toBe(0);
+    expect(await outcome()).toEqual(fresh);
+  });
+
+  // #8290 item 21: the digest covers content, so a change that keeps every count is refused.
+  it('equal counts with different content are refused by the digest, and nothing is written', async () => {
+    const expected = expectedOf(await planMove(db));
+    await db.$executeRaw`UPDATE nodes SET content = ${`Cites hrn:mem:${OLD}:${ids.slug}-other.`} WHERE id = ${ids.approved}`;
+    const now = expectedOf(await planMove(db));
+    expect(now.counts).toEqual(expected.counts);
+    expect(now.digest).not.toBe(expected.digest);
+    const before = await snapshot();
+    await expect(applyMove(db, expected, { mode: 'apply' })).rejects.toThrow(/digest/);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  // #8290 item 5: nodes are read and written a page at a time; one over the page size still moves every node.
+  it('at one over the page size, the plan and the apply cover every node', async () => {
+    const all = await planMove(db);
+    const sameMemory = all.nodes.filter((n) => n.memoryId === memoryId).length;
+    expect(sameMemory).toBe(4);
+    const paged = await planMove(db, { pageSize: sameMemory - 1 });
+    expect(paged.nodes.map((n) => n.id).sort()).toEqual(all.nodes.map((n) => n.id).sort());
+    expect(expectedOf(paged)).toEqual(expectedOf(all));
+    const done = await run('apply', { pageSize: sameMemory - 1 });
+    expect(done.nodesWritten).toBe(sameMemory);
+    expect((await planMove(db)).nodes).toEqual([]);
+  });
+
+  // #8290 item 6: two old alias rows that become one key are a collision, among themselves.
+  it('two alias rows that rewrite to one key stop the dry run and the apply', async () => {
+    await db.urnAlias.create({ data: { urn: `${OLD.toUpperCase()}:old-dev`, entityType: 'MEMORY', entityId: memoryId, reason: 'RENAME' } });
+    const plan = await planMove(db);
+    expect(plan.collisions).toEqual([`urn_aliases: ${OLD}:old-dev and ${OLD.toUpperCase()}:old-dev both become ${NEW}:old-dev (MEMORY ${memoryId})`]);
+    await expect(applyMove(db, expectedOf(plan), { mode: 'apply' })).rejects.toBeInstanceOf(CollisionError);
+  });
+
+  // #8290 item 7 (and item 14's encrypted skip): the dry run lists every encrypted memory, the stored URNs still under
+  // `hrn:`, and pins in every pin table, including one whose entry node is rewritten while its own JSON names no root.
+  it('the dry run reports encrypted memories, pre-rename URNs and every pin table', async () => {
+    const locked = await db.memory.create({ data: { id: generateId(), name: 'Vault', urn: `${OLD}:vault`, organizationId: orgId, class: 'knowledge', isEncrypted: true } });
+    await db.node.create({ data: { id: generateId(), memoryId: locked.id, loc: 'secret:x', name: 'X', nodeType: 'note', content: 'ciphertext', tags: [] } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'App', urn: `${NEW}:pins-app` } });
+    const runRow = await db.appRun.create({ data: {
+      id: generateId(), organizationId: orgId, appId: app.id, agentId: ids.agent!, triggerKind: 'MANUAL', status: 'COMPLETED',
+      entryNodeUrn: `hrn:node:example.com:x:entry`, entryNodeId: ids.approved,
+    } });
+    await db.manualAutomationPin.create({ data: { runId: runRow.id, pin: { format: 'v4', hash: 'h' } } });
+
+    const plan = await planMove(db);
+    expect(plan.skippedEncrypted).toEqual([{ memoryId: locked.id, urn: `${OLD}:vault`, nodes: 1, edges: 0 }]);
+    expect(plan.preRenameScheme).toContainEqual({ table: 'agents', column: 'boot_prompt_urn', rows: 1 });
+    expect(plan.pins).toContainEqual({ table: 'manual_automation_pins', format: 'v4', appId: app.id, entryNodeUrn: 'hrn:node:example.com:x:entry', rows: 1 });
+    // The encrypted memory's node is never read or written.
+    await run('apply');
+    expect((await db.node.findFirstOrThrow({ where: { memoryId: locked.id } })).content).toBe('ciphertext');
+  });
+
+  // #8290 item 12 (and item 14's rev_seq guard): a node or edge written after the plan read it is skipped and counted,
+  // never overwritten; a fresh dry run and a resume then finish both.
+  it('a node and an edge changed after the plan are skipped and counted; a resume finishes them', async () => {
+    const meanwhileNode = `Edited: hrn:node:${OLD}:${ids.slug}:notes:plain`;
+    const meanwhileEdge = { see: `hrn:node:${OLD}:${ids.slug}:notes:approved` };
+    const done = await applyMove(db, expectedOf(await planMove(db)), {
+      mode: 'apply',
+      interrupt: async (step) => {
+        if (step !== 'identity') return;
+        await db.$executeRaw`UPDATE nodes SET content = ${meanwhileNode}, rev_seq = rev_seq + 1 WHERE id = ${ids.boot}`;
+        await db.$executeRaw`UPDATE edges SET data = ${JSON.stringify(meanwhileEdge)}::jsonb WHERE id = ${ids.edge}`;
+      },
+    });
+    expect(done).toMatchObject({ nodesSkipped: 1, edgesSkipped: 1, edgesWritten: 0 });
+    expect((await db.node.findUniqueOrThrow({ where: { id: ids.boot }, select: { content: true } })).content).toBe(meanwhileNode);
+    expect((await db.edge.findUniqueOrThrow({ where: { id: ids.edge }, select: { data: true } })).data).toEqual(meanwhileEdge);
+
+    const resumed = await run('resume');
+    expect(resumed).toMatchObject({ nodesWritten: 1, nodesSkipped: 0, edgesWritten: 1, edgesSkipped: 0 });
+    expect((await db.node.findUniqueOrThrow({ where: { id: ids.boot }, select: { content: true } })).content).toBe(`Edited: hrn:node:${NEW}:${ids.slug}:notes:plain`);
+    expect((await db.edge.findUniqueOrThrow({ where: { id: ids.edge }, select: { data: true } })).data).toEqual({ see: `hrn:node:${NEW}:${ids.slug}:notes:approved` });
+  });
+
+  // #8290 item 14: an edge's JSON is rewritten.
+  it('an edge is rewritten', async () => {
+    const done = await run('apply');
+    expect(done.edgesWritten).toBe(1);
+    expect((await db.edge.findUniqueOrThrow({ where: { id: ids.edge }, select: { data: true } })).data).toEqual({ see: `hrn:node:${NEW}:${ids.slug}:notes:signed` });
+  });
+
+  // #8290 item 13: every other text or JSON column that still holds the former root is listed.
+  it('the dry run lists residue outside the rewritten columns', async () => {
+    await db.$executeRaw`UPDATE agents SET description = ${`Was ${OLD}`} WHERE id = ${ids.agent}`;
+    const plan = await planMove(db);
+    expect(plan.residueColumns).toContainEqual({ table: 'agents', column: 'description', rows: 1 });
+    expect(plan.residueColumns.some((c) => c.table === 'nodes' && c.column === 'content')).toBe(false);
+  });
+
+  // #8290 item 10: an e-mail address at the former domain is left as written, and is no residue.
+  it('an e-mail address is not residue', async () => {
+    const plan = await planMove(db);
+    expect(plan.nodes.find((n) => n.id === ids.plain)!.residue).toBe(false);
+  });
+
+  // #8290 item 10: the --expect file holds counts and a digest; anything else is refused.
+  it('the --expect file must hold counts and a digest', () => {
+    const good: ExpectedPlan = { counts: { nodes: 1 }, digest: 'abc' };
+    expect(readExpected(JSON.stringify({ ...good, moves: [] }))).toEqual(good);
+    for (const bad of [{ counts: { nodes: 1 } }, { digest: 'abc' }, { counts: [1], digest: 'abc' }, { counts: { nodes: '1' }, digest: 'abc' }, null]) {
+      expect(() => readExpected(JSON.stringify(bad))).toThrow(/--expect/);
+    }
   });
 });

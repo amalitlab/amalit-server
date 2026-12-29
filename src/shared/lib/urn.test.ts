@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { inCurrentForm } from './urnScheme.js';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -19,6 +18,13 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+/**
+ * #8229: the corpus was written under the former organization root, which the parsers read as the current one. The
+ * expectation is rewritten here by a plain pattern of its own, not by the code under test (#8290 item 8).
+ */
+const withCurrentRoot = (urn: string): string =>
+  urn.replace(/(?<![A-Za-z0-9.@-])hadronmemory\.com(?![A-Za-z0-9-]|\.[A-Za-z0-9])/gi, 'us.amalit.ai');
 
 describe('parseUrnInput', () => {
   it('parses urn:memory: prefix', () => {
@@ -346,7 +352,7 @@ describe('parseUrn — golden-set parity', () => {
       }
       const result = parseUrn(c.input);
       expect(result.type).toBe(c.expectedType);
-      expect(result.parserCanonical).toBe(inCurrentForm(c.expectedParserCanonical!)); // #8229: the corpus's former root is read as the current one
+      expect(result.parserCanonical).toBe(withCurrentRoot(c.expectedParserCanonical!));
       // Rewrites: compare as sorted arrays (order within parserRewrites
       // is implementation-defined; the contract is that each fired
       // category appears once).
@@ -802,7 +808,7 @@ describe('legacyMemoryUrnToCanonical — Memory.urn round-trip (#352)', () => {
 
       // …and the prefixed URN parses cleanly (the acceptance criterion).
       expect(() => parseUrn(prefixed)).not.toThrow();
-      expect(parseUrn(prefixed).parserCanonical).toBe(inCurrentForm(prefixed)); // #8229;
+      expect(parseUrn(prefixed).parserCanonical).toBe(withCurrentRoot(prefixed)); // #8229
     });
   }
 
@@ -1126,7 +1132,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
     );
     const parsed = parseUrn(result);
     expect(parsed.type).toBe('agent');
-    expect(parsed.parserCanonical).toBe(inCurrentForm(result)); // #8229: the installed Agent's former root is read as the current one
+    expect(parsed.parserCanonical).toBe(withCurrentRoot(result)); // #8229: the installed Agent's former root is read as the current one
     expect(parsed.parserRewrites).toEqual([]);
   });
 

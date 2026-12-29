@@ -119,9 +119,9 @@ export const WRITES_NO_SCHEME: ReadonlySet<string> = new Set([
  * `fn` reading its first argument, a URN or ref a client may have sent, in the current form (hadron-server#8229,
  * cor:urn:030:01): a former organization root is read as the current one (`inCurrentForm`). A refusal is raised again
  * from the input as it was sent, so its message and `input` echo the client's own spelling; the rule changes no
- * grammar, so the two inputs are refused alike.
+ * grammar, so the two inputs are refused alike. A result is only ever the mapped input's. Exported for its test.
  */
-function readingCurrentForm<A extends [unknown, ...unknown[]], R>(fn: (...args: A) => R): (...args: A) => R {
+export function readingCurrentForm<A extends [unknown, ...unknown[]], R>(fn: (...args: A) => R): (...args: A) => R {
   return (...args: A): R => {
     const [first, ...rest] = args;
     if (typeof first !== 'string') return fn(...args);
@@ -129,8 +129,16 @@ function readingCurrentForm<A extends [unknown, ...unknown[]], R>(fn: (...args: 
     if (mapped === first) return fn(...args);
     try {
       return fn(...([mapped, ...rest] as unknown as A));
-    } catch {
-      return fn(...args);
+    } catch (mappedErr) {
+      // Raise the refusal from the input as sent, so it echoes the client's spelling. The original is called only for
+      // its error, never for a result: were it ever to parse where the mapped input is refused, it would be an old-root
+      // parse, so the mapped input's refusal stands (#8290 item 3).
+      try {
+        fn(...args);
+      } catch (originalErr) {
+        throw originalErr;
+      }
+      throw mappedErr;
     }
   };
 }
