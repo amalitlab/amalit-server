@@ -402,7 +402,7 @@ it('filters encrypted holding chats by decrypted Agent before pagination',async(
  const memory=await holding();
  const key=generateDataKey();
  await db.memory.update({where:{id:memory.id},data:{isEncrypted:true,class:'private'}});
- sessionKeyCache.set(generateId(),memory.id,key);
+ sessionKeyCache.set(generateId(),memory.id,key,{memoryClass:'private'});
  for(const [id,stamp] of [[agentId,1],[secondAgentId,2]] as const){
   const encrypted=encryptNodeFieldsWithKey({data:{scope:'private',agentId:id,appId}},key);
   const root=await db.node.create({data:{memoryId:memory.id,loc:`chats:${id}`,name:'encrypted',nodeType:'chat',createdBy:userId,data:encrypted.data as never,updatedAt:new Date(1700000000000+stamp)}});

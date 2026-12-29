@@ -2295,8 +2295,11 @@ export const chatMutations = {
         // the lock while this waited may have committed another message under the chat (READ COMMITTED: the next statement sees it), which
         // the delete would leave live under a deleted chat. Read it again now that no turn can add one; a scope that is not the one the
         // gates judged fails closed and deletes nothing (the caller deletes again, and the gates run over the new scope).
-        const locked = new Set((await readScope()).map((n) => n.id));
-        if (locked.size !== scope.length || scope.some((id) => !locked.has(id))) {
+        // #9348: the gates judged each row's role and isRunnable too, so a row that changed either is not the row they judged.
+        const key = (n: { id: string; role: string | null; isRunnable: boolean | null }) => JSON.stringify([n.id, n.role, n.isRunnable]);
+        const lockedRows = await readScope();
+        const locked = new Set(lockedRows.map(key));
+        if (locked.size !== rows.length || lockedRows.length !== rows.length || rows.some((n) => !locked.has(key(n)))) {
           throw new GraphQLError('This chat changed while it was being deleted; delete it again.', { extensions: { code: 'CHAT_TURN_BUSY', retryable: true } });
         }
 

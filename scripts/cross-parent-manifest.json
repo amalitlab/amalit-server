@@ -341,6 +341,7 @@
     "TeamRosterTaskSummary": "value",
     "TeamRosterPerson": "value",
     "TeamRosterPersonTask": "value",
+    "TeamRosterTierCount": "value",
     "RegisterRoleCandidatePage": "envelope",
     "ActionRegisterIndexPage": "envelope",
     "ActionRegisterIndexEntry": "value",
@@ -1039,11 +1040,23 @@
       "evidence": "private follow-up (hadron-internal#30); details withheld",
       "target": "CommentActorRef"
     },
+    "CommentRepliesPage.items": {
+      "target": "Comment",
+      "class": "parent-implies-child",
+      "audience": "Replies of a thread whose target node the caller may read (CommentThread.repliesPage re-asks resolveReadableNode); comments live in the target's memory.",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.comments.ts::commentFieldResolvers"
+    },
     "CommentThread.replies": {
       "target": "Comment",
       "class": "parent-implies-child",
       "audience": "Same as root: replies are comments of the same readable target node's memory.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.comments.ts::commentThreads"
+    },
+    "CommentThread.repliesPage": {
+      "target": "CommentRepliesPage",
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.comments.ts::commentFieldResolvers",
+      "gate": "resolveReadableNode"
     },
     "CommentThread.root": {
       "target": "Comment",
@@ -1772,11 +1785,29 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::nodeFields.memory",
       "gate": "loadReadableMemoryRecord"
     },
+    "NodeEdgesPage.items": {
+      "target": "Edge",
+      "class": "parent-implies-child",
+      "audience": "Only the edges Node.outgoingEdgesPage / incomingEdgesPage list, which are the edges of the already readable node that the old field lists; no authorization widening.",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::nodeEdgesPage"
+    },
     "Node.outgoingEdges": {
       "target": "Edge",
       "class": "parent-implies-child",
       "audience": "Edge reads follow the edge's memory through the accessible-memory gate; edges are preloaded only by node reads that apply that gate; endpoints re-gated by Edge.source/target. Agent did not enumerate every Node-returning path.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::batchReadEdges"
+    },
+    "Node.incomingEdgesPage": {
+      "target": "NodeEdgesPage",
+      "class": "parent-implies-child",
+      "audience": "The same edges as Node.outgoingEdges / incomingEdges, by the same predicate (edgeListWhere in resolvers.nodeBatchEdges.ts): a live edge whose own memory and far end's memory the reader may list. The page reads for itself and never from the edges the node was loaded with; endpoints re-gated by Edge.source/target. A concealed install, a branch-only node and an inherited node read without its child answer an empty page with total 0 (installConcealment.ts, branchNodeFields.ts, resolvers.inheritedNode.ts).",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::nodeEdgesPage"
+    },
+    "Node.outgoingEdgesPage": {
+      "target": "NodeEdgesPage",
+      "class": "parent-implies-child",
+      "audience": "The same edges as Node.outgoingEdges / incomingEdges, by the same predicate (edgeListWhere in resolvers.nodeBatchEdges.ts): a live edge whose own memory and far end's memory the reader may list. The page reads for itself and never from the edges the node was loaded with; endpoints re-gated by Edge.source/target. A concealed install, a branch-only node and an inherited node read without its child answer an empty page with total 0 (installConcealment.ts, branchNodeFields.ts, resolvers.inheritedNode.ts).",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::nodeEdgesPage"
     },
     "Node.signingRequests": {
       "class": "parent-implies-child",

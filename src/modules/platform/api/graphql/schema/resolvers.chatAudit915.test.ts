@@ -44,7 +44,7 @@ async function host(encrypted = false) {
     organizationId: orgId, appId, class: 'app', name: 'Audit host', urn: `audit915:host-${generateId()}`,
     createdBy: alice.id, isEncrypted: encrypted, vectorIndexEnabled: false,
   } });
-  if (encrypted) sessionKeyCache.set(`fixture-${memory.id}`, memory.id, generateDataKey());
+  if (encrypted) sessionKeyCache.set(`fixture-${memory.id}`, memory.id, generateDataKey(), { memoryClass: 'private' });
   const chatId = `chats:audit-${generateId()}`;
   const enc = encryptNodeFields({ content: null, data: { scope: 'shared', userId: alice.id, messageCount: 0, stageName: 'scope', conversationName: 'audit' } }, memory);
   await db.node.create({ data: { memoryId: memory.id, loc: 'chats', name: 'Chats', nodeType: 'info' } });

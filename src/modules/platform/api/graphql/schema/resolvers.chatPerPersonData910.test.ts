@@ -516,7 +516,7 @@ describe('#1328 — extraction into a data node a rule governs', () => {
     const key = parseDataKey(Buffer.alloc(32, 5).toString('base64'));
     const plain = await db.node.findUniqueOrThrow({ where });
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
-    sessionKeyCache.set('chat-910-3437', memoryId, key);
+    sessionKeyCache.set('chat-910-3437', memoryId, key, { memoryClass: 'private' });
     await db.node.update({
       where,
       data: {

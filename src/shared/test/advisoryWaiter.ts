@@ -28,6 +28,36 @@ export async function advisoryWaiterPresent(db: PrismaClient, scope: AdvisoryWai
   return present;
 }
 
+/**
+ * #9112: how many backends of this database wait right now on the advisory lock `pg_advisory_xact_lock(hashtextextended(key, 0))`
+ * takes (the 64-bit form: the high half in classid, the low half in objid, objsubid 1). Any backend: for a test whose act runs on a
+ * connection it cannot name, and whose key no other test of this database takes.
+ */
+export async function extendedAdvisoryWaiters(db: Pick<PrismaClient, '$queryRaw'>, key: string): Promise<number> {
+  const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+    SELECT count(*)::int AS n FROM pg_locks, (SELECT hashtextextended(${key}, 0) AS h) k
+      WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        AND classid::text::bigint = ((k.h >> 32) & 4294967295)
+        AND objid::text::bigint = (k.h & 4294967295)`;
+  return n;
+}
+
+/**
+ * #9112: poll until `count` backends wait on that lock (true), or `stop()` says the act finished, or the bound passes (false). A wait
+ * read from `pg_locks`, not inferred from a timer.
+ */
+export async function awaitExtendedAdvisoryWaiters(
+  db: Pick<PrismaClient, '$queryRaw'>, key: string, count: number, stop: () => boolean = () => false, timeoutMs = 5_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if ((await extendedAdvisoryWaiters(db, key)) >= count) return true;
+    if (stop() || Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 /** Wait on actual PG state, bounded as the original helpers were. */
 export async function waitForAdvisoryWaiter(db: PrismaClient, scope: AdvisoryWaiter, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;

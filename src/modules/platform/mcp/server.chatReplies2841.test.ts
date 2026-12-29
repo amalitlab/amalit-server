@@ -68,7 +68,7 @@ async function fixture(encrypted: boolean) {
     const channel = await db.channel.findFirstOrThrow({ where: { memory: { appId: app.id }, name: 'team' } });
     if (encrypted) {
         const key = generateDataKey();
-        sessionKeyCache.set('reply2841', channel.memoryId, key);
+        sessionKeyCache.set('reply2841', channel.memoryId, key, { memoryClass: 'private' });
         await db.memory.update({ where: { id: channel.memoryId }, data: { isEncrypted: true } });
         for (const m of await db.node.findMany({ where: { memoryId: channel.memoryId, nodeType: 'chat-message' } })) {
             const enc = encryptNodeFieldsWithKey({ content: m.content, data: m.data }, key);

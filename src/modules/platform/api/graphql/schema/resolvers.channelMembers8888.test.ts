@@ -546,7 +546,7 @@ describe('#8888 item 4: a closed encrypted host memory refuses membership reads 
     await code(M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id)), 'SESSION_EXPIRED');
     expect(await db.channelMember.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ notify: 'ALL', removedAt: null });
     expect((await Q.myChannels({}, {}, ctx(reader.id))).items).toEqual([]);
-    sessionKeyCache.set(generateId(), personal.id, generateDataKey());
+    sessionKeyCache.set(generateId(), personal.id, generateDataKey(), { memoryClass: 'private' });
     expect((await members(reader)).items).toHaveLength(1);
   });
 });
