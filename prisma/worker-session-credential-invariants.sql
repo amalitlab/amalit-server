@@ -1,25 +1,29 @@
--- #1880 (S1, S3, S5): a worker session's credential. One source, shipped whole and verbatim by its newest migration,
--- 20261227120000_host_launch_consent (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts); every
--- statement is idempotent. The earlier migrations carry the versions before S5 (S1: 20261215150000, S3: 20261221100000).
+-- #1880 (S1, S3, S5, S6): a worker session's credential. One source, shipped whole and verbatim by its newest migration,
+-- 20261228130000_worker_session_credential_reissue (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts);
+-- every statement is idempotent. The earlier migrations carry the versions before it (S1: 20261215150000, S3:
+-- 20261221100000, S5: 20261227120000).
 -- After worker-reference-invariants.sql, whose fence function the last trigger uses.
 
 -- The closed sets, and a revocation that is set whole or not at all.
 ALTER TABLE worker_session_credentials DROP CONSTRAINT IF EXISTS chk_worker_session_credential_shape;
 -- amalit-server#8996 (S5): a `launch` descends from a host launch permission and from nothing else; a `bind` never does.
+-- amalit-server#8997 (S6): a lost credential issued again by a rotation is `reissue` (asked with the holder's own login, so
+-- a person's lineage, as a `bind`) or `relaunch` (redeemed with a relaunch grant, so the permission's, as a `launch`); the
+-- credential it replaced ends `rotated`.
 ALTER TABLE worker_session_credentials ADD CONSTRAINT chk_worker_session_credential_shape CHECK (
-  issued_via IN ('bind', 'launch')
+  issued_via IN ('bind', 'launch', 'reissue', 'relaunch')
   AND (
-    (issued_via = 'bind' AND lineage_launch_consent_id IS NULL AND (
+    (issued_via IN ('bind', 'reissue') AND lineage_launch_consent_id IS NULL AND (
       (lineage_kind = 'user-api-key' AND lineage_user_api_key_id IS NOT NULL)
       OR (lineage_kind = 'sign-in' AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NOT NULL)
       OR (lineage_kind = 'token' AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NULL)))
-    OR (issued_via = 'launch' AND lineage_kind = 'launch-consent' AND lineage_launch_consent_id IS NOT NULL
+    OR (issued_via IN ('launch', 'relaunch') AND lineage_kind = 'launch-consent' AND lineage_launch_consent_id IS NOT NULL
       AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NULL)
   )
   AND (revoked_at IS NULL) = (revoked_reason IS NULL)
   AND (revoked_reason IS NULL OR revoked_reason IN (
     'session-ended', 'session-deleted', 'session-expired', 'session-rebound', 'worker-retired', 'hold-changed',
-    'holder-deleted', 'holder-may-not-hold', 'lineage-withdrawn', 'issued-before-switch-on'))
+    'holder-deleted', 'holder-may-not-hold', 'lineage-withdrawn', 'issued-before-switch-on', 'rotated'))
   AND key_hash ~ '^[0-9a-f]{64}$'
   AND length(key_preview) = 4
 );

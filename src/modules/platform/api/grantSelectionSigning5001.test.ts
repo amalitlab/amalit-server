@@ -28,6 +28,7 @@ import { grantSelectionPayloadBytes, sortedSelectionItems } from '../lib/signing
 import { signatureChallenge } from '../../auth/lib/signing/challenge.js';
 import { loadGrantSignatureStatuses } from '../lib/signing/grantStatus.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
+import { judgedSpend } from '../lib/signing/grantCeremony.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
 import { grantSignatureRecordVerifies } from '../lib/signing/grantRecordVerify.js';
@@ -368,6 +369,23 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     const touch = (await db.grantSelectionSignature.findFirstOrThrow({ where: { selectionId: sel.id } })).items as Array<{ grantId: string }>;
     expect(touch.map((i) => i.grantId)).toEqual([ok]);
   });
+
+  it('#9224 QA F1 (#8365 item 1, cor:acl:140:07): a node made unreadable between proof and completion is SIGNER_NOT_ELIGIBLE for that item; the others activate', async () => {
+    const node = (await createDbNode(db, { loc: `flows:later-hidden-${generateId().slice(0, 6)}`, memoryId, name: 'Later hidden', content: 'x' })).id;
+    const ok = await scheduleGrant();
+    const later = await scheduleGrant(node);
+    const sel = await openSelection([ok, later]);
+    const p = await prove(sel.id, admin);
+    expect([...p.json.offered].sort()).toEqual([ok, later].sort());
+    const { graph } = await createDbOrgAndGraph(db, { orgName: `sel-other-${generateId().slice(0, 6)}`, graphName: 'other' });
+    await db.node.update({ where: { id: node }, data: { memoryId: graph.id } });
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    expect(r.status).toBe(200);
+    const outcomes = ((await r.json()) as { outcomes: Array<{ grantId: string; outcome: string }> }).outcomes;
+    expect(Object.fromEntries(outcomes.map((o) => [o.grantId, o.outcome]))).toEqual({ [ok]: 'ACTIVATED', [later]: 'SIGNER_NOT_ELIGIBLE' });
+    expect((await grantRow(later)).activated_at).toBeNull();
+    expect((await grantRow(ok)).activated_at).not.toBeNull();
+  });
 });
 
 describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', () => {
@@ -454,7 +472,8 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(await activateEvents(expiring)).toBe(0);
   }, 30_000);
 
-  it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony unspent', async () => {
+  // #8365 item 2 (QAAP = B): the refusal judged the ceremony, so it spends it in a write that outlives the rollback.
+  it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony spent (#8365)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
@@ -465,24 +484,65 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(((await r.json()) as { error: string }).error).toBe('SIGNING_REQUEST_ENDED');
     expect(await db.grantSelectionSignature.count({ where: { selectionId: sel.id } })).toBe(0);
     expect(await counterOf(admin.id)).toBe(counter);
-    expect(await unconsumed(admin.id)).toBe(1);
+    expect(await unconsumed(admin.id)).toBe(0);
   });
 });
 
 describe('P11: a first passkey in its cooling-off window cannot sign a selection', () => {
-  it('refused PASSKEY_COOLING_OFF, nothing recorded, every grant pending and the selection open; signs once the window ends', async () => {
+  it('refused PASSKEY_COOLING_OFF, nothing recorded, every grant pending and the selection open; once the window ends the refused ceremony stays spent and a fresh proof signs (#8365)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, fresh);
     expect(p.json.canSign).toBe(true);
     const counter = await counterOf(fresh.id);
-    const r = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
+    const body = await signingBody(p, fresh);
+    const r = await post(sel.id, 'complete', body, p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'PASSKEY_COOLING_OFF' });
     await nothingWritten(sel.id, gs, fresh.id, counter);
+    // #8365 item 2 (QAAP = B): the refusal spent the ceremony, so neither the refused assertion nor a new one over it completes.
+    expect(await unconsumed(fresh.id)).toBe(0);
     await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = ${now} WHERE id = $1`, fresh.passkeyId);
-    const ok = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
+    expect((await post(sel.id, 'complete', body, p.cookie)).status).toBe(403);
+    expect((await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie)).status).toBe(403);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
+    const again = await prove(sel.id, fresh);
+    const ok = await post(sel.id, 'complete', await signingBody(again, fresh), again.cookie);
     expect(ok.status).toBe(200);
+  });
+
+  it('#8365: a whole-call SIGNER_NOT_ELIGIBLE spends the ceremony; restored eligibility does not revive the refused assertion, a fresh proof signs', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
+    const r = await post(sel.id, 'complete', body, p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(await unconsumed(admin.id)).toBe(0);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'ADMIN' } });
+    const replay = await post(sel.id, 'complete', body, p.cookie);
+    expect([replay.status, ((await replay.json()) as { error: string }).error]).toEqual([403, 'forbidden']);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
+    const again = await prove(sel.id, admin);
+    const ok = await post(sel.id, 'complete', await signingBody(again, admin), again.cookie);
+    expect(ok.status).toBe(200);
+  });
+
+  it('#9224 BLIND P2-1: a spend that fails never replaces the whole-call refusal; the ceremony stays live and the failure is logged', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
+    const write = vi.spyOn(judgedSpend, 'write').mockRejectedValueOnce(new Error('spend-write-canary'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const r = await post(sel.id, 'complete', body, p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('grant.signing.judged_ceremony_spend_failed');
+    expect(await unconsumed(admin.id)).toBe(1);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
   });
 });
 

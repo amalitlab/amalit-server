@@ -78,7 +78,7 @@ describe('G1: the fixture is the reference, and it matches cor:acl:140:09', () =
   });
 
   it('new grant requests pin the amalit-* v1, and a version the server cannot build is refused, never substituted', () => {
-    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v1'); // #8431
+    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v1'); // #8431; v2 is accepted, flipped later (#8365)
     const c = byName('spec-example');
     for (const v of ['hadron-grant-signature-v2', 'hadron-grant-signature-v0', SIGNATURE_PAYLOAD_V3, '']) {
       expect(() => grantSignaturePayloadBytes(v, payloadOf(c))).toThrow(UnsupportedSignaturePayloadError);
