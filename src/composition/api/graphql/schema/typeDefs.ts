@@ -12395,11 +12395,15 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
-    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
-    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
-    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
-    keeps the read mark.
+    Join a Channel yourself. The checks run in this order: a caller who cannot read the host memory gets CHANNEL_NOT_FOUND;
+    in a private memory only its owner may join (CHANNEL_MEMBER_PRIVATE_MEMORY); then only someone who may write the host
+    memory joins, and one who can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED). A Worker never joins by itself
+    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN).
+    Joining again is a no-op that returns the row. After leaving, or after a removal by anyone, joining restores the row and
+    keeps the read mark; a removal is no sanction, because blocking a person is not built. Whether a person who returns keeps
+    a muted state (canPost false) they had before is not decided yet. The answer is always the row as it stands: if the
+    membership changes while it is being restored, the call is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, and
+    sending it again is safe.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 

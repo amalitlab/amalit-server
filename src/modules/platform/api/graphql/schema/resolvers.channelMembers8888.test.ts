@@ -37,8 +37,8 @@ const ctx = (userId?: string, extra: Partial<Context> = {}): Context =>
   ({ db, userId, roles: ['READER'], workerCredential: null, ...extra }) as Context;
 const code = (p: Promise<unknown>, c: string) => expect(p).rejects.toMatchObject({ extensions: { code: c } });
 const join = (who: Row, ch: Row = pc) => M.joinChannel({}, { channelRef: ch.id }, ctx(who.id));
-/** #9244 (QALG): a reader may no longer join, so a reader's membership is a writer's add. */
-const addReader = (ch: Row = pc) => M.addChannelMember({}, { channelRef: ch.id, userRef: reader.id }, ctx(owner.id));
+/** A reader may not join by themself, so a reader's membership is a writer's add (`by`: the owner unless named). */
+const addReader = (ch: Row = pc, by: Row = owner) => M.addChannelMember({}, { channelRef: ch.id, userRef: reader.id }, ctx(by.id));
 const members = async (who: Row, ch: Row = pc) => {
   const row = await db.channel.findUniqueOrThrow({ where: { id: ch.id } });
   return ChannelF.members(row, { first: 50 }, ctx(who.id));
@@ -124,18 +124,40 @@ beforeEach(async () => {
   oc = await channel(orgMem.id, 'chats:hall');
 });
 
-describe('#8888, #9244: joining needs write access (QALG)', () => {
-  it('#9244 (QALG): a reader who may not write the host memory is refused CHANNEL_MEMBER_WRITE_REQUIRED, and no row is made', async () => {
+describe('#8888: joining needs write access to the host memory', () => {
+  it('a reader who may not write the host memory is refused CHANNEL_MEMBER_WRITE_REQUIRED, and no row is made', async () => {
     await code(join(reader), 'CHANNEL_MEMBER_WRITE_REQUIRED');
     expect(await db.channelMember.count()).toBe(0);
   });
 
-  it('#9244 (gate 1): a writer may still ADD a reader, with canPost false, and the added reader still cannot post', async () => {
+  it('a writer may still ADD a reader, with canPost false, and the reader is listed with a read position at the head', async () => {
     await db.channel.update({ where: { id: pc.id }, data: { lastSeq: 7 } });
     const row = await addReader();
     expect(row).toMatchObject({ channelId: pc.id, userId: reader.id, canPost: false, active: true, removedAt: null, lastSeenSeq: 7 });
     expect((await members(owner)).items.map((m: { userId: string }) => m.userId)).toEqual([reader.id]);
+  });
+
+  it('an added reader still cannot post: the host memory write gate refuses', async () => {
+    await addReader();
     await code(M.createChannelMessage({}, { channelRef: pc.id, body: 'hi' }, ctx(reader.id)), 'FORBIDDEN');
+  });
+
+  it('a reader who leaves cannot come back by themself; a writer\'s add restores them', async () => {
+    const row = await addReader();
+    expect(await M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id))).toBe(true);
+    await code(join(reader), 'CHANNEL_MEMBER_WRITE_REQUIRED');
+    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    expect(await addReader()).toMatchObject({ id: row.id, removedAt: null, canPost: false });
+  });
+
+  it('a person who may not write the host memory cannot add someone else: FORBIDDEN, and no row is made', async () => {
+    await code(M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, ctx(reader.id)), 'FORBIDDEN');
+    expect(await db.channelMember.count()).toBe(0);
+  });
+
+  it('a Channel that does not exist is CHANNEL_NOT_FOUND before any write check, and makes no row', async () => {
+    await code(M.joinChannel({}, { channelRef: generateId() }, ctx(writer.id)), 'CHANNEL_NOT_FOUND');
+    expect(await db.channelMember.count()).toBe(0);
   });
 
   it('a writer of the host memory joins with canPost true', async () => {
@@ -169,7 +191,7 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
     expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 3 });
   });
 
-  it('#9244 (QAMC = no; the block is DEFERRED, not built): a person removed by someone else joins again, active, mark kept', async () => {
+  it('a person removed by someone else joins again, active, mark kept', async () => {
     const row = await join(writer);
     await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 2 } });
     await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
@@ -177,7 +199,7 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
     expect(await join(writer)).toMatchObject({ id: row.id, removedAt: null, removedBy: null, active: true, lastSeenSeq: 2, canPost: true });
   });
 
-  it('#9244: a reader removed by someone else is refused for the write gate, not for the removal; a writer adds them back', async () => {
+  it('a reader removed by someone else is refused for the write gate, not for the removal; a writer adds them back', async () => {
     const row = await addReader();
     await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 2 } });
     await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
@@ -185,7 +207,7 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
     expect(await addReader()).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 2, canPost: false });
   });
 
-  it('#9244 (Victor FIT 1, QAMC; block DEFERRED): a removed writer who adds themself is a member again, mark kept', async () => {
+  it('a removed writer who adds themself is a member again, mark kept', async () => {
     const row = await join(writer);
     await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 4 } });
     await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
@@ -194,14 +216,18 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
     });
   });
 
-  it('#9244: a removal racing a join leaves one row, in one of the two states, never a half of each', async () => {
+  it('a removal racing a join leaves one row, in one of the two end states, and the join always answers with an active row', async () => {
     const row = await join(writer);
-    await M.leaveChannel({}, { channelRef: pc.id }, ctx(writer.id));
-    await join(writer);
-    await Promise.all([join(writer), M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id)).catch(() => false)]);
+    const [joined, removed] = await Promise.all([join(writer), M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id))]);
+    expect(joined).toMatchObject({ id: row.id, removedAt: null });
+    expect(removed).toBe(true);
     const rows = await db.channelMember.findMany({ where: { channelId: pc.id } });
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.removedAt === null).toBe(rows[0]!.removedBy === null);
+    // Either the join came first and the removal ended it, or the removal came first and the join restored the row.
+    const [end] = rows;
+    const removedLast = end!.removedAt !== null && end!.removedBy === owner.id;
+    const restoredLast = end!.removedAt === null && end!.removedBy === null;
+    expect(removedLast || restoredLast, `end state ${JSON.stringify({ removedAt: end!.removedAt, removedBy: end!.removedBy })}`).toBe(true);
   });
 
   describe('#9368: the restoring write answers truthfully when it races another write', () => {
@@ -220,16 +246,20 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
 
     it('a removal that lands right after the restoring write never makes the join answer with a removed row', async () => {
       const row = await removedWriterRow();
-      let removal: Promise<unknown> = Promise.resolve();
+      let removal: Promise<boolean> = Promise.resolve(false);
       const answer = await joinWith(racedDb({
         after: async () => {
           removal = endChannelMember(db, row.id, owner.id);
-          await settle(removal); // On a join that reads outside the write's transaction the removal is done by now.
+          // Where the join reads outside the write's transaction, the removal is done by now and the read answers with a removed row.
+          await settle(removal);
         },
       }));
       expect(answer.removedAt).toBeNull();
-      await removal;
-      expect(await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ removedBy: owner.id });
+      // The removal saw the row as it was before the restore committed, still removed, so it ended nothing; the row is as the join answered.
+      expect(await removal).toBe(false);
+      expect(await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ removedAt: null, removedBy: null });
+      // A removal after the join committed ends the row, as any removal of an active member does.
+      expect(await endChannelMember(db, row.id, owner.id)).toBe(true);
     });
 
     it('a restore that already happened (the write counts 0) answers with that active row, and its canPost stays as the other restore set it', async () => {
@@ -280,7 +310,7 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
       return { channel, wctx: { ...auth, db } as unknown as Context };
     }
 
-    it('#9244 (QAMC; block DEFERRED): the session adds its removed holder back, read mark kept', async () => {
+    it('the session adds its removed holder back, read mark kept', async () => {
       const { channel, wctx } = await credentialContext();
       await db.appMember.create({ data: { appId: app.id, userId: writer.id, role: 'admin' } });
       const row = await db.channelMember.create({ data: { channelId: channel.id, userId: owner.id, canPost: true, addedBy: writer.id, lastSeenSeq: 3 } });
