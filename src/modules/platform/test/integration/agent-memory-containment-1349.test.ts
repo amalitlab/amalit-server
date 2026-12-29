@@ -85,7 +85,7 @@ async function memberOf(appId: string) {
   await createDbAppMember(db, appId, user.id, 'member');
   return user.id;
 }
-const nodeUrn = (target: string) => `hrn:node:${mem[target]!.urn.replace(/^hrn:mem:/, '')}:payroll`;
+const nodeUrn = (target: string) => `ama:node:${mem[target]!.urn.replace(/^ama:mem:/, '')}:payroll`;
 
 async function mcpReads(appId: string, target: string, userId?: string) {
   const text = await mcpFor(appId, userId).callToolText('amalit_get_node', { urn: nodeUrn(target) });
@@ -116,7 +116,7 @@ beforeAll(async () => {
     const m = await db.memory.create({ data: { id: generateId(), urn: `${urnRoot}:${label}`, name: label, ...data } as never });
     const content = `${label} SECRET`;
     const n = await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'payroll', name: 'p', content } });
-    mem[label] = { id: m.id, urn: `hrn:mem:${urnRoot}:${label}`, nodeId: n.id, content };
+    mem[label] = { id: m.id, urn: `ama:mem:${urnRoot}:${label}`, nodeId: n.id, content };
   };
   await mkMem('foreignOrg', foreign.urn, { organizationId: foreign.id, class: 'knowledge', visibility: 'ORGANIZATION' });
   await mkMem('foreignPublic', foreign.urn, { organizationId: foreign.id, class: 'knowledge', visibility: 'PUBLIC' });

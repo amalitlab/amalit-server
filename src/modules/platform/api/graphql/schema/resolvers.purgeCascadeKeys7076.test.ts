@@ -208,6 +208,17 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     removes: true, ...id('channels'), via: 'a channel the purged memory holds whose chat root is a node of a live memory',
     plant: async (t, live) => [(await chatIn(t.systemMemoryId, live.memoryId)).id],
   }],
+  // #6332 A1: a value about a person kept with the purged memory, narrowed to no channel.
+  'chatbot_values.memory_id': [{
+    removes: true, ...id('chatbot_values'), via: 'a value about a person kept with the purged memory, on no channel',
+    plant: async (t, _live, mark) => {
+      const app = await appInOrg();
+      await mark();
+      return [(await db.chatbotValue.create({ data: {
+        appId: app.id, scope: 'APP', memoryId: t.systemMemoryId, userId: owner.id, shared: false, key: 'kept-with', value: { v: 1 }, writtenByKind: 'AGENT',
+      } })).id];
+    },
+  }],
   'memory_configs.memory_id': [{ removes: true, ...id('memory_configs'), plant: async (t) => [(await configOf(t.systemMemoryId)).id] }],
   'memory_config_default_skips.memory_id': [{
     removes: true, ...id('memory_config_default_skips'),
@@ -466,6 +477,15 @@ const KEY_CASES: Record<string, KeyCase[]> = {
       const a = await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: live.agentId } });
       const b = await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id } });
       return [a.id, b.id];
+    },
+  }],
+  'chatbot_values.channel_id': [{
+    removes: true, ...id('chatbot_values'), via: 'an App value kept with no memory, narrowed to a channel of the purged memory',
+    plant: async (t, _live, mark) => {
+      const app = await appInOrg();
+      const ch = await chatIn(t.systemMemoryId);
+      await mark();
+      return [(await db.chatbotValue.create({ data: { appId: app.id, scope: 'CHANNEL', channelId: ch.id, key: 'narrowed', value: { v: 2 }, writtenByKind: 'AGENT' } })).id];
     },
   }],
   'channel_members.channel_id': [{

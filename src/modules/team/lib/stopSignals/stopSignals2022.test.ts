@@ -255,7 +255,7 @@ describe('cor:agt:090:03 — every level stops assignment', () => {
     const setter = handle ? `@${handle}` : `user ${max.id}`;
     expect(e.message).toBe(`Can't assign to Liam: a PAUSE_DISPATCH stop signal (TEAM, set by ${setter}, until ${until.toISOString()}) covers them. Assign someone else, or whoever manages the App lifts it (\`amalit team stop lift\`, signal id ${s.id}).`);
     expect(e.extensions).toMatchObject({
-      code: 'TASK_STOPPED', workerId: liam.id, workerUrn: expect.stringMatching(/^hrn:worker:.*:liam$/), moreBlockers: false,
+      code: 'TASK_STOPPED', workerId: liam.id, workerUrn: expect.stringMatching(/^ama:worker:.*:liam$/), moreBlockers: false,
       blockers: [{ id: s.id, level: 'PAUSE_DISPATCH', scope: 'TEAM', setByUserId: max.id, setByHandle: handle, setByHostKey: false, until: until.toISOString() }],
     });
     expect(await assigneeOf(assigned.id)).toBe(kit.id);

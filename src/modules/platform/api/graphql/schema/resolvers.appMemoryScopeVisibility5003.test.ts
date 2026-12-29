@@ -68,10 +68,17 @@ beforeEach(async () => {
   appId = (await db.app.create({ data: { name: 'App', urn: `${org.urn}:app`, organizationId: org.id } })).id;
   await db.appMember.create({ data: { appId, userId: user.member!, role: 'member' } });
 
+  // Alpha extends Base (not installed): Base's definition is in an App member's scope only as an INHERITED_BASE, and its
+  // record stays closed to them, the row the record-gate pins below need (hadron-internal#129: an org READER outside the
+  // App, who these pins used before, no longer gets any definition row).
+  const baseSys = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'Base system', urn: `${org.urn}:base-system`, description: 'd-base' } });
+  mem.sysBase = baseSys.id;
+  await db.node.create({ data: { memoryId: baseSys.id, loc: 'notes:base', name: 'Base', content: 'Base' } });
+  const baseId = (await db.agent.create({ data: { organizationId: org.id, name: 'Base', urn: `${org.urn}:base`, visibility: 'ORGANIZATION', systemMemoryId: baseSys.id } })).id;
   const sys = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'Alpha system', urn: `${org.urn}:alpha-system`, description: 'd-sys' } });
   mem.sysAlpha = sys.id;
   await db.node.create({ data: { memoryId: sys.id, loc: 'notes:alpha', name: 'Alpha', content: 'Alpha' } });
-  alphaId = (await db.agent.create({ data: { organizationId: org.id, name: 'Alpha', urn: `${org.urn}:alpha`, visibility: 'ORGANIZATION', systemMemoryId: sys.id } })).id;
+  alphaId = (await db.agent.create({ data: { organizationId: org.id, name: 'Alpha', urn: `${org.urn}:alpha`, visibility: 'ORGANIZATION', systemMemoryId: sys.id, extendsAgentId: baseId } })).id;
   await db.appAgent.create({ data: { appId, agentId: alphaId } });
 
   await memory('KnowPub', { visibility: 'PUBLIC' });
@@ -153,14 +160,14 @@ describe('#5003 — visibility rides the record gate, not the row\'s audience', 
   it('a row the record gate refuses is still listed, with visibility null (and description null)', async () => {
     // chk_memory_visibility_class: only knowledge and group memories can carry a visibility, so a system, app, personal or
     // private row is null in the database as well. The withholding itself is pinned where a stored value exists: the
-    // soft-deleted pin below. Preconditions, so the scenario cannot silently weaken: an org READER cannot open the system
-    // record (its row is still in the scope), so the App lens and the record gate genuinely differ for it.
-    expect(await Q.memory({}, { ref: mem.sysAlpha! }, ctx('reader'))).toBeNull();
-    const rows = await scopeAll('reader');
-    const sysAlpha = byKey(rows, 'sysAlpha');
-    expect(sysAlpha, 'the refused row is still listed').toBeDefined();
-    expect(sysAlpha.description).toBeNull();
-    expect(sysAlpha.visibility).toBeNull();
+    // soft-deleted pin below. Preconditions, so the scenario cannot silently weaken: an App member cannot open the record
+    // of the base Alpha inherits (its row is still in the scope), so the App lens and the record gate genuinely differ for it.
+    expect(await Q.memory({}, { ref: mem.sysBase! }, ctx('member'))).toBeNull();
+    const rows = await scopeAll('member');
+    const sysBase = byKey(rows, 'sysBase');
+    expect(sysBase, 'the refused row is still listed').toBeDefined();
+    expect(sysBase.description).toBeNull();
+    expect(sysBase.visibility).toBeNull();
   });
 
   it('is exactly what Query.memory returns for the same caller, row by row, for every principal', async () => {
@@ -243,7 +250,12 @@ describe('#5003 — over the real GraphQL HTTP boundary', () => {
     expect(reader.errors).toBeUndefined();
     const readerRows = reader.data.appMemoryScope.items as Row[];
     expect(byKey(readerRows, 'KnowPub').visibility).toBe('PUBLIC');
-    expect(byKey(readerRows, 'sysAlpha').description).toBeNull();
-    expect(byKey(readerRows, 'sysAlpha').visibility).toBeNull();
+    // hadron-internal#129: the READER outside the App gets no definition row; an App member's refused record is the base's.
+    expect(byKey(readerRows, 'sysAlpha')).toBeUndefined();
+    const member = await post(await keyFor('member'), SCOPE, { a: appId });
+    expect(member.errors).toBeUndefined();
+    const memberRows = member.data.appMemoryScope.items as Row[];
+    expect(byKey(memberRows, 'sysBase').description).toBeNull();
+    expect(byKey(memberRows, 'sysBase').visibility).toBeNull();
   });
 });

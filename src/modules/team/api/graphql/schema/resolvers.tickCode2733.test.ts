@@ -140,7 +140,7 @@ it('enriches the new warning through the caller Agent without recording a task e
   const w = await f.worker('Alpha');
   const c: Context = f.context(f.member.id);
   await runAsActor({ workerId: w.id, agentId: f.roleA.id }, () => f.ticker('Unknown', {}, c));
-  expect(c.taskWarnings?.[0].warning).toMatchObject({ code: 'ticker.code.unmapped', register: { state: 'mapped', taskLoc: tickTaskLoc2733, taskUrn: 'hrn:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 } });
+  expect(c.taskWarnings?.[0].warning).toMatchObject({ code: 'ticker.code.unmapped', register: { state: 'mapped', taskLoc: tickTaskLoc2733, taskUrn: 'ama:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 } });
   expect(c.taskWarningHistory ?? []).toEqual([]);
 });
 

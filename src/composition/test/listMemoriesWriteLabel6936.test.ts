@@ -61,7 +61,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: acme.id, userId: pat.id, role: 'READER' } });
 });
 
-const urnOf = async (id: string) => `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id }, select: { urn: true } })).urn}`;
+const urnOf = async (id: string) => `ama:mem:${(await db.memory.findUniqueOrThrow({ where: { id }, select: { urn: true } })).urn}`;
 type Label = 'read-write' | 'read-only' | 'absent';
 
 /** The label a caller is shown for a memory: the trimmed line's trailing level, or absent when it is not listed. */

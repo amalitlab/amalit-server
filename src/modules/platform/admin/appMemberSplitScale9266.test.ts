@@ -2,7 +2,7 @@
  * #9266: the apply finishes on large legacy homes, with the mapping the reviewed preview named; the preview says how large the
  * apply is; a transaction that runs out of time rolls back completely and prints its own code.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
@@ -13,7 +13,6 @@ import { applyMemberSplitGroup as applySplitRaw, previewMemberSplitGroup, SPLIT_
 // #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
 const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
-vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let owner: string, source: string, a: string, b: string, root: string;
 let proofs: any[];
@@ -39,7 +38,6 @@ async function seedHome(chatNodes: number) {
   await db.node.createMany({ data: Array.from({ length: chatNodes }, (_, i) => ({ id: generateId(), memoryId: source, loc: `chat:anywhere:m${i}`, name: `message ${i}`, content: `message ${i}`, createdBy: owner })) });
   proofs = [{ sourceMemoryId: source, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source' }, chats: [{ rootNodeId: root, appId: b, evidenceRef: 'reviewed-chat' }] } }];
 }
-beforeEach(() => { vi.clearAllMocks(); });
 /** The apply refuses rather than queues behind a write an earlier step left in flight: wait for the tables first. */
 const settled = () => waitUntilTablesUnlocked(db, SPLIT_LOCKED_TABLES);
 

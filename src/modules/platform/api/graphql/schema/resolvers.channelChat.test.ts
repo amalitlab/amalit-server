@@ -493,8 +493,8 @@ describe('#1171 — the Channel address on the chat surface', () => {
     // memA and memB BOTH host a Channel named `team` at `chats:team` — the
     // measurement the issue was filed on. The name cannot separate them and
     // the loc cannot either; only the memory-qualified address can.
-    const addressA = `hrn:node:${memA.urn}:chats:team`;
-    const addressB = `hrn:node:${memB.urn}:chats:team`;
+    const addressA = `ama:node:${memA.urn}:chats:team`;
+    const addressB = `ama:node:${memB.urn}:chats:team`;
     expect(addressA).not.toBe(addressB);
 
     const posted = await M.createChannelMessage({}, { channelRef: addressA, body: 'by address' }, ctx(admin.id));
@@ -514,14 +514,14 @@ describe('#1171 — the Channel address on the chat surface', () => {
   it('an unreadable Channel and an address naming nothing are CHANNEL_NOT_FOUND, identically', async () => {
     // The id form's posture, re-derived for the new form: the widening adds an
     // address, never a way to learn a Channel exists (cor:api:140:02).
-    const addressB = `hrn:node:${memB.urn}:chats:team`;
-    for (const ref of [addressB, `hrn:node:${memA.urn}:chats:absent`, `hrn:mem:${memA.urn}:chats:team`, `${memA.urn}:notes:nothing`]) {
+    const addressB = `ama:node:${memB.urn}:chats:team`;
+    for (const ref of [addressB, `ama:node:${memA.urn}:chats:absent`, `ama:mem:${memA.urn}:chats:team`, `${memA.urn}:notes:nothing`]) {
       await expect(Q.channelMessages({}, { channelRef: ref }, ctx(member.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
       await expect(M.createChannelMessage({}, { channelRef: ref, body: 'x' }, ctx(member.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
     }
     // And a reader who MAY read B still cannot be told the difference between
     // "wrong address" and "not yours" by the message either.
-    await expect(Q.channelMessages({}, { channelRef: `hrn:node:${memB.urn}:chats:team` }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
+    await expect(Q.channelMessages({}, { channelRef: `ama:node:${memB.urn}:chats:team` }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
     expect(await db.node.count({ where: { memoryId: memB.id, loc: { startsWith: 'chats:team:messages:' } } })).toBe(0);
   });
 });

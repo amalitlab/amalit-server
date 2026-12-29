@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
@@ -9,7 +9,6 @@ import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_
 // #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
 const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
-vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 // #9350 (QAOC = A, QAOD = a): soft-deleted nodes of an old memory stay on the retired old memory. The plan no longer blocks
 // on them; the preview lists them; they are not moved, deleted or altered; no new memory holds one.

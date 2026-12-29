@@ -119,6 +119,8 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
       try {
         const result = await spawnServer({
           NODE_ENV: 'production',
+          // amalit-server#8924: a production boot reads two registry tables before it goes on, so it needs a readable database.
+          DATABASE_URL: process.env.DATABASE_URL!,
           CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
           CLOUDFLARE_IPS_CACHE_PATH: join(emptyCacheDir, 'nonexistent.json'),
           // Bind a port that we DON'T actually plan to occupy; even if
@@ -172,6 +174,8 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
       try {
         const result = await spawnServer({
           NODE_ENV: 'production',
+          // amalit-server#8924: a production boot reads two registry tables before it goes on, so it needs a readable database.
+          DATABASE_URL: process.env.DATABASE_URL!,
           CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
           CLOUDFLARE_IPS_CACHE_PATH: cachePath,
           PORT: '0',

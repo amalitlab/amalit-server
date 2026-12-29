@@ -11,7 +11,8 @@
 
 import type { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { taskError, withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { asHost, recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
@@ -37,6 +38,23 @@ const project = (r: Row) => ({
   lines: (Array.isArray(r.lines) ? r.lines : []) as SweepRunLine[], recordedAt: r.recordedAt,
 });
 
+/** The recording order, newest first, row id last so it is total. */
+const SWEEP_RUN_ORDER = [{ recordedAt: 'desc' as const }, { id: 'desc' as const }];
+
+/**
+ * The access rules of `hostSweepRuns` and `hostSweepRunsPage` (#9341), judged in one place: a host key reads only its own
+ * host (another host, an empty one and an unknown one answer the same HOST_NOT_FOUND, decided before the host is looked up);
+ * the host must have a registration or a run in this App.
+ */
+async function requireKnownSweepHost(c: ContextBase, appId: string, hostId: string): Promise<void> {
+  const key = appKeyCaller(c);
+  if (key && (await keyEverHeldHostOperate(c.db, key.appKeyId)) && (await keyHostId(c.db, key)) !== hostId) throw hostNotFound(hostId);
+  if (!hostId) throw hostNotFound(hostId);
+  const known = await c.db.hostRegistration.findFirst({ where: { appId, hostId }, select: { id: true } })
+    ?? await c.db.hostSweepRun.findFirst({ where: { appId, hostId }, select: { id: true } });
+  if (!known) throw hostNotFound(hostId);
+}
+
 export const hostSweepRunQueries = {
   /** The newest runs of one host's sweep (see the file header for who reads it). */
   hostSweepRuns: (_: unknown, a: { appRef: string; hostId: string; limit?: number | null }, ctx: Context) =>
@@ -45,19 +63,35 @@ export const hostSweepRunQueries = {
       if (a.limit != null && (!Number.isInteger(a.limit) || a.limit < 1 || a.limit > MAX_LIMIT)) throw badInput(`limit is 1 to ${MAX_LIMIT}.`);
       const limit = a.limit ?? DEFAULT_LIMIT;
       const out = await withReadableApp(ctx, a.appRef, async (c, app) => {
-        const key = appKeyCaller(c);
-        // Decided before the host is looked up, so a foreign host and a missing one cannot be told apart.
-        if (key && (await keyEverHeldHostOperate(c.db, key.appKeyId)) && (await keyHostId(c.db, key)) !== hostId) throw hostNotFound(hostId);
-        if (!hostId) throw hostNotFound(hostId);
-        const known = await c.db.hostRegistration.findFirst({ where: { appId: app.id, hostId }, select: { id: true } })
-          ?? await c.db.hostSweepRun.findFirst({ where: { appId: app.id, hostId }, select: { id: true } });
-        if (!known) throw hostNotFound(hostId);
-        const rows = await c.db.hostSweepRun.findMany({ where: { appId: app.id, hostId }, orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }], take: limit });
+        await requireKnownSweepHost(c, app.id, hostId);
+        const rows = await c.db.hostSweepRun.findMany({ where: { appId: app.id, hostId }, orderBy: SWEEP_RUN_ORDER, take: limit });
         return rows.map((r) => project(r as unknown as Row));
       });
       const key = appKeyCaller(ctx);
       if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: out.length });
       return out;
+    }),
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `hostSweepRuns` as a page. The same access refusals (HOST_NOT_FOUND, APP_NOT_FOUND and
+   * the host-key rules, through `requireKnownSweepHost`), the same rows in the same order, with the real total. The page
+   * clamps its size as every page does (a limit over 200 is 200, below 1 is 0): it refuses no size. A host key's read is
+   * recorded apart with `count` = the rows on this page.
+   */
+  hostSweepRunsPage: (_: unknown, a: { appRef: string; hostId: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
+    recordingRefusal(ctx, 'read', null, async () => {
+      const hostId = typeof a.hostId === 'string' ? a.hostId.trim() : '';
+      const { take, skip } = pageArgs(a);
+      const page = await withReadableApp(ctx, a.appRef, async (c, app) => {
+        await requireKnownSweepHost(c, app.id, hostId);
+        const where = { appId: app.id, hostId };
+        const total = await c.db.hostSweepRun.count({ where });
+        const rows = take === 0 ? [] : await c.db.hostSweepRun.findMany({ where, orderBy: SWEEP_RUN_ORDER, take, skip });
+        return pageEnvelope(rows.map((r) => project(r as unknown as Row)), total, skip);
+      }, false, undefined, { coherent: true });
+      const key = appKeyCaller(ctx);
+      if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: page.items.length });
+      return page;
     }),
 };
 

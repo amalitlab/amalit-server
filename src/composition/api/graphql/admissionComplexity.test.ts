@@ -46,14 +46,20 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.actionRegisterIndex", // #3287: pageArgs, default 20, cap 200; below the common 100, so omission overestimates.
   "Query.actionTickets",
   "Query.agentAssets",
+  "Query.agentModelGroupsPage", // #9341: pageArgs, default 20, cap 200.
+  "Query.agentProcessListPage", // #9341: pageArgs, default 20, cap 200.
   "Query.agentSchedules",
   "Query.agentSubscriptionsPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.agentTaskExternalIdChanges", // #4084: clampListTake with a floor of 1, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.agentTaskList", // #2421, #5284: limit applies only when phrase is present; default 3, cap 10.
+  "Query.agentTaskListPage", // #9341: pageArgs, default 20, cap 200.
+  "Query.agentTaskTreePage", // #9341: pageArgs, default 20, cap 200.
   "Query.agentTasks",
   "Query.agentTasksPage", // #2212 A3: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Query.agentTeamEvents",
   "Query.agentTeamEventsPage", // #3933: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Query.agentTeamHostsPage", // #9341: pageArgs, default 20, cap 200.
+  "Query.agentTickerSubscriptionsPage", // #9341: pageArgs, default 20, cap 200.
   "Query.agentWebhooks",
   "Query.agents",
   "Query.aiModelPrices",
@@ -68,6 +74,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.apps",
   "Query.assets",
   "Query.attachableMemories", // #5393: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Query.attendeeRegisterPage", // #9341: pageArgs, default 20, cap 200.
   "Query.automationApprovals",
   "Query.automationTeamSnapshotGrants", // #3350: pageTake default20/cap200; common omitted100 is conservative.
   "Query.calendarEvents",
@@ -75,6 +82,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.channelMessageSearch", // #2299: default 20, cap 50, scan 1,000 (teamChatSearch.ts); under the shared 100 default.
   "Query.channelMessages",
   "Query.channels",
+  "Query.chatAiConfigChoicesPage", // #9341: pageArgs, default 20, cap 200.
   "Query.chatHistory",
   "Query.chatHistoryPage", // #8376 (#2212 A4): pageTake, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.chatServedPrompts", // #2862: default 20, cap 200 (the field's own paging); under the shared 100 default.
@@ -82,6 +90,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.compiledPromptProvenance",
   "Query.connectionGrants",
   "Query.creditLedgerEntries",
+  "Query.dashboardWidgetDataPage", // #9341: pageArgs, default 20, cap 200.
   "Query.dashboardWidgetPresetsPage",
   "Query.dashboardWidgetsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.deletedAppsWithPiiAccessRecord", // #6737: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
@@ -89,6 +98,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.driveFiles",
   "Query.dueWakes",
   "Query.edges",
+  "Query.effectiveModelGroupsPage", // #9341: pageArgs, default 20, cap 200.
   "Query.exchangeConnectionsPage",
   "Query.exchangeFoldersPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.exchangeMessages",
@@ -102,6 +112,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.hostOperations",
   "Query.hostRegistrationsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.hostSweepRuns",
+  "Query.hostSweepRunsPage", // #9341: pageArgs, default 20, cap 200.
   "Query.hostWorkerView", // #6367: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.impersonationSessions",
   "Query.marketplaceAgents",
@@ -116,13 +127,17 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.memoryLocSegments",
   "Query.memoryMembers", // #6784: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.memoryNodes",
+  "Query.memoryUsageSummaryPage", // #9341: pageArgs, default 20, cap 200.
   "Query.myAgentSubscriptionsPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.myChannels", // #8888: first default 50, cap 200 (memberPage, MAX_PAGE).
   "Query.myChats",
   "Query.myChatsPage", // #2212 A3: pageArgs, default 20, cap 200.
   "Query.myGrants", // #3800: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.myHostLaunchConsents", // amalit-server#8996: limit, default 100, cap 500 (resolvers.hostLaunchConsent.ts); the common omitted bound 100 matches.
+  "Query.myHostLaunchConsentsPage", // #9341: pageArgs, default 20, cap 200.
+  "Query.myPasskeysPage", // #9341: pageArgs, default 20, cap 200.
   "Query.mySecretReadClients", // #3998: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Query.mySecretReadClientsPage", // #9341: pageArgs, default 20, cap 200.
   "Query.myUserApiKeysPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.nodeEdgeRemovals",
   "Query.nodeEdgeRemovalsPage", // #8609: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
@@ -134,6 +149,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.piiAccessRecords", // #6321: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.principalGrants",
   "Query.publicAgents",
+  "Query.questionLogsPage", // #9341: pageArgs, default 20, cap 200.
   "Query.questions",
   "Query.recoveryEdges",
   "Query.recoveryNodes",
@@ -142,6 +158,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.resendSenders",
   "Query.resolveAiServiceConfigsPage", // #8375 (#2213 S4): pageArgs, default 20, cap 200.
   "Query.scopes",
+  "Query.secretChangeRequestsPage", // #9341: pageArgs, default 20, cap 200.
   "Query.secretEvents", // #3997: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.secrets",
   "Query.sessions",
