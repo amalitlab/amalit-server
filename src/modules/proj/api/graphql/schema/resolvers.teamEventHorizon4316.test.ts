@@ -58,12 +58,14 @@ const lagLines = (spy: { mock: { calls: unknown[][] } }) =>
  * only "expected [ {…} ] to deeply equal []". Holders are read after the fact: a transaction of another database
  * that ended since is not listed (the commit race, #8569), which is itself the tell when the list is empty.
  */
-const expectLagLineCount = async (spy: { mock: { calls: unknown[][] } }, count: number, what: string): Promise<void> => {
+const expectLagLineCount = async (
+  spy: { mock: { calls: unknown[][] } }, count: number, what: string, holdersNow: () => Promise<string> = () => describeHorizonHolders(db),
+): Promise<void> => {
   const lines = lagLines(spy);
   if (lines.length === count) return;
-  throw new Error(
-    `${what}: expected ${count} team_events.horizon_lag line(s), got ${lines.length}: ${JSON.stringify(lines)}; holders now: ${await describeHorizonHolders(db)}`,
-  );
+  // #9367: the holders are a diagnostic. If reading them throws, say so in the message; the assertion it reports is still the error thrown.
+  const holders = await Promise.resolve().then(holdersNow).catch((error: unknown) => `(the holder lookup itself failed: ${error instanceof Error ? error.message : String(error)})`);
+  throw new Error(`${what}: expected ${count} team_events.horizon_lag line(s), got ${lines.length}: ${JSON.stringify(lines)}; holders now: ${holders}`);
 };
 
 /** #9306 capture: `probeErrorLines` must be empty; when it is not, the failure carries the rejected statements' messages. */
@@ -145,6 +147,23 @@ async function withHeldOpenTx(fn: (pg: Client) => Promise<void>): Promise<void> 
     await pg.end();
   }
 }
+
+describe('#9367 the lag-count diagnostic', () => {
+  const noLines = { mock: { calls: [] as unknown[][] } };
+  it('a throwing holder lookup does not replace the count assertion it reports', async () => {
+    const err = await expectLagLineCount(noLines, 1, 'the probe', () => Promise.reject(new Error('pool closed'))).then(() => null, (e: Error) => e);
+    expect(err?.message).toMatch(/^the probe: expected 1 team_events\.horizon_lag line\(s\), got 0: \[\]; holders now: \(the holder lookup itself failed: pool closed\)$/);
+  });
+  it('a holder lookup that throws before it returns a promise is noted the same way', async () => {
+    const err = await expectLagLineCount(noLines, 1, 'the probe', () => { throw new Error('sync'); }).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('(the holder lookup itself failed: sync)');
+  });
+  it('passes silently when the count is right, and reads no holders', async () => {
+    const holders = vi.fn(async () => 'x');
+    await expectLagLineCount(noLines, 0, 'quiet', holders);
+    expect(holders).not.toHaveBeenCalled();
+  });
+});
 
 describe('#4316 item 1: a stalled horizon becomes visible on one log line', () => {
   let log: ReturnType<typeof vi.spyOn>;

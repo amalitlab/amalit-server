@@ -1195,8 +1195,8 @@ export interface MemoryAccessRules {
     batch(ask: AccessAsk & { appId: string; userId: string; rows: readonly StrictOwnerHoldRow[] }): Promise<StrictOwnerHoldBatch>;
   };
   /**
-   * An App member's canonical holding (internal#5), reached by its owner under the `app_id` it is held in. NARROWS: a no
-   * refuses at that place; a yes lets the gate's next check run. The holding names no Agent whose authority it rests on
+   * An App member's canonical holding (internal#5), reached by its owner under the `app_id` it is held in. REPLACES: for a
+   * holding reached under its own App the rule's answer is the gate's answer, and nothing after it runs. The holding names no Agent whose authority it rests on
    * (its `user_memory_of_agent_id` is provenance), so the answer is the App's current one: see `licensed`.
    */
   memberHolding: AccessRuleKey<'member-holding-row', readonly ['read', 'write'], 'replaces'> & {
