@@ -1,5 +1,5 @@
 -- amalit-server#8922 (S2a): storage for registry mode. Additive only: three nullable users columns with no default and seven new tables; nothing refuses on data.
--- The unique index on users.identity_id is built over NULLs only.
+-- The unique index on users.identity_id indexes NULLs only; building it still scans users and blocks writes meanwhile.
 -- AlterTable
 ALTER TABLE "users" ADD COLUMN     "email_code_verified_at" TIMESTAMP(3),
 ADD COLUMN     "identity_id" TEXT,
@@ -108,16 +108,19 @@ CREATE INDEX "registry_pending_links_identity_id_idx" ON "registry_pending_links
 CREATE INDEX "registry_refused_links_identity_id_idx" ON "registry_refused_links"("identity_id");
 
 -- CreateIndex
+CREATE INDEX "registry_refused_links_existing_user_id_idx" ON "registry_refused_links"("existing_user_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "users_identity_id_key" ON "users"("identity_id");
 
 -- AddForeignKey
 ALTER TABLE "registry_receipts" ADD CONSTRAINT "registry_receipts_principal_id_fkey" FOREIGN KEY ("principal_id") REFERENCES "principals"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "registry_refused_links" ADD CONSTRAINT "registry_refused_links_existing_user_id_fkey" FOREIGN KEY ("existing_user_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "registry_refused_links" ADD CONSTRAINT "registry_refused_links_existing_user_id_fkey" FOREIGN KEY ("existing_user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "registry_link_targets" ADD CONSTRAINT "registry_link_targets_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "registry_link_targets" ADD CONSTRAINT "registry_link_targets_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 
 -- amalit-server#8922 (S2a): registry storage. Idempotent. Every existing `users` row has a NULL identity_id, so

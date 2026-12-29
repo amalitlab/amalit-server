@@ -12272,9 +12272,10 @@ model RegistryRefusedLink {
   resolvedAt     DateTime? @map("resolved_at")
   resolvedBy     String?   @map("resolved_by")
 
-  existingUser User @relation(fields: [existingUserId], references: [id])
+  existingUser User @relation(fields: [existingUserId], references: [id], onDelete: Cascade)
 
   @@index([identityId])
+  @@index([existingUserId])
   @@map("registry_refused_links")
 }
 
@@ -12284,7 +12285,7 @@ model RegistryLinkTarget {
   serverId  String   @map("server_id")
   createdAt DateTime @default(now()) @map("created_at")
 
-  user User @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, serverId])
   @@map("registry_link_targets")

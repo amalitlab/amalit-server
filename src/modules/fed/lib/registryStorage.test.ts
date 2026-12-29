@@ -124,6 +124,16 @@ describe('#8922 registry_receipts', () => {
 });
 
 describe('#8922 the other registry tables', () => {
+  it('deleting a user row deletes its refused links and link targets', async () => {
+    const u = await user('s2a-gone');
+    await db.registryRefusedLink.create({
+      data: { identityId: IDENTITY, existingUserId: u.id, issuerServer: 'us', hopCount: 1, proofMethod: 'email' },
+    });
+    await db.registryLinkTarget.create({ data: { userId: u.id, serverId: 'us' } });
+    await db.user.delete({ where: { id: u.id } });
+    expect([await db.registryRefusedLink.count(), await db.registryLinkTarget.count()]).toEqual([0, 0]);
+  });
+
   it('take their rows, and cleanDb empties them before the users they name', async () => {
     const u = await user('s2a-u');
     await db.registryClaim.create({ data: { reservation: 'token', name: 'alice', kind: 'user' } });
