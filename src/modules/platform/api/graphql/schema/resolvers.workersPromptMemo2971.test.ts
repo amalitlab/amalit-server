@@ -17,6 +17,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { composeWorkerPrompt } from './resolvers.worker.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
+import { expandRulesToMembers } from '../../../test/expandRules.js';
 import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -28,6 +29,7 @@ const adminCtx = (extra: Partial<Context> = {}) => ctxOf(admin.id, extra);
 
 const cast = async (name: string) => {
   const made = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name }, adminCtx());
+  await expandRulesToMembers(db); // #8887: a cast joins the default Channel only; the rule that registers it elsewhere makes its member row
   return db.worker.findUniqueOrThrow({ where: { id: made.id } });
 };
 const page = (ctx: Context, extra: Record<string, unknown> = {}) => Q.workers({}, { appRef: app.id, limit: 200, ...extra }, ctx);
@@ -118,6 +120,7 @@ describe('#2971 parity: every item of the page equals its single read', () => {
     await serveAgentBootPrompt(db, mine.id, 'PRIVATE {{worker.name}}');
     await db.appAgent.create({ data: { appId: app.id, agentId: mine.id } });
     const w = await db.worker.create({ data: { id: generateId(), appId: app.id, agentId: mine.id, name: 'Priv', slug: 'priv', signature: 's', trailer: 't', role: 'private' } });
+    await expandRulesToMembers(db); // #8887
     const first = await expectParity(adminCtx());
     expect(first.Priv?.text).toBeNull();
     expect(first.Ada?.text).toContain('SHARED Ada');
