@@ -18,7 +18,8 @@ import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
 import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { memoryTakenAmong } from '../../../lib/memorySlugProbes.js';
-import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
+import { ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../../../../auth/lib/registry/claimedRoot.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import {
   ensureCurrentNodeRevisionInTransaction,
@@ -2155,20 +2156,27 @@ export const memoryMutations = {
         // Handle is NOT NULL (spec 047). This magic-link-provisioned app
         // end-user gets a RANDOM handle — addressed by (externalAppId,
         // externalId), not by handle.
-        const appUserHandle = await generateUniqueHandle(ctx.db);
-        user = await ctx.db.$transaction(async (tx) => {
-          const u = await tx.user.create({
-            data: {
-              externalAppId: ctx.appId,
-              externalId: externalUserId,
-              identityProvider: 'APP',
-              handle: appUserHandle,
-              createdBy: ctx.appId,
-            },
-          });
-          await ensureUserPrincipal(tx, u); // #692: pool principal
-          return u;
-        });
+        // amalit-server#8925 (S3c): the random handle is reserved at the registry too, and the transaction confirms it as its last
+        // statement (a no-op on an island). App users are claimed as they are (P-26): no temporary handle.
+        const appUserClaim = await reserveGeneratedHandle(ctx.db, {});
+        user = await withClaimedRoot(
+          ctx.db,
+          appUserClaim,
+          async (tx, claimed) => {
+            const u = await tx.user.create({
+              data: {
+                externalAppId: ctx.appId,
+                externalId: externalUserId,
+                identityProvider: 'APP',
+                handle: claimed.name,
+                createdBy: ctx.appId,
+              },
+            });
+            const principalId = await ensureUserPrincipal(tx, u); // #692: pool principal
+            return { value: u, minted: principalId ? { kind: 'user' as const, userId: u.id, principalId } : null };
+          },
+          { regenerate: () => reserveGeneratedHandle(ctx.db, {}) },
+        );
       }
 
       // Rewrite the URN from anon → user
