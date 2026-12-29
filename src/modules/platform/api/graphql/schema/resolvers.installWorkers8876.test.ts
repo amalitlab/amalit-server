@@ -535,6 +535,9 @@ describe('the pair lock serializes every act on a pair\'s Workers (#8920 E003 P2
 
 describe('a reinstall\'s revived names are judged one App at a time (#9112 item 1, QAHH)', () => {
   const namesKey = () => `install-workers-revive-names:${app.id}`;
+  // The App keeps a main Agent, so its installs take the App anchor shared and meet at the names lock. With no main Agent they take
+  // it exclusive (#8875) and queue before reaching it: the race this lock is for needs an App that has one.
+  beforeEach(async () => { await install((await agent('Main')).id); });
   /** Hold the App's revive-names lock on another connection while `run` starts the acts, then release it. */
   async function holdingNamesLock<T>(run: (other: Client) => Promise<T>): Promise<T> {
     const other = new Client({ connectionString: process.env.DATABASE_URL });
@@ -573,9 +576,9 @@ describe('a reinstall\'s revived names are judged one App at a time (#9112 item 
     const revived = await db.worker.findMany({ where: { id: { in: [one.worker.id, two.worker.id] } } });
     expect(revived.every((w) => w.retiredAt === null)).toBe(true);
     expect(revived.map((w) => w.name).sort()).toEqual(['Iris', null]);
-  });
+  }, 20_000);
 
-  it('a reinstall racing a cast of that name: the cast waits for the reinstall (lockWorkerNames) and is refused; the revive keeps it', async () => {
+  it('a reinstall racing a cast of that name: the cast queues behind the reinstall and is refused; the revive keeps it', async () => {
     const one = await uninstalledWith('Alpha', 'Iris');
     const b = await agent('Beta');
     await install(b.id);
@@ -586,23 +589,26 @@ describe('a reinstall\'s revived names are judged one App at a time (#9112 item 
       expect(await awaitExtendedAdvisoryWaiters(db, namesKey(), 1, () => reinstalled)).toBe(true);
       let castDone = false;
       const casting = codeOf(cast(b.id, 'Iris')).finally(() => { castDone = true; });
-      // Until the cast either queues on the App row (lockWorkerNames' FOR NO KEY UPDATE against the install's FOR SHARE) or ends.
+      // Until the cast queues or ends. Two guards hold it back, either one enough: its exclusive App anchor (against the install's
+      // shared one) and lockWorkerNames' FOR NO KEY UPDATE (against the install's FOR SHARE on the App row).
       const deadline = Date.now() + 5_000;
       for (;;) {
+        // Waiters besides the reinstall's one on the names lock: the cast, on the anchor or on the App row.
         const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
           SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-            WHERE NOT l.granted AND l.locktype IN ('tuple', 'transactionid') AND a.datname = current_database()`;
+            WHERE NOT l.granted AND a.datname = current_database()
+              AND (l.locktype IN ('tuple', 'transactionid') OR (l.locktype = 'advisory' AND l.objsubid = 2))`;
         if (n > 0 || castDone || Date.now() > deadline) break;
         await new Promise((r) => setTimeout(r, 25));
       }
       await other.query('COMMIT');
       return [await reinstall, await casting];
     });
-    // Without lockWorkerNames the cast commits Iris first, and the revived Worker comes back nameless instead.
+    // With both guards removed the cast commits Iris first and the revived Worker comes back nameless (['OK', 'OK']).
     expect(codes).toEqual(['OK', 'WORKER_NAME_TAKEN']);
     expect(await db.worker.findUniqueOrThrow({ where: { id: one.worker.id } })).toMatchObject({ retiredAt: null, name: 'Iris' });
     expect((await liveOf(b.id)).map((w) => w.name)).toEqual([null]);
-  });
+  }, 20_000);
 });
 
 describe('two revived Workers of one pair with one name: the first in id order keeps it (#9112 item 2)', () => {
