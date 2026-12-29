@@ -161,8 +161,20 @@ const ADD_PRIVATE = 'Only Workers, or the owner, may be added to a Channel in a 
 const channelNoMatch = () => memberCode('CHANNEL_NOT_FOUND', 'No match for channelRef.');
 
 /** The Channel moved to another memory (a merge) between the gate and the lock: the door starts again on its new host. */
-class HostMoved extends Error {}
+class HostMoved extends Error {
+  override name = 'HostMoved';
+}
+/**
+ * A merge moves a Channel once, so a second attempt lands on its new host; the bound only stops a loop if a Channel were moved
+ * on every attempt. Each attempt runs the door's gate and checks again in full (`open`, then `prepare`).
+ */
 const MAX_HOST_ATTEMPTS = 3;
+
+/** What a door's checks answer: the person whose `users` row the insert's foreign key will share (none for a Worker), and the write. */
+type PreparedAdd = {
+  personId: string | null;
+  write: (tx: Prisma.TransactionClient, host: Host) => Promise<ChannelMember>;
+};
 
 /**
  * #9401 (refs #9191, #8892): the write of every member add, under the lock a merge's and a transfer's member recheck holds,
@@ -173,7 +185,18 @@ const MAX_HOST_ATTEMPTS = 3;
  *
  * So the add takes the host's structure key, then the memory row FOR SHARE: the existing order (structure key, memory
  * row, then a path lock) of `deleteMemory` and the post (#9191 item 1). It takes no path lock, so a post in flight (row
- * FOR SHARE, then `<loc>:messages`) does not hold it up. Under the locks it judges again what those acts change: the
+ * FOR SHARE, then `<loc>:messages`) does not hold it up.
+ *
+ * A person's add also takes that person's `users` row FOR KEY SHARE, after the structure key and before the memory row
+ * (Leander's LOCAL F1 on #9414). The member insert's foreign key takes that share anyway; taken last it closed a cycle with a
+ * transfer to that same person, which locks the destination `users` row FOR UPDATE before the memory row (`lockDestinationRoot`,
+ * then `afterLock`): the add held the memory row and waited for the user, the transfer held the user and waited for the
+ * memory (40P01). Taken first, the add waits for the user before it holds the memory row. A Worker's insert shares a
+ * `workers` row, which no transfer or merge locks.
+ *
+ * The memory row is taken FOR SHARE and must never be taken in a stronger mode here: doors such as `deleteChat` and
+ * `withAuthorizedMemoryTx` hold memories FOR SHARE before they take the structure key, and only a share is compatible
+ * with them (Rico's SECURITY P3-2 on #9414). Under the locks it judges again what those acts change: the
  * Channel is still live and still in that memory, and the host's class and owner (`write` gets them). An act that wins
  * the lock first is seen; an add that wins it first is seen by the act's recheck, which refuses.
  *
@@ -183,19 +206,27 @@ const MAX_HOST_ATTEMPTS = 3;
 async function addUnderHostLocks(
   ctx: Context,
   open: () => Promise<Gate>,
-  prepare: (gate: Gate) => Promise<(tx: Prisma.TransactionClient, host: Host) => Promise<ChannelMember>>,
+  prepare: (gate: Gate) => Promise<PreparedAdd>,
 ): Promise<ChannelMember> {
   for (let attempt = 1; ; attempt++) {
     const gate = await open();
-    const write = await prepare(gate);
+    const { personId, write } = await prepare(gate);
     try {
       return await ctx.db.$transaction(async (tx) => {
         await lockMemoryStructure(tx, gate.memoryId);
+        if (personId) {
+          const person = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${personId} FOR KEY SHARE`;
+          // Gone since the door resolved them (an erasure): the same answer the door gives a ref that names nobody.
+          if (person.length === 0) throw memberCode('USER_NOT_FOUND', 'No match for userRef.');
+        }
         const [host] = await tx.$queryRaw<{ class: string; user_id: string | null; deleted_at: Date | null }[]>`
           SELECT class::text AS class, user_id, deleted_at FROM memories WHERE id = ${gate.memoryId} FOR SHARE`;
         const channel = await tx.channel.findUnique({ where: { id: gate.channelId }, select: { memoryId: true, deletedAt: true } });
-        if (!host || host.deleted_at || !channel || channel.deletedAt) throw channelNoMatch();
+        if (!channel || channel.deletedAt) throw channelNoMatch();
+        // Before the host's own state: a merge that moved the Channel may since have deleted its old host (LOCAL F3), and the
+        // Channel is then judged on its new one, not answered as gone.
         if (channel.memoryId !== gate.memoryId) throw new HostMoved();
+        if (!host || host.deleted_at) throw channelNoMatch();
         return write(tx, { class: host.class, userId: host.user_id });
       }, { timeout: 60_000, maxWait: 15_000 });
     } catch (e) {
@@ -301,9 +332,12 @@ export const channelMemberMutations = {
         throw memberCode('CHANNEL_MEMBER_WRITE_REQUIRED', 'Only someone who may write the host memory may join this Channel.');
       }
       // QAMC = no (#9244): a removed person may come back by themself; the block is deferred (ensureChannelMember).
-      return async (tx, host) => {
-        refusePrivateHost(host, userId, JOIN_PRIVATE);
-        return ensureChannelMember(tx, gate, { userId }, { canPost: true, addedBy: userId });
+      return {
+        personId: userId,
+        write: async (tx, host) => {
+          refusePrivateHost(host, userId, JOIN_PRIVATE);
+          return ensureChannelMember(tx, gate, { userId }, { canPost: true, addedBy: userId });
+        },
       };
     });
   },
@@ -343,8 +377,12 @@ export const channelMemberMutations = {
         const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true } });
         // Plan 4.4: a Worker the licence filter hides is one the caller cannot name.
         if (!(await workerLicenceFilter(ctx.db)(row))) throw workerNotFound(args.workerRef);
-        // A Worker may be a member in a private memory (D-004); it still writes under the locks, as every add does.
-        return (tx) => ensureChannelMember(tx, gate, { workerId: row.id }, { notify, canPost: args.canPost ?? true, addedBy: callerId });
+        // D-004 limits persons only: a Worker may be a member in a private memory, so nothing about the host is judged again
+        // for it (BLIND F5). It still writes under the locks, as every add does.
+        return {
+          personId: null,
+          write: (tx) => ensureChannelMember(tx, gate, { workerId: row.id }, { notify, canPost: args.canPost ?? true, addedBy: callerId }),
+        };
       }
       const userRef = args.userRef!.trim();
       let userId: string;
@@ -362,9 +400,12 @@ export const channelMemberMutations = {
       if (theirCanPost === null) throw memberCode('FORBIDDEN', 'That person cannot read the host memory, so they cannot be a member.');
       // QAMC = no (#9244, Victor's FIT 1): adding yourself after a removal brings you back, as joining does, the worker
       // session's holder included; the block is deferred (ensureChannelMember).
-      return async (tx, host) => {
-        refusePrivateHost(host, userId, ADD_PRIVATE);
-        return ensureChannelMember(tx, gate, { userId }, { notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId });
+      return {
+        personId: userId,
+        write: async (tx, host) => {
+          refusePrivateHost(host, userId, ADD_PRIVATE);
+          return ensureChannelMember(tx, gate, { userId }, { notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId });
+        },
       };
     });
   },

@@ -71,7 +71,9 @@ export async function ensureChannelMember(
     });
     return db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
   }
-  // Two joins at once: the unique decides, and the second answers with the first's row.
+  // Two joins at once: the unique decides, and the second answers with the first's row. The table's only unique keys are the
+  // id (generated here, never given) and the two participant pairs, so the only insert this skips is the participant's own
+  // row, which the read below then finds (BLIND F2).
   await db.channelMember.createMany({
     data: [{
       channelId: head.channelId,
