@@ -9,7 +9,8 @@
  * would go on creating v1 requests after a boot-time step (Xabat's order on #8365). Hand-run under its own register grant through
  * `scripts/db/end-pre-v2-grant-signing-requests-8365.ts`.
  *
- * The run refuses, writing nothing, when any one-grant v1 request was created at or after `flipDeployedAt` (the time the flip's
+ * The run refuses, writing nothing, when `flipDeployedAt` is after the database's now (#9282 BLIND P2-1: such a time would turn
+ * the next check off), and when any one-grant v1 request was created at or after `flipDeployedAt` (the time the flip's
  * deploy finished): an old image was still creating them, so ending today's would leave tomorrow's. Selection items carry the
  * selection tags and are untouched (v2 is one-grant only); v2 and ended requests are untouched. One transaction: the grants of the
  * candidates are locked first, in id order, then their requests are ended, the house lock order (grant, then request) that
@@ -31,6 +32,17 @@ export class OldImageStillCreatesV1Error extends Error {
   }
 }
 
+/**
+ * #9282 BLIND P2-1: the flip time given is after the database's now. Such a time makes the created-since-flip check match nothing,
+ * so the run's one safeguard would be off; a typo in the year or a wrong zone is refused instead. Nothing was written.
+ */
+export class FlipTimeInFutureError extends Error {
+  constructor() {
+    super('the flip deploy time is after the database\'s now');
+    this.name = 'FlipTimeInFutureError';
+  }
+}
+
 export interface EndPreV2GrantRequestsResult {
   applied: boolean;
   /** Open one-grant v1 requests found. */
@@ -42,6 +54,8 @@ export interface EndPreV2GrantRequestsResult {
 }
 
 const LOCK_TIMEOUT = '5s';
+/** #9282 BLIND P3-1: the interactive transaction's own limit, well above the lock wait, so a slow run fails on a lock, never on Prisma's 5s default. */
+const TRANSACTION_TIMEOUT_MS = 60_000;
 
 export async function endOpenPreV2GrantSigningRequests(
   db: PrismaClient,
@@ -52,6 +66,9 @@ export async function endOpenPreV2GrantSigningRequests(
   return db.$transaction(async (tx) => {
     // A bounded wait: a request or grant held by a live ceremony fails this run (rerun it), never the person's act.
     await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`);
+    const [clock] = await tx.$queryRaw<Array<{ future: boolean }>>`
+      SELECT (${flipAt}::timestamptz AT TIME ZONE 'UTC') > hadron_signing_now() AS future`;
+    if (clock!.future) throw new FlipTimeInFutureError();
     const [since] = await tx.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM grant_signing_requests
        WHERE selection_id IS NULL AND payload_version = ANY(${tags}::text[])
@@ -76,5 +93,5 @@ export async function endOpenPreV2GrantSigningRequests(
     const expired = ended.filter((r) => r.state === 'expired').length;
     if (stale + expired !== ended.length) throw new Error('a v1 request ended in a state other than stale or expired');
     return { applied: true, candidates: ended.length, stale, expired };
-  });
+  }, { timeout: TRANSACTION_TIMEOUT_MS });
 }

@@ -7,17 +7,18 @@
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/end-pre-v2-grant-signing-requests-8365.ts --flip-deployed-at <ISO time> --apply
  *
  * `--flip-deployed-at` is the time the flip's deploy finished (its last old pod stopped). A one-grant v1 request created at or
- * after it means an old image was still creating them: the run refuses and writes nothing. Run as the OWNER under a register
+ * after it means an old image was still creating them: the run refuses and writes nothing. A time after the database's now is
+ * refused too (it would make that check match nothing). Run as the OWNER under a register
  * grant, never on the strength of this file or the PR that adds it (AGENTS.md, "Production database"). Without `--apply` it
  * counts and writes nothing. With it, one transaction ends them (`endOpenPreV2GrantSigningRequests`); a second run ends nothing.
  * Output is counts only, never an id.
  *
- * Exit codes: 0 ok (dry run or applied), 1 refused (v1 still being created) or failed, nothing written; 2 usage.
+ * Exit codes: 0 ok (dry run or applied), 1 refused (v1 still being created, or a future flip time) or failed, nothing written; 2 usage.
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
 import {
-  endOpenPreV2GrantSigningRequests, OldImageStillCreatesV1Error,
+  endOpenPreV2GrantSigningRequests, FlipTimeInFutureError, OldImageStillCreatesV1Error,
 } from '../../src/modules/platform/lib/signing/endPreV2GrantRequests.js';
 
 const TAG = 'db.grant_signing_v1_end';
@@ -49,7 +50,9 @@ export async function main(argv: readonly string[], io: EndPreV2ToolIo): Promise
   } catch (e) {
     io.log(e instanceof OldImageStillCreatesV1Error
       ? `${TAG}.refused: created_since_flip=${e.createdSinceFlip}; an image that creates v1 requests was still running after --flip-deployed-at; nothing was written`
-      : `${TAG}.failed: ${e instanceof Error ? e.name : 'unknown'}; nothing was written`);
+      : e instanceof FlipTimeInFutureError
+        ? `${TAG}.refused: flip_deployed_at_in_future; --flip-deployed-at is after the database's now (check the year and the Z); nothing was written`
+        : `${TAG}.failed: ${e instanceof Error ? e.name : 'unknown'}; nothing was written`);
     return 1;
   } finally {
     await db.$disconnect().catch(() => undefined);
