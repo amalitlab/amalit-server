@@ -14,9 +14,16 @@ import { TYPEDEFS_PATHS, scanClaims, staticTypeDefs } from './audit-sdl-claims23
 
 const root = join(__dirname, '..');
 const script = join(root, 'scripts/audit-sdl-claims2301.mjs');
-const audit = (cwd: string, ref: string) => spawnSync(process.execPath, [script, ref], { cwd, encoding: 'utf8', maxBuffer: 256 << 20 });
+// `spawnSync` blocks the worker, so vitest's own timeout cannot fire while a child runs: a hung audit would hang the file. The child gets its
+// own limit, under the describe's 30 s, so a hang is killed and the assertions on its exit status fail.
+const audit = (cwd: string, ref: string) => spawnSync(process.execPath, [script, ref], { cwd, encoding: 'utf8', maxBuffer: 256 << 20, timeout: 25_000 });
 
-describe('#6160 SDL claims audit: both layouts', () => {
+// #9379: an explicit budget, on the describe. Three tests here do real process work with `spawnSync` (the HEAD audit; the 1 MiB SDL,
+// three `git` and one audit; the pre-move test, six `git` and two audits, each audit a cold `node` that loads typescript and graphql).
+// Idle cost: 576 ms for the slowest, about 450 ms for the 1 MiB test. On a saturated CI shard the pre-move test took 5568 ms, over the
+// 5 s default, because every spawned process started slowly (process start-up, not compute). 30 s is about 50 times the idle cost of the
+// slowest test and still far below a hang: a ceiling, not a mask (the assertions are untouched; a hung audit is killed at 25 s by its own spawn limit and fails).
+describe('#6160 SDL claims audit: both layouts', { timeout: 30_000 }, () => {
   it('at this checkout\'s HEAD it audits the whole SDL: every module\'s part, the interpolated constants filled in', () => {
     const r = audit(root, 'HEAD');
     expect(r.status, r.stderr).toBe(0);

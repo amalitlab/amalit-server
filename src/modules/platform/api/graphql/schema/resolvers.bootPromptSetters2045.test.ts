@@ -119,7 +119,7 @@ describe('#2045 8b setters', () => {
     const f = await fixture();
     const owner = await setters[field](f, nodeFor(f, field).id, ctxOf(f.admin.id));
     const ref = await (resolvers as any)[typeOf[field]].bootPromptRef(owner, {}, ctxOf(f.admin.id));
-    expect(ref).toMatch(/^hrn:node:.*boot.*compiled/);
+    expect(ref).toMatch(/^ama:node:.*boot.*compiled/);
     expect(await storedId(f, field)).toBe(nodeFor(f, field).id);
     await setters[field](f, null, ctxOf(f.admin.id));
     expect(await storedId(f, field)).toBeNull();

@@ -4,6 +4,7 @@ import { revisionStateHashRefreshMarker } from '../../core/lib/nodeRevisionSnaps
 import { splitObjectStore, stageSplitObject, type SplitObjectStore } from './memberSplitObjects.js';
 import { buildStorageKey } from '../../core/lib/asset/storageKey.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { inEachCurrentScheme } from '../../../shared/lib/urnScheme.js';
 import { mintMemoryUrnV2 } from '../../core/lib/mintMemoryUrnV2.js';
 import { participantAppWhere } from '../lib/auth/appParticipation.js';
 import { isAgentInstalledAndLicensed } from '../lib/appAgent.js';
@@ -12,6 +13,7 @@ import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
 import { resyncDerivedIncludesForNodes } from '../../core/lib/includes/writeIncludes.js';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { buildMemberSplitManifest, splitProofHash, splitRowSetHash, normalizedSplitProofs, type SplitInventory, type SplitProof, type SplitManifest } from './appMemberSplitManifest.js';
+import { setMemoryShare, removeMemoryShare } from '../../core/lib/memoryShareCopy.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { memberHoldingTenant } from '../lib/appMemberHolding.js';
 import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
@@ -96,18 +98,21 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // that it contains no reference. Such an asset group stays BLOCKED.
   const sourceAssets=assets.filter(a=>sourceIds.includes(a.memoryId??''));
   const sourceAssetIds=sourceAssets.map(a=>a.id);
-  const sourceAssetUrns=sourceAssets.map(a=>emitAssetUrnV2(sources.find(m=>m.id===a.memoryId)!.urn,a.id));
+  // A reference stored before the server wrote `ama:` (#7852) is spelled `hrn:`: look for every current spelling of each asset's URN.
+  const sourceAssetUrnSets=sourceAssets.map(a=>inEachCurrentScheme(emitAssetUrnV2(sources.find(m=>m.id===a.memoryId)!.urn,a.id)));
+  const censusAssetIds=sourceAssets.flatMap((a,i)=>sourceAssetUrnSets[i].map(()=>a.id));
+  const sourceAssetUrns=sourceAssetUrnSets.flat();
   const referencesAsset=(node:{data:unknown;content?:string|null;abstract?:string|null},asset:typeof sourceAssets[number])=>{
     const data=node.data as {asset?:{id?:unknown};assetId?:unknown}|null;
-    const urn=sourceAssetUrns[sourceAssetIds.indexOf(asset.id)];
+    const urns=sourceAssetUrnSets[sourceAssetIds.indexOf(asset.id)];
     return data?.asset?.id===asset.id || data?.assetId===asset.id ||
-      node.content?.includes(urn) || node.abstract?.includes(urn) || JSON.stringify(node.data)?.includes(urn);
+      urns.some(urn=>node.content?.includes(urn) || node.abstract?.includes(urn) || JSON.stringify(node.data)?.includes(urn));
   };
   // Foreign bodies stay in PostgreSQL unless an explicit foreign key verifies.
   const referenceCensus=sourceAssets.length?await tx.$queryRaw<Array<{id:string;memoryId:string;isEncrypted:boolean;assetId:string|null;flatAssetId:string|null;urnAssetIds:string[];dataHash:string}>>`
     SELECT n.id, n.memory_id AS "memoryId", m.is_encrypted AS "isEncrypted",
       n.data #>> '{asset,id}' AS "assetId", n.data ->> 'assetId' AS "flatAssetId",
-      ARRAY(SELECT ref.asset_id FROM unnest(${sourceAssetIds}::text[],${sourceAssetUrns}::text[]) AS ref(asset_id,urn)
+      ARRAY(SELECT ref.asset_id FROM unnest(${censusAssetIds}::text[],${sourceAssetUrns}::text[]) AS ref(asset_id,urn)
         WHERE strpos(coalesce(n.content,''),ref.urn)>0 OR strpos(coalesce(n.abstract,''),ref.urn)>0 OR strpos(coalesce(n.data::text,''),ref.urn)>0) AS "urnAssetIds",
       encode(sha256(convert_to(jsonb_build_object('data',n.data,'content',n.content,'abstract',n.abstract)::text,'UTF8')),'hex') AS "dataHash"
     FROM nodes n JOIN memories m ON m.id=n.memory_id
@@ -144,9 +149,11 @@ async function collect(tx:Tx,input:SplitGroupInput){
     readableForeign.add(memory.id);
   }
   const opaqueReferences=opaqueCandidates.filter(n=>!readableForeign.has(n.memoryId));
-  const [shares,configs]=await Promise.all([
-    tx.memoryShare.findMany({where:{memoryId:{in:sourceIds}}}),
+  const holdingIds=memories.filter(m=>m.appMemberHolding).map(m=>m.id);
+  const [shares,configs,destShares]=await Promise.all([
+    tx.memoryShare.findMany({where:{memoryId:{in:sourceIds}},orderBy:[{memoryId:'asc'},{granteeId:'asc'}]}),
     tx.memoryConfig.findMany({where:{memoryId:{in:sourceIds}}}),
+    tx.memoryShare.findMany({where:{memoryId:{in:holdingIds}},orderBy:[{memoryId:'asc'},{granteeId:'asc'}]}),
   ]);
   const comments=await tx.commentMeta.findMany({where:{OR:[{targetNodeId:{in:nodeIds}},{nodeId:{in:nodeIds}}]}});
   const channelIds=channels.map(c=>c.id);
@@ -216,7 +223,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
   }
   // Canonical rows participate in the proof even though they are not legacy
   // sources. Existing contents, destinations and dependents cannot drift unseen.
-  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
+  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,destShares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
   const participation=await participantAppWhere(tx,{userId:input.ownerUserId},{includeMemberships:true});
   const eligibleApps=participation?await tx.app.findMany({where:{AND:[participation],id:{in:manifest.appIds},deletedAt:null,uninstalledAt:null},select:{id:true}}):[];
@@ -235,7 +242,68 @@ async function collect(tx:Tx,input:SplitGroupInput){
   for(const asset of sourceAssets)if(asset.deletedAt)block('DELETED_ASSET_DISPOSITION_REQUIRED',[asset.id]);
   if(externalReferences.length || decryptedForeignReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',[...new Set([...externalReferences,...decryptedForeignReferences].map(n=>n.id))]);
   if(opaqueReferences.length)block('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED',sourceAssets.map(a=>a.id));
-  if(shares.length)block('SOURCE_SHARE_DISPOSITION_REQUIRED',sourceIds);
+  // QAKP "creating" + QANW "nobody sees more than before" (cor:cht:010:02): a share of an old memory is a candidate only on
+  // the memory of the App that created it. An App has ONE new memory per person, so the person keeps a share on it only when
+  // EVERY old memory that lands there (nodes, files, files copied in), and the existing App memory when it has content or
+  // its own share, was shared with that person and the share is live now. Different terms narrow it (the lower role, the
+  // earlier end time; an ended share is carried as ended, cor:dmo:060:08). Otherwise the share is dropped: the split goes through and the
+  // owner can share again. A private memory or another organization's memory takes no share. The preview lists every decision.
+  const roleRank:Record<string,number>={reader:0,writer:1};
+  const candidates=new Map<string,{appId:string;granteeId:string;fromSources:string[]}>();
+  for(const s of shares){
+    const creating=input.proofs.find(p=>p.sourceMemoryId===s.memoryId)?.provenance.creatingApp;
+    const appId=creating?.appId && creating.evidenceRef?creating.appId:undefined;
+    if(!appId)continue; // CREATING_APP_DISPOSITION_REQUIRED already blocks this group
+    const key=`${appId}:${s.granteeId}`;
+    if(!candidates.has(key))candidates.set(key,{appId,granteeId:s.granteeId,fromSources:[]});
+    candidates.get(key)!.fromSources.push(s.memoryId);
+  }
+  for(const d of destShares){
+    const holding=memories.find(m=>m.id===d.memoryId);
+    if(!holding?.appId || !manifest.appIds.includes(holding.appId))continue;
+    const key=`${holding.appId}:${d.granteeId}`;
+    if(!candidates.has(key))candidates.set(key,{appId:holding.appId,granteeId:d.granteeId,fromSources:[]});
+  }
+  for(const [,c] of [...candidates].sort(([x],[y])=>x.localeCompare(y))){
+    const holding=memories.find(m=>m.appMemberHolding && m.appId===c.appId);
+    const holdingRow=holding?destShares.find(d=>d.memoryId===holding.id && d.granteeId===c.granteeId):undefined;
+    const holdingHasContent=!!holding && (nodes.some(n=>n.memoryId===holding.id) || assets.some(a=>a.memoryId===holding.id));
+    const landing=[...new Set<string>([...c.fromSources,
+      ...manifest.nodes.filter(n=>n.appId===c.appId).map(n=>n.sourceMemoryId),
+      ...manifest.assets.filter(x=>x.appId===c.appId).map(x=>x.sourceMemoryId),
+      ...manifest.assetCopies.filter(x=>x.appId===c.appId).map(x=>x.sourceMemoryId)])].sort();
+    // Nothing arrives in an existing App memory and no old memory is shared into it: its shares stay exactly as they are.
+    if(!c.fromSources.length && !landing.length)continue;
+    const memberRows=landing.map(id=>shares.find(x=>x.memoryId===id && x.granteeId===c.granteeId));
+    if(holding && (holdingHasContent || holdingRow))memberRows.push(holdingRow);
+    let reason:string|undefined;
+    if(memberRows.some(r=>!r))reason='NOT_SHARED_BY_ALL';
+    // The tenant and encryption of the new memory come from the same sources the apply step uses (nodes or the creating App).
+    const assigned=sources.filter(s=>manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===c.appId) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===c.appId));
+    if(!reason && (assigned.some(s=>s.isEncrypted) || holding?.isEncrypted || holding?.class==='private'))reason='PRIVATE_MEMORY';
+    if(!reason){
+      const app=await tx.app.findUnique({where:{id:c.appId},select:{organizationId:true,ownerUserId:true}});
+      const origin=assigned[0]??sources[0];
+      // A tenant that cannot be read means no share, never a thrown preview.
+      const destOrg=holding?holding.organizationId:(app && origin.userMemoryOfAgentId?await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId).then(x=>x.organizationId,()=>undefined):undefined);
+      if(destOrg===undefined)reason='TENANT_UNREADABLE';
+      else if(landing.some(id=>sources.find(s=>s.id===id)?.organizationId!==destOrg))reason='OTHER_ORGANIZATION';
+    }
+    const droppedAppIds=[...new Set(manifest.nodes.filter(n=>c.fromSources.includes(n.sourceMemoryId) && n.appId!==c.appId).map(n=>n.appId))].sort();
+    if(reason){
+      manifest.shares.push({appId:c.appId,granteeId:c.granteeId,outcome:'dropped',reason,role:null,endsAt:null,grantorId:null,sourceMemoryIds:landing.filter(id=>c.fromSources.includes(id)),droppedAppIds});
+      continue;
+    }
+    const rows=memberRows as typeof shares;
+    const role=rows.reduce((lo,r)=>roleRank[r.role]<roleRank[lo]?r.role:lo,rows[0].role);
+    const ends=rows.map(r=>r.endsAt);
+    const endsAt=ends.some(e=>e===null)&&ends.every(e=>e===null)?null:ends.filter((e):e is Date=>e!==null).reduce((lo,e)=>e<lo?e:lo);
+    const same=rows.every(r=>r.role===role && (r.endsAt?.getTime()??null)===(endsAt?.getTime()??null));
+    manifest.shares.push({appId:c.appId,granteeId:c.granteeId,outcome:same?'kept':'narrowed',reason:undefined,role,endsAt:endsAt?endsAt.toISOString():null,grantorId:rows[0].grantorId,sourceMemoryIds:landing.filter(id=>c.fromSources.includes(id)),droppedAppIds});
+  }
+  manifest.shares.sort((a,b)=>a.appId.localeCompare(b.appId) || a.granteeId.localeCompare(b.granteeId));
+  // The decisions belong to the proof, so what the preview showed is what the apply writes.
+  if(manifest.shares.length)manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,shareDecisions:manifest.shares});
   if(configs.length)block('SOURCE_CONFIG_DISPOSITION_REQUIRED',sourceIds);
   for(const s of sources){
     if(s.source || s.schema || s.requiresLicense || s.listedOnMarketplace)block('SOURCE_POLICY_DISPOSITION_REQUIRED',[s.id]);
@@ -264,7 +332,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if((n.nodeType==='chat' || data?.scope==='private') && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
   }
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
-  return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments};
+  return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments,shares,destShares};
 }
 
 /** Offline metadata-only output. Read-only preview decrypts only with explicitly supplied verified keys. */
@@ -350,6 +418,17 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       destinations.set(appId,target);
     }
     await input.onStage?.('destinations',tx);
+    // The share half (QAKP "creating", QANW): the decision of the plan, written under the same locks. A share that is kept or
+    // narrowed lands on the creating App's memory on the carried terms (an existing row is set to them); a dropped share
+    // leaves no row there, an existing row of that person included (what lands on the memory was not all shared with them).
+    for(const s of m.shares){
+      const target=destinations.get(s.appId)!;
+      if(s.outcome==='dropped')await removeMemoryShare(tx,target.id,s.granteeId);
+      else{
+        const source=state.shares.find(x=>x.memoryId===s.sourceMemoryIds[0] && x.granteeId===s.granteeId) ?? state.destShares.find(x=>x.granteeId===s.granteeId && destinations.get(s.appId)?.id===x.memoryId)!;
+        await setMemoryShare(tx,target.id,{granteeId:s.granteeId,grantorId:s.grantorId!,role:s.role as 'reader'|'writer',endsAt:s.endsAt?new Date(s.endsAt):null,createdAt:source.createdAt,createdBy:source.createdBy});
+      }
+    }
     // R203: exactly the reviewed cross-App set, in the same rollback boundary.
     const removed=await tx.edge.deleteMany({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}});
     if(removed.count!==m.removedEdges.length)return fail('SPLIT_EDGE_REMOVAL_DRIFT');
@@ -459,15 +538,16 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       // New public capability is always OFF; source publication does not copy.
       const {id:oldId,memoryId:oldMemory,storageKey:oldStorage,...metadata}=asset;
       await tx.asset.create({data:{...metadata,id:copy.destinationAssetId,memoryId:target.id,storageKey:target.isEncrypted?encryptStorageKeyForMemory(final,target,key!):final,publicLinkEnabled:false,deletedAt:null,bytesCheckedAt:null}});
-      const oldUrn=emitAssetUrnV2(source.urn,asset.id),newUrn=emitAssetUrnV2(target.urn,copy.destinationAssetId);
+      const oldUrns=inEachCurrentScheme(emitAssetUrnV2(source.urn,asset.id)),newUrn=emitAssetUrnV2(target.urn,copy.destinationAssetId);
+      const replaceUrn=(text:string)=>oldUrns.reduce((t,old)=>t.split(old).join(newUrn),text);
       const rewrite=(fields:{content:string|null;abstract:string|null;data:unknown})=>{
         const replace=(v:unknown,parentKey?:string):unknown=>{
-          if(typeof v==='string')return v.split(oldUrn).join(newUrn);
+          if(typeof v==='string')return replaceUrn(v);
           if(Array.isArray(v))return v.map(value=>replace(value,parentKey));
           if(v && typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,value])=>[k,(k==='assetId' || (k==='id' && parentKey==='asset')) && value===asset.id?copy.destinationAssetId:replace(value,k)]));
           return v;
         };
-        return {content:fields.content?.split(oldUrn).join(newUrn)??null,abstract:fields.abstract?.split(oldUrn).join(newUrn)??null,data:replace(fields.data)};
+        return {content:fields.content===null?null:replaceUrn(fields.content),abstract:fields.abstract===null?null:replaceUrn(fields.abstract),data:replace(fields.data)};
       };
       const mappedIds=m.nodes.filter(n=>n.appId===copy.appId).map(n=>n.nodeId);
       const rows=await tx.node.findMany({where:{id:{in:mappedIds}}});

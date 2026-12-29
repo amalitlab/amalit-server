@@ -19,7 +19,8 @@
 // No refusal repeats the caller's App reference or host id (#5168).
 
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { recordInstructedManagerAct, taskError, withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
@@ -40,6 +41,7 @@ import {
   joinIdentity,
   liveHostKeyIds,
   loadLiveTeamHosts,
+  loadLiveTeamHostsPage,
   lockTeamHost,
   revokeKeys,
   validateSettings,
@@ -225,22 +227,46 @@ export const agentTeamHostMutations = {
   },
 };
 
+/**
+ * The gate both `agentTeamHosts` and `agentTeamHostsPage` read through (#9341): a host key reads only its own host's row (a
+ * revoked grant: FORBIDDEN); anyone else reads the App's. `load` is given the one host id to narrow to, or undefined.
+ */
+async function readLiveTeamHosts<T>(c: ContextBase, load: (own?: string) => Promise<T>): Promise<T> {
+  const key = appKeyCaller(c);
+  if (key && (await keyEverHeldHostOperate(c.db, key.appKeyId))) {
+    const own = await keyHostId(c.db, key);
+    if (!own) throw taskError('FORBIDDEN', "A host key reads only its own host's record.");
+    return load(own);
+  }
+  return load();
+}
+
 export const agentTeamHostQueries = {
   /** #5259 — the App's live hosts. A host key reads only its own (a revoked grant: FORBIDDEN, as hostSetup answers). */
   agentTeamHosts: (_: unknown, a: { appRef: string }, ctx: Context) =>
     recordingRefusal(ctx, 'read', null, async () => {
-      const rows = await withReadableApp(ctx, a.appRef, async (c, app) => {
-        const key = appKeyCaller(c);
-        if (key && (await keyEverHeldHostOperate(c.db, key.appKeyId))) {
-          const own = await keyHostId(c.db, key);
-          if (!own) throw taskError('FORBIDDEN', "A host key reads only its own host's record.");
-          return loadLiveTeamHosts(c.db, app.id, own);
-        }
-        return loadLiveTeamHosts(c.db, app.id);
-      });
+      const rows = await withReadableApp(ctx, a.appRef, (c, app) => readLiveTeamHosts(c, (own) => loadLiveTeamHosts(c.db, app.id, own)));
       const key = appKeyCaller(ctx);
       if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: rows.length });
       return rows;
+    }),
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `agentTeamHosts` as a page. The same App gate and host-key narrowing (the one function
+   * `readLiveTeamHosts` judges both), the same rows in host id order, with the real total (a host key's total is its own
+   * host's, so 1 or none). A host key's read is recorded apart with `count` = the items on this page, as
+   * `hostRegistrationsPage` records.
+   */
+  agentTeamHostsPage: (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
+    recordingRefusal(ctx, 'read', null, async () => {
+      const window = pageArgs(a);
+      const page = await withReadableApp(ctx, a.appRef, async (c, app) => {
+        const { rows, total } = await readLiveTeamHosts(c, (own) => loadLiveTeamHostsPage(c.db, app.id, window, own));
+        return pageEnvelope(rows, total, window.skip);
+      }, false, undefined, { coherent: true });
+      const key = appKeyCaller(ctx);
+      if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: page.items.length });
+      return page;
     }),
 
   /**

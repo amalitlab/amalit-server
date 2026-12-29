@@ -121,9 +121,9 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, urn: 'acme.com:kb', name: 'kb', class: 'knowledge', visibility: 'ORGANIZATION' },
   });
   const t = await db.node.create({ data: { id: generateId(), memoryId: kb.id, loc: 'tasks:author', name: 'Author', isRunnable: true } });
-  task = { id: t.id, urn: 'hrn:node:acme.com:kb:tasks:author' };
+  task = { id: t.id, urn: 'ama:node:acme.com:kb:tasks:author' };
   const p = await db.node.create({ data: { id: generateId(), memoryId: kb.id, loc: 'guide', name: 'Guide' } });
-  plainNode = { id: p.id, urn: 'hrn:node:acme.com:kb:guide' };
+  plainNode = { id: p.id, urn: 'ama:node:acme.com:kb:guide' };
   const secret = await db.memory.create({
     data: { id: generateId(), organizationId: otherOrg.id, urn: 'other.com:secret', name: 'secret', class: 'knowledge', visibility: 'ORGANIZATION' },
   });

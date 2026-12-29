@@ -31,7 +31,7 @@ import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../auth/lib/a
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
-import { dispatchChatToolTeardown, mailboxToolKind, recordMailboxTeardown, teardownRefusedCreate } from '../lib/chatToolTeardown.js';
+import { dispatchChatToolTeardown, mailboxToolKind, recordMailboxTeardown, reportUnservedProviderTeardown, teardownRefusedCreate } from '../lib/chatToolTeardown.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { faultRequestId, logInternalFault, respondInternalFault } from '../../../shared/lib/internalFault.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
@@ -782,7 +782,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       });
 
       const minted = identity;
-      const { connection, superseded } = await db.$transaction(async (tx) => {
+      const { connection, teardown } = await db.$transaction(async (tx) => {
         // #5580 SEC10 (Rook P2-1 on #5590): the re-check above is a once-only judgement, and the tool exchange
         // between it and this write is an external call — an account deletion can commit while it is in flight,
         // its own connection sweep already run. Re-judge INSIDE the write's transaction, under the same org+user
@@ -807,6 +807,10 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // would upsert and the second would replace the first's tool connection with nothing left to tear it down.
         // Serialize them on the row's own key, after the anchors and before the row lock (the order every connect takes):
         // the second then finds the first's row, and the tool connection it supersedes is recorded below.
+        // The key is the unique key's three parts in its order (organization, provider, mailbox), joined with '/'. `hashtext` is
+        // 32 bits, so two different mailboxes can collide; that only makes them wait for each other, never skip the lock. The wait
+        // is inside this transaction, so it is bounded by CONNECT_TX_TIMEOUT_MS: a connect that waits that long fails like any other
+        // write failure of the callback (the catch below records the tool connection it minted for teardown, no row is written).
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('mailbox-connect'),
           hashtext(${pending.orgId} || '/' || ${cfg.provider} || '/' || ${minted.mailboxEmail}))`;
         // Lock the connection after the complete ordered anchor set. The query
@@ -820,7 +824,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           } },
           select: { provider: true, toolConnectionId: true },
         });
-        const superseded = locked?.toolConnectionId && locked.toolConnectionId !== minted.id
+        const supersededTool = locked?.toolConnectionId && locked.toolConnectionId !== minted.id
           ? { provider: locked.provider, id: locked.toolConnectionId } : null;
         const row = await tx.exchangeConnection.upsert({
           where: {
@@ -865,16 +869,16 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         });
         // #6917 (cor:int:030:03 clause 2): the tool connection this upsert replaced is recorded for teardown with the
         // write that let go of it. Never the one the row now holds: the record refuses an id a live row holds.
-        const torn = superseded
-          ? await recordMailboxTeardown(tx, { connectionId: row.id, provider: superseded.provider, toolConnectionId: superseded.id })
+        const torn = supersededTool
+          ? await recordMailboxTeardown(tx, { connectionId: row.id, provider: supersededTool.provider, toolConnectionId: supersededTool.id })
           : null;
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
-        return { connection: row, superseded: torn };
+        return { connection: row, teardown: torn };
       }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
       // The first attempt after the commit; the sweep retries an unconfirmed one.
-      if (superseded) dispatchChatToolTeardown([superseded]);
+      if (teardown) dispatchChatToolTeardown([teardown]);
 
       // Subscribe the inbox to provider change notifications (the event
       // plane). Best-effort: until the tool's public ingress route is
@@ -935,7 +939,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       if (identity && mintedKind) {
         await teardownRefusedCreate(db, { kind: mintedKind, provider: identity.provider, toolConnectionId: identity.id });
       } else if (identity) {
-        console.error(`[${cfg.logPrefix}] no teardown recorded for ${identity.provider}/${identity.id}: no tool serves that provider`);
+        reportUnservedProviderTeardown(identity.provider, identity.id);
       }
       if (pending.origin === 'graphql') {
         // The existing generic authority failure code, not a new one.

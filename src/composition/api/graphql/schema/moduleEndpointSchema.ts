@@ -11,7 +11,7 @@ import { moduleGraphqlPath, type ModuleGraphql, type ModuleManifest } from '../.
 import { SERVER_INFO_SWITCH_FIELDS, serverInfoFieldPresence, signingSurfacePolicy } from '../../../../modules/auth/lib/signing/surface.js';
 
 const signingTypes = new Set([
-  'SecretChangeRequest',
+  'SecretChangeRequest', 'SecretChangeRequestsPage',
   'SigningRequestState', 'SignatureState', 'SigningRequester',
   'SigningRequest', 'SigningRequestsPage', 'NodeSignature', 'NodeSignatureStatus',
   // #3649 slice B: grant signing rides the same switch (ruling 0255, item 17).
@@ -25,7 +25,7 @@ const signingTypes = new Set([
 ]);
 
 /** #1631 PR3: the owner's passkey records, a registration-switch read (#1895). */
-const registrationTypes = new Set(['PasskeyCredential', 'PasskeyWindow', 'PasskeyCancelRecord']);
+const registrationTypes = new Set(['PasskeyCredential', 'PasskeyCredentialPage', 'PasskeyWindow', 'PasskeyCancelRecord']);
 
 /*
  * #6656, Holger's ruling on QMW (2026-12-15; cor:sec:060:02): with signing off, SEEING a secret stops and USING one carries on.

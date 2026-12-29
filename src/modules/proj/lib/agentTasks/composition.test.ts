@@ -26,8 +26,8 @@ describe('#2489 groupComposition ordering', () => {
     const input = [row('unassigned', null), ...(reverse ? [...zRows, ...aRows] : [...aRows, ...zRows])];
     const lanes = groupComposition(input);
     expect(lanes.map((lane) => lane.coordinator?.urn ?? null)).toEqual([
-      'hrn:worker:composition.example:team:a-coordinator',
-      'hrn:worker:composition.example:team:z-coordinator',
+      'ama:worker:composition.example:team:a-coordinator',
+      'ama:worker:composition.example:team:z-coordinator',
       null,
     ]);
     // Lane sorting must not reorder the workers supplied within a lane.
@@ -101,10 +101,10 @@ describe('#2489 groupComposition ordering', () => {
       liveSession: true, state: 'WORKING' as const, privateField: 'not projected' }];
     expect(groupComposition(input)).toEqual([{
       coordinator: { kind: 'WORKER', id: 'retired-boss', name: 'Former Boss',
-        urn: 'hrn:worker:composition.example:team:retired-boss' },
+        urn: 'ama:worker:composition.example:team:retired-boss' },
       coordinatorRetired: true,
       workers: [{ worker: { kind: 'WORKER', id: 'worker-one', name: 'One',
-        urn: 'hrn:worker:composition.example:team:worker-one' },
+        urn: 'ama:worker:composition.example:team:worker-one' },
         role: 'engineer', family: 'codex', bound: true, liveSession: true, state: 'WORKING' }],
       countsByRole: [{ role: 'engineer', count: 1 }],
       countsByRoleFamily: [{ role: 'engineer', family: 'codex', count: 1 }],

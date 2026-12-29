@@ -3881,7 +3881,7 @@ model TelegramEventReceipt {
   @@map("telegram_event_receipts")
 }
 
-/// A durable request to drop one chat tool's side of a connection (Telegram or Slack) once core has deleted its row
+/// A durable request to drop one tool's side of a connection (Telegram, Slack, or a mail, calendar or Drive tool) once core has deleted its row
 /// (#4847; hrn:node:hadronmemory.com:specs:cor:int:030:03). Recorded in the deleting transaction, attempted after the commit,
 /// retried by a sweep until the tool CONFIRMS, capped after ten attempts with one alarm.
 ///
@@ -3894,9 +3894,9 @@ model TelegramEventReceipt {
 /// A row exists only for a deletion that happened after this table did: older orphans have no intent and are out of scope.
 model ChatToolTeardownIntent {
   id               String    @id @default(cuid())
-  /// 'telegram' | 'slack'.
+  /// The tool kind: 'telegram' | 'slack' | 'ms-exchange' | 'gmail' | 'google-cal' | 'google-drive' (#6917 added the mailbox kinds; no CHECK on it).
   kind             String
-  /// The client's dispatch key ('telegram' | 'slack' today).
+  /// The client's dispatch key: the kind for the chat tools, the `ExchangeConnection.provider` for the mailbox tools.
   provider         String
   toolConnectionId String    @map("tool_connection_id")
   connectionId     String?   @map("connection_id")
@@ -10166,6 +10166,9 @@ model Ticker {
   /// #6311: the moment the event codes or their filters last widened. A subscriber is woken only for events at or after the later of this
   /// and its own subscription, so adding a code to a ticker never replays events the subscriber did not agree to. Null until a ticker names a code.
   eventSince        DateTime? @map("event_since")
+  /// #9339 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed): with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the
+  /// matcher gave to another worker, while that assignment stands and the owner has not acted since. False = every task, as before.
+  eventOwnTasksOnly Boolean   @default(false) @map("event_own_tasks_only")
   enabled           Boolean   @default(true)
   ownerUserId       String?   @map("owner_user_id")
   ownerWorkerId     String?   @map("owner_worker_id")

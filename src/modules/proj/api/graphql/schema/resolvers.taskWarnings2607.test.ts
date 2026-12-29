@@ -164,7 +164,7 @@ describe('task.cancel.open-children', () => {
     const mapped = ctx(member.id);
     await asWorker(ada, teamAgentId, async () => M.cancelAgentTask({}, { taskRef: (await parent()).id }, mapped));
     expect(mapped.taskWarnings![0].warning.register).toEqual({
-      state: 'mapped', taskLoc: 'tasks:cancel', taskUrn: `hrn:node:${teamMemoryUrn}:tasks:cancel`,
+      state: 'mapped', taskLoc: 'tasks:cancel', taskUrn: `ama:node:${teamMemoryUrn}:tasks:cancel`,
     });
 
     const p = await task({ ownerUserId: member.id });

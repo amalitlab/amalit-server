@@ -3,23 +3,22 @@
  * is the first import of every stand-alone script (through `composition/hooks.ts`), so it loads no client, job or
  * resolver.
  *
- * The slots not yet built answer as an island does; the later slices of the registry epic (amalitlab/amalit-registry#1,
- * Part C) replace those answers.
+ * The later slices of the registry epic (amalitlab/amalit-registry#1, Part C) replace the answers that are still an island's.
  */
 import { authNeeds } from '../auth/needs.js';
 import { erasePersonRegistryRows } from './lib/erasePersonRegistryRows.js';
 import { registrySourceUnlinked } from './lib/registrySourceUnlinked.js';
 import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
+import { provideRootClaimSlots } from './lib/rootClaims.js';
 
 export function fillFedSlots(): void {
   authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
   // Neither looks at whether the server has joined: a server that lost its settings still holds what it recorded.
   authNeeds.provide('erasePersonRegistryRows', 'fed', erasePersonRegistryRows);
   authNeeds.provide('registrySourceUnlinked', 'fed', registrySourceUnlinked);
-  authNeeds.provide('reserveRoot', 'fed', async () => null);
-  authNeeds.provide('confirmRootInTx', 'fed', async () => {});
-  authNeeds.provide('reportRoot', 'fed', async () => {});
-  authNeeds.provide('releaseRoot', 'fed', async () => {});
+  // amalit-server#8924: the four slots through which a sign-up claims its name. Each does nothing for a null reservation, and `auth`
+  // asks `reserveRoot` only when `registryMode` answers registry.
+  provideRootClaimSlots();
   authNeeds.provide('rootHolderServer', 'fed', async () => null);
   authNeeds.provide('registryFeedSilent', 'fed', async () => false);
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);

@@ -289,7 +289,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
   const runnable = async () => {
     const memory = await M.createMemory(null, { orgRef: orgId, name: `m-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());
     const node = await db.node.create({ data: { memoryId: memory.id, loc: 'tasks:t', name: 't', content: 'do it', isRunnable: true } });
-    return { id: node.id, urn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:tasks:t` };
+    return { id: node.id, urn: `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:tasks:t` };
   };
   const RUN = 'mutation($n: String!, $a: ID!, $s: Boolean) { runTask(nodeRef: $n, appRef: $a, runAsSelf: $s) }';
 

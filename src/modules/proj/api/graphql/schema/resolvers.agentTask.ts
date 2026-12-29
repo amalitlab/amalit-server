@@ -581,7 +581,7 @@ async function bareHandleApp(ctx: ContextBase, ref: string): Promise<string | nu
     // Decided by HOW MANY Apps the caller belongs to and nothing else: never by whether any task has this number
     // (otherwise the refusal would say where a task exists).
     throw taskError('TASK_HANDLE_QUALIFY',
-      'You belong to more than one App, so a bare handle is ambiguous. Qualify it: hrn:agenttask:<app-urn>:at<number>.', { taskId: ref });
+      'You belong to more than one App, so a bare handle is ambiguous. Qualify it: ama:agenttask:<app-urn>:at<number>.', { taskId: ref });
   }
   return apps[0] ?? null;
 }
@@ -1096,6 +1096,9 @@ async function checkFinishByAtDbClock(tx: Prisma.TransactionClient, finishBy: Da
 }
 
 // ── Audit stamping (#1610 actor shape) ────────────────────────────────────
+
+/** #9339: the worker whose create call a match-now attempt answers: the calling worker, none for a person (`assignment.matched`'s `answeredWorkerId`). */
+const answeredWorkerOf = (actor: { kind: string; workerId?: string }): string | null => (actor.kind === 'worker' && actor.workerId ? actor.workerId : null);
 
 function createdStamp(ctx: ContextBase) {
   const a = currentActor();
@@ -2193,7 +2196,7 @@ export const agentTaskMutations = {
     // #1707 (cor:agt:060:06): a queued task is matched now, after its create
     // committed; the returned task shows the assignee when one was free.
     // #3816 (V22): a failed match's candidates ride this answer only; they are never stored.
-    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date()) : null;
+    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date(), undefined, answeredWorkerOf(p.actor)) : null;
     if (!input.match && made.queued) await matchAfterChange(ctx.db, p.app.id);
     const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
     // #2694 (cor:agt:020:11 r3): creating a task is the one task write outside `mutateTask`; same rule as there.
@@ -2300,7 +2303,7 @@ export const agentTaskMutations = {
         }
         for (const [i, p] of prepared.entries()) {
           if (!p.input.match) continue;
-          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool);
+          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool, answeredWorkerOf(prepared[i]!.actor));
           if ('reason' in outcome) throw taskError('TASK_MATCH_FAILED', 'A task of this distinct batch could not be matched.', { position: i + 1, reason: outcome.reason });
           excluded.add(outcome.workerId);
           matchedFamilies.set(out[i]!.id, outcome.family);
@@ -2315,7 +2318,7 @@ export const agentTaskMutations = {
     for (const [i, m] of made.entries()) {
       if (distinct || !prepared[i]!.input.match) continue;
       try {
-        await matchTaskNow(ctx.db, m.id, new Date());
+        await matchTaskNow(ctx.db, m.id, new Date(), undefined, answeredWorkerOf(prepared[i]!.actor));
       } catch (error) {
         // A committed sibling still owns its one attempt even when an earlier attempt throws.
         // Do not clear the throwing task's reservation: that could cause an automatic retry.
@@ -3783,6 +3786,39 @@ export const agentTaskQueries = {
     }, true),
 
   /**
+   * #9341 (#2213 S5, cor:api:120:04): `agentTaskTree` as a page, reading a tree of any size to the end. The same gate
+   * (`withReadableTask`, null for a missing or unreadable root and for the AT0 bucket), each task once, the root first.
+   * The order is its own, in SQL, so a page boundary is stable: depth, then `created_at`, then `id` in code-unit order
+   * (`COLLATE "C"`). It equals the old field's order for a tree of at most TASK_TREE_MAX tasks; above that the old field's
+   * rows are arbitrary (its LIMIT has no ORDER BY). The `depth < 64` guard against a loop stays: a create below
+   * MAX_HANDLE_DEPTH levels is refused, so it cuts nothing real. The count and the rows are one statement.
+   */
+  agentTaskTreePage: async (_: unknown, a: { root: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
+    withReadableTask(ctx, a.root, async (c, readable) => {
+    if (readable.task.handle === PROJECT_ZERO_HANDLE) return null;
+    const { take, skip } = pageArgs(a);
+    const rows = await c.db.$queryRaw<{ total: number; id: string | null }[]>`
+      WITH RECURSIVE tree AS (
+        SELECT id, 0 AS depth, created_at FROM agent_tasks WHERE id = ${readable.task.id}
+        UNION ALL
+        SELECT t.id, tree.depth + 1, t.created_at FROM agent_tasks t
+        JOIN tree ON t.parent_task_id = tree.id
+        WHERE t.app_id = ${readable.app.id} AND tree.depth < 64
+      )
+      SELECT c.total, p.id FROM (SELECT count(*)::int AS total FROM tree) c
+      LEFT JOIN LATERAL (SELECT id, depth, created_at FROM tree ORDER BY depth, created_at, id COLLATE "C" LIMIT ${take} OFFSET ${skip}) p ON true
+      ORDER BY p.depth, p.created_at, p.id COLLATE "C"`;
+    const total = rows[0]?.total ?? 0;
+    const ids = rows.flatMap((r) => (r.id === null ? [] : [r.id]));
+    const found = ids.length
+      ? await c.db.agentTask.findMany({ omit: { resultFindings: true }, where: { id: { in: ids }, appId: readable.app.id } })
+      : [];
+    const byId = new Map(found.map((t) => [t.id, t]));
+    // The SQL order is kept: the ids are already in it.
+    return pageEnvelope(ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), total, skip);
+    }, true, (page) => page?.items.length ?? 0),
+
+  /**
    * An App's team event stream (cor:agt:050:11, :21). #4098: oldest-first pages use the sealed
    * (tx_id,created_at,id) order from #4089; after remains an event id. A poll may lag behind an older
    * open transaction, but cannot skip its late commit or a later transaction's backdated stamp.
@@ -3984,8 +4020,9 @@ export async function logStalledHorizon(db: Context['db'], appId: string): Promi
   const startedAt = now;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    // #9320: the age is double precision, not int4 (an int4 holds 24.8 days of ms and fails 22003 past it); not bigint,
-    // which Prisma returns as a BigInt that JSON.stringify throws on. heldBack stays an int.
+    // #9320: the age is double precision, not int4: an int4 holds 24.8 days of milliseconds and fails with 22003
+    // past that. It is not bigint either, because Prisma returns a BigInt and JSON.stringify throws on one.
+    // heldBack stays an int.
     const [row] = await Promise.race([
       db.$queryRaw<{ heldBack: number; oldestAgeMs: number | null }[]>`
         SELECT count(*)::int AS "heldBack",

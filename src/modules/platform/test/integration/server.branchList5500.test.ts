@@ -14,7 +14,7 @@ async function branchMemory(branch: string | string[], locs: string[]) {
   const m = await alicesMemory();
   for (const loc of locs) await node(m.id, loc, 'x', `n-${loc}`);
   for (const b of Array.isArray(branch) ? branch : [branch]) await activeGrant({ memory: m.id, branch: b });
-  return { m, memUrn: `hrn:mem:${m.urn}` };
+  return { m, memUrn: `ama:mem:${m.urn}` };
 }
 
 beforeEach(() => seedBranchRig('bl5500'));
@@ -28,9 +28,9 @@ function rowsOf(out: string): Array<{ urn: string; name: string }> {
     return { urn: urn!, name: rest.join(' — ') };
   });
 }
-/** A node row's loc, read once from its URN: `hrn:node:<memory urn>:<loc>`, so the loc is what follows the memory's own prefix. */
+/** A node row's loc, read once from its URN: `ama:node:<memory urn>:<loc>`, so the loc is what follows the memory's own prefix. */
 const locOfUrn = (urn: string, memUrn: string): string => {
-  const prefix = `hrn:node:${memUrn.slice('hrn:mem:'.length)}:`;
+  const prefix = `ama:node:${memUrn.slice('ama:mem:'.length)}:`;
   if (!urn.startsWith(prefix)) throw new Error(`row ${urn} is not under ${prefix}`);
   return urn.slice(prefix.length);
 };

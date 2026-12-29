@@ -323,6 +323,7 @@ const READ_DOORS: Door[] = [
   g('memoryMembers', 'query($r: ID!) { memoryMembers(memoryRef: $r) { total items { role } } }', (t) => ({ r: mem(t) }),
     { reach: (out) => out.includes('"memoryMembers":{') }),
   g('memoryUsageSummary', 'query($r: ID!) { memoryUsageSummary(memoryRef: $r) { nodeLoc type count } }', (t) => ({ r: t.id })),
+  g('memoryUsageSummaryPage', 'query($r: ID!) { memoryUsageSummaryPage(memoryRef: $r) { total items { nodeLoc type count } } }', (t) => ({ r: t.id })),
   g('usageEvents(memoryRef)', 'query($r: ID!) { usageEvents(memoryRef: $r) { id type memoryId } }', (t) => ({ r: mem(t) })),
   g('usageEventsPage', 'query($r: ID!) { usageEventsPage(memoryRef: $r) { total items { id type memoryId } } }', (t) => ({ r: mem(t) })),
   g('usageActivity', 'query($r: [ID!]) { usageActivity(memoryRefs: $r) { date reads writes } }', (t) => ({ r: [t.id] }),
@@ -346,6 +347,7 @@ const READ_DOORS: Door[] = [
   g('assetDownloadUrl', 'query($r: ID!) { assetDownloadUrl(assetId: $r) { url filename } }', (t) => ({ r: t.assetId })),
   // #5404 / #5446: `automationReadGrants` left this table (retired, then removed with the other unsigned-grant doors).
   g('questionLogs', 'query($r: ID) { questionLogs(memoryRef: $r) { id name } }', (t) => ({ r: t.id })),
+  g('questionLogsPage', 'query($r: ID) { questionLogsPage(memoryRef: $r) { total items { id name } } }', (t) => ({ r: t.id })),
   // #5286: the question doors keyed by a bare ref, which the schema guard now sees.
   g('questionLog', 'query($r: ID!) { questionLog(ref: $r) { id name } }', (t) => ({ r: node(t, 'questions') })),
   g('question', 'query($r: ID) { question(ref: $r) { id title } }', (t) => ({ r: t.questionId })),
@@ -790,9 +792,11 @@ const NOT_READ_DOORS: Record<string, string> = {
   action: NOT_CONTENT('a registered grant action of the App'),
   agent: NOT_CONTENT('an Agent'),
   agentProcessList: NOT_CONTENT('an Agent (its process list)'),
+  agentProcessListPage: NOT_CONTENT('an Agent (its process list, paged)'),
   agentTask: NOT_CONTENT('an agent task'),
   agentTaskLint: NOT_CONTENT(`an Agent (the lint of its task list); the set and the gate are agentTaskList's own (openAgentTaskLintSet); ${cites('src/modules/proj/api/graphql/schema/resolvers.agentTaskLint5170.test.ts', '9: a link into an unreadable memory is byte-identical to a link to a missing node')}`),
   agentTaskList: NOT_CONTENT('an Agent (its task list)'),
+  agentTaskListPage: NOT_CONTENT('an Agent (its task list, paged)'),
   aiModelPrice: NOT_CONTENT('a model price'),
   aiServiceConfig: NOT_CONTENT('an AI service configuration'),
   app: NOT_CONTENT('an App'),

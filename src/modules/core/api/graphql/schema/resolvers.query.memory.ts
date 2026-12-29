@@ -1,4 +1,5 @@
 // memoryQueries — extracted from resolvers.ts Query (split step 3).
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { asMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
 import { platformAdminOpensMemoryMetadata } from '../../../lib/auth/platformAdminMetadata.js';
 import { GraphQLError } from 'graphql';
@@ -143,6 +144,42 @@ const graphOffsetWindow = (list: 'memoryNodes' | 'memoryEdges', memoryId: string
 const afterGraphRow = (w: ListWindow | undefined) =>
   w?.after ? { OR: [{ loc: { gt: w.after.loc! } }, { loc: w.after.loc!, id: { gt: w.after.id } }] } : {};
 
+
+/**
+ * The gate of `memoryUsageSummary` and `memoryUsageSummaryPage` (#9341), judged in one place.
+ * 007-entity-id-or-urn: memoryRef may be ID, bare URN, or prefixed URN.
+ * Access control (#250, extended from usageEvents): the node-content gate (getAccessibleMemoryIds: principals + the spec-034
+ * class rules). Previously this resolver had no gate at all: any authenticated caller could read any tenant's per-node usage
+ * counts. #1316: a denied memory used to answer `[]` while a missing one threw MEMORY_NOT_FOUND, so the `[]` itself disclosed
+ * existence; both now throw the same error.
+ */
+async function usageSummaryMemoryId(ctx: Context, memoryRef: string): Promise<string> {
+  requireRole(ctx, 'READER');
+  return (await resolveNodeReadableMemoryRef(ctx, memoryRef)).id;
+}
+
+/**
+ * One row per node and event type of a memory, as a SQL fragment both fields read, so they cannot count differently.
+ * #796: scoped on the `memoryId` COLUMN (FK-precise, and it survives node deletion: counts can only go up relative to the
+ * older relation join). `node_loc IS NOT NULL` guards `UsageSummaryEntry.nodeLoc` (String!). #5607: reads older than 90 days
+ * are folded into daily per-node counts and their raw rows deleted, so a node's `read` total is its raw reads plus its folded
+ * ones, in ONE statement, so a fold that commits meanwhile is counted once, on one side (blind seat on PR #5951).
+ */
+function usageSummaryRows(memoryId: string) {
+  return Prisma.sql`
+    SELECT u.node_loc, u.type, sum(u.n)::bigint AS n FROM (
+      SELECT e.node_loc, e.type, count(*)::bigint AS n FROM usage_events e
+      WHERE e.memory_id = ${memoryId} AND e.node_loc IS NOT NULL
+      GROUP BY e.node_loc, e.type
+      UNION ALL
+      SELECT d.node_loc, 'read', sum(d.reads)::bigint FROM usage_node_read_days d
+      WHERE d.memory_id = ${memoryId} AND d.node_loc IS NOT NULL
+      GROUP BY d.node_loc
+    ) u
+    GROUP BY u.node_loc, u.type
+    HAVING sum(u.n) <> 0`;
+}
+
 export const memoryQueries = {
     /** #5736 — one node against its memory's schema; see `checkNodeSchemaForCaller`. */
     checkNodeSchema: (_: unknown, { nodeRef }: { nodeRef: string }, ctx: Context) => checkNodeSchemaForCaller(ctx, nodeRef),
@@ -213,47 +250,28 @@ export const memoryQueries = {
     },
 
     memoryUsageSummary: async (_: unknown, { memoryRef }: { memoryRef: string }, ctx: Context) => {
-      requireRole(ctx, 'READER');
-      // 007-entity-id-or-urn: memoryRef may be ID, bare URN, or prefixed URN.
-      // Access control (#250, extended from usageEvents): the node-content
-      // gate (getAccessibleMemoryIds — principals + the spec-034 class rules).
-      // Previously this resolver had no gate at all — any authenticated caller
-      // could read any tenant's per-node usage counts. #1316: a denied memory
-      // used to answer `[]` while a missing one threw MEMORY_NOT_FOUND, so the
-      // `[]` itself disclosed existence; both now throw the same error.
-      const { id: resolvedMemoryId } = await resolveNodeReadableMemoryRef(ctx, memoryRef);
-
-      // #796: scope on the `memoryId` COLUMN. This was #253's UsageEvent→Node
-      // relation join, which kept the FK precision the older `nodeLoc: { in: locs }`
-      // scoping lacked (a node named `alpha` in another memory no longer inflates
-      // this memory's counts) but paid for it with silent data loss: `nodeId` is
-      // SetNull, so deleting a node erased its whole read/write history from the
-      // memory. The column is FK-precise AND survives node deletion, so counts
-      // can only go UP relative to the join — never down. Events written before
-      // the backfill whose node was already gone stay unattributable.
-      //
-      // `nodeLoc: { not: null }` still guards the schema: the result feeds
-      // UsageSummaryEntry.nodeLoc (String!), and an event can carry a memoryId
-      // with a null nodeLoc.
-      //
-      // #5607: reads older than 90 days are folded into daily per-node counts and their raw rows deleted, so a node's
-      // `read` total is its raw reads plus its folded ones, scoped by the same memory column (another memory's counts
-      // never reach this one; the gate above already ran). ONE statement, so both sides read one snapshot: a fold that
-      // commits meanwhile is counted once, on one side (blind seat on PR #5951).
+      const resolvedMemoryId = await usageSummaryMemoryId(ctx, memoryRef);
       const rows = await ctx.db.$queryRaw<Array<{ node_loc: string; type: string; n: bigint }>>`
-        SELECT u.node_loc, u.type, sum(u.n)::bigint AS n FROM (
-          SELECT e.node_loc, e.type, count(*)::bigint AS n FROM usage_events e
-          WHERE e.memory_id = ${resolvedMemoryId} AND e.node_loc IS NOT NULL
-          GROUP BY e.node_loc, e.type
-          UNION ALL
-          SELECT d.node_loc, 'read', sum(d.reads)::bigint FROM usage_node_read_days d
-          WHERE d.memory_id = ${resolvedMemoryId} AND d.node_loc IS NOT NULL
-          GROUP BY d.node_loc
-        ) u
-        GROUP BY u.node_loc, u.type
-        HAVING sum(u.n) <> 0
-        ORDER BY u.node_loc, u.type`;
+        WITH u AS (${usageSummaryRows(resolvedMemoryId)})
+        SELECT node_loc, type, n FROM u ORDER BY node_loc, type`;
       return rows.map((r) => ({ nodeLoc: r.node_loc, type: r.type, count: Number(r.n) }));
+    },
+
+    /**
+     * #9341 (#2213 S5, cor:api:120:04): `memoryUsageSummary` as a page. The same gate (`usageSummaryMemoryId`: a denied and a
+     * missing memory throw the same error) and the same rows in the same order (node loc, then event type: unique), with the
+     * real total: one row per node and event type. The count and the rows are one statement, so they share a snapshot.
+     */
+    memoryUsageSummaryPage: async (_: unknown, a: { memoryRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const resolvedMemoryId = await usageSummaryMemoryId(ctx, a.memoryRef);
+      const { take, skip } = pageArgs(a);
+      const rows = await ctx.db.$queryRaw<Array<{ total: number; node_loc: string | null; type: string | null; n: bigint | null }>>`
+        WITH u AS MATERIALIZED (${usageSummaryRows(resolvedMemoryId)})
+        SELECT c.total, p.node_loc, p.type, p.n FROM (SELECT count(*)::int AS total FROM u) c
+        LEFT JOIN LATERAL (SELECT node_loc, type, n FROM u ORDER BY node_loc, type LIMIT ${take} OFFSET ${skip}) p ON true
+        ORDER BY p.node_loc, p.type`;
+      const items = rows.flatMap((r) => (r.node_loc === null ? [] : [{ nodeLoc: r.node_loc, type: r.type!, count: Number(r.n) }]));
+      return pageEnvelope(items, rows[0]?.total ?? 0, skip);
     },
 
     memory: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {

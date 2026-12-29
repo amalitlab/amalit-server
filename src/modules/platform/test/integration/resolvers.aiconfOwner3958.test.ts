@@ -81,7 +81,7 @@ describe('#3958 F1 — an owner arm with no URN to compose from is logged once p
 
   it('a healthy owner logs nothing and composes the URN', async () => {
     const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await T.urn({ name: 'x', ownerType: 'ORGANIZATION', ownerId: org.id }, {}, probeCtx().c)).toBe(`hrn:aiconf:${org.urn}:org:x`);
+    expect(await T.urn({ name: 'x', ownerType: 'ORGANIZATION', ownerId: org.id }, {}, probeCtx().c)).toBe(`ama:aiconf:${org.urn}:org:x`);
     expect(warns(spy)).toHaveLength(0);
   });
 });
@@ -91,14 +91,14 @@ describe('#3958 F2 — resolveUrn skips the owner read when the config already c
 
   it('org-owned: no owner query, same organizationId', async () => {
     const cfg = await mk({ organizationId: org.id });
-    const hit = await Q.resolveUrn(null, { urn: `hrn:aiconf:${org.urn}:org:default` }, probeCtx().c);
+    const hit = await Q.resolveUrn(null, { urn: `ama:aiconf:${org.urn}:org:default` }, probeCtx().c);
     expect(hit).toMatchObject({ kind: 'aiconf', id: cfg.id, organizationId: org.id });
     expect(loadAiConfigOwners).not.toHaveBeenCalled();
   });
 
   it('app-owned: the owner is still read once and supplies the organizationId', async () => {
     const cfg = await mk({ appId: app.id });
-    const hit = await Q.resolveUrn(null, { urn: `hrn:aiconf:${org.urn}:app:${app.urn.split(':').pop()}:default` }, probeCtx().c);
+    const hit = await Q.resolveUrn(null, { urn: `ama:aiconf:${org.urn}:app:${app.urn.split(':').pop()}:default` }, probeCtx().c);
     expect(hit).toMatchObject({ kind: 'aiconf', id: cfg.id, organizationId: org.id });
     expect(loadAiConfigOwners).toHaveBeenCalledTimes(1);
   });
