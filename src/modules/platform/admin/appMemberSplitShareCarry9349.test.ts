@@ -124,6 +124,33 @@ describe('#9349 item 2: only the old memories with a node or the creating App pi
   });
 });
 
+describe('#9349 item 2, file-only old memories (blind review of #9417, F1)', () => {
+  const fileOnly = async (s2: string) => db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+
+  it('an encrypted old memory with only a file, created in the creating App and shared beside the first: the new memory is private, so no share', async () => {
+    const key = generateDataKey();
+    const s2 = await secondSource(a);
+    await fileOnly(s2);
+    await db.memory.update({ where: { id: s2 }, data: { class: 'private', isEncrypted: true, keyVerifier: makeKeyVerifier(key), vectorIndexEnabled: false } });
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs, keys: new Map([[s2, key]]) });
+    expect(p.manifest.assets).toEqual([expect.objectContaining({ sourceMemoryId: s2, appId: a })]);
+    expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'dropped', reason: 'PRIVATE_MEMORY' });
+  });
+
+  it('an old memory of another organization with only a file, created in the creating App and shared beside the first: no share (OTHER_ORGANIZATION)', async () => {
+    const org2 = await db.organization.create({ data: { name: 'Other', urn: `o-${generateId()}.example` } });
+    const s2 = await secondSource(a, { organizationId: org2.id });
+    await fileOnly(s2);
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.assets).toEqual([expect.objectContaining({ sourceMemoryId: s2, appId: a })]);
+    expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'dropped', reason: 'OTHER_ORGANIZATION' });
+  });
+});
+
 describe('#9349 item 3: an ended share already on an existing App memory does not block', () => {
   it('the existing App memory holds content and Ben\'s share on it ended: it is carried (narrowed to ended), not NOT_SHARED_BY_ALL', async () => {
     await share(source, ben, 'reader', NEXT_YEAR);
@@ -131,6 +158,16 @@ describe('#9349 item 3: an ended share already on an existing App memory does no
     await db.node.create({ data: { memoryId: h.id, loc: 'already', name: 'already', content: 'content of the App memory', createdBy: owner } });
     await share(h.id, ben, 'reader', LAST_YEAR);
     expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', role: 'reader', endsAt: LAST_YEAR.toISOString() });
+  });
+});
+
+describe('#9349 item 3, control', () => {
+  it('the same existing App memory with a LIVE share of Ben: carried on the carried terms, the same way', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const h = await holdingRow();
+    await db.node.create({ data: { memoryId: h.id, loc: 'already', name: 'already', content: 'content of the App memory', createdBy: owner } });
+    await share(h.id, ben, 'reader', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'kept', role: 'reader', endsAt: NEXT_YEAR.toISOString() });
   });
 });
 
