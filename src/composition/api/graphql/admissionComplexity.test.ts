@@ -17,12 +17,21 @@ import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryT
 import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 const REVIEWED_PAGED_FIELDS = [
+  "Agent.appAgentsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Agent.extendedBy",
+  "Agent.importedByPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Agent.importsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Agent.memoryItemsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Agent.orgGrantsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "AgentTask.blockedBy", // #2644: pageArgs default20, cap200; common omitted bound100 is conservative.
   "AgentTask.blocks", // Same shared dependency page resolver.
   "AgentTask.clones", // #2646: the same shared page resolver as blocks/blockedBy (pageArgs default 20, cap 200).
   "AgentTask.findingDispositions", // #2663: pageArgs default20/cap200.
   "AgentTaskResult.findings", // #2662: pageArgs default20/cap200; result itself is bounded at100 findings.
+  "App.agentsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "App.appAgentsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "App.attachedMemoriesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "App.membersPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "AppKey.hostUses",
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Channel.members", // #8888: first default 50, cap 200 (memberPage, MAX_PAGE).
@@ -31,6 +40,8 @@ const REVIEWED_PAGED_FIELDS = [
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
   "Grant.uses", // #6518: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Memory.appLinksPage", // #5276: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Memory.sharesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Memory.subscriptionsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Mutation.collectHostOperations",
   "Mutation.planNodeMove", // #3424: limit default100/cap1000; common omitted bound100 matches.
   "Node.incomingEdgesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
@@ -39,6 +50,12 @@ const REVIEWED_PAGED_FIELDS = [
   "Node.signingRequests",
   "Node.signingRequestsPage", // #4123: default20/cap100, bounded SQL take+1 after effective-state filter.
   "NodeApprovalReceipt.lintWarnings",
+  "Organization.agentOrgGrantsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Organization.agentsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Organization.appsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Organization.membersPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Organization.memoriesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
+  "Organization.subscriptionsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "PublicOrganization.publicAgentsPage", // #3873: pageArgs, default 20, cap 200.
   "PublicOrganization.publicMemoriesPage", // #3873: pageArgs, default 20, cap 200.
   "Query.accountLogins", // #6688: pageTake, default 20, cap 200; the common omitted bound 100 is conservative.
@@ -167,6 +184,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Secret.versions", // #3997: pageArgs default 20, cap 200; below the common 100, so omission overestimates.
   "ServedPrompt.currentLint", // #2048: default 50, cap 100; shared pageLintWarnings.
   "ServedPrompt.provenance",
+  "Session.eventsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Session.servedPrompts",
   "Ticker.subscribers",
   "User.sharedOrganizations",
