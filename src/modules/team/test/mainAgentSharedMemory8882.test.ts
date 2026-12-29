@@ -367,7 +367,7 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     await db.worker.update({ where: { id: bob.id }, data: { memoryId: null } });
     vi.spyOn(db, '$transaction').mockRejectedValue(new Error('boom'));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const refused = await start(bob.id).then(() => null, (e) => e);
+    const refused = await start(bob.id).then(() => null, (e: any) => e);
     vi.restoreAllMocks();
     expect(refused?.extensions?.code).toBe('WORKER_MEMORY_UNAVAILABLE');
     expect(refused.message).not.toContain('shared memory');
