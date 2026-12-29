@@ -69,7 +69,7 @@ esac
       if (e.isDirectory()) { if ((m & 0o005) !== 0o005) bad.push(`${p} ${(m & 0o777).toString(8)}`); walk(p); } else if ((m & 0o044) !== 0o044) bad.push(`${p} ${(m & 0o777).toString(8)}`);
     }
   };
-  walk(join(opt, 'hadron'));
+  walk(join(opt, 'hadron/.'));
   assert.deepEqual(bad, [], 'every unpacked file must be group- and world-readable and every directory traversable');
   assert.equal(statSync(join(opt, 'hadron-private/env')).mode & 0o777, 0o600, 'the private env file outside the tree must stay mode 600');
 });
