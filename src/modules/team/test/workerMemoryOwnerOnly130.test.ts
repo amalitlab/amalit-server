@@ -1,7 +1,7 @@
 /**
  * hadron-internal#130: a Worker's working memory is read and written by its holder and its owner only
- * (cor:acl:010:01 R2, R3, R6). An organization ADMIN reaches it by the role no longer; the organization's OWNER, who is
- * the owner of a memory that has none of its own, does. A user-owned App's owner is pinned in
+ * (cor:acl:010:01 R2, R3, R6). An organization ADMIN reaches it by the role no longer; the organization's OWNER, who takes
+ * the owner role of an organization App's memory (it has none of its own), does. A user-owned App's owner is pinned in
  * `platform/mcp/access-control.appClassRead.test.ts`.
  *
  * One case per row of the gate's caller table, on both surfaces: the MCP gate (`canReadMemory`, `canWriteToMemory`,
@@ -134,5 +134,37 @@ describe('hadron-internal#130 a Worker\'s working memory is read by its holder a
     expect(handoffs.length).toBe(1);
     // and the ADMIN still reads nothing of it.
     expect(await answers(who.admin)).toMatchObject(NO_CONTENT);
+  });
+  it('no act an ADMIN keeps on the memory opens its contents to them: clone, merge, update and a visibility change leave them without it', async () => {
+    const node = await db.node.create({ data: { id: generateId(), memoryId, loc: 'notes', name: 'notes', nodeType: 'info', content: 'private working note' } });
+    const other = await db.memory.create({ data: {
+      id: generateId(), organizationId: orgId, urn: `w130-other-${generateId().toLowerCase()}`, name: 'other', class: 'knowledge', visibility: 'ORGANIZATION',
+    } });
+    const admin = ctx(who.admin);
+    const memories = async () => (await db.memory.findMany({ select: { id: true } })).length;
+    const before = await memories();
+    const urn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
+    const attempts: Array<() => Promise<unknown>> = [
+      () => M.cloneMemory({}, { ref: memoryId, targetUrn: `w130-clone-${generateId().toLowerCase()}` }, admin),
+      () => M.mergeMemories({}, { input: { source: memoryId, target: other.id } }, admin),
+      () => M.mergeMemories({}, { input: { source: other.id, target: memoryId } }, admin),
+      () => M.updateMemory({}, { ref: memoryId, visibility: 'PUBLIC' }, admin),
+      () => M.updateMemory({}, { ref: memoryId, description: 'changed by an admin', orgRef: orgId }, admin),
+    ];
+    for (const attempt of attempts) await attempt().catch(() => undefined);
+    expect(await memories()).toBe(before);
+    expect(await db.node.count({ where: { memoryId: { not: memoryId }, content: 'private working note' } })).toBe(0);
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).memoryId).toBe(memoryId);
+    expect(await answers(who.admin)).toMatchObject(NO_CONTENT);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn).toBe(urn);
+  });
+  it('the record admission is the App\'s own organization only, and a live App only', async () => {
+    const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'w130-away', urn: `w130-away-${generateId().toLowerCase()}.com` } });
+    const away = await user('away');
+    await db.orgMember.create({ data: { id: generateId(), organizationId: otherOrg.id, userId: away, role: 'ADMIN' } });
+    expect(await answers(away)).toMatchObject({ ...NO_CONTENT, record: false, manage: false });
+    expect((await answers(who.admin)).record).toBe(true);
+    await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
+    expect((await answers(who.admin)).record).toBe(false);
   });
 });

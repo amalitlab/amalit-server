@@ -44,6 +44,7 @@ import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionC
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
+import { isWorkerMemoryOwnerRole } from './workingMemoryReach.js';
 // The pure half — grant/capability vocabulary, isPlatformAdmin, and the
 // assemble() roll-up — lives in the shared package so every consumer
 // (server, portal, CLI, clients) renders identical results.
@@ -388,7 +389,7 @@ async function memoryGrants(
         via: await orgUrn(db, memory.organizationId),
         // hadron-internal#130: a Worker's own working memory is read by its holder and its owner only (R2, R6): the
         // organization's OWNER is its owner, an ADMIN manages and deletes it and reads nothing inside.
-        caps: isAppScopedShared || (isWorkerRow && memberRole === 'ADMIN') ? MANAGE_WITHOUT_CONTENT : FULL,
+        caps: isAppScopedShared || (isWorkerRow && !isWorkerMemoryOwnerRole(memberRole)) ? MANAGE_WITHOUT_CONTENT : FULL,
       });
     } else if (memberRole === 'CONTRIBUTOR' && !isAppScopedShared && !isWorkerRow) {
       grants.push({

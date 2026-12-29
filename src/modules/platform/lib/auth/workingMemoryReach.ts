@@ -9,8 +9,15 @@ import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
+ * hadron-internal#130: the ONE statement of who owns an organization's Worker memory (cor:acl:010:01 R6): the organization's
+ * OWNER. The reach below and the audit surface (`effectiveAccess`) both ask it, so they cannot drift.
+ */
+export const isWorkerMemoryOwnerRole = (role: string): boolean => role === 'OWNER';
+
+/**
  * A Worker's working memory is read and written by its current holder and its owner only (cor:acl:010:01 R2, R3, R6):
- * the organization's OWNER, who assumes the owner role of an ownerless memory, or the owner of a user-owned App. An
+ * the OWNER of the organization that owns the App (a memory of an organization's App has no owner of its own, so its
+ * organization's OWNER takes the role, R6; the tenant of the row is checked below), or the owner of a user-owned App. An
  * organization ADMIN does not reach it by the role (hadron-internal#130). The memory must belong to the same App and
  * tenant owner as the live casting.
  */
@@ -22,7 +29,7 @@ export async function getWorkerMemoryAccess(
 ): Promise<string[]> {
   if (!auth.userId) return [];
   const orgIds = (await liveMembershipsOf(db, auth.userId, auth.impersonation?.orgId, auth.membershipReadsCache))
-    .filter((m) => m.role === 'OWNER').map((m) => m.organizationId);
+    .filter((m) => isWorkerMemoryOwnerRole(m.role)).map((m) => m.organizationId);
   const workers = await db.worker.findMany({
     where: {
       memoryId: onlyIds ? { in: [...onlyIds] } : { not: null },
