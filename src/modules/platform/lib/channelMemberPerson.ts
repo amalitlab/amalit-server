@@ -9,8 +9,8 @@
 import { Prisma } from '../../../generated/prisma/index.js';
 
 /**
- * amalit-server#9182: the one fixed marker that replaces an erased person in `added_by` and `removed_by` on other people's
- * Channel member rows (Holger, QAMV tombstone, QANA A; the text is final, QANG). It is the same for everyone and is no user
+ * amalit-server#9182: the one fixed marker that replaces an erased person in every person stamp
+ * (`CHANNEL_MEMBER_PERSON_STAMPS`: `added_by`, `removed_by` and, since #9212, `paused_by`) on other people's Channel member rows (Holger, QAMV tombstone, QANA A; the text is final, QANG). It is the same for everyone and is no user
  * id: the trace that someone acted stays, who does not. Spec: hrn:node:hadronmemory.com:specs:cor:dmo:090:00.
  *
  * It cannot collide with a person: user ids are always generated (`generateId`, cuid-shaped), never chosen by a client, so none
