@@ -101,7 +101,11 @@ export class ContextResetError extends Error {
 export type ContextResetStep = { reset: ContextResetRow; refused: ContextResetReason | null; replayed: boolean };
 
 /** Test seam: runs inside the issue step, after its eligibility reads and before its first insert. */
-export const __contextResetTesting: { beforeIssueInsert?: (tx: Prisma.TransactionClient) => Promise<void> } = {};
+export const __contextResetTesting: {
+  beforeIssueInsert?: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** #9333: the cap-sweep tests drive the cap protocol on a clearing host, which production refuses until the handoff is settled. */
+  capToClearingHosts?: boolean;
+} = {};
 
 // ── Reads ─────────────────────────────────────────────────────────────────
 
@@ -265,7 +269,7 @@ export async function issueReset(
       AND 'worker.reset-context' = ANY (r.capabilities)
       -- #9333: the host's opt-in, checked at issue time, so turning it off works at once. A context-cap reset is issued to no
       -- clearing host until the handoff question is settled.
-      AND r.reset_context_enabled AND ${a.cause} = 'task-end'
+      AND r.reset_context_enabled AND (${a.cause} = 'task-end' OR ${__contextResetTesting.capToClearingHosts === true})
       AND r.refreshed_at + make_interval(secs => r.poll_interval_seconds * COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT}))
           >= ${toNaiveUtc(a.now)}::timestamp
     ORDER BY r.host_id`;
