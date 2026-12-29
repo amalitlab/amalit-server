@@ -21,6 +21,7 @@ import { createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { generateId } from '../../shared/lib/id.js';
 import { parseDataKey } from '../../shared/lib/crypto.js';
+import { hasRequestFirstEncryption, requestFirstEncryptionStorage, requestKeyStorage } from '../../modules/core/lib/requestKeys.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
 import { makeKeyVerifier } from '../../modules/core/lib/memoryUnlock.js';
 import { encryptWithSecret } from '../../modules/platform/test/encryptMemoryWithSecret.js';
@@ -45,7 +46,7 @@ const authOf = (userId: string): AuthContext => ({ workerCredential: null, userI
 /** The MCP door publishes the caller per HTTP request (`bindPresentedSession`); the testable server has no HTTP layer. */
 const asCaller = <T>(auth: AuthContext, fn: () => T): T => requestActorStorage.run(emptyActor(), () => { publishRequestCaller(auth); return fn(); });
 const settle = <T>(p: Promise<T>) => p.then((value) => ({ value }), (error: unknown) => ({ error: error as { extensions?: { code?: string; reason?: string }; message?: string } }));
-const codeOf = (r: { error?: { extensions?: { code?: string } } }) => ('error' in r ? r.error?.extensions?.code : 'NO_ERROR');
+const codeOf = (r: { error: { extensions?: { code?: string } } } | { value: unknown }) => ('error' in r ? r.error.extensions?.code : 'NO_ERROR');
 const memoryRow = (id: string) => db.memory.findUniqueOrThrow({ where: { id } });
 
 async function newMemory(memoryClass: 'personal' | 'private', slug: string) {
@@ -147,6 +148,26 @@ describe('#9384 (b): a node.written local handler runs as nobody', () => {
     });
     await ran;
     expect(seen).toEqual({ actor: { workerId: null, agentId: null }, keyOwner: null, key: false });
+  });
+
+  it('started inside a request that staged a key and a first-encryption secret, it sees neither', async () => {
+    const row = await newMemory('private', 'detached-staged');
+    let seen: { key: boolean; firstEncryption: boolean } | undefined;
+    const ran = new Promise<void>((resolve) => {
+      registerNodeWrittenLocalHandler('probe-staged-9384', async () => {
+        seen = { key: sessionKeyCache.getByMemoryId(row.id) !== null, firstEncryption: hasRequestFirstEncryption(row.id) };
+        resolve();
+      });
+    });
+    await requestKeyStorage.run(new Map([[row.id, parseDataKey(DATA_KEY)]]), () =>
+      requestFirstEncryptionStorage.run(new Map([[row.id, { dataKey: DATA_KEY }]]), async () => {
+        // Control: the request itself sees both.
+        expect(sessionKeyCache.getByMemoryId(row.id)).not.toBeNull();
+        expect(hasRequestFirstEncryption(row.id)).toBe(true);
+        await publishNodeWritten({ nodeId: generateId(), memoryId: row.id } as never);
+      }));
+    await ran;
+    expect(seen).toEqual({ key: false, firstEncryption: false });
   });
 });
 

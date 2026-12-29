@@ -29,6 +29,7 @@ import { heldSpecRefusal } from '../../../lib/specPlacement.js';
 import { memoryEntryNodePrefixes } from '../../../lib/memory/entryNodePrefixes.js';
 import { memoryTransferLogMessage } from '../../../lib/memory/transferLog.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
+import { hasGitMirrorBinding } from '../../../lib/memoryGitFields.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;
@@ -281,7 +282,7 @@ async function transferPreview(
   add('Webhooks', sourceOrgId ? await tx.agentWebhook.count({ where: { ...entryRef, organizationId: sourceOrgId, deletedAt: null } }) : 0, 'REFUSE');
   add('Active web-fetch polls', sourceOrgId ? await tx.webFetchPollBinding.count({ where: { ...entryRef, organizationId: sourceOrgId, cancelledAt: null } }) : 0, 'REFUSE');
   add('MCP selections (reauthorized on read)', await tx.mcpSessionState.count({ where: { memoryId: id } }), 'CARRY');
-  add('Git mirror binding', Number(memory.source !== null || memory.sourceTokenEncrypted !== null || memory.sourceTokenExpiresAt !== null || memory.readBranch !== null || memory.writeBranch !== null), 'REFUSE');
+  add('Git mirror binding', Number(hasGitMirrorBinding(memory)), 'REFUSE');
   add('Node mirror provenance', await tx.node.count({ where: { memoryId: id, ownerRepo: { not: null } } }), 'REFUSE');
   add('Nodes', await tx.node.count({ where: { memoryId: id } }), 'CARRY');
   add('Node embeddings', await tx.nodeEmbedding.count({ where: { memoryId: id } }), 'CARRY');

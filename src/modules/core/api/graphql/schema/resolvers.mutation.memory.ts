@@ -137,7 +137,7 @@ import { PendingEdgeCountRepairs } from '../../../lib/pendingEdgePromotion.js';
 import { assertMemoryMayBeReconfigured } from '../../../lib/memoryReconfiguration.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
-import { assertMemoryGitFieldsMayBeStored } from '../../../lib/memoryGitFields.js';
+import { assertMemoryGitFieldsMayBeStored, hasGitMirrorBinding } from '../../../lib/memoryGitFields.js';
 import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
@@ -373,14 +373,6 @@ const encryptedMirrorRefusal = () => new GraphQLError(
   'An encrypted personal memory takes no Git mirror binding: the mirror would hold its content in plaintext.',
   { extensions: { code: 'BAD_USER_INPUT', reason: 'MEMORY_ENCRYPTED' } },
 );
-
-/** #6909: a Git mirror binding, by the same columns the transfer blockers read (`resolvers.mutation.memoryTransfer.ts`). */
-export function hasGitMirrorBinding(memory: {
-  source: string | null; sourceTokenEncrypted: string | null; sourceTokenExpiresAt: Date | null; readBranch: string | null; writeBranch: string | null;
-}): boolean {
-  return memory.source !== null || memory.sourceTokenEncrypted !== null || memory.sourceTokenExpiresAt !== null ||
-    memory.readBranch !== null || memory.writeBranch !== null;
-}
 
 export const memoryMutations = {
     mergeMemories: async (
@@ -1884,7 +1876,9 @@ export const memoryMutations = {
       await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory));
       const encrypted = encryptToken(token);
       return ctx.db.$transaction(async (tx) => {
-        // A transfer must not land between the manage gate and the token write.
+        // A transfer must not land between the manage gate and the token write. #9384: and an encryption, which takes this
+        // lock too: the class and `isEncrypted` below are read after it, so a token and an encryption never both land on a
+        // personal memory, in either order (`encryptedPersonalHardening9384.test.ts`, (c)).
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${id} FOR UPDATE`;
         const current = await tx.memory.findUniqueOrThrow({ where: { id } });
         if (current.deletedAt) throw new MemoryNotFoundError(ref);

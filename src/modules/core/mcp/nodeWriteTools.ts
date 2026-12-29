@@ -75,7 +75,7 @@ import {
 } from './edgeWriters.js';
 import { mcpDoorCanReplay } from './governedDoorTools.js';
 import {
-  emptyNodeLocRefusal, entryConditionRefusal, isSeqProtectedRefusal, refusalResult, reservedJsonKeyRefusal, toolErrorResult, unstorableTextRefusal,
+  emptyNodeLocRefusal, entryConditionRefusal, isSeqProtectedRefusal, lockedMemoryRefusal, refusalResult, reservedJsonKeyRefusal, toolErrorResult, unstorableTextRefusal,
 } from './toolError.js';
 import { nodeUrn, resolveVisibleMemoryByUrn } from './urnResolution.js';
 import { GraphQLError } from 'graphql';
@@ -386,9 +386,7 @@ export function registerNodeWriteTools(
       if (memEncRow?.isEncrypted) {
         const key = sessionKeyCache.getByMemoryId(memoryId);
         if (!key) {
-          return textResult(
-            'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
-          );
+          return lockedMemoryRefusal();
         }
         const enc = encryptNodeFieldsWithKey(
           { content: storedContent, abstract: storedAbstract, data: storedData ?? null },
@@ -1037,9 +1035,7 @@ export function registerNodeWriteTools(
         return refusalResult('[append_unsupported_encrypted] `appendContent` and `prependContent` are not supported on an encrypted memory. Read the node and send the whole new body as `content`.');
       }
       if (updMemEnc?.isEncrypted && !updKey) {
-        return textResult(
-          'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
-        );
+        return lockedMemoryRefusal();
       }
 
       // Spec 041 (PR-517 review, Codex P2): decrypt `existing` in place NOW
