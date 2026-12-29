@@ -238,9 +238,8 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // the memory of the App that created it. An App has ONE new memory per person, so the person keeps a share on it only when
   // EVERY old memory that lands there (nodes, files, files copied in), and the existing App memory when it has content or
   // its own share, was shared with that person and the share is live now. Different terms narrow it (the lower role, the
-  // earlier end time). An ended share counts as not shared. Otherwise the share is dropped: the split goes through and the
+  // earlier end time; an ended share is carried as ended, cor:dmo:060:08). Otherwise the share is dropped: the split goes through and the
   // owner can share again. A private memory or another organization's memory takes no share. The preview lists every decision.
-  const now=Date.now(),liveShare=(s:{endsAt:Date|null})=>!s.endsAt || s.endsAt.getTime()>now;
   const roleRank:Record<string,number>={reader:0,writer:1};
   const candidates=new Map<string,{appId:string;granteeId:string;fromSources:string[]}>();
   for(const s of shares){
@@ -265,11 +264,12 @@ async function collect(tx:Tx,input:SplitGroupInput){
       ...manifest.nodes.filter(n=>n.appId===c.appId).map(n=>n.sourceMemoryId),
       ...manifest.assets.filter(x=>x.appId===c.appId).map(x=>x.sourceMemoryId),
       ...manifest.assetCopies.filter(x=>x.appId===c.appId).map(x=>x.sourceMemoryId)])].sort();
+    // Nothing arrives in an existing App memory and no old memory is shared into it: its shares stay exactly as they are.
+    if(!c.fromSources.length && !landing.length)continue;
     const memberRows=landing.map(id=>shares.find(x=>x.memoryId===id && x.granteeId===c.granteeId));
     if(holding && (holdingHasContent || holdingRow))memberRows.push(holdingRow);
     let reason:string|undefined;
     if(memberRows.some(r=>!r))reason='NOT_SHARED_BY_ALL';
-    else if(memberRows.some(r=>!liveShare(r!)))reason='ENDED';
     // The tenant and encryption of the new memory come from the same sources the apply step uses (nodes or the creating App).
     const assigned=sources.filter(s=>manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===c.appId) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===c.appId));
     if(!reason && (assigned.some(s=>s.isEncrypted) || holding?.isEncrypted || holding?.class==='private'))reason='PRIVATE_MEMORY';
@@ -294,7 +294,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     manifest.shares.push({appId:c.appId,granteeId:c.granteeId,outcome:same?'kept':'narrowed',reason:undefined,role,endsAt:endsAt?endsAt.toISOString():null,grantorId:rows[0].grantorId,sourceMemoryIds:landing.filter(id=>c.fromSources.includes(id)),droppedAppIds});
   }
   manifest.shares.sort((a,b)=>a.appId.localeCompare(b.appId) || a.granteeId.localeCompare(b.granteeId));
-  // The decisions depend on the clock (an ended share), so they belong to the proof: a share that ends between preview and apply is stale.
+  // The decisions belong to the proof, so what the preview showed is what the apply writes.
   if(manifest.shares.length)manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,shareDecisions:manifest.shares});
   if(configs.length)block('SOURCE_CONFIG_DISPOSITION_REQUIRED',sourceIds);
   for(const s of sources){

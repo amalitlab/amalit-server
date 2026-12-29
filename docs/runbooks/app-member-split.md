@@ -212,16 +212,17 @@ caller read another tenant's data.
   share. If all were shared on different terms, the share stays on the narrower: the lower
   role (reader below writer) and the earlier end time (a date before none), with the grantor
   of the first old memory by id. Otherwise the share is dropped. A share that has ended
-  counts as not shared. A new memory that would be private (an encrypted source or memory)
+  is carried as ended (the owner keeps seeing it, `cor:dmo:060:08`); the earlier end time makes
+  an ended share win over a live one. A new memory that would be private (an encrypted source or memory)
   or belongs to another organization than the old one takes no share. A dropped share also
-  removes the person's existing share row on an existing App memory that now takes content
-  they were not shared. The split does not refuse any of these; the owner can share again
+  removes the person's existing share row on an existing App memory, but only when something
+  arrives in that memory that was not shared with them; when nothing arrives, its shares
+  (ended ones included) stay exactly as they are. The split does not refuse any of these; the owner can share again
   afterwards. The preview's `shares` lists one decision per App and person: `kept`,
-  `narrowed` or `dropped` (with the reason: `NOT_SHARED_BY_ALL`, `ENDED`, `PRIVATE_MEMORY`,
+  `narrowed` or `dropped` (with the reason: `NOT_SHARED_BY_ALL`, `PRIVATE_MEMORY`,
   `OTHER_ORGANIZATION`, `TENANT_UNREADABLE`), the old memories, and `droppedAppIds`, the Apps
   that take those old memories' nodes and whose new memory the person no longer reaches.
-  Read it with the owner before you apply. The decisions are part of the proof, so a share
-  that ends between the preview and the apply gives `STALE_SPLIT_PROOF`. The old memory's
+  Read it with the owner before you apply. The decisions are part of the proof. The old memory's
   own share rows stay on the retired memory. A new memory inherits no subscriptions,
   integrations or licence grants. Memory configuration rows (`memory_configs`) are still
   refused with `SOURCE_CONFIG_DISPOSITION_REQUIRED`; the operator removes the configuration,

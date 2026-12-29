@@ -100,12 +100,41 @@ describe('#9130 row 8 (QAKP "creating", QANW): a share survives a split only whe
     expect(await reads(mA.id)).toBe(true);
   });
 
-  it('an ended share counts as not shared: dropped, with the reason in the preview, and Ben reaches nothing', async () => {
+  it('an ended share is carried as ended (cor:dmo:060:08): the new memory has it with the same end time and Ben reaches nothing', async () => {
     await share(source, ben, 'reader', LAST_YEAR);
-    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'ENDED' });
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'kept', endsAt: LAST_YEAR.toISOString() });
     const { row, reads: r } = await applyAndRead();
-    expect(row).toBeNull();
+    expect(row).toMatchObject({ role: 'reader', endsAt: LAST_YEAR });
     expect(r).toBe(false);
+  });
+
+  it('two old memories, one share live and one ended: one share, ended', async () => {
+    const s2 = await secondSource(a);
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await share(s2, ben, 'reader', LAST_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', endsAt: LAST_YEAR.toISOString() });
+    const { mA, row, reads: r } = await applyAndRead();
+    expect(row).toMatchObject({ endsAt: LAST_YEAR });
+    expect(await db.memoryShare.count({ where: { memoryId: mA.id, granteeId: ben } })).toBe(1);
+    expect(r).toBe(false);
+  });
+
+  it('an existing App memory that nothing arrives in keeps its shares exactly as they are, ended ones included', async () => {
+    const carol = await user();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: carol, role: 'READER' } });
+    // App b is named (the old memory was created there) but everything in it goes to App a: its chat, and no ordinary node
+    await db.node.delete({ where: { id: (await db.node.findFirstOrThrow({ where: { memoryId: source, loc: 'note' } })).id } });
+    proofs = [{ sourceMemoryId: source, provenance: { creatingApp: { appId: b, evidenceRef: 'reviewed-source' }, chats: [{ rootNodeId: chatRoot, appId: a, evidenceRef: 'reviewed-chat' }] } }];
+    const hB = await db.memory.create({ data: { name: 'heldB', urn: `${org.urn}:heldb`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: b, appMemberHolding: true, userMemoryOfAgentId: agentId } });
+    await share(hB.id, carol, 'reader', NEXT_YEAR);
+    await share(hB.id, ben, 'reader', LAST_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers).toEqual([]);
+    expect(p.manifest.appIds).toContain(b);
+    expect(p.manifest.shares.filter(s => s.appId === b)).toEqual([]);
+    await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
+    expect(await db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: hB.id, granteeId: carol } } })).toMatchObject({ role: 'reader', endsAt: NEXT_YEAR });
+    expect(await db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: hB.id, granteeId: ben } } })).toMatchObject({ endsAt: LAST_YEAR });
   });
 
   it('a person with a shared memory is split and can then start in each App', async () => {
@@ -269,14 +298,6 @@ describe('#9130 row 8 (QAKP "creating", QANW): a share survives a split only whe
     const h = await holdingRow();
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     await share(h.id, ben, 'reader', NEXT_YEAR);
-    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('STALE_SPLIT_PROOF');
-  });
-
-  it('a share that ends between the preview and the apply makes the proof stale', async () => {
-    await share(source, ben, 'reader', new Date(Date.now() + 1500));
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.shares[0].outcome).toBe('kept');
-    await new Promise(r => setTimeout(r, 2200));
     await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('STALE_SPLIT_PROOF');
   });
 
