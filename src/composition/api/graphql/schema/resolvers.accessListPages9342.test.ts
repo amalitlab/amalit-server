@@ -103,9 +103,18 @@ async function expectPageParity(type: string, name: string, parent: () => Promis
 let orgId: string, vendorId: string, otherId: string;
 let admin: string, member: string, outsider: string, padmin: string, vendorMember: string;
 let agAlpha1: string, agAlpha2: string, agDraft: string, va1: string, va2: string;
-let mA: string, mB: string, personal: string, vendorPublic: string;
+let mA: string, mA2: string, mB: string, personal: string, vendorPublic: string;
 let app1: string;
 const T0 = new Date('2026-06-01T00:00:00Z');
+
+/**
+ * Tied rows go in against the tie-break: generateId is time-ordered, so rows written in creation order would come back in id
+ * order with no tie-break at all. Each tied run is inserted in descending order of the key that breaks the tie, so a page that
+ * drops its tie-break answers the run backwards and its pin turns red.
+ */
+const desc = (...xs: string[]) => [...xs].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+const descIds = (n: number) => desc(...Array.from({ length: n }, () => generateId()));
+const descBy = <T>(key: (row: T) => string, rows: T[]) => [...rows].sort((a, b) => (key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0));
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -130,34 +139,41 @@ beforeEach(async () => {
 
   const memory = (slug: string, data: Record<string, unknown>) =>
     db.memory.create({ data: { id: generateId(), name: slug, urn: `al9342:${slug}`, vectorIndexEnabled: false, ...data } as never }).then((m) => m.id);
-  mA = await memory('alpha-mem', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
+  // Two org memories named 'alpha-mem': a tie on Organization.memories' order (name), broken by id; the larger id goes in first.
+  const [memHi, memLo] = descIds(2);
+  mA = await memory('alpha-mem', { id: memHi, organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
   mB = await memory('beta-mem', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
-  await memory('alpha-mem-2', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION', name: 'alpha-mem' }).catch(() => null);
+  mA2 = await memory('alpha-mem-2', { id: memLo, organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION', name: 'alpha-mem' });
   vendorPublic = await memory('vendor-public', { organizationId: vendorId, class: 'knowledge', visibility: 'PUBLIC' });
   const vendorPublic2 = await memory('vendor-public-2', { organizationId: vendorId, class: 'knowledge', visibility: 'PUBLIC' });
   personal = await memory('member-personal', { class: 'personal', userId: member, ownerUserId: member, visibility: null });
   // Subscriptions with one createdAt: a tie on the subscriptions' own order (createdAt), broken by id on the page.
+  // The ids descend in insert order, so both ties (orgId's two, and vendorPublic's two on Memory.subscriptions) go in backwards.
+  const [sub1, sub2, sub3] = descIds(3);
   await db.memorySubscription.createMany({ data: [
-    { id: generateId(), memoryId: vendorPublic, organizationId: orgId, createdAt: T0 },
-    { id: generateId(), memoryId: vendorPublic2, organizationId: orgId, createdAt: T0 },
-    { id: generateId(), memoryId: vendorPublic, organizationId: otherId, createdAt: T0 },
+    { id: sub1, memoryId: vendorPublic, organizationId: orgId, createdAt: T0 },
+    { id: sub2, memoryId: vendorPublic2, organizationId: orgId, createdAt: T0 },
+    { id: sub3, memoryId: vendorPublic, organizationId: otherId, createdAt: T0 },
   ] as never });
 
   const agent = (name: string, organizationId: string, data: Record<string, unknown> = {}) =>
     db.agent.create({ data: { id: generateId(), organizationId, name, urn: `al9342:${name}:${generateId().slice(-6)}`, visibility: 'ORGANIZATION', createdBy: admin, ...data } as never }).then((a) => a.id);
   // Two org Agents with one name: a tie on Organization.agents' order (name), broken by id on the page.
-  agAlpha1 = await agent('alpha', orgId);
-  agAlpha2 = await agent('alpha', orgId);
+  const [alphaHi, alphaLo] = descIds(2);
+  agAlpha1 = await agent('alpha', orgId, { id: alphaHi });
+  agAlpha2 = await agent('alpha', orgId, { id: alphaLo });
   agDraft = await agent('beta-draft', orgId, { visibility: 'PERSONAL', createdBy: member });
   va1 = await agent('vendor-one', vendorId, { visibility: 'PUBLIC', createdBy: vendorMember });
   va2 = await agent('vendor-two', vendorId, { visibility: 'PUBLIC', createdBy: vendorMember });
   // Grants with one createdAt: ties on agentOrgGrants (createdAt) and on va1's orgGrants (createdAt).
-  await db.agentOrgGrant.createMany({ data: [
+  // Descending by (orgId, agentId): orgId's grants go in by descending Agent id, va1's by descending organization id.
+  await db.agentOrgGrant.createMany({ data: descBy((g) => `${g.orgId}|${g.agentId}`, [
     { orgId, agentId: va1, activatedAt: T0, createdAt: T0 },
     { orgId, agentId: va2, activatedAt: T0, createdAt: T0 },
     { orgId: otherId, agentId: va1, activatedAt: T0, createdAt: T0 },
-  ] });
-  // va1 imported by two parents at the same position: a tie on importedBy's order (position), broken by parent id.
+  ]) });
+  // va1 imported by two parents at the same position: a tie on importedBy's order (position), broken by parent id
+  // (agAlpha1 has the larger id and goes in first).
   await createDbAgentImport(db, agAlpha1, va1, { position: 0 });
   await createDbAgentImport(db, agAlpha1, va2, { position: 1 });
   await createDbAgentImport(db, agAlpha2, va1, { position: 0 });
@@ -167,25 +183,27 @@ beforeEach(async () => {
     { id: generateId(), agentId: agAlpha1, memoryId: personal, role: 'read', createdAt: T0 },
   ] as never });
 
-  app1 = (await db.app.create({ data: { id: generateId(), name: 'al-app', urn: 'al9342:app', organizationId: orgId, createdAt: T0 } })).id;
-  const app2 = (await db.app.create({ data: { id: generateId(), name: 'al-app', urn: 'al9342:app2', organizationId: orgId, createdAt: T0 } })).id;
+  // Two Apps named 'al-app': a tie on Organization.apps (name), broken by id; app1 has the larger id and goes in first, and so
+  // does its install of va1 (Agent.appAgents, one instant, broken by App id).
+  const [appHi, appLo] = descIds(2);
+  app1 = (await db.app.create({ data: { id: appHi, name: 'al-app', urn: 'al9342:app', organizationId: orgId, createdAt: T0 } })).id;
+  const app2 = (await db.app.create({ data: { id: appLo, name: 'al-app', urn: 'al9342:app2', organizationId: orgId, createdAt: T0 } })).id;
   await createDbAppAgent(db, app1, agAlpha1);
   await createDbAppAgent(db, app1, va1);
   await createDbAppAgent(db, app2, va1);
   await db.appAgent.updateMany({ where: { agentId: va1 }, data: { createdAt: T0 } });
-  // Members with one createdAt: a tie on App.members (createdAt), broken by user id.
-  await createDbAppMember(db, app1, admin);
-  await createDbAppMember(db, app1, member, 'member');
+  // Members with one createdAt: a tie on App.members (createdAt), broken by user id; the larger user id goes in first.
+  for (const u of desc(admin, member)) await createDbAppMember(db, app1, u, u === member ? 'member' : undefined);
   await db.appMember.updateMany({ where: { appId: app1 }, data: { createdAt: T0 } });
   await db.appMemoryLink.createMany({ data: [
     { appId: app1, memoryId: mA, attachedBy: admin },
     { appId: app1, memoryId: mB, attachedBy: admin },
   ] as never }).catch(() => null);
   // Shares with one createdAt: a tie on Memory.shares (createdAt), broken by grantee id.
-  await db.memoryShare.createMany({ data: [
+  await db.memoryShare.createMany({ data: descBy((r) => r.granteeId, [
     { memoryId: personal, granteeId: admin, grantorId: member, role: 'reader', createdAt: T0 },
     { memoryId: personal, granteeId: outsider, grantorId: member, role: 'reader', createdAt: T0 },
-  ] as never });
+  ]) as never });
 });
 
 const as = (userId: string | undefined, roles: Context['roles'] = [], extra: Partial<Context> = {}): Context =>
@@ -321,6 +339,17 @@ describe('#9342 order: a unique last key', () => {
     const installs = await ids('Agent', 'appAgents', await agentRow(va1), as(admin), (r) => r.appId);
     expect(installs).toHaveLength(2);
     expect(installs).toEqual(sorted(installs));
+    // Organization.apps orders by name: the two 'al-app' Apps go by id.
+    const apps = await ids('Organization', 'apps', await orgRow(orgId), as(admin), (r) => `${r.name}|${r.id}`);
+    expect(apps).toEqual(sorted(apps));
+    expect(apps).toHaveLength(2);
+    // Organization.memories orders by name: the two 'alpha-mem' memories go by id.
+    const memories = await ids('Organization', 'memories', await orgRow(orgId), as(admin), (r) => `${r.name}|${r.id}`);
+    expect(memories.slice(0, 2)).toEqual(sorted([`alpha-mem|${mA}`, `alpha-mem|${mA2}`]));
+    // Memory.subscriptions orders by createdAt: one instant, so by id.
+    const memorySubs = await ids('Memory', 'subscriptions', await memoryRow(vendorPublic), as(vendorMember), (r) => r.id);
+    expect(memorySubs).toHaveLength(2);
+    expect(memorySubs).toEqual(sorted(memorySubs));
   });
 });
 
