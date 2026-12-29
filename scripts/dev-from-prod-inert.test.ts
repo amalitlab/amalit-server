@@ -6,29 +6,43 @@
  * It needs `psql` on the PATH and a role that may set `session_replication_role` (as the test cluster's does).
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/shared/integrations/db/client.js';
 import { cleanDb } from '../src/shared/test/helpers.js';
 
 const LIST = readFileSync('scripts/dev-from-prod-credential-columns.tsv', 'utf8').split('\n').filter(Boolean)
   .map((line) => { const [table, column, action, why] = line.split('\t'); return { table, column, action: action!, why: why ?? '' }; });
+/** The name rule is read from the SQL file itself, so the test and the script cannot drift apart. */
+const SQL = readFileSync('scripts/dev-from-prod-inert.sql', 'utf8');
 const RULE = {
-  yes: '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential|slug)',
-  no: '(_hash$|_id$|_ids$|_preview$|_at$|tokens)',
+  yes: /a\.attname ~\* '([^']+)'/.exec(SQL)![1]!,
+  no: /a\.attname !~\* '([^']+)'/.exec(SQL)![1]!,
 };
 const PROD_VALUE = 'PROD-VALUE-THAT-OPENS-ANOTHER-SYSTEM';
 
 /** The test URL without the parameters only Prisma reads (psql refuses them). */
 function psqlUrl(): string {
   const url = new URL(process.env.DATABASE_URL!);
-  for (const key of [...url.searchParams.keys()]) if (key !== 'host') url.searchParams.delete(key);
+  for (const key of [...url.searchParams.keys()]) if (key !== 'host' && key !== 'sslmode') url.searchParams.delete(key);
   return url.toString();
 }
 
-function runInert(): { status: number | null; stderr: string } {
-  const r = spawnSync('psql', [psqlUrl(), '-q', '-v', 'ON_ERROR_STOP=1', '-1', '-f', 'scripts/dev-from-prod-inert.sql'], { encoding: 'utf8' });
+/** Run the inert SQL; `list` is another list file than the repository's own. */
+function runInert(list?: string): { status: number | null; stderr: string } {
+  const r = spawnSync('psql', [psqlUrl(), '-q', '-v', 'ON_ERROR_STOP=1', '-1', '-f', 'scripts/dev-from-prod-inert.sql'],
+    { encoding: 'utf8', env: { ...process.env, PGOPTIONS: '-c client_min_messages=warning', ...(list ? { INERT_LIST: list } : {}) } });
+  if (r.error) throw new Error(`psql could not run (is it on the PATH?): ${r.error.message}`);
   return { status: r.status, stderr: r.stderr };
+}
+
+/** A list file of the given lines (table, column, action, reason). */
+function listFile(...lines: string[]): string {
+  const file = join(mkdtempSync(join(tmpdir(), 'inert-list-')), 'list.tsv');
+  writeFileSync(file, lines.join('\n') + '\n');
+  return file;
 }
 
 /** What a row of a table needs beyond a filled-in column, for the check constraints the table carries. */
@@ -123,8 +137,8 @@ describe('the credential column list', () => {
           AND c.column_name ~* '${RULE.yes}' AND c.column_name !~* '${RULE.no}'`);
     const listed = new Set(LIST.map((e) => `${e.table}.${e.column}`));
     expect(found.map((f) => f.k).filter((k) => !listed.has(k)), 'columns on neither list').toEqual([]);
-    expect(readFileSync('scripts/dev-from-prod-inert.sql', 'utf8')).toContain(RULE.yes);
-    expect(readFileSync('scripts/dev-from-prod-inert.sql', 'utf8')).toContain(RULE.no);
+    // The documented rule is the one the SQL runs.
+    expect(readFileSync('docs/engineering/local-database-and-tests.md', 'utf8')).toContain('`slug`');
   });
 });
 
@@ -162,16 +176,41 @@ describe('the inert step', () => {
     expect(new Set(rows.map((x) => x.secret)).size).toBe(2);
   });
 
-  it('keeps the invitation rows and gives each a new unique bearer value; deletes the sign-ins in flight', async () => {
+  it('keeps the invitation rows and gives each a new unique bearer value', async () => {
     await seed('user_invitations', { slug: 'real-slug-one' });
     await seed('user_invitations', { slug: 'real-slug-two' });
-    await seed('pending_login_states', { state: 'live-state' });
     expect(runInert().status).toBe(0);
     const rows = await db.$queryRawUnsafe<Array<{ slug: string }>>('SELECT slug FROM user_invitations');
     expect(rows).toHaveLength(2);
     expect(new Set(rows.map((x) => x.slug)).size).toBe(2);
     expect(rows.map((x) => x.slug).filter((x) => x.startsWith('real-slug'))).toEqual([]);
+  });
+
+  it('deletes the sign-ins in flight', async () => {
+    await seed('pending_login_states', { state: 'live-state' });
+    expect(runInert().status).toBe(0);
     expect(await db.$queryRawUnsafe('SELECT 1 FROM pending_login_states')).toEqual([]);
+  });
+
+  it('stops on a list entry with an unknown action or no reason, and skips a column the copy does not have', async () => {
+    await seed('ai_service_configs', { api_key_encrypted: PROD_VALUE });
+    const bad = runInert(listFile('ai_service_configs\tapi_key_encrypted\tscramble\twhy'));
+    expect(bad.status).not.toBe(0);
+    expect(bad.stderr).toContain('unknown action or no reason');
+    const noReason = runInert(listFile('ai_service_configs\tapi_key_encrypted\tnull\t '));
+    expect(noReason.status).not.toBe(0);
+    expect(await one('ai_service_configs', 'api_key_encrypted')).toBe(PROD_VALUE);
+    // A list that names a column the copy lacks (a copy older than this checkout) is skipped, and the rest still runs.
+    const own = readFileSync('scripts/dev-from-prod-credential-columns.tsv', 'utf8');
+    expect(runInert(listFile(own.trimEnd(), 'ai_service_configs\tno_such_token\tnull\tnot in this copy')).status).toBe(0);
+    expect(await one('ai_service_configs', 'api_key_encrypted')).toBeNull();
+  });
+
+  it('refuses a value or random action on a column that is not text', async () => {
+    const own = readFileSync('scripts/dev-from-prod-credential-columns.tsv', 'utf8');
+    const r = runInert(listFile(own.trimEnd(), 'memories\tis_encrypted\tvalue\ta boolean cannot hold text'));
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('memories.is_encrypted');
   });
 
   it('leaves a NULL column NULL and does not turn an App secret into a value', async () => {

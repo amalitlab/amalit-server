@@ -1,5 +1,5 @@
 -- Make a restored production copy inert (amalit-server#8364). Run by scripts/dev-from-prod-snapshot.sh right after the restore
--- and before --sync, in ONE transaction (psql -1) from the repository root:  psql "$TARGET_URL" -v ON_ERROR_STOP=1 -1 -f this-file
+-- and before --sync, in ONE transaction (psql -1) from the repository root:  INERT_LIST=… psql "$TARGET_URL" -v ON_ERROR_STOP=1 -1 -f this-file
 -- The script drops the copy when this fails, so no half-cleaned database stays behind.
 --
 -- It does three things, and each stops the run with an error when it is not true:
@@ -13,8 +13,12 @@
 -- The rule is a NAME rule. A credential kept under a name it does not match is not found; the schema check in
 -- scripts/dev-from-prod-inert.test.ts runs this file, and a reviewer adding a column reads the rule here.
 
+-- The list file: the environment variable INERT_LIST, else the repository's own (relative to the repository root).
+\set listdata `cat "${INERT_LIST:-scripts/dev-from-prod-credential-columns.tsv}"`
 CREATE TEMP TABLE credential_columns (table_name text, column_name text, action text, why text) ON COMMIT DROP;
-\copy credential_columns FROM 'scripts/dev-from-prod-credential-columns.tsv'
+INSERT INTO credential_columns
+  SELECT split_part(l, E'\t', 1), split_part(l, E'\t', 2), split_part(l, E'\t', 3), split_part(l, E'\t', 4)
+    FROM unnest(string_to_array(:'listdata', E'\n')) AS l WHERE btrim(l) <> '';
 
 DO $inert$
 DECLARE
@@ -35,16 +39,24 @@ BEGIN
    WHERE action NOT IN ('null', 'value', 'random', 'delete-rows', 'left') OR coalesce(btrim(why), '') = '';
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'dev-from-prod: credential list entries with an unknown action or no reason: %', bad; END IF;
 
+  -- 2a'. The text actions (value, random) need a text column in the copy; null and delete-rows fit any type.
+  SELECT string_agg(l.table_name || '.' || l.column_name, ', ') INTO bad FROM credential_columns l
+    JOIN information_schema.columns i ON i.table_schema = 'public' AND i.table_name = l.table_name AND i.column_name = l.column_name
+   WHERE l.action IN ('value', 'random') AND i.data_type <> 'text';
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'dev-from-prod: value and random need a text column: %', bad; END IF;
+
   -- 2b. Every credential-like column of the copy is on the list. The rule: the name holds encrypt, _enc at its end, cipher, secret,
-  --     token, passw, private_key, key_material, wrapped_key, api_key, signing_key, salt, verifier, credential or slug, and does not end in
-  --     _hash, _id, _ids, _preview or _at and does not hold "tokens" (a count).
-  SELECT string_agg(c.table_name || '.' || c.column_name, ', ' ORDER BY c.table_name, c.column_name) INTO bad
-    FROM information_schema.columns c
-    JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
-   WHERE c.table_schema = 'public' AND c.table_name <> '_prisma_migrations'
-     AND c.column_name ~* '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential|slug)'
-     AND c.column_name !~* '(_hash$|_id$|_ids$|_preview$|_at$|tokens)'
-     AND NOT EXISTS (SELECT 1 FROM credential_columns l WHERE l.table_name = c.table_name AND l.column_name = c.column_name);
+  --     token, passw, private_key, key_material, wrapped_key, api_key, signing_key, salt, verifier, credential or slug, and is not a count of tokens (tokens, tokens_in,
+  --     tokens_out, tokens_spent, or budget, chunk, input, output, prompt, completion, total, max or used before _tokens) and does not
+  --     end in _hash, _id, _ids, _preview or _at.
+  SELECT string_agg(cl.relname || '.' || a.attname, ', ' ORDER BY cl.relname, a.attname) INTO bad
+    FROM pg_attribute a
+    JOIN pg_class cl ON cl.oid = a.attrelid AND cl.relkind IN ('r', 'p')
+    JOIN pg_namespace ns ON ns.oid = cl.relnamespace AND ns.nspname = 'public'
+   WHERE a.attnum > 0 AND NOT a.attisdropped AND cl.relname <> '_prisma_migrations'
+     AND a.attname ~* '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential|slug)'
+     AND a.attname !~* '(_hash$|_id$|_ids$|_preview$|_at$|^tokens(_in|_out|_spent)?$|^(budget|chunk|input|output|prompt|completion|total|max|used)_tokens(_initial)?$)'
+     AND NOT EXISTS (SELECT 1 FROM credential_columns l WHERE l.table_name = cl.relname AND l.column_name = a.attname);
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'dev-from-prod: credential-like columns on neither list (add each to scripts/dev-from-prod-credential-columns.tsv as made inert or left, with the reason): %', bad;
   END IF;
@@ -58,7 +70,7 @@ BEGIN
     ELSIF r.a = 'value' THEN
       EXECUTE format('UPDATE public.%I SET %I = %L WHERE %I IS NOT NULL', r.t, r.c, 'inert-restored-copy', r.c);
     ELSIF r.a = 'random' THEN
-      EXECUTE format('UPDATE public.%I SET %I = md5(random()::text || clock_timestamp()::text || ctid::text) || md5(random()::text || ctid::text)', r.t, r.c);
+      EXECUTE format('UPDATE public.%I SET %I = replace(gen_random_uuid()::text || gen_random_uuid()::text, ''-'', '''') WHERE %I IS NOT NULL', r.t, r.c, r.c);
     ELSE
       EXECUTE format('DELETE FROM public.%I', r.t);
     END IF;

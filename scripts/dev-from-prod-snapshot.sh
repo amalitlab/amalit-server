@@ -22,8 +22,10 @@
 #     list stops the run). If that step fails, the script drops the copy: no half-cleaned database stays behind.
 #
 # ── READ BEFORE USING ────────────────────────────────────────────────────────
-#   1. WHAT THE COPY HOLDS. It holds no credential that opens another system, whatever key the local server runs with: that is
-#      by construction, not because the local encryption key differs. It still holds hashes of API keys and the rest of
+#   1. WHAT THE COPY HOLDS. Every column the list names is made inert, whatever key the local server runs with, and the run
+#      stops on a credential-like column the list does not name. So the copy holds no credential that opens another system, as
+#      far as the list and its NAME rule reach: a credential kept under a name the rule does not match is not found (a reviewer
+#      of a new column reads the rule in scripts/dev-from-prod-inert.sql). It still holds hashes of API keys and the rest of
 #      production's data. Do NOT copy the prod AMALIT_ENCRYPTION_KEY here: nothing needs it, and that one key unlocks every
 #      tenant's secrets.
 #        - made inert: the encrypted credential columns (GitHub App private key, memory source tokens, AI and mail provider
@@ -93,10 +95,11 @@ cat >&2 <<'BANNER'
   PRODUCTION → LOCAL snapshot
   • Pulls REAL production data onto this machine. The target DB is
     production-classified and disposable — not a fixture set.
-  • Every credential column is made inert after the restore (a failure drops
-    the copy): it holds no credential that opens another system. It still holds
-    hashes of API keys and real people's data. Do NOT copy the prod
-    AMALIT_ENCRYPTION_KEY here.
+  • The credential columns the list names are made inert after the restore (a
+    failure drops the copy), and a credential-like column it does not name stops
+    the run: no credential that opens another system, as far as that name rule
+    reaches. The copy still holds hashes of API keys and real people's data. Do
+    NOT copy the prod AMALIT_ENCRYPTION_KEY here.
 ────────────────────────────────────────────────────────────────────────────
 BANNER
 echo "  Source : production (PROD_DATABASE_URL)" >&2
@@ -160,7 +163,8 @@ fi
 
 # ── make every credential column inert (before --sync; a failure drops the copy) ──
 echo "→ Making the credential columns inert…"
-psql "$TARGET_URL" -v ON_ERROR_STOP=1 -q -1 -f scripts/dev-from-prod-inert.sql || {
+INERT_LIST="$PWD/scripts/dev-from-prod-credential-columns.tsv" \
+  psql "$TARGET_URL" -v ON_ERROR_STOP=1 -q -1 -f "$PWD/scripts/dev-from-prod-inert.sql" || {
   echo "error: could not make the copy inert (see above); the copy is dropped." >&2
   exit 1
 }
@@ -182,9 +186,9 @@ Next:
   • One-off run against it:  DATABASE_URL='$TARGET_URL' <your dev server command>
   • Prod may be BEHIND your working schema.prisma (e.g. Memory.data). To bring
     the snapshot up to the local schema:  scripts/dev-setup.sh $TARGET_DB
-  • The copy holds no credential that opens another system (made inert above, by
-    scripts/dev-from-prod-credential-columns.tsv). It still holds production's
-    data and the hashes of API keys: treat it as production-classified.
+  • The credential columns are inert (scripts/dev-from-prod-credential-columns.tsv;
+    the check is by column name). The copy still holds production's data and the
+    hashes of API keys: treat it as production-classified.
 EOF
 
 if [[ "$SYNC" == "1" ]]; then

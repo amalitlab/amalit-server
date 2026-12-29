@@ -242,16 +242,23 @@ pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--
 ```
 
 **What the restored copy holds (#8364).** Right after the restore, and before `--sync`, `scripts/dev-from-prod-snapshot.sh` runs
-`scripts/dev-from-prod-inert.sql` in one transaction. Every column that holds a credential is made inert, so the copy holds no
-credential that opens another system, by construction and whatever key the local server runs with. The list is
-`scripts/dev-from-prod-credential-columns.tsv`: each credential-like column (a name with `encrypt`, `_enc`, `cipher`, `secret`,
-`token`, `passw`, `private_key`, `key_material`, `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier`, `credential` or `slug`, not ending in
-`_hash`, `_id`, `_ids`, `_preview` or `_at`, and no token count) is either *made inert* (`null`; `value`, a fixed text, where a constraint
-demands a value; `random`, a new unique value; `delete-rows`) or *left*, with the reason. A column on neither list stops the run, and the
-copy is dropped: a new migration that adds such a column must add a line to the list (`scripts/dev-from-prod-inert.test.ts` fails
-first). The rule is a name rule: a credential kept under another name is not found, so a reviewer of a new column reads it. The tables the
-dump leaves out (`secret_app_keys`, `secret_versions`, `secret_change_requests`, `secret_root_check`) must come back empty, or the run
-stops. The content and asset bytes of an `is_encrypted` memory are data and stay as restored. Any exit between the restore and the end of
-that step drops the copy. Still true of the copy: real addresses and due jobs, so a server started on it can mail or call web addresses
-with the developer's own settings.
+`scripts/dev-from-prod-inert.sql` in one transaction. The copy holds no credential that opens another system, as far as the list and
+its name rule reach.
 
+- **Made inert.** Every column on `scripts/dev-from-prod-credential-columns.tsv` with an action: `null`; `value`, a fixed text, where a
+  constraint demands a value; `random`, a new unique value (the rows stay); `delete-rows`.
+- **Left, with the reason.** A column that holds a name, a flag, a count or data stays and says why on its line. The content and asset
+  bytes of an `is_encrypted` memory are data and stay as restored.
+- **The check.** A column whose name has `encrypt`, `_enc`, `cipher`, `secret`, `token`, `passw`, `private_key`, `key_material`,
+  `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier`, `credential` or `slug` (and is not a `_hash`, `_id`, `_ids`, `_preview`,
+  `_at` or a token count; the exact rule is in the SQL) must be on the list, or the run stops and the copy is dropped. A migration that
+  adds such a column adds a line to the list; `scripts/dev-from-prod-inert.test.ts` fails first. It is a name rule: a credential kept under
+  another name is not found, so a reviewer of a new column reads it.
+- **Left-out tables.** `secret_app_keys`, `secret_versions`, `secret_change_requests` and `secret_root_check` must come back empty, or the run stops.
+- **When the copy is dropped.** Any exit between the restore and the end of the inert step drops it. A hard kill (`SIGKILL`) skips the
+  trap: drop `$TARGET_DB` by hand. The triggers of the listed tables fire during the step, as they do for any update.
+- **Still unsafe.** The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
+  mail or call web addresses with the developer's own settings. Treat it as production-classified.
+- **Manual check of the drop** (the shell path has no automated test): point `PROD_DATABASE_URL` at a scratch database with the schema, add
+  a column such as `ALTER TABLE ai_service_configs ADD COLUMN extra_token text` to it, and run the script; it must stop on that column,
+  exit 1 and leave no `hadron_prod_snapshot` behind.
