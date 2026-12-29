@@ -90,6 +90,12 @@
       "kind": "opclass-index",
       "why": "#8826: (memory_id, loc text_pattern_ops) btree that serves protectedLocsCovering's `loc LIKE '<loc>:%'` arm under any collation. Prisma cannot express the operator class, so the diff wants to DROP it; raw SQL in post-push.sql and migration 20261226120000 (prod never runs post-push.sql), so it must survive.",
       "line": "DROP INDEX \"channels_memory_loc_prefix_idx\";"
+    },
+    {
+      "name": "uq_chatbot_values_place",
+      "kind": "unique-index",
+      "why": "#6332 A1: one chatbot value per place, UNIQUE (app_id, scope, task_id, channel_id, memory_id, user_id, key, item_key) NULLS NOT DISTINCT; Prisma cannot model NULLS NOT DISTINCT, so the diff wants to DROP it; the write path's upsert needs it. Raw SQL in chatbot-value-invariants.sql and migration 20261229150000 (prod never runs post-push.sql).",
+      "line": "DROP INDEX \"uq_chatbot_values_place\";"
     }
   ],
   "post-push-owned": [
