@@ -117,7 +117,8 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     };
     const CLOSED_SCALARS = new Set(['id', 'urn', 'name', 'createdAt', 'updatedAt', 'listedOnMarketplace']);
     // Not seeded here: each is closed by default for a closed organization (closedByDefault) and has its own pins (App access gate, exchange connections).
-    const UNSEEDED = new Set(['apps', 'exchangeConnections']);
+    // `renameServer` (amalit-server#8926) is null on an island and on the holder, so there is nothing to seed; its own pins are in orgAndRenameClaims.test.ts.
+    const UNSEEDED = new Set(['apps', 'exchangeConnections', 'renameServer']);
     // #8588: `members` is no exception any more: the roster for the member, empty for the former member, like every other list.
     const names = fields.map((f) => f.name);
     expect(names.length).toBeGreaterThan(10);
