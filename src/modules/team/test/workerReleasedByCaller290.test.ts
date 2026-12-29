@@ -107,7 +107,12 @@ describe('hadron-internal#290 a force-released name is not takeable by its relea
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerId} FOR UPDATE`;
       // The ADMIN's start has read the name as unheld with the record against them, and waits on the lock this transaction holds.
       started = codeOf(start(who.admin));
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      // Wait until the start is BLOCKED on the row lock (a lock wait in another backend), not for a fixed time.
+      for (let i = 0; i < 100; i++) {
+        const [{ waiting }] = await tx.$queryRaw<Array<{ waiting: number }>>`SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')`;
+        if (waiting > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       // Another person's claim commits first: it takes the name and clears the record.
       await tx.worker.update({ where: { id: workerId }, data: { heldByUserId: who.member, heldAt: new Date(), releasedByUserId: null } });
     });

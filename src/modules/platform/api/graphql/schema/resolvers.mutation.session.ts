@@ -417,7 +417,7 @@ async function requireWorkerVisibleOrNotFound(ctx: Context, appId: string, worke
 }
 
 /** The bind refusals that mean something changed since the start was issued: they fail the start (Holger via Vera #10775). */
-const LAUNCH_STATE_REFUSALS: Record<string, string> = {
+export const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   LAUNCH_REFUSED: 'The hold changed after this start was issued.',
   WORKER_HELD: 'The hold changed after this start was issued.',
   // hadron-internal#290: a name force-released by the person this start would bind it for is not theirs to take back yet.
