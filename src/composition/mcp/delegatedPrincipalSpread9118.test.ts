@@ -3,7 +3,7 @@
  * spread `mcpDelegatedPrincipal(auth)`, and name `workerCredential` after it (tsc reads the second as overwritten without the
  * first: TS2783). Both tools are registered through `offTeamTool` (#3082), so no call reaches them and the context cannot be
  * observed through an answer; what can be pinned is the handler's source. `amalit_create_memory`, which is reachable, has its
- * call-level pin in `core/mcp/server.createMemoryImpersonation9118.test.ts`.
+ * call-level pin in `composition/test/createMemoryImpersonation9118.test.ts`.
  *
  * Each row names the tool whose handler is read, so a spread that moves into a helper, or a handler that is renamed, fails here
  * and is pinned again where it went. When a tool is switched back on, add its call-level pin and drop its row.
