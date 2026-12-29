@@ -9,8 +9,16 @@ dependency tables (it fails fast with no queueing), which stop every writer for
 the run (the transaction timeout is 60 seconds). It refuses to start against a
 production `DATABASE_URL` only by this rule and the register grant, not by code.
 
+One person's group is applied in one transaction with a 60-second limit, and its
+cost grows faster than the node count (measured: 63 nodes 4 s, 300 nodes 11 s,
+1,000 nodes 48 s; 1,500 nodes exceeded the limit). The preview does not warn of
+this. Count the nodes of each legacy home before a window is planned: a group
+above about 1,000 nodes fails with `SPLIT_TRANSACTION_TIMEOUT`, rolls back
+completely, and fails again on a retry of the same proof, so it needs the tool
+changed first (batching is a follow-up), not a retry.
+
 A run's record (`app_member_split_runs`) names the person's id and the ids of the
-moved memories, nodes and edges (hashes and ids, no content). It outlives the
+moved memories, nodes and edges (hashes, ids and destination locs, no content). It outlives the
 account on purpose: account deletion does not remove it.
 
 The holding's organization is the App's, else the provisioning Agent's: for a

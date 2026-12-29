@@ -50,6 +50,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
     // Prisma/decryption/JSON errors can embed input. Emit only our fixed code.
     const detail=error as {code?:unknown;meta?:{code?:unknown}}|null;
     const code=detail?.code==='55P03' || detail?.meta?.code==='55P03'?'SPLIT_LOCK_UNAVAILABLE':
+      detail?.code==='P2028'?'SPLIT_TRANSACTION_TIMEOUT':
       error instanceof Error && (/^SPLIT_[A-Z_]+$/.test(error.message) || error.message==='STALE_SPLIT_PROOF')?error.message:'SPLIT_OPERATION_FAILED';
     process.stderr.write(code+'\n');process.exitCode=1;
   });
