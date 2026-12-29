@@ -128,6 +128,24 @@ beforeEach(async () => {
   appId = (await db.app.create({ data: { ownerUserId: userId, name: 'Horizon', urn: `${generateId().toLowerCase()}:h4316` } })).id;
 });
 
+/**
+ * Runs `fn` while a second connection holds a transaction open with an xid assigned, which holds the horizon (xmin) back.
+ * The transaction is rolled back and the connection closed on every path, so a failed body never leaves a BEGIN open.
+ */
+async function withHeldOpenTx(fn: (pg: Client) => Promise<void>): Promise<void> {
+  const pg = await openPg();
+  let open = false;
+  try {
+    await pg.query('BEGIN');
+    open = true;
+    await pg.query('SELECT pg_current_xact_id()'); // assigns this connection's xid, holding xmin
+    await fn(pg);
+  } finally {
+    if (open) await pg.query('ROLLBACK');
+    await pg.end();
+  }
+}
+
 describe('#4316 item 1: a stalled horizon becomes visible on one log line', () => {
   let log: ReturnType<typeof vi.spyOn>;
   beforeEach(() => { log = vi.spyOn(console, 'log').mockImplementation(() => {}); });
@@ -192,12 +210,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
   it('the page sibling logs too (its read is the same forward read), on its App, when it comes back short', async () => {
     await event(T);
     await settle();
-    const pg = await openPg();
-    let open = false;
-    try {
-      await pg.query('BEGIN');
-      open = true;
-      await pg.query('SELECT pg_current_xact_id()');
+    await withHeldOpenTx(async () => {
       await event(Date.now() - 60_000);
       const page = await resolvers.Query.agentTeamEventsPage({}, { appRef: appId, limit: 10 }, context());
       await teamEventHorizonSettled();
@@ -206,56 +219,39 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       expect(lagLines(log)).toHaveLength(1);
       expect(lagLines(log)[0]).toMatchObject({ event: 'team_events.horizon_lag', appId, heldBack: 1 });
       expectNoProbeFault(log); // #4408 item 4
-    } finally {
-      if (open) await pg.query('ROLLBACK');
-      await pg.end();
-    }
+    });
   });
 
   it('a held-back event younger than the 30 s floor stays silent (#4372 fold: the age gate is pinned)', async () => {
     await event(T);
     await settle();
-    const pg = await openPg();
-    let open = false;
-    try {
-      await pg.query('BEGIN');
-      open = true;
-      await pg.query('SELECT pg_current_xact_id()');
+    await withHeldOpenTx(async () => {
       await event(Date.now() - 5_000); // committed and held back, but younger than HORIZON_LAG_MIN_AGE_MS
       const rows = await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context());
       await teamEventHorizonSettled();
       expect(rows).toHaveLength(1); // the below-horizon row only; the young held row is not served
       await expectLagLineCount(log, 0, 'a held-back event younger than the floor'); // young lag is not yet worth a line — dropping the floor makes this red
       expectNoProbeFault(log); // #4408 item 4: silence is silence on both lines
-    } finally {
-      if (open) await pg.query('ROLLBACK');
-      await pg.end();
-    }
+    });
   });
 
-  it('a held-back event older than 24.8 days still logs its lag line, not a probe error (#9320: the age is not an int4)', async () => {
+  // #9320: the age is not an int4 (max 2_147_483_647 ms, about 24.855 days). 24.9 days is just past that limit, so
+  // it pins the boundary; 40 days is well past it. Both are red on `::int`: Postgres 22003, integer out of range.
+  it.each([24.9, 40])('a held-back event %s days old still logs its lag line, not a probe error (#9320: the age is not an int4)', async (days) => {
     await event(T);
     await settle();
-    const pg = await openPg();
-    let open = false;
-    try {
-      await pg.query('BEGIN');
-      open = true;
-      await pg.query('SELECT pg_current_xact_id()');
+    await withHeldOpenTx(async () => {
       const DAY = 86_400_000;
-      await event(Date.now() - 40 * DAY); // 40 days: 3_456_000_000 ms, past the int4 maximum of 2_147_483_647
+      await event(Date.now() - days * DAY);
       await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context());
       await teamEventHorizonSettled();
-      expect(probeErrorLines(log)).toEqual([]); // red on `::int`: Postgres 22003, integer out of range
+      expect(probeErrorLines(log)).toEqual([]);
       const lines = lagLines(log);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({ event: 'team_events.horizon_lag', appId, heldBack: 1 });
       expect(typeof lines[0].oldestAgeMs).toBe('number');
-      expect(Math.abs((lines[0].oldestAgeMs as number) - 40 * DAY)).toBeLessThan(300_000);
-    } finally {
-      if (open) await pg.query('ROLLBACK');
-      await pg.end();
-    }
+      expect(Math.abs((lines[0].oldestAgeMs as number) - days * DAY)).toBeLessThan(300_000);
+    });
   });
 
   it('a caught-up App runs the check once per window, not on every poll (#4372 fold: the stamp is on the check)', async () => {
