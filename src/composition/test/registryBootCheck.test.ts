@@ -48,6 +48,12 @@ describe('the registry boot check', () => {
     warn.mockRestore();
   });
 
+  it('a read that throws refuses the start, in production and outside it', async () => {
+    const broken = { registryReceipt: { findFirst: async () => { throw new Error('db down'); } }, registryClaim: { findFirst: async () => null } } as never;
+    await expect(assertNoRegistryRowsWithoutSettings(broken, prod)).rejects.toThrow('db down');
+    await expect(assertNoRegistryRowsWithoutSettings(broken, { NODE_ENV: 'test' } as NodeJS.ProcessEnv)).rejects.toThrow('db down');
+  });
+
   it('the memory-only server keeps booting', async () => {
     await addClaim();
     await expect(createMemoryOnlyServer()).resolves.toBeDefined();

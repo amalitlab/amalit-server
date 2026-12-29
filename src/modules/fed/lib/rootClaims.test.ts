@@ -11,7 +11,8 @@ import { provisionEmailUser } from '../../auth/auth/userProvision.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { reserveGeneratedHandle, withClaimedRoot, reserveRootClaim } from '../../auth/lib/registry/claimedRoot.js';
 import { RootNameInvalidError } from '../../auth/lib/principal/mintPrincipal.js';
-import { setRegistryClientForTests } from './registryClient.js';
+import { RegistryClientError } from '@amalit/registry-client';
+import { getRegistryClient, setRegistryClientForTests } from './registryClient.js';
 import { fillFedSlots } from '../fill.js';
 
 const realFetch = globalThis.fetch;
@@ -117,6 +118,7 @@ describe('a new account claims its name', () => {
     ).rejects.toThrow('commit failed');
     expect(await db.user.findUnique({ where: { email: 'lc2-8924@example.test' } })).toBeNull();
     expect(await db.registryClaim.count({ where: { name: 'late8924d' } })).toBe(0);
+    expect(routes().filter((r) => r.includes('/v1/names/release'))).toHaveLength(1); // the reservation was given back
     // The wrapper gives the reservation back; if the registry kept it, its 15-minute window frees it.
     fake.advance(901);
     expect(fake.nameState('late8924d')).toBe('free');
@@ -144,6 +146,19 @@ describe('a new account claims its name', () => {
 
   it('a candidate the registry calls taken is replaced by the next, with no error', async () => {
     fake.reserveWord('holger');
+    const claim = await reserveGeneratedHandle(db, { seeds: ['holger'] });
+    expect(claim.name).toMatch(/^holger-[0-9a-f]{8}$/);
+    expect(claim.reservation).not.toBeNull();
+  });
+
+  it('a generated candidate the registry calls invalid is replaced by the next, with no error', async () => {
+    const real = getRegistryClient()!;
+    const refusing = Object.create(real) as typeof real;
+    refusing.reserve = async (name: string) => {
+      if (name === 'holger') throw new RegistryClientError('NAME_INVALID');
+      return real.reserve(name);
+    };
+    setRegistryClientForTests(refusing);
     const claim = await reserveGeneratedHandle(db, { seeds: ['holger'] });
     expect(claim.name).toMatch(/^holger-[0-9a-f]{8}$/);
     expect(claim.reservation).not.toBeNull();
