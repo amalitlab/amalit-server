@@ -145,7 +145,7 @@ import { loadServerVersion } from './versionNotes.js';
 //  memory-member mutations (`addMemoryMember`, `updateMemoryMemberRole`, `removeMemoryMember`) `userRef: ID!` takes an id,
 //  an email, a handle or an hrn:user URN, so the `ID` scalar there carries email and handle values, not only ids.
 //  `removeAppMember`, `ensureAppMember` and `revokeAgentSubscription` take an id, a handle or an hrn:user URN and refuse an
-//  email with URN_NOT_QUALIFIED. `orgRef` also takes a slug.
+//  email with URN_NOT_QUALIFIED. On the S6 fields `orgRef` also takes a slug.
 // `replaceSubtree.memoryId` is DELIBERATELY unchanged (legacy `String!`): the
 // field exists only so legacy callers reach REPLACE_SUBTREE_RETIRED instead
 // of an unknown-argument error (#4219 blind P2-A).

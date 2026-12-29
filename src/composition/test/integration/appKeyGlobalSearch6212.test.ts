@@ -32,7 +32,7 @@ const keyCtx = (appId: string): Context => ({ workerCredential: null, db, appId,
 const keyClient = (appId: string) => createTestableMcpServer({ workerCredential: null, appId, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appId}` });
 const makeIn = (appId: string, userId: string, memoryClass: 'personal' | 'private'): Promise<Mem> =>
   M.createMemoryInApp(null, { appRef: appId, agentRef: agent.id, memoryClass }, userCtx(userId));
-const nodeUrn = (m: Mem) => `hrn:node:${m.urn}:probe6212`;
+const nodeUrn = (m: Mem) => `ama:node:${m.urn}:probe6212`;
 
 beforeEach(async () => {
   await cleanDb(db);

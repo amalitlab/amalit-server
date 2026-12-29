@@ -548,7 +548,7 @@ export const appMutations = {
       // malformed request, not a personal-create signal — reject it so a client
       // bug can't silently bypass org resolution + the ADMIN gate.
       if (orgRef !== undefined && orgRef !== null && orgRef.trim() === '') {
-        throw new GraphQLError('orgRef must be a non-empty organization ID or URN — omit it entirely to create a personal App.', { extensions: { code: 'BAD_USER_INPUT' } });
+        throw new GraphQLError('orgRef must be a non-empty organization ID, slug or URN — omit it entirely to create a personal App.', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       // The legacy AI arguments are validated BEFORE any write (#1389 review):
       // refusing them after the App, its memory and its Channel exist would

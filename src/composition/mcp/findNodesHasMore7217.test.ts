@@ -21,7 +21,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { nodeQueries } from '../../modules/core/api/graphql/schema/resolvers.query.node.js';
 import { createTestableMcpServer } from './server.js';
 
-const MEM = 'hrn:mem:fn7217:m';
+const MEM = 'ama:mem:fn7217:m';
 let userId: string;
 let memId: string;
 const nodeIds: string[] = [];
@@ -38,7 +38,7 @@ const nextOffset = (text: string): number | null => {
   const m = /send offset: (\d+)/.exec(text);
   return m ? Number(m[1]) : null;
 };
-const hitCount = (text: string): number => (text.match(/^- \*\*hrn:node:/gm) ?? []).length;
+const hitCount = (text: string): number => (text.match(/^- \*\*ama:node:/gm) ?? []).length;
 
 /**
  * Wrap the real findNodes and let `edit` change its envelope; returns the spy so a test can read the args sent.
@@ -80,7 +80,7 @@ describe('#7217 hasMore true: [has_more] with the next offset', () => {
     expect(text).not.toContain('[has_more_unknown]');
     expect(nextOffset(text)).toBe(5);
     // The note comes after the hits.
-    expect(text.indexOf('[has_more]')).toBeGreaterThan(text.lastIndexOf('- **hrn:node:'));
+    expect(text.indexOf('[has_more]')).toBeGreaterThan(text.lastIndexOf('- **ama:node:'));
   });
 
   it('the second page is reachable with the offset the first page named', async () => {
@@ -88,8 +88,8 @@ describe('#7217 hasMore true: [has_more] with the next offset', () => {
     const second = await call({ query: 'pagerprobe', limit: 5, offset: nextOffset(first) });
     expect(hitCount(second)).toBe(5);
     expect(nextOffset(second)).toBe(10);
-    const firstUrns = new Set(first.match(/hrn:node:[^*\s]+/g));
-    for (const urn of second.match(/hrn:node:[^*\s]+/g) ?? []) expect(firstUrns.has(urn)).toBe(false);
+    const firstUrns = new Set(first.match(/ama:node:[^*\s]+/g));
+    for (const urn of second.match(/ama:node:[^*\s]+/g) ?? []) expect(firstUrns.has(urn)).toBe(false);
   });
 
   it('a query with no limit uses the page size 10: next offset 10', async () => {
@@ -180,7 +180,7 @@ describe('#7217 hasMore null: [has_more_unknown], never the false output', () =>
 describe('#7217 passage pages (granularity: chunk)', () => {
   const passage = (i: number) => ({
     parentNodeId: nodeIds[i],
-    parentNodeUrn: `hrn:node:fn7217:m:n${String(i).padStart(2, '0')}`,
+    parentNodeUrn: `ama:node:fn7217:m:n${String(i).padStart(2, '0')}`,
     chunkIndex: 0,
     charStart: 0,
     charEnd: 10,
@@ -229,14 +229,14 @@ describe('#7217 offset is normalized as on GraphQL (normalizeFindNodesPaging)', 
   it('a negative offset is 0', async () => {
     const text = await call({ query: 'pagerprobe', limit: 5, offset: -3 });
     const base = await call({ query: 'pagerprobe', limit: 5 });
-    expect(text.match(/hrn:node:[^*\s]+/g)).toEqual(base.match(/hrn:node:[^*\s]+/g));
+    expect(text.match(/ama:node:[^*\s]+/g)).toEqual(base.match(/ama:node:[^*\s]+/g));
     expect(nextOffset(text)).toBe(5);
   });
 
   it('a fractional offset is truncated', async () => {
     const text = await call({ query: 'pagerprobe', limit: 5, offset: 1.9 });
     const one = await call({ query: 'pagerprobe', limit: 5, offset: 1 });
-    expect(text.match(/hrn:node:[^*\s]+/g)).toEqual(one.match(/hrn:node:[^*\s]+/g));
+    expect(text.match(/ama:node:[^*\s]+/g)).toEqual(one.match(/ama:node:[^*\s]+/g));
     expect(nextOffset(text)).toBe(6);
   });
 

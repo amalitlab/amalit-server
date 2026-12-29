@@ -56,7 +56,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: target.id, role: 'CONTRIBUTOR' } });
 });
 
-const URN = 'hrn:org:org-179';
+const URN = 'ama:org:org-179';
 const CLOSED = (o: typeof org) => ({ id: o.id, urn: URN, name: 'Org 179', policy: null, githubInstallationId: null, githubAppId: null });
 const OPEN = (o: typeof org) => ({ id: o.id, urn: URN, name: 'Org 179', policy: { note: 'x' }, githubInstallationId: 1790, githubAppId: 'gh-179' });
 

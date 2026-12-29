@@ -56,7 +56,7 @@ const state = async () => ({
   held: await db.worker.count({ where: { heldByUserId: { not: null } } }), credentials: await db.workerSessionCredential.count(),
 });
 /** The one answer for an Agent that does not exist, which every refusal must equal byte for byte. */
-const absent = (auth: AuthContext, args: Record<string, unknown> = {}) => start(auth, { agent: 'hrn:agent:nowhere.example:nobody', ...args });
+const absent = (auth: AuthContext, args: Record<string, unknown> = {}) => start(auth, { agent: 'ama:agent:nowhere.example:nobody', ...args });
 async function expectRefused(auth: AuthContext, args: Record<string, unknown>) {
   const before = await state();
   const out = await start(auth, args);
@@ -91,17 +91,17 @@ beforeEach(async () => {
 
 describe('#7430 criterion 1: a chat bound to an Agent, with no worker', () => {
   it('records the Agent and no worker, and answers with the served boot prompt and where its tasks and processes are', async () => {
-    const out = await start(authOf(member), { app: team.urn, agent: `hrn:agent:${guide.urn}` });
+    const out = await start(authOf(member), { app: team.urn, agent: `ama:agent:${guide.urn}` });
     const row = await sessionOf(out);
     expect(row).toMatchObject({ agentId: guide.id, workerId: null, appId: team.id, userId: member });
     expect(out).toContain(PROMPT('guide'));
     expect(out).toContain('with no worker');
-    expect(out).toContain(`amalit_agent_tasks(agentRef: "hrn:agent:${guide.urn}")`);
-    expect(out).toContain(`amalit_agent_processes(agentRef: "hrn:agent:${guide.urn}")`);
+    expect(out).toContain(`amalit_agent_tasks(agentRef: "ama:agent:${guide.urn}")`);
+    expect(out).toContain(`amalit_agent_processes(agentRef: "ama:agent:${guide.urn}")`);
     expect(await db.worker.count({ where: { heldByUserId: { not: null } } })).toBe(0);
   });
 
-  it.each([['id', () => guide.id], ['URN', () => `hrn:agent:${guide.urn}`], ['name, any case', () => 'GUIDE'], ['role, any case', () => 'guide-role']])('takes the Agent by %s', async (_form, ref) => {
+  it.each([['id', () => guide.id], ['URN', () => `ama:agent:${guide.urn}`], ['name, any case', () => 'GUIDE'], ['role, any case', () => 'guide-role']])('takes the Agent by %s', async (_form, ref) => {
     expect((await sessionOf(await start(authOf(member), { app: team.urn, agent: ref() }))).agentId).toBe(guide.id);
   });
 
@@ -118,7 +118,7 @@ describe('#7430 criterion 1: a chat bound to an Agent, with no worker', () => {
     const id = startedId(await start(auth, { app: team.urn, agent: guide.id }));
     const out = await server(auth).callToolText('amalit_whoami', {});
     expect(out).toContain(`session ${id} (agent session id`);
-    expect(out).toContain(`hrn:agent:${guide.urn}`);
+    expect(out).toContain(`ama:agent:${guide.urn}`);
     expect(out).not.toContain('working as: nobody');
   });
 
@@ -155,7 +155,7 @@ describe('#7430 criterion 1: a chat bound to an Agent, with no worker', () => {
 });
 
 describe('#7430 criterion 2: a named worker binds as the CLI binds it', () => {
-  it.each([['id', () => iris.id], ['name', () => 'Iris'], ['URN', () => `hrn:worker:${team.urn}:iris`]])('by %s: worker, Agent, App, hold, record and briefing', async (_form, ref) => {
+  it.each([['id', () => iris.id], ['name', () => 'Iris'], ['URN', () => `ama:worker:${team.urn}:iris`]])('by %s: worker, Agent, App, hold, record and briefing', async (_form, ref) => {
     const out = await start(authOf(member), { app: team.urn, workerRef: ref() });
     expect(out).not.toContain('MCP_WORKER_BINDING_UNSUPPORTED');
     const row = await sessionOf(out);
@@ -213,7 +213,7 @@ describe('#7430 criterion 3: many chats per Agent, one per worker', () => {
 describe('#7430 criterion 4: attribution', () => {
   const write = async (auth: AuthContext, loc: string, session: string) => {
     const srv = server(auth);
-    const urn = `hrn:node:${teamMemory.urn}:${loc}`;
+    const urn = `ama:node:${teamMemory.urn}:${loc}`;
     expect(await srv.callToolText('amalit_create_node', { urn, name: loc, session })).not.toMatch(/^Error|^\[/);
     const node = await db.node.findFirstOrThrow({ where: { memoryId: teamMemory.id, loc } });
     return { node, read: await srv.callToolText('amalit_get_node', { urn }) };
@@ -223,7 +223,7 @@ describe('#7430 criterion 4: attribution', () => {
     const auth = authOf(member, { appId: team.id });
     const { node, read } = await write(auth, 'w:agent', startedId(await start(auth, { agent: guide.id })));
     expect(node).toMatchObject({ createdBy: `user:${member}`, createdByAgentId: guide.id, createdByWorkerId: null });
-    expect(read).toContain(`hrn:agent:${guide.urn}`);
+    expect(read).toContain(`ama:agent:${guide.urn}`);
   });
 
   it('a write from a worker chat names the person, the Agent and the worker', async () => {
@@ -301,7 +301,7 @@ describe('#7430 criterion 6: who may bind', () => {
   });
 
   it('(f) every refusal is the absent Agent\'s, by id, URN, name, role and malformed reference', async () => {
-    for (const ref of [pub.id, `hrn:agent:${pub.urn}`, 'pub', 'Pub-Role', generateId(), 'nobody', 'hrn:agent:x', pub.urn, 'a:b:c:d']) {
+    for (const ref of [pub.id, `ama:agent:${pub.urn}`, 'pub', 'Pub-Role', generateId(), 'nobody', 'ama:agent:x', pub.urn, 'a:b:c:d']) {
       await expectRefused(authOf(member), { app: team.urn, agent: ref });
     }
   });

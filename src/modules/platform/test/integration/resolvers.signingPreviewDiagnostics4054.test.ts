@@ -81,7 +81,7 @@ describe('#4054 address-composition diagnostic', () => {
     await db.agent.update({ where: { id: agentId }, data: { urn: `${authorRoot}:agent-slug` } });
     await breakApp();
     const { rows } = await preview();
-    expect(rows.every((r: any) => r.agentUrn === `hrn:agent:${authorRoot}:agent-slug`)).toBe(true);
+    expect(rows.every((r: any) => r.agentUrn === `ama:agent:${authorRoot}:agent-slug`)).toBe(true);
     expect(events().map(c => c[1])).toEqual([{ schemaVersion: 1, reason: 'COMPOSITION_FAILED', agentFailures: 0, workerFailures: 1 }]);
   });
   it('is silent for success', async () => {
@@ -124,8 +124,8 @@ describe('#4054 address-composition diagnostic', () => {
 });
 
 const row = (): SigningPreviewRow => ({
-  appId: 'a', appUrn: 'x:app', agentId: 'g', agentName: 'Agent', agentUrn: 'hrn:agent:x:g', workerId: null, workerName: null, workerUrn: null,
-  compiledNodeId: 'n', compiledNodeUrn: 'hrn:node:x:m:l', servedRevSeq: 2, state: 'UNSIGNED_STOPS', changesToRevSeq: null,
+  appId: 'a', appUrn: 'x:app', agentId: 'g', agentName: 'Agent', agentUrn: 'ama:agent:x:g', workerId: null, workerName: null, workerUrn: null,
+  compiledNodeId: 'n', compiledNodeUrn: 'ama:node:x:m:l', servedRevSeq: 2, state: 'UNSIGNED_STOPS', changesToRevSeq: null,
 } as SigningPreviewRow);
 
 describe('#4054 digest controls', () => {
@@ -143,7 +143,7 @@ describe('#4054 digest controls', () => {
   });
   it.each([
     ['appUrn', { appUrn: 'y:app' }], ['agentName', { agentName: 'Other' }], ['agentUrn', { agentUrn: null }], ['workerName', { workerName: 'W' }],
-    ['workerUrn', { workerUrn: 'hrn:worker:x:a:w' }], ['compiledNodeUrn', { compiledNodeUrn: null }],
+    ['workerUrn', { workerUrn: 'ama:worker:x:a:w' }], ['compiledNodeUrn', { compiledNodeUrn: null }],
   ])('ignores display field %s', (_n, patch) => {
     expect(signingPreviewDigest([{ ...row(), ...patch } as SigningPreviewRow])).toBe(base);
   });

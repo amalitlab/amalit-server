@@ -8,7 +8,7 @@ import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 /**
  * #3878 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, the Agent task row; ruling 0278): the task's URN,
- * `hrn:agenttask:<root>:<app-slug>:<handle>`, COMPUTED from the App's stored bare `<root>:<slug>` urn and the stored
+ * `ama:agenttask:<root>:<app-slug>:<handle>`, COMPUTED from the App's stored bare `<root>:<slug>` urn and the stored
  * handle (no column), and EMITTED WITH THE HANDLE IN LOWER CASE (`…:at3.405`). Input stays case-insensitive
  * ({@link parseTaskHandle} upper-cases), and the displayed handle stays `AT3.405`. The App part is emitted EXACTLY as
  * stored, never normalized or case-folded: App references are matched against the stored urn as written
@@ -26,7 +26,7 @@ export function agentTaskUrn(appUrn: string, handle: string): string {
   return composeAgentTaskUrnV2(appUrn.slice(0, firstColon), appUrn.slice(firstColon + 1), handle.toLowerCase());
 }
 
-/** The scheme and type every served task URN starts with (`hrn:agenttask:`); the composer's own output prefix (#5977). */
+/** The scheme and type every served task URN starts with (`ama:agenttask:`); the composer's own output prefix (#5977). */
 export const AGENT_TASK_URN_PREFIX = urnPrefix('agenttask');
 
 /**

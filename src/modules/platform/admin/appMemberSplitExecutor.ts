@@ -4,6 +4,7 @@ import { revisionStateHashRefreshMarker } from '../../core/lib/nodeRevisionSnaps
 import { splitObjectStore, stageSplitObject, type SplitObjectStore } from './memberSplitObjects.js';
 import { buildStorageKey } from '../../core/lib/asset/storageKey.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { inEachCurrentScheme } from '../../../shared/lib/urnScheme.js';
 import { mintMemoryUrnV2 } from '../../core/lib/mintMemoryUrnV2.js';
 import { participantAppWhere } from '../lib/auth/appParticipation.js';
 import { isAgentInstalledAndLicensed } from '../lib/appAgent.js';
@@ -97,18 +98,21 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // that it contains no reference. Such an asset group stays BLOCKED.
   const sourceAssets=assets.filter(a=>sourceIds.includes(a.memoryId??''));
   const sourceAssetIds=sourceAssets.map(a=>a.id);
-  const sourceAssetUrns=sourceAssets.map(a=>emitAssetUrnV2(sources.find(m=>m.id===a.memoryId)!.urn,a.id));
+  // A reference stored before the server wrote `ama:` (#7852) is spelled `hrn:`: look for every current spelling of each asset's URN.
+  const sourceAssetUrnSets=sourceAssets.map(a=>inEachCurrentScheme(emitAssetUrnV2(sources.find(m=>m.id===a.memoryId)!.urn,a.id)));
+  const censusAssetIds=sourceAssets.flatMap((a,i)=>sourceAssetUrnSets[i].map(()=>a.id));
+  const sourceAssetUrns=sourceAssetUrnSets.flat();
   const referencesAsset=(node:{data:unknown;content?:string|null;abstract?:string|null},asset:typeof sourceAssets[number])=>{
     const data=node.data as {asset?:{id?:unknown};assetId?:unknown}|null;
-    const urn=sourceAssetUrns[sourceAssetIds.indexOf(asset.id)];
+    const urns=sourceAssetUrnSets[sourceAssetIds.indexOf(asset.id)];
     return data?.asset?.id===asset.id || data?.assetId===asset.id ||
-      node.content?.includes(urn) || node.abstract?.includes(urn) || JSON.stringify(node.data)?.includes(urn);
+      urns.some(urn=>node.content?.includes(urn) || node.abstract?.includes(urn) || JSON.stringify(node.data)?.includes(urn));
   };
   // Foreign bodies stay in PostgreSQL unless an explicit foreign key verifies.
   const referenceCensus=sourceAssets.length?await tx.$queryRaw<Array<{id:string;memoryId:string;isEncrypted:boolean;assetId:string|null;flatAssetId:string|null;urnAssetIds:string[];dataHash:string}>>`
     SELECT n.id, n.memory_id AS "memoryId", m.is_encrypted AS "isEncrypted",
       n.data #>> '{asset,id}' AS "assetId", n.data ->> 'assetId' AS "flatAssetId",
-      ARRAY(SELECT ref.asset_id FROM unnest(${sourceAssetIds}::text[],${sourceAssetUrns}::text[]) AS ref(asset_id,urn)
+      ARRAY(SELECT ref.asset_id FROM unnest(${censusAssetIds}::text[],${sourceAssetUrns}::text[]) AS ref(asset_id,urn)
         WHERE strpos(coalesce(n.content,''),ref.urn)>0 OR strpos(coalesce(n.abstract,''),ref.urn)>0 OR strpos(coalesce(n.data::text,''),ref.urn)>0) AS "urnAssetIds",
       encode(sha256(convert_to(jsonb_build_object('data',n.data,'content',n.content,'abstract',n.abstract)::text,'UTF8')),'hex') AS "dataHash"
     FROM nodes n JOIN memories m ON m.id=n.memory_id
@@ -534,15 +538,16 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       // New public capability is always OFF; source publication does not copy.
       const {id:oldId,memoryId:oldMemory,storageKey:oldStorage,...metadata}=asset;
       await tx.asset.create({data:{...metadata,id:copy.destinationAssetId,memoryId:target.id,storageKey:target.isEncrypted?encryptStorageKeyForMemory(final,target,key!):final,publicLinkEnabled:false,deletedAt:null,bytesCheckedAt:null}});
-      const oldUrn=emitAssetUrnV2(source.urn,asset.id),newUrn=emitAssetUrnV2(target.urn,copy.destinationAssetId);
+      const oldUrns=inEachCurrentScheme(emitAssetUrnV2(source.urn,asset.id)),newUrn=emitAssetUrnV2(target.urn,copy.destinationAssetId);
+      const replaceUrn=(text:string)=>oldUrns.reduce((t,old)=>t.split(old).join(newUrn),text);
       const rewrite=(fields:{content:string|null;abstract:string|null;data:unknown})=>{
         const replace=(v:unknown,parentKey?:string):unknown=>{
-          if(typeof v==='string')return v.split(oldUrn).join(newUrn);
+          if(typeof v==='string')return replaceUrn(v);
           if(Array.isArray(v))return v.map(value=>replace(value,parentKey));
           if(v && typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,value])=>[k,(k==='assetId' || (k==='id' && parentKey==='asset')) && value===asset.id?copy.destinationAssetId:replace(value,k)]));
           return v;
         };
-        return {content:fields.content?.split(oldUrn).join(newUrn)??null,abstract:fields.abstract?.split(oldUrn).join(newUrn)??null,data:replace(fields.data)};
+        return {content:fields.content===null?null:replaceUrn(fields.content),abstract:fields.abstract===null?null:replaceUrn(fields.abstract),data:replace(fields.data)};
       };
       const mappedIds=m.nodes.filter(n=>n.appId===copy.appId).map(n=>n.nodeId);
       const rows=await tx.node.findMany({where:{id:{in:mappedIds}}});

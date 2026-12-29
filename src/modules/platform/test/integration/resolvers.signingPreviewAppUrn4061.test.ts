@@ -52,16 +52,16 @@ describe('#4061 signing preview appUrn', () => {
   it('emits the canonical v2 form for a canonically stored App, with canonical siblings on the same row', async () => {
     const { rows } = await preview();
     expect(rows).toHaveLength(2);
-    for (const r of rows) expect(r.appUrn).toBe(`hrn:app:${servingRoot}:team-slug`);
-    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`hrn:worker:${servingRoot}:team-slug:worker-slug-2`);
+    for (const r of rows) expect(r.appUrn).toBe(`ama:app:${servingRoot}:team-slug`);
+    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`ama:worker:${servingRoot}:team-slug:worker-slug-2`);
   });
 
   it('emits canonical v2 for an App stored in the legacy double-colon spelling, and the Worker address agrees', async () => {
     await db.app.update({ where: { id: appId }, data: { urn: `${servingRoot}::team-slug` } });
     const { rows } = await preview();
     expect(rows).toHaveLength(2);
-    for (const r of rows) expect(r.appUrn).toBe(`hrn:app:${servingRoot}:team-slug`);
-    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`hrn:worker:${servingRoot}:team-slug:worker-slug-2`);
+    for (const r of rows) expect(r.appUrn).toBe(`ama:app:${servingRoot}:team-slug`);
+    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`ama:worker:${servingRoot}:team-slug:worker-slug-2`);
   });
 
   it('emits the same bytes over GraphQL', async () => {
@@ -69,7 +69,7 @@ describe('#4061 signing preview appUrn', () => {
     const result = await api.executeOperation({ query: `query($orgRef:ID!){orgBootPromptSigningPreview(orgRef:$orgRef){rows{appUrn}}}`, variables: { orgRef: orgId } }, { contextValue: context() });
     if (result.body.kind !== 'single') throw new Error('Unexpected incremental result');
     expect(result.body.singleResult.errors).toBeUndefined();
-    expect((result.body.singleResult.data as any).orgBootPromptSigningPreview.rows).toEqual([{ appUrn: `hrn:app:${servingRoot}:team-slug` }, { appUrn: `hrn:app:${servingRoot}:team-slug` }]);
+    expect((result.body.singleResult.data as any).orgBootPromptSigningPreview.rows).toEqual([{ appUrn: `ama:app:${servingRoot}:team-slug` }, { appUrn: `ama:app:${servingRoot}:team-slug` }]);
   });
 
   it('keeps appUrn out of the digest and the row order: previews whose appUrn differs (canonical, invalid stored form) digest identically', async () => {
@@ -79,7 +79,7 @@ describe('#4061 signing preview appUrn', () => {
     await db.app.update({ where: { id: appId }, data: { urn: 'invalid app address' } });
     const invalid = await preview();
     expect(invalid.rows.every((r: any) => r.appUrn === 'invalid app address')).toBe(true);
-    expect(canonical.rows.every((r: any) => r.appUrn === `hrn:app:${servingRoot}:team-slug`)).toBe(true);
+    expect(canonical.rows.every((r: any) => r.appUrn === `ama:app:${servingRoot}:team-slug`)).toBe(true);
     expect(invalid.rows.map((r: any) => `${r.appId}/${r.agentId}/${r.workerId}`)).toEqual(order);
     expect(signingPreviewDigest(invalid.rows)).toBe(digest);
     expect(signingPreviewDigest(canonical.rows.map((r: any) => ({ ...r, appUrn: 'changed-app' })))).toBe(digest);

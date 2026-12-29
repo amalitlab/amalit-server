@@ -1254,6 +1254,64 @@
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.dashboard.ts::dashboardWidgetsPage",
       "target": "DashboardWidget"
     },
+    "SecretChangeRequestsPage.items": {
+      "class": "parent-implies-child",
+      "audience": "secretChangeRequestsPage: only the caller's own open requests (requester = the person acting as themselves); every other caller gets the empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.secretChanges.ts::secretChangeRequestsPage",
+      "target": "SecretChangeRequest"
+},
+    "HostLaunchConsentPage.items": {
+      "class": "parent-implies-child",
+      "audience": "myHostLaunchConsentsPage: only the caller's own permissions (holder = the person acting as themselves); every other caller gets the empty page",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostLaunchConsent.ts::myHostLaunchConsentsPage",
+      "target": "HostLaunchConsent"
+},
+    "AgentTeamHostPage.items": {
+      "class": "parent-implies-child",
+      "audience": "agentTeamHostsPage gated by withReadableApp, as agentTeamHosts: whoever reads the App's tasks; a host key reads only its own host",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.agentTeamHost.ts::agentTeamHostsPage",
+      "target": "AgentTeamHost",
+      "gate": "withReadableApp"
+},
+    "HostSweepRunPage.items": {
+      "class": "parent-implies-child",
+      "audience": "hostSweepRunsPage gated by withReadableApp, as hostSweepRuns: whoever reads the App's tasks; a host key reads only its own host",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostSweepRuns.ts::hostSweepRunsPage",
+      "target": "HostSweepRun",
+      "gate": "withReadableApp"
+},
+    "AgentTaskTreePage.items": {
+      "class": "parent-implies-child",
+      "audience": "agentTaskTreePage gated by withReadableTask, as agentTaskTree: the tasks below a root the caller may read, in that root's App",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::agentTaskTreePage",
+      "target": "AgentTask",
+      "gate": "withReadableTask"
+},
+    "ChatAiConfigChoicePage.items": {
+      "class": "parent-implies-child",
+      "audience": "chatAiConfigChoicesPage gated as chatAiConfigChoices: an App member, the owner of a person's App or a platform admin, acting as themselves",
+      "resolver": "src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.ts::chatAiConfigChoicesPage",
+      "target": "ChatAiConfigChoice"
+},
+    "AgentTickerSubscriptionPage.items": {
+      "class": "parent-implies-child",
+      "audience": "agentTickerSubscriptionsPage gated by resolveReadableAgentRef, as agentTickerSubscriptions",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.agentTickerSubscription.ts::agentTickerSubscriptionsPage",
+      "target": "AgentTickerSubscription",
+      "gate": "resolveReadableAgentRef"
+},
+    "QuestionLogPage.items": {
+      "class": "parent-implies-child",
+      "audience": "questionLogsPage gated as questionLogs: the logs of the memories the caller may read; an unreadable scope is the empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.questions.ts::questionLogsPage",
+      "target": "QuestionLog"
+},
+    "PasskeyCredentialPage.items": {
+      "class": "parent-implies-child",
+      "audience": "myPasskeysPage: only the owner's own user credential; an App key, an impersonation and no user are refused before any passkey is read",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.passkeys.ts::myPasskeysPage",
+      "target": "PasskeyCredential"
+},
     "HostRegistrationPage.items": {
       "class": "parent-implies-child",
       "audience": "hostRegistrationsPage gated by withReadableApp, as hostRegistrations: App participants plus the App's own key",

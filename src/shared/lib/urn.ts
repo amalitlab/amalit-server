@@ -9,10 +9,11 @@
 //
 // The library's only door into `src/` (src/shared/test/urnLibDoor4534.test.ts): import it from here, never directly.
 //
-// hadron-server#4534, PR 2: the library reads `ama:`, `hrn:` and `urn:` and writes `ama:`, but the server still writes
-// `hrn:` (`EMITTED_SCHEME`) until the clients read `ama:`. So every export that writes a scheme is wrapped here: a URN it
-// returns, a URN field of what it returns and the text of an error it throws come back under `hrn:`. A wrapped error
-// keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
+// hadron-server#4534: the library reads `ama:`, `hrn:` and `urn:` and writes `ama:`. Since #7852 the server writes `ama:`
+// too (`EMITTED_SCHEME`), so a wrapper no longer changes what the library writes; it still turns a `hrn:` the library
+// reports into the server's scheme and reads `hrn:` input (`inLibraryScheme`). Every export that writes a scheme stays
+// wrapped here: a URN it returns, a URN field of what it returns and the text of an error it throws come back under
+// the scheme the server writes. A wrapped error keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
 // library exports is either wrapped or listed in `WRITES_NO_SCHEME`; the door test fails on one that is neither.
 import * as lib from '@amalit/urn-lib-js';
 import { EMITTED_SCHEME, hasCurrentScheme, inEmittedScheme } from './urnScheme.js';
@@ -22,7 +23,7 @@ export * from '@amalit/urn-lib-js';
 
 /**
  * The library's `CANONICAL_SCHEME` is `ama`, the scheme it writes. Through this door it is the scheme the server writes, so
- * a URN built from it is written under `hrn:` like every other URN the door hands out. Name schemes through `urnScheme.ts`.
+ * a URN built from it is written under `ama:` like every other URN the door hands out. Name schemes through `urnScheme.ts`.
  */
 export const CANONICAL_SCHEME: string = EMITTED_SCHEME;
 
@@ -125,9 +126,12 @@ export const WRITES_NO_SCHEME: ReadonlySet<string> = new Set([
   'isValidSlug',
 ]);
 
-/** A URN read under any scheme, under the scheme the library compares with. Never for output. */
+/**
+ * A URN read under the pre-rename scheme, under the scheme the library compares with. Never for output. The server now
+ * writes the library's scheme (#7852), so the one scheme this must turn is the one stored data and older clients still hold.
+ */
 const inLibraryScheme = (input: string): string =>
-  input.startsWith(`${EMITTED_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(EMITTED_SCHEME.length)}` : input;
+  input.startsWith(`${lib.PRE_RENAME_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(lib.PRE_RENAME_SCHEME.length)}` : input;
 
 // Composers: the URN they return.
 export const composeUrnV2 = wrapped(lib.composeUrnV2, inEmittedScheme);

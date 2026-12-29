@@ -116,7 +116,7 @@ describe('#5276 1: the owner and the org admin list the links; an App is named o
     const page = r.body.data.memory.appLinksPage;
     expect(page.total).toBe(2);
     const [first, second] = page.items;
-    expect(first).toMatchObject({ app: { id: tutor.id, urn: `hrn:app:${tutor.urn}`, name: tutor.name }, attachedById: ann, attachedByHandle: handleOf.get(ann), active: true });
+    expect(first).toMatchObject({ app: { id: tutor.id, urn: `ama:app:${tutor.urn}`, name: tutor.name }, attachedById: ann, attachedByHandle: handleOf.get(ann), active: true });
     expect(first.createdAt).toBe('2026-12-01T00:00:00.000Z');
     expect(second).toMatchObject({ app: null, attachedById: null, attachedByHandle: null, active: true });
     expect(second.createdAt).toBe('2026-12-02T00:00:00.000Z');

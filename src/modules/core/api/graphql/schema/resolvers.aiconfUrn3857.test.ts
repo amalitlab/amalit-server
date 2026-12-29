@@ -1,10 +1,10 @@
 /**
  * #3857 — the AI service config URN.
  *
- *   hrn:aiconf:<org>:org:<name>
- *   hrn:aiconf:<root>:app:<app-slug>:<name>
- *   hrn:aiconf:<author-root>:agent:<agent-slug>:<name>
- *   hrn:aiconf:server:<name>            (HadronServer owner, reserved root)
+ *   ama:aiconf:<org>:org:<name>
+ *   ama:aiconf:<root>:app:<app-slug>:<name>
+ *   ama:aiconf:<author-root>:agent:<agent-slug>:<name>
+ *   ama:aiconf:server:<name>            (HadronServer owner, reserved root)
  *
  * Spec: cor:urn:010:01 (the aiconf clause, V60-V63 as amended by Holger R3),
  * cor:api:120:01. The contract lines under test:
@@ -91,10 +91,10 @@ describe('#3857 — AiServiceConfig.urn is computed for all four owner kinds', (
     const agentSlug = agent.urn.slice(agent.urn.indexOf(':') + 1);
     const agentRoot = agent.urn.slice(0, agent.urn.indexOf(':'));
     const who = ctx(platformAdmin.id, ['ADMIN']);
-    expect(await urnOf(cfg.org, who)).toBe(`hrn:aiconf:${org.urn}:org:default`);
-    expect(await urnOf(cfg.app, who)).toBe(`hrn:aiconf:${org.urn}:app:mealplan:default`);
-    expect(await urnOf(cfg.agent, who)).toBe(`hrn:aiconf:${agentRoot}:agent:${agentSlug}:default`);
-    expect(await urnOf(cfg.server, who)).toBe('hrn:aiconf:server:default');
+    expect(await urnOf(cfg.org, who)).toBe(`ama:aiconf:${org.urn}:org:default`);
+    expect(await urnOf(cfg.app, who)).toBe(`ama:aiconf:${org.urn}:app:mealplan:default`);
+    expect(await urnOf(cfg.agent, who)).toBe(`ama:aiconf:${agentRoot}:agent:${agentSlug}:default`);
+    expect(await urnOf(cfg.server, who)).toBe('ama:aiconf:server:default');
   });
 
   it('is null for a name that cannot be a URN atom (V62)', async () => {
@@ -115,21 +115,21 @@ describe('#3857 — resolveUrn and aiServiceConfig(ref:) accept the URN behind t
     it(`${k}-owned: an authorized caller round-trips on both entry points`, async () => {
       const who = ctx(orgAdmin.id);
       const urn = (await urnOf(cfg[k], who))!;
-      expect(urn).toMatch(/^hrn:aiconf:/);
+      expect(urn).toMatch(/^ama:aiconf:/);
       expect(await Q.resolveUrn(null, { urn }, who)).toMatchObject({ kind: 'aiconf', id: cfg[k].id });
       expect(await Q.aiServiceConfig(null, { ref: urn }, who)).toMatchObject({ id: cfg[k].id, name: 'default' });
     });
   }
 
-  it('server-owned: round-trips for a platform admin as hrn:aiconf:server:default', async () => {
+  it('server-owned: round-trips for a platform admin as ama:aiconf:server:default', async () => {
     const who = ctx(platformAdmin.id, ['ADMIN']);
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:default' }, who)).toMatchObject({ kind: 'aiconf', id: cfg.server.id });
-    expect(await Q.aiServiceConfig(null, { ref: 'hrn:aiconf:server:default' }, who)).toMatchObject({ id: cfg.server.id });
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, who)).toMatchObject({ kind: 'aiconf', id: cfg.server.id });
+    expect(await Q.aiServiceConfig(null, { ref: 'ama:aiconf:server:default' }, who)).toMatchObject({ id: cfg.server.id });
   });
 
   it('V63: unreadable answers exactly as missing, on BOTH entry points', async () => {
     const readable = (await urnOf(cfg.app, ctx(platformAdmin.id, ['ADMIN'])))!;
-    const missing = `hrn:aiconf:${org.urn}:app:mealplan:no-such-config`;
+    const missing = `ama:aiconf:${org.urn}:app:mealplan:no-such-config`;
     const callers = [ctx(otherAdmin.id), ctx(member.id), ctx(orgAdmin.id)];
     for (const who of callers.slice(0, 2)) {
       expect(await Q.resolveUrn(null, { urn: readable }, who)).toBeNull();
@@ -138,9 +138,9 @@ describe('#3857 — resolveUrn and aiServiceConfig(ref:) accept the URN behind t
       expect(await Q.aiServiceConfig(null, { ref: missing }, who)).toBeNull();
     }
     // The server-owned config: an org admin may not read it, and it answers as absent.
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:default' }, callers[2])).toBeNull();
-    expect(await Q.aiServiceConfig(null, { ref: 'hrn:aiconf:server:default' }, callers[2])).toBeNull();
-    expect(await Q.aiServiceConfig(null, { ref: 'hrn:aiconf:server:nope' }, callers[2])).toBeNull();
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, callers[2])).toBeNull();
+    expect(await Q.aiServiceConfig(null, { ref: 'ama:aiconf:server:default' }, callers[2])).toBeNull();
+    expect(await Q.aiServiceConfig(null, { ref: 'ama:aiconf:server:nope' }, callers[2])).toBeNull();
   });
 
   it('the id path keeps its posture: a plain member is still Forbidden', async () => {
@@ -150,13 +150,13 @@ describe('#3857 — resolveUrn and aiServiceConfig(ref:) accept the URN behind t
   it('a URN naming a different owner kind than the config owner names nothing', async () => {
     const who = ctx(platformAdmin.id, ['ADMIN']);
     for (const urn of [
-      `hrn:aiconf:${org.urn}:org:default:extra`,
-      `hrn:aiconf:${org.urn}:agent:mealplan:default`, // mealplan is an App slug
-      `hrn:aiconf:${org.urn}:app:${agent.urn.slice(agent.urn.indexOf(':') + 1)}:default`, // an Agent slug
-      `hrn:aiconf:${org.urn}:default`, // no owner kind
-      `hrn:aiconf:server:org:default`, // a reserved root takes no kind
-      `hrn:aiconf:${org.urn}:bogus:default`,
-      `hrn:aiconf:${org.urn}:org:default#data`, // only node/apprun take a fragment
+      `ama:aiconf:${org.urn}:org:default:extra`,
+      `ama:aiconf:${org.urn}:agent:mealplan:default`, // mealplan is an App slug
+      `ama:aiconf:${org.urn}:app:${agent.urn.slice(agent.urn.indexOf(':') + 1)}:default`, // an Agent slug
+      `ama:aiconf:${org.urn}:default`, // no owner kind
+      `ama:aiconf:server:org:default`, // a reserved root takes no kind
+      `ama:aiconf:${org.urn}:bogus:default`,
+      `ama:aiconf:${org.urn}:org:default#data`, // only node/apprun take a fragment
     ]) {
       expect(await Q.resolveUrn(null, { urn }, who)).toBeNull();
       expect(await Q.aiServiceConfig(null, { ref: urn }, who)).toBeNull();
@@ -182,7 +182,7 @@ describe('#3857 — renames (V61)', () => {
     const before = (await urnOf(cfg.app, who))!;
     await M.updateApp({}, { ref: app.id, urn: 'dinner-plan' }, who);
     const after = (await urnOf(cfg.app, who))!;
-    expect(after).toBe(`hrn:aiconf:${org.urn}:app:dinner-plan:default`);
+    expect(after).toBe(`ama:aiconf:${org.urn}:app:dinner-plan:default`);
     expect(await Q.resolveUrn(null, { urn: before }, who)).toMatchObject({ kind: 'aiconf', id: cfg.app.id });
     expect(await Q.aiServiceConfig(null, { ref: before }, who)).toMatchObject({ id: cfg.app.id });
   });
@@ -191,7 +191,7 @@ describe('#3857 — renames (V61)', () => {
     const who = ctx(orgAdmin.id);
     const old = (await urnOf(cfg.app, who))!;
     await M.updateAiServiceConfig({}, { ref: cfg.app.id, name: 'renamed' }, who);
-    expect(await urnOf(cfg.app, who)).toBe(`hrn:aiconf:${org.urn}:app:mealplan:renamed`);
+    expect(await urnOf(cfg.app, who)).toBe(`ama:aiconf:${org.urn}:app:mealplan:renamed`);
     expect(await Q.resolveUrn(null, { urn: old }, who)).toBeNull();
     // …and the old URN now names whichever config of that owner holds the old name.
     const holder = await db.aiServiceConfig.create({
@@ -215,9 +215,9 @@ describe('#3857 review — `server` is the server answering, not any HadronServe
     const other = await db.aiServiceConfig.create({
       data: { id: generateId(), name: 'default', provider: 'openai', model: 'm', hadronServerId: second.id },
     });
-    expect(await urnOf(cfg.server, admin)).toBe('hrn:aiconf:server:default');
+    expect(await urnOf(cfg.server, admin)).toBe('ama:aiconf:server:default');
     expect(await urnOf(other, admin)).toBeNull();
-    for (const out of [await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:default' }, admin), await Q.aiServiceConfig(null, { ref: 'hrn:aiconf:server:default' }, admin)]) {
+    for (const out of [await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, admin), await Q.aiServiceConfig(null, { ref: 'ama:aiconf:server:default' }, admin)]) {
       expect(out).toMatchObject({ id: cfg.server.id });
     }
   });
@@ -229,15 +229,15 @@ describe('#3857 review — `server` is the server answering, not any HadronServe
       data: { id: generateId(), name: 'default', provider: 'openai', model: 'm', hadronServerId: second.id },
     });
     await db.hadronServer.updateMany({ where: { id: { not: second.id } }, data: { deletedAt: new Date() } });
-    expect(await urnOf(other, admin)).toBe('hrn:aiconf:server:default');
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:default' }, admin)).toMatchObject({ id: other.id });
+    expect(await urnOf(other, admin)).toBe('ama:aiconf:server:default');
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, admin)).toMatchObject({ id: other.id });
     expect(await urnOf(cfg.server, admin)).toBeNull();
   });
 
   it('with no live server row the URN names nothing', async () => {
     await db.hadronServer.updateMany({ data: { deletedAt: new Date() } });
     const admin = ctx(platformAdmin.id, ['ADMIN']);
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:default' }, admin)).toBeNull();
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, admin)).toBeNull();
     expect(await urnOf(cfg.server, admin)).toBeNull();
   });
 });
@@ -250,14 +250,14 @@ describe('#3857 review — canonical names, concealment of every owner kind, ari
     });
     expect(await urnOf(mixed, admin)).toBeNull();
     for (const n of ['Mixed', 'mixed']) {
-      expect(await Q.resolveUrn(null, { urn: `hrn:aiconf:${org.urn}:org:${n}` }, admin)).toBeNull();
+      expect(await Q.resolveUrn(null, { urn: `ama:aiconf:${org.urn}:org:${n}` }, admin)).toBeNull();
     }
-    expect(await Q.resolveUrn(null, { urn: `hrn:aiconf:${org.urn}:org:DEFAULT` }, admin)).toBeNull();
+    expect(await Q.resolveUrn(null, { urn: `ama:aiconf:${org.urn}:org:DEFAULT` }, admin)).toBeNull();
   });
 
   it('V63 holds for an AGENT-owned config too (the gate throws a not-found there), and for the server-owned one', async () => {
     const agentUrn = (await urnOf(cfg.agent, ctx(platformAdmin.id, ['ADMIN'])))!;
-    const serverUrn = 'hrn:aiconf:server:default';
+    const serverUrn = 'ama:aiconf:server:default';
     for (const who of [ctx(otherAdmin.id), ctx(member.id)]) {
       for (const urn of [agentUrn, serverUrn]) {
         expect(await Q.resolveUrn(null, { urn }, who)).toBeNull();
@@ -278,10 +278,10 @@ describe('#3857 review — canonical names, concealment of every owner kind, ari
     const slug = agent.urn.slice(agent.urn.indexOf(':') + 1);
     const root = agent.urn.slice(0, agent.urn.indexOf(':'));
     for (const urn of [
-      `hrn:aiconf:${org.urn}:app:mealplan:default:extra`,
-      `hrn:aiconf:${root}:agent:${slug}:default:extra`,
-      `hrn:aiconf:no-such-org.example:org:default`,
-      `hrn:aiconf:no-such-org.example:app:mealplan:default`,
+      `ama:aiconf:${org.urn}:app:mealplan:default:extra`,
+      `ama:aiconf:${root}:agent:${slug}:default:extra`,
+      `ama:aiconf:no-such-org.example:org:default`,
+      `ama:aiconf:no-such-org.example:app:mealplan:default`,
     ]) {
       expect(await Q.resolveUrn(null, { urn }, admin)).toBeNull();
       expect(await Q.aiServiceConfig(null, { ref: urn }, admin)).toBeNull();
@@ -294,7 +294,7 @@ describe('#3857 review — canonical names, concealment of every owner kind, ari
       const urn = (await urnOf(cfg[k], admin))!;
       expect(await Q.resolveUrn(null, { urn }, admin)).toMatchObject({ kind: 'aiconf', id: cfg[k].id, organizationId: org.id });
     }
-    expect((await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:default' }, admin)).organizationId).toBeNull();
+    expect((await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, admin)).organizationId).toBeNull();
   });
 });
 
@@ -304,7 +304,7 @@ describe('#3857 review — through the real schema (SDL + resolvers), not resolv
     const admin = ctx(platformAdmin.id, ['ADMIN']);
     const run = (query: string, variables?: Record<string, unknown>) =>
       server.executeOperation({ query, variables }, { contextValue: admin });
-    const urn = `hrn:aiconf:${org.urn}:app:mealplan:default`;
+    const urn = `ama:aiconf:${org.urn}:app:mealplan:default`;
 
     const one = await run('query($u:ID!,$s:String!){ aiServiceConfig(ref:$u){ id urn name } resolveUrn(urn:$s){ kind id organizationId } }', { u: urn, s: urn });
     expect(one.body.kind).toBe('single');
@@ -315,7 +315,7 @@ describe('#3857 review — through the real schema (SDL + resolvers), not resolv
 
     const list = await run('{ aiServiceConfigs { items { id urn } } }');
     const items = (list.body as any).singleResult.data.aiServiceConfigs.items as { id: string; urn: string | null }[];
-    expect(items.find((i) => i.id === cfg.server.id)?.urn).toBe('hrn:aiconf:server:default');
+    expect(items.find((i) => i.id === cfg.server.id)?.urn).toBe('ama:aiconf:server:default');
     expect(items.filter((i) => i.urn === null)).toEqual([]);
   });
 });

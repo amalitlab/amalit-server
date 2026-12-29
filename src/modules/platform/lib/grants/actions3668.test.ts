@@ -31,7 +31,7 @@ describe('the platform list', () => {
     expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['act.described', 'app.members', 'bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart', 'workers.staff']);
     await upsertPlatformActions(db);
     const before = await db.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM actions`);
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: 13 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: PLATFORM_ACTIONS.length });
     expect(await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM actions`)).toEqual(before);
   });
 });

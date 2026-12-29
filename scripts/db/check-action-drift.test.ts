@@ -3,7 +3,8 @@
  * a deploy whether it would refuse. Names each drifted action and its fields and each missing one, exits 3 on drift, prints no URL, writes
  * nothing; on a fresh seeded database it finds none.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrismaClient } from '../../src/generated/prisma/index.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../src/modules/platform/lib/grants/actions.js';
@@ -57,6 +58,27 @@ describe('#9262 the read-only drift check', () => {
     expect(await stored('%')).toEqual(before);
     await restore('prod.read'); await restore('memory.write');
     await upsertPlatformActions(db); // put act.described back (with the drift left in place the deploy would refuse)
+  });
+
+  // #9392 (LOCAL F3 on #9298): the check promises to read only. The transaction it runs in is read-only (`SET TRANSACTION READ ONLY`), so a
+  // write inside it is refused by the database, not just not attempted. Pinned by asking the transaction its mode as the callback ends.
+  it('runs in a READ ONLY transaction: the mode of the transaction its read ran in', async () => {
+    await upsertPlatformActions(db);
+    const modes: string[] = [];
+    const real = PrismaClient.prototype.$transaction as (...a: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(PrismaClient.prototype, '$transaction').mockImplementation(function (this: unknown, fn: unknown, ...rest: unknown[]) {
+      if (typeof fn !== 'function') return real.call(this, fn, ...rest) as never;
+      return real.call(this, async (tx: { $queryRaw: (s: TemplateStringsArray) => Promise<Array<{ transaction_read_only: string }>> }) => {
+        const result = await (fn as (t: unknown) => Promise<unknown>)(tx);
+        modes.push((await tx.$queryRaw`SHOW transaction_read_only`)[0]!.transaction_read_only);
+        return result;
+      }, ...rest) as never;
+    });
+    try {
+      const { code } = await run({ DATABASE_URL: process.env.DATABASE_URL });
+      expect(code).toBe(0);
+    } finally { spy.mockRestore(); }
+    expect(modes).toEqual(['on']);
   });
 
   it('with no database URL it exits 2 and reads nothing', async () => {
