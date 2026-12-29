@@ -125,13 +125,13 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
   };
 
 
-  // A userless run's write that carries `{{>` anywhere has no destination for the App's write grant (#2484), so the memory gate
-    // refuses it BEFORE the include rule is asked: no tag gets in by this road either, and nothing is written.
-    it.skipIf(withUser)('a userless run: a write carrying a tag is refused whichever gate answers, a tag-free write is accepted, and the page is not stamped', async () => {
+  // #9109: a userless run's write reaches the include rules under its App's write grant (the grant judges the place first), so a
+    // tag the run ADDS is refused by them, as a user-backed run's is; a tag the page already holds is the #9109 suite's.
+    it.skipIf(withUser)('a userless run: a tag it adds is refused, a tag-free write is accepted, and the page is not stamped', async () => {
       const w = await mk();
       await put(w, 'page', `Hello ${TAG}`);
       await put(w, 'out:page', 'was', { data: { keep: 1 } });
-      const viaTool = await upd(w, 'page', { content: `new ${TAG}` }).then((o) => !o.updated, () => true);
+      const viaTool = await upd(w, 'page', { content: `new ${TAG} {{> entry}}` }).then((o) => !o.updated, () => true);
       const viaOutput = await output(w, 'out:page', {}, `now ${TAG}`).then(() => false, () => true);
       expect([viaTool, viaOutput]).toEqual([true, true]);
       expect(await row(w, 'page')).toMatchObject({ content: `Hello ${TAG}` });

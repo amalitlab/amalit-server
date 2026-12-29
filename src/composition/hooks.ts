@@ -19,6 +19,7 @@
  * |---|---|
  * | `refuseReservedHandle` | `platform` (the team tag prefix) |
  * | `organizationsOnceNamed` | `core` (the alias map) |
+ * | Asking the registry: `registryMode`, `reserveRoot`, `confirmRootInTx`, `reportRoot`, `releaseRoot`, `rootHolderServer`, `registryFeedSilent`, `accountLinkedServers`, and `erasePersonRegistryRows` (required) | `fed` (from its own `fill.ts`) |
  * | Deleting an owner, all required, in the order of a person's erasure: | |
  * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
@@ -186,6 +187,7 @@ import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departur
 import { acceptWorkerSessionCredential, workerSessionCredentialLiveInTx, personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { fillCore, fillCoreAuthNeeds, fillCoreDbClientNeeds } from '../modules/core/fill.js';
+import { fillFedSlots } from '../modules/fed/fill.js';
 import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
@@ -236,6 +238,8 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('checkWorkerSessionCredential', 'platform', acceptWorkerSessionCredential);
   // #7701 item 2: the same credential judged again inside an authorized transaction (`liveTxContext`).
   authNeeds.provide('workerSessionCredentialLiveInTx', 'platform', workerSessionCredentialLiveInTx);
+  // `fed`'s registry slots, from its own `fill.ts` (amalit-server#8921).
+  fillFedSlots();
 }
 
 /**
@@ -433,12 +437,12 @@ export function provideDbClientNeeds(): void {
  * the module's jobs, routes and resolvers. `src/composition/test/moduleFills6896.test.ts` keeps this list and the
  * manifests' `fill` in step.
  */
-export const moduleFills: Readonly<Record<string, () => void>> = { core: fillCore };
+export const moduleFills: Readonly<Record<string, () => void>> = { core: fillCore, fed: fillFedSlots };
 
 /**
  * Fills every register, in this order: the composition's fills of `auth`, `core`, `platform`, `analytics`, `proj` and
  * the database client, then each module's own fill in list order. `provideAuthNeeds()` and `provideDbClientNeeds()`
- * also ask `core` for its part, so a test that empties one of those registers and calls the function gets the whole
+ * also ask `core` (and `provideAuthNeeds()` also `fed`) for its part, so a test that empties one of those registers and calls the function gets the whole
  * register back; at start that part is filled twice, and the second fill replaces each function with itself
  * (`provide` keeps a provider's place). Exported for the pin of the fill order (`moduleFills6896.test.ts`).
  */

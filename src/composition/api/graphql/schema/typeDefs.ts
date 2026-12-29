@@ -257,11 +257,12 @@ const restTypeDefs = `#graphql
     user: ChannelMemberUser
     "Set for a Worker member; null for a person."
     worker: ChannelMemberWorker
-    notify: ChannelNotify!
+    "The member's own notification setting; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00). A writer may still set another member's."
+    notify: ChannelNotify
     canPost: Boolean!
     active: Boolean!
-    "The read mark: the highest seq this member has seen."
-    lastSeenSeq: Int!
+    "The read mark: the highest seq this member has seen. The member's own only; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00)."
+    lastSeenSeq: Int
     createdAt: DateTime!
   }
 

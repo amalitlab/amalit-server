@@ -166,6 +166,12 @@ describe('with nothing filling the slots (a composition without the modules abov
     expect(() => assertRequiredNeedsFilled()).toThrow(NeedsUnfilledError);
   });
 
+  // amalit-server#8921: no erasure asks it until S2b (#8923), so only the start check can miss its filler.
+  it('does not start without the registry rows filler either', () => {
+    restore = authNeeds.clearForTests();
+    expect(unfilledRequiredNeeds()).toContain('auth.erasePersonRegistryRows');
+  });
+
   it('erases nobody and deletes no organization', async () => {
     restore = authNeeds.clearForTests();
     await expect(deleteUserAccount(db, { targetUserId: ana, actorUserId: ana })).rejects.toBeInstanceOf(NeedsUnfilledError);

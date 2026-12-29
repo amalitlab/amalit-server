@@ -335,6 +335,12 @@ export const channelMemberFieldResolvers = {
   },
   ChannelMember: {
     channel: (m: MemberParent, _: unknown, ctx: Context) => ctx.db.channel.findUniqueOrThrow({ where: { id: m.channelId } }),
+    // #9213 (QALV, hrn:node:hadronmemory.com:specs:cor:dmo:090:00): a member's read position and notify setting are visible
+    // only on their own membership. One place for every door that returns a row (Channel.members, myChannelMembership,
+    // myChannels, join, add, update): the row is the caller's own, or the field is null. A writer may still SET another
+    // member's notify; the answer just does not show it. canPost and active stay visible.
+    notify: async (m: MemberParent, _: unknown, ctx: Context) => ((await isOwnRow(ctx, m)) ? m.notify : null),
+    lastSeenSeq: async (m: MemberParent, _: unknown, ctx: Context) => ((await isOwnRow(ctx, m)) ? m.lastSeenSeq : null),
     user: async (m: MemberParent, _: unknown, ctx: Context) => {
       // #9214: batched per request; #552: another tenant's person shows by handle and display name only.
       return m.userId ? memberUser(ctx, m.userId) : null;
