@@ -42,6 +42,7 @@ export const coreResolvers = {
   SigningRequest: signingFieldResolvers.SigningRequest,
   NodeSignature: signingFieldResolvers.NodeSignature,
   Comment: commentFieldResolvers.Comment,
+  CommentThread: commentFieldResolvers.CommentThread,
   UnresolvedFeedback: commentFieldResolvers.UnresolvedFeedback,
   GraphNode: commentFieldResolvers.GraphNode,
   NodeApproval: nodeApprovalFieldResolvers.NodeApproval,

@@ -13,6 +13,7 @@ import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import { OwnerKindMissingError, contextOwnerKind } from '../lib/ownerKinds.js';
 import { CONTEXT_COLUMN } from '../needs.js';
 import { canReadMemory, canWriteToMemory, filterWritableMemoryIds, getMemoryAccess, readableSharedMemoryIds } from './access-control.js';
+import { cutLineOf, listOffsetRefusal, MCP_LIST_PAGE_SHAPE, pageOfList, pastEndLine } from '../lib/mcpListPage.js';
 import { mcpScopeCtx } from './callContext.js';
 import { refusalResult } from './toolError.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
@@ -24,9 +25,12 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
 
   server.tool(
     'amalit_list_memories',
-    'List all memories this caller has access to, with URN and access level (read-only or read-write).',
-    {},
-    async () => {
+    'List the memories this caller has access to, with URN and access level (read-only or read-write), ordered by URN. Shows at most 20 by default (limit, up to 200); a list that is cut ends with a [cut] line naming the next offset. The total counts only memories you may read. Every readable memory is gated one by one, so a page bounds the answer, not that work.',
+    MCP_LIST_PAGE_SHAPE,
+    async ({ limit, offset }) => {
+      // #9340 (cor:api:120:04): an offset past the shared bound is refused before any read, as amalit_list_nodes does.
+      const pastBound = listOffsetRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
       // Spec 026 / D-2026-05-21-003: amalit_list_memories is advisory — it
       // works without an active App. When auth.appId is unset but
       // auth.userId is set (multi-App OAuth caller without selection),
@@ -106,10 +110,11 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       }
 
       const memoryIds = [...levels.keys()];
-      const memories = await db.memory.findMany({
+      // #9340: the URN is unique, so its code-unit order is a total order and a walk of the offsets shows every memory once.
+      const allMemories = (await db.memory.findMany({
         where: { id: { in: memoryIds } },
         select: { id: true, urn: true, name: true, data: true, schema: true, class: true },
-      });
+      })).sort((a, b) => (a.urn < b.urn ? -1 : a.urn > b.urn ? 1 : 0));
 
       // #339, #6936, #7952: the displayed level MUST equal what mutating ops enforce (cor:dmo:050:13: managing an Agent covers
       // editing its system memory, for an organization's ADMINs as for its OWNERs). getMemoryAccess, which `levels` is
@@ -121,7 +126,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       // map, so the statement count does not grow with the rows.
       // Personal/private rows keep the strict-ownership level the owned fold above already computed via canWriteToMemory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER'); // the vector-index lines below
-      const asked = memories.filter((m) => m.class !== 'personal' && m.class !== 'private');
+      const asked = allMemories.filter((m) => m.class !== 'personal' && m.class !== 'private');
       if (asked.length > 0) {
         const writable = await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap });
         for (const m of asked) levels.set(m.id, writable.has(m.id) ? 'READ_WRITE' : 'READ_ONLY');
@@ -131,7 +136,10 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
       // indexed ones are scanned, 50 to a grouped statement, so no statement grows with the list and none is left
       // without its line. A failure leaves the lines off and never fails the listing.
-      const askable = memories.filter((m) => {
+      // #9340: only the page's rows are shown, so only the page's rows get a vector-index line.
+      const page = pageOfList(allMemories, limit, offset);
+      if (page.pastEnd) return textResult(`${scope}\n\n${pastEndLine(page, 'memories')}`);
+      const askable = page.rows.filter((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
       });
@@ -142,7 +150,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
         console.warn('[amalit_list_memories] vector index lines skipped:', err);
       }
 
-      const lines = memories.map((m) => {
+      const lines = page.rows.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         const writable = levels.get(m.id) === 'READ_WRITE';
         const level = writable ? 'read-write' : 'read-only';
@@ -169,7 +177,8 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
         return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
-      return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
+      const note = cutLineOf(page);
+      return textResult(`${scope}\n\n${page.total} accessible memories:\n\n${lines.join('\n')}${note ? `\n${note}` : ''}`);
     },
   );
 }

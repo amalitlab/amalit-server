@@ -97,6 +97,9 @@ const CONCEALED_FIELDS: Record<string, (args?: any) => unknown> = {
   },
   outgoingEdges: () => [],
   incomingEdges: () => [],
+  // #9342: a concealed install lists no edge, so its pages are empty with total 0.
+  outgoingEdgesPage: () => ({ items: [], total: 0, hasMore: false }),
+  incomingEdgesPage: () => ({ items: [], total: 0, hasMore: false }),
   edgeSetSeq: () => null, // hadron-server#6049: an install view lists no edges
   commentSummary: () => ({ openThreads: 0, resolvedThreads: 0, comments: 0, viewerOpenThreadId: null, oldestOpenThreadAt: null }),
   approvalStatus: () => ({ state: 'NOT_APPLICABLE', approval: null }),

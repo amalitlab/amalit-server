@@ -15,7 +15,7 @@ import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireScheduleAdmin } from '../../api/graphql/schema/resolvers.appRun.js';
-import { PLATFORM_ACTIONS, type IssuerRuleKey } from './actions.js';
+import { registeredDefinition, type IssuerRuleKey } from './actions.js';
 import { managesApp, managesOnlyByPlatformRole } from '../auth/appManagement.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { requireSecretReadClientIssuer } from '../secrets/readClientIssuer.js';
@@ -143,7 +143,9 @@ export const ISSUER_RULES: Readonly<Record<IssuerRuleKey, IssuerGate>> = {
  * platform admins included. Never answers for a caller it cannot identify.
  */
 export async function requireActionIssuer(ctx: ContextBase, actionName: string, appRef: string, values?: unknown): Promise<void> {
-  const action = PLATFORM_ACTIONS.find((a) => a.name === actionName);
+  // #9262 (QAAI = A): the code list's definition, while the stored row holds the same meaning (`registeredDefinition`), as grant
+  // creation and the ceremony's sentence read it; a lagging row is an unknown action here too.
+  const action = await registeredDefinition(ctx.db, actionName);
   // #3730 item 1: an OWN-property hit on the closed record only — a plain Record lookup would answer an inherited property
   // name ('toString' is a function that never refuses; '__proto__' an object that is not callable), so a rule key that only
   // LOOKS like one must land here as "no gate", exactly like a typo: the action has no issuer and refuses everyone.
