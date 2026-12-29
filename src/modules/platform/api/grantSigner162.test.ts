@@ -121,6 +121,25 @@ async function prove(requestId: string, who: Person): Promise<number> {
   }, cookie)).status;
 }
 
+/** The proof of {@link prove}, answered as the wire carries it: the status and the body's exact text. */
+async function proveRaw(requestId: string, who: Person): Promise<{ status: number; body: string }> {
+  const opened = await post(requestId, 'proof/challenge', {});
+  const cookie = (opened.headers.get('set-cookie') ?? '').split(';')[0];
+  const { ceremonyId, challenge } = await opened.json() as { ceremonyId: string; challenge: string };
+  const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
+  const res = await post(requestId, 'proof', {
+    ceremonyId, credentialId: who.key.credentialId.toString('base64url'),
+    authenticatorData: a.authenticatorData.toString('base64url'),
+    clientDataJson: a.clientDataJson.toString('base64url'), signature: a.signature.toString('base64url'),
+  }, cookie);
+  return { status: res.status, body: await res.text() };
+}
+
+/** The issuer gate's refusal as a GraphQL response carries it: the error's serialized form (message, extensions), or 'OK'. */
+const signRaw = (p: Pick<Person, 'id' | 'roles'>, values: unknown) =>
+  requireActionIssuer({ db, userId: p.id, roles: p.roles } as unknown as Context, ACTION, appId, values)
+    .then(() => 'OK', (e: { toJSON?: () => unknown }) => JSON.stringify(e?.toJSON ? e.toJSON() : String(e)));
+
 describe('hadron-internal#162: the signer of bootprompt.compile.approve on an organization\'s App', () => {
   it('a platform role alone is refused at the gate', async () => {
     for (const [name, p] of byRoleAlone()) expect(await sign(p, ACTION, { compiledNode: [nodeId] }), name).toBe('FORBIDDEN');
@@ -169,5 +188,28 @@ describe('hadron-internal#162: the signer of bootprompt.compile.approve on an or
         expect(await sign(p, action, {}), `${name} ${action}`).toBe('OK');
       }
     }
+  });
+});
+
+// #9370: the refusal of a signer who manages the App by a platform role alone is the refusal of a signer who does not manage it at all, byte
+// for byte (cor:dmo:050:13): no code, message or status tells a platform admin which of the two they are. The code and the status are
+// pinned above ("a platform role alone is refused at the gate / at the ceremony"); these pin the whole answer.
+describe('#9370: a platform role alone is refused exactly as a stranger is', () => {
+  it('at the issuer gate: the same serialized error', async () => {
+    const stranger = await person('nobody-9370', {});
+    const contributor = await person('contributor-9370', { org: 'CONTRIBUTOR' });
+    const values = { compiledNode: [nodeId] };
+    const strangers = [await signRaw(stranger, values), await signRaw(contributor, values)];
+    expect(strangers[0]).not.toBe('OK');
+    expect(strangers[1]).toBe(strangers[0]);
+    for (const [name, p] of byRoleAlone()) expect(await signRaw(p, values), name).toBe(strangers[0]);
+  });
+
+  it('at the signing ceremony: the same status and body', async () => {
+    const stranger = await person('nobody-9370c', {});
+    const request = await openRequest();
+    const refusal = await proveRaw(request, stranger);
+    expect(refusal.status).toBe(403);
+    for (const [name, p] of byRoleAlone()) expect(await proveRaw(request, p), name).toEqual(refusal);
   });
 });
