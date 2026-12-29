@@ -46,14 +46,14 @@ const matchedPayload = async (taskId: string) => (await db.agentTeamEvent.findFi
 
 it('a create path names the worker whose call it answers, beside the assignee (not the task\'s creator by inference)', async () => {
   const t = await queued(true);
-  expect(await matchTaskNow(db, t.id, new Date(), undefined, creator.id)).toBeNull();
+  expect(await matchTaskNow(db, t.id, new Date(), { answeredWorkerId: creator.id })).toBeNull();
   expect(await matchedPayload(t.id)).toMatchObject({ assignee: { workerId: assignee.id }, answeredWorkerId: creator.id });
 });
 
 it('it names the CALLER, who need not be the owner: a task owned by one worker and created by another names the caller', async () => {
   const other = await worker('Other', 'planner');
   const t = await queued(true, { ownerWorkerId: other.id });
-  await matchTaskNow(db, t.id, new Date(), undefined, creator.id);
+  await matchTaskNow(db, t.id, new Date(), { answeredWorkerId: creator.id });
   expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
 });
 
@@ -65,7 +65,7 @@ it('a match-now attempt that no create call asked for names no one, whoever crea
 
 it('the batch create-time attempt (in a transaction) names the caller too', async () => {
   const t = await queued(true);
-  const out = await db.$transaction((tx) => matchTaskNowInTx(tx, t.id, new Date(), new Set(), new Set([assignee.id]), creator.id));
+  const out = await db.$transaction((tx) => matchTaskNowInTx(tx, t.id, new Date(), new Set(), new Set([assignee.id]), { answeredWorkerId: creator.id }));
   expect('workerId' in out).toBe(true);
   expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
 });
