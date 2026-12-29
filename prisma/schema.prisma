@@ -7495,7 +7495,10 @@ model ScopeMemory {
 /// a value that a CHECK references is TWO migration files (the Postgres
 /// transaction rule).
 enum ChannelKind {
+  /// A team channel (`chats:team` and the named Channels of a memory).
   CHAT
+  /// #8890 (#6382 C6a): a chatbot chat (`startChat`): its person and its seated Worker are its members.
+  AGENT_CHAT
 }
 
 /// A durable, ordered stream of messages that people and Agents post to, hosted in one memory at one reserved address
