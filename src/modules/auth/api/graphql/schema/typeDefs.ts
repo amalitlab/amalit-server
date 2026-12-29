@@ -178,6 +178,13 @@ export const authTypeDefs = `#graphql
     maxReferrals: Int
   }
 
+  "#9341 (#2213 S5) - one page of the caller's own passkey records."
+  type PasskeyCredentialPage {
+    items: [PasskeyCredential!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   """#1631: a passkey record, as its owner sees it. Never a private key."""
   type PasskeyCredential {
     id: ID!
@@ -773,6 +780,14 @@ export const authTypeDefs = `#graphql
     ceremonies on the server-hosted pages, never GraphQL. Present only while passkey registration is enabled.
     """
     myPasskeys: [PasskeyCredential!]!
+    """
+    #9341 (#2213 S5) - \`myPasskeys\` as a page: the same refusals (UNAUTHENTICATED for an App key or no user, FORBIDDEN
+    for an impersonation session), judged before any passkey is read; the same rows in the same order (newest first, id
+    last), and the real total, revoked passkeys included (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    \`limit\` defaults to 20 (\`myPasskeys\` has no cut), 0 returns the count only, a negative limit is 0 and a limit over
+    200 is served as 200 (never refused). \`offset\` below 0 is 0. Present only while passkey registration is enabled.
+    """
+    myPasskeysPage(limit: Int, offset: Int): PasskeyCredentialPage!
     "One action grant by ID - visible to the grantee or an admin of its org; null otherwise (no existence oracle)."
     principalGrant(ref: ID!): PrincipalGrant
     "Action grants. Default: the caller's own (self-audit is never gated). An org admin passing orgRef sees that org's grants, optionally narrowed by userRef."

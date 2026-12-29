@@ -31,7 +31,8 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { createHash } from 'crypto';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { GraphQLError } from 'graphql';
-import type { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   canReadApp,
@@ -124,6 +125,25 @@ import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserv
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * The memories a `questionLogs` or `questionLogsPage` read covers (#9341): exactly one of appRef and memoryRef (BAD_USER_INPUT
+ * otherwise); an unknown or unreadable scope is an empty list, so nothing tells them apart.
+ */
+async function questionLogMemoryIds(ctx: Context, args: { appRef?: string | null; memoryRef?: string | null }): Promise<string[]> {
+  if ((args.appRef == null) === (args.memoryRef == null)) {
+    throw new GraphQLError('Give exactly one of appRef and memoryRef.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  if (args.appRef != null) return readableAppMemoryIds(ctx, args.appRef);
+  let memory: { id: string };
+  try {
+    memory = await resolveMemoryRef(ctx.db, args.memoryRef!);
+  } catch (error) {
+    if (error instanceof EntityNotFoundError) return [];
+    throw error;
+  }
+  return (await isMemoryReadableCached(ctx, memory.id)) ? [memory.id] : [];
+}
 
 /** A list above this many questions refuses rather than paging on unevaluated hints (§5.5). */
 export const QUESTION_LIST_EVALUATION_CAP = 5_000;
@@ -1829,23 +1849,7 @@ export const questionQueries = {
    * of appRef and memoryRef; an unknown or unreadable scope answers [] so nothing tells them apart.
    */
   questionLogs: async (_: unknown, args: { appRef?: string | null; memoryRef?: string | null }, ctx: Context): Promise<QuestionLogView[]> => {
-    if ((args.appRef == null) === (args.memoryRef == null)) {
-      throw new GraphQLError('Give exactly one of appRef and memoryRef.', { extensions: { code: 'BAD_USER_INPUT' } });
-    }
-    let memoryIds: string[];
-    if (args.appRef != null) {
-      memoryIds = await readableAppMemoryIds(ctx, args.appRef);
-    } else {
-      let memory: { id: string };
-      try {
-        memory = await resolveMemoryRef(ctx.db, args.memoryRef!);
-      } catch (error) {
-        if (error instanceof EntityNotFoundError) return [];
-        throw error;
-      }
-      memoryIds = (await isMemoryReadableCached(ctx, memory.id)) ? [memory.id] : [];
-    }
-    if (memoryIds.length === 0) return [];
+    const memoryIds = await questionLogMemoryIds(ctx, args);
     const rows = await ctx.db.node.findMany({
       where: { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } },
       select: LOG_ROW_SELECT,
@@ -1857,6 +1861,24 @@ export const questionQueries = {
       throw questionError('QUESTION_LOG_TOO_LARGE_FOR_FILTER', `More than ${logCap} question logs; narrow the scope.`, { cap: logCap });
     }
     return rows.map((row) => ({ row, data: parseLogData(row) }));
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `questionLogs` as a page. The same scope rules (exactly one of appRef and memoryRef; an
+   * unknown or unreadable scope is the empty page) and the same logs in the same order (memory id, then loc: unique per memory;
+   * row id last), with the real total. It has no cap of 200: a scope with 201 logs answers `total` 201 where `questionLogs` refuses
+   * QUESTION_LOG_TOO_LARGE_FOR_FILTER, and the pages reach every log.
+   */
+  questionLogsPage: async (_: unknown, args: { appRef?: string | null; memoryRef?: string | null; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const memoryIds = await questionLogMemoryIds(ctx, args);
+    const { take, skip } = pageArgs(args);
+    if (memoryIds.length === 0) return pageEnvelope([] as QuestionLogView[], 0, skip);
+    const where = { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } };
+    const [total, rows] = await ctx.db.$transaction([
+      ctx.db.node.count({ where }),
+      ctx.db.node.findMany({ where, select: LOG_ROW_SELECT, orderBy: [{ memoryId: 'asc' }, { loc: 'asc' }, { id: 'asc' }], take, skip }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return pageEnvelope(rows.map((row) => ({ row, data: parseLogData(row) })), total, skip);
   },
 
   /** §8.1 — the integrity and evidence check, through the one evaluation. */

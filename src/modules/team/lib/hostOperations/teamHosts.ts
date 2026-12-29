@@ -134,6 +134,17 @@ export function loadLiveTeamHosts(db: Prisma.TransactionClient, appId: string, h
 }
 
 /**
+ * #9341: one page of {@link loadLiveTeamHosts} with its total, on the same filter. Ordered by host id, then row id, so the
+ * order is total. `take` 0 reads the count only.
+ */
+export async function loadLiveTeamHostsPage(db: Prisma.TransactionClient, appId: string, window: { take: number; skip: number }, hostId?: string) {
+  const where = { appId, removedAt: null, ...(hostId !== undefined ? { hostId } : {}) };
+  const total = await db.agentTeamHost.count({ where });
+  const rows = window.take === 0 ? [] : await db.agentTeamHost.findMany({ where, orderBy: [{ hostId: 'asc' }, { id: 'asc' }], take: window.take, skip: window.skip });
+  return { rows, total };
+}
+
+/**
  * The live keys of the App that hold a live `host:operate` for `hostId` (one live grant per key, so revoking them
  * touches no other host). Revoked with `revokedAt = now` when `revoke` is set. Returns their ids.
  */

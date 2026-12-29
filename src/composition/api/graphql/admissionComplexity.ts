@@ -135,6 +135,24 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.usageEvents',
   // #6784: pageArgs on the group-memory member list; pinned in resolvers.memoryMembers6784.test.ts (limit 0, offset walk).
   'Query.memoryMembers',
+  // #9341 (#2213 S5): the same pageArgs cap on the remaining top-level list pages (pinned in the S5 pages test files).
+  'Query.agentTeamHostsPage',
+  'Query.dashboardWidgetDataPage',
+  'Query.agentProcessListPage',
+  'Query.agentTaskListPage',
+  'Query.attendeeRegisterPage',
+  'Query.chatAiConfigChoicesPage',
+  'Query.agentTickerSubscriptionsPage',
+  'Query.agentModelGroupsPage',
+  'Query.effectiveModelGroupsPage',
+  'Query.myPasskeysPage',
+  'Query.memoryUsageSummaryPage',
+  'Query.agentTaskTreePage',
+  'Query.secretChangeRequestsPage',
+  'Query.hostSweepRunsPage',
+  'Query.myHostLaunchConsentsPage',
+  'Query.mySecretReadClientsPage',
+  'Query.questionLogsPage',
 ]);
 
 /**

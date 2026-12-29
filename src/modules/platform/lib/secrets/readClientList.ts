@@ -114,15 +114,30 @@ function personViewer(userId: string, viewer: ReadClientViewer): string | null {
   return viewer.workerId || viewer.agentId ? null : userId;
 }
 
-/** A bound worker sees its own holder rows; an unbound person sees current issuer or person-holder rows. */
-export async function myReadClients(ctx: Context, args: Args) {
+/**
+ * The caller's own clients, one page with its total: a bound worker sees its own holder rows; an unbound person sees current
+ * issuer or person-holder rows. Both `mySecretReadClients` and `mySecretReadClientsPage` (#9341) read through this, so they
+ * cannot differ in audience, liveness or order. The caller who can never be a person has an empty page, with no read.
+ */
+async function myClientsPage(ctx: Context, args: Args) {
   const viewer = readClientViewer();
   const userId = await currentPerson(ctx);
-  if (!userId) return [];
+  const window = pageArgs(args);
+  if (!userId) return pageEnvelope<ReturnType<typeof projectClient>>([], 0, window.skip);
   const audience = viewer.workerId ? Prisma.sql`g.worker_id = ${viewer.workerId}` : Prisma.sql`(${currentIssuerSql} = ${userId} OR g.user_id = ${userId})`;
-  const found = await pages(ctx, { ...pageArgs(args), activeOnly: !!args.activeOnly },
+  const found = await pages(ctx, { ...window, activeOnly: !!args.activeOnly },
     { from: Prisma.empty, group: Prisma.sql`'mine'::text`, audience, fullId: Prisma.sql`true` }, personViewer(userId, viewer));
-  return found.get('mine')?.items ?? [];
+  const page = found.get('mine');
+  return pageEnvelope(page?.items ?? [], page?.total ?? 0, window.skip);
+}
+
+export async function myReadClients(ctx: Context, args: Args) {
+  return (await myClientsPage(ctx, args)).items;
+}
+
+/** #9341: `myReadClients` with the real total; `activeOnly` is not offered on the page. */
+export function myReadClientsPage(ctx: Context, args: Args) {
+  return myClientsPage(ctx, args);
 }
 
 /** One `Secret.readClients` read: the App secret, the page asked for, and who asked. */
