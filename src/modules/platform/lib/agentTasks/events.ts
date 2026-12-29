@@ -679,11 +679,17 @@ export async function appendWorkerCastingEvent(
 export const STAFFING_EVENT_TYPES = [
   'member.added', 'member.role-changed', 'member.removed', 'worker.cast', 'worker.retired', 'worker.deleted', 'worker.instruction-claimed',
   'worker.renamed',
+  // #9318: a Worker an install or a reinstall made, and a retired Worker a reinstall made live again.
+  'worker.created', 'worker.revived',
 ] as const;
 export type StaffingEventType = (typeof STAFFING_EVENT_TYPES)[number];
 
 /** The census treats these on the subject as bookkeeping, not use. Instruction-claim subjects occur for no-op retirement and delete previews (#3599). */
-export const SELF_BOOKKEEPING_EVENT_TYPES = ['worker.cast', 'worker.retired', 'worker.renamed', 'worker.instruction-claimed'] as const;
+export const SELF_BOOKKEEPING_EVENT_TYPES = [
+  'worker.cast', 'worker.retired', 'worker.renamed', 'worker.instruction-claimed',
+  // #9318 (Vera's Spec FIT, Xan's amended condition 3): a Worker's own creation or revival is not use of it.
+  'worker.created', 'worker.revived',
+] as const;
 
 async function appendStaffingEvent(
   tx: Prisma.TransactionClient,
@@ -731,6 +737,35 @@ export async function appendWorkerCastEvent(
   await appendStaffingEvent(tx, {
     appId: args.appId, actor: args.actor, type: 'worker.cast', subjectWorkerId: args.workerId,
     payload: { workerId: args.workerId, agentId: args.agentId, role: args.role, reportsToWorkerId: args.reportsToWorkerId, ...instructionPayload(args.instruction) },
+  });
+}
+
+/**
+ * #9318 (cor:agt:050:11, the staffing bullet): the one `worker.created` (an install or a reinstall made the Worker) or
+ * `worker.revived` (a reinstall made a retired Worker live again) of each Worker, appended in the transaction that wrote the row,
+ * so an event exists if and only if the change committed. A cast writes `worker.cast` instead, never this.
+ *
+ * Ids only, never a name (a reader gets it from the roster): the App, the Worker, the Agent installed, the path and when. Who
+ * acted is the event's own actor columns, NOT a payload field: the `actor` field shows the person only when no worker acted, and a
+ * user id in the payload would show the holder behind a worker's act (Xan's check on #9318). A system path has no actor.
+ * The payload's `createdAt` is the gate's payload field (#9318 condition 2); it equals the row's `created_at`, one instant.
+ */
+export async function appendInstallWorkerEvent(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; actor: EventActor; workerId: string; agentId: string; via: 'install' | 'reinstall' | 'revive'; at: Date },
+): Promise<void> {
+  const type = args.via === 'revive' ? 'worker.revived' : 'worker.created';
+  await tx.agentTeamEvent.create({
+    data: {
+      appId: args.appId,
+      type,
+      actorUserId: args.actor.userId,
+      actorWorkerId: args.actor.workerId,
+      actorAgentId: args.actor.agentId,
+      subjectWorkerId: args.workerId,
+      payload: { appId: args.appId, workerId: args.workerId, agentId: args.agentId, via: args.via, createdAt: args.at.toISOString() },
+      createdAt: args.at,
+    },
   });
 }
 
