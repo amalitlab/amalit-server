@@ -1253,7 +1253,7 @@ async function writeNodeCoreRaw(
         if (declared && outsideCoordinationSet(declared, memoryIds).length > 0) {
           // An endpoint moved after the outer preflight. Never append a key after the caller's loc/node locks.
           // #4676 F4: the text names what happened (outside the declared set); the code is unchanged and pinned.
-          throw new GraphQLError('An inline edge target is in a memory this write did not declare up front (it moved while the write waited); re-read and retry.', {
+          throw new GraphQLError('An inline edge target is now in a different memory than when this write started (it moved while the write waited); re-read and retry.', {
             extensions: { code: 'NODE_WRITE_CONFLICT' },
           });
         }

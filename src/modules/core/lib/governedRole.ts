@@ -375,6 +375,9 @@ export interface GovernedState {
   isRunnable?: boolean | null;
 }
 
+/** #4676 F3: the modes of a node write (the one definition; `mayChangeGovernance` and the node writer both take it). */
+export type NodeWriteMode = 'create' | 'update' | 'upsert';
+
 /**
  * #1213 S2: input-driven participation in the bounded memory handshake, not an authorization decision.
  * Evaluate after role normalization and kind-generated signals, before any loc/node locks. Explicit null/false
@@ -385,8 +388,6 @@ export function mayChangeGovernance(mode: NodeWriteMode, input: GovernedState, o
   return mode !== 'update' || ownsKind !== undefined || input.role !== undefined || input.isRunnable !== undefined;
 }
 
-/** #4676 F3: the modes of a node write (the one definition; `mayChangeGovernance` and the node writer both take it). */
-export type NodeWriteMode = 'create' | 'update' | 'upsert';
 
 /**
  * #4676 F4 (cor:acl:130:02, #1213 S2): the ONE definition of a write's coordination set, the memories whose structure keys the write takes

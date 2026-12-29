@@ -315,6 +315,7 @@ export async function holdsAdvisoryKey(db: LockWaitReader, pid: number, key: num
 
 /** True when `pid` waits on a two-argument advisory key `(first, second)` for any `second` in `seconds`. */
 export async function waitingOnPathKey(db: LockWaitReader, pid: number, first: number, seconds: readonly number[]): Promise<boolean> {
+  if (seconds.length === 0) return false; // `objid IN ()` is not valid SQL, and nothing can match an empty list
   const list = seconds.map((s) => `${s >>> 0}::bigint::oid`).join(', ');
   const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
@@ -330,7 +331,14 @@ export async function holdsPathKey(db: LockWaitReader, pid: number, first: numbe
   return readHit(db, sql);
 }
 
+/**
+ * Runs one `SELECT … AS hit` and reads the boolean. The statements above are built with `Number(pid)` and `>>> 0` integers only, never a
+ * caller string, which is why the unsafe raw form is safe here.
+ */
+type UnsafeReader = { $queryRawUnsafe<T>(query: string): Promise<T> };
+const isPrismaReader = (db: LockWaitReader): db is LockWaitReader & UnsafeReader => '$queryRawUnsafe' in db;
+
 async function readHit(db: LockWaitReader, sql: string): Promise<boolean> {
-  if ('$queryRawUnsafe' in db) return (await (db as unknown as { $queryRawUnsafe<T>(q: string): Promise<T> }).$queryRawUnsafe<Array<{ hit: boolean }>>(sql))[0]!.hit;
-  return (((await (db as { query(text: string): Promise<{ rows: unknown[] }> }).query(sql)).rows as Array<{ hit: boolean }>)[0]!).hit;
+  if (isPrismaReader(db)) return (await db.$queryRawUnsafe<Array<{ hit: boolean }>>(sql))[0]!.hit;
+  return ((await (db as Exclude<LockWaitReader, Pick<PrismaClient, '$queryRaw'>>).query(sql)).rows as Array<{ hit: boolean }>)[0]!.hit;
 }
