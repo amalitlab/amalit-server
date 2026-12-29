@@ -13,6 +13,7 @@ import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { endChannelMember } from '../../../lib/channelMembers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../../lib/workerSessionCredential.js';
@@ -42,6 +43,44 @@ const members = async (who: Row, ch: Row = pc) => {
   const row = await db.channel.findUniqueOrThrow({ where: { id: ch.id } });
   return ChannelF.members(row, { first: 50 }, ctx(who.id));
 };
+
+/**
+ * A database client for the join that runs a step of the test at one chosen point of the restoring write: just before it, or
+ * just after it (with its row count). The step uses the real client, so it is a second connection. Only the restoring write
+ * (`removedAt: null` in its data) is hooked.
+ */
+type RestoreHooks = { before?: () => Promise<void>; after?: (count: number) => Promise<void> };
+function racedDb(hooks: RestoreHooks): typeof db {
+  const wrap = (client: any): any => new Proxy(client, {
+    get(target, prop) {
+      if (prop === '$transaction') {
+        return (fn: unknown, ...rest: unknown[]) => (typeof fn === 'function' ? target.$transaction((tx: unknown) => (fn as (t: unknown) => unknown)(wrap(tx)), ...rest) : target.$transaction(fn, ...rest));
+      }
+      if (prop === 'channelMember') {
+        const delegate = target.channelMember;
+        return new Proxy(delegate, {
+          get(dTarget, dProp) {
+            if (dProp === 'updateMany') {
+              return async (args: { data?: { removedAt?: unknown } }) => {
+                const restoring = args.data?.removedAt === null;
+                if (restoring) await hooks.before?.();
+                const result = await dTarget.updateMany(args);
+                if (restoring) await hooks.after?.(result.count);
+                return result;
+              };
+            }
+            const v = dTarget[dProp];
+            return typeof v === 'function' ? v.bind(dTarget) : v;
+          },
+        });
+      }
+      const v = target[prop];
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  return wrap(db);
+}
+const settle = (p: Promise<unknown>, ms = 400) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -163,6 +202,54 @@ describe('#8888, #9244: joining needs write access (QALG)', () => {
     const rows = await db.channelMember.findMany({ where: { channelId: pc.id } });
     expect(rows).toHaveLength(1);
     expect(rows[0]!.removedAt === null).toBe(rows[0]!.removedBy === null);
+  });
+
+  describe('#9368: the restoring write answers truthfully when it races another write', () => {
+    /** A writer whose row is removed, as by leaving. */
+    async function removedWriterRow() {
+      const row = await join(writer);
+      await M.leaveChannel({}, { channelRef: pc.id }, ctx(writer.id));
+      return row;
+    }
+    const joinWith = (client: typeof db) => M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id, { db: client }));
+
+    it('control, no race: the join restores the row and answers with the active row', async () => {
+      const row = await removedWriterRow();
+      expect(await joinWith(racedDb({}))).toMatchObject({ id: row.id, removedAt: null, removedBy: null, active: true, canPost: true });
+    });
+
+    it('a removal that lands right after the restoring write never makes the join answer with a removed row', async () => {
+      const row = await removedWriterRow();
+      let removal: Promise<unknown> = Promise.resolve();
+      const answer = await joinWith(racedDb({
+        after: async () => {
+          removal = endChannelMember(db, row.id, owner.id);
+          await settle(removal); // On a join that reads outside the write's transaction the removal is done by now.
+        },
+      }));
+      expect(answer.removedAt).toBeNull();
+      await removal;
+      expect(await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ removedBy: owner.id });
+    });
+
+    it('a restore that already happened (the write counts 0) answers with that active row, and its canPost stays as the other restore set it', async () => {
+      const row = await removedWriterRow();
+      const answer = await joinWith(racedDb({
+        before: async () => { await db.channelMember.update({ where: { id: row.id }, data: { removedAt: null, removedBy: null, canPost: false } }); },
+      }));
+      expect(answer).toMatchObject({ id: row.id, removedAt: null, canPost: false });
+      expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).canPost).toBe(false);
+    });
+
+    it('a row restored and removed again around every attempt is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, never answered as a join', async () => {
+      const row = await removedWriterRow();
+      const client = racedDb({
+        before: async () => { await db.channelMember.update({ where: { id: row.id }, data: { removedAt: null, removedBy: null } }); },
+        after: async (count) => { if (count === 0) await endChannelMember(db, row.id, owner.id); },
+      });
+      await expect(joinWith(client)).rejects.toMatchObject({ extensions: { code: 'CHANNEL_MEMBER_RESTORE_RACE', retryable: true } });
+      expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    });
   });
 
   describe('#9199: a REAL worker-session credential, whose reach covers the host memory', () => {
