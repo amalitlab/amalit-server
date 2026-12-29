@@ -8,7 +8,9 @@
  * joins `store.ts`, and its access is `access.ts`'s; it never queries the table itself.
  *
  * One named exception, {@link AUDIT_INVENTORIES}: the account merge's audit-actor registry names the table to rewrite who
- * saved a value (`created_by`, `updated_by`) to the surviving account. It never reads or writes a value.
+ * saved a value (`created_by`, `updated_by`) to the surviving account. It never reads or writes a value. Likewise the Agent
+ * purge's cascade-key inventory (#6616) names the table's two cascade keys; its count of what a purge removes goes through
+ * `store.ts`.
  *
  * No GraphQL or MCP door writes a value: the SDL and the MCP tool list name no mutation or tool for it.
  */
@@ -21,7 +23,7 @@ const tracked = execFileSync('git', ['ls-files', '-z', 'src'], { cwd: root, enco
 const production = tracked.filter((f) => /\.(ts|mts|js|mjs)$/.test(f) && !/\.test\.|\/test\/|\.d\.ts$/.test(f));
 const DOORS = new Set(['src/modules/platform/lib/chatbotValues/access.ts', 'src/modules/platform/lib/chatbotValues/store.ts']);
 /** Files that name the table in an inventory of columns, never to read or write a value. */
-const AUDIT_INVENTORIES = new Set(['src/modules/auth/controller/operations/mergeUsers.ts']);
+const AUDIT_INVENTORIES = new Set(['src/modules/auth/controller/operations/mergeUsers.ts', 'src/modules/platform/lib/agentPurge/purge.ts']);
 const NAMES = /\bchatbotValues?\b(?!\/)|\bchatbot_values\b|\bChatbotValue\b/;
 
 describe('#6332 A1 the only door', () => {
@@ -39,6 +41,14 @@ describe('#6332 A1 the only door', () => {
   it('the audit inventory names only the audit-actor columns of the table', () => {
     const text = readFileSync(new URL('src/modules/auth/controller/operations/mergeUsers.ts', root), 'utf8');
     expect(text.split('\n').filter((l) => NAMES.test(l)).map((l) => l.trim())).toEqual(["chatbot_values: ['created_by', 'updated_by'],"]);
+  });
+
+  it('the purge inventory names only the cascade keys of the table', () => {
+    const text = readFileSync(new URL('src/modules/platform/lib/agentPurge/purge.ts', root), 'utf8');
+    expect(text.split('\n').filter((l) => NAMES.test(l.replace(/['"][^'"]*chatbotValues\/[^'"]*['"]/g, ''))).map((l) => l.trim())).toEqual([
+      "'chatbot_values.memory_id': 'CHATBOT_VALUE',",
+      "'chatbot_values.channel_id': 'CHATBOT_VALUE',",
+    ]);
   });
 
   it('the scan sees the doors themselves (so a renamed delegate cannot pass it vacuously)', () => {

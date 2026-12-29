@@ -46,3 +46,19 @@ export async function readChatbotValues(
     orderBy: [{ key: 'asc' }, { itemKey: 'asc' }, { id: 'asc' }],
   });
 }
+
+/**
+ * #6332 A1, for the Agent purge's report (#6616): how many values a purge removes with `memoryId`. A value kept with that
+ * memory goes with it; a value narrowed to a removed channel (`removedChannels`) goes with the channel, counted here
+ * unless it is kept with another memory the same call removes (`purgedMemoryIds`), so each row is counted once per call.
+ * A count only: no value leaves this file.
+ */
+export function countChatbotValuesRemovedWith(
+  db: Reader,
+  removal: { memoryId: string; removedChannels: Prisma.ChannelWhereInput; purgedMemoryIds: string[] },
+): Promise<number> {
+  return db.chatbotValue.count({ where: { OR: [
+    { memoryId: removal.memoryId },
+    { channel: removal.removedChannels, OR: [{ memoryId: null }, { memoryId: { notIn: removal.purgedMemoryIds } }] },
+  ] } });
+}
