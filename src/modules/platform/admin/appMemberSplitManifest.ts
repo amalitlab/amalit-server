@@ -38,8 +38,12 @@ export interface SplitManifest {
   revisions: Array<{sourceMemoryId: string; revisionId: string; nodeId: string; appId: string; captureMemoryId: string}>;
   assets: Array<{sourceMemoryId: string; assetId: string; appId: string}>;
   assetCopies:Array<{sourceMemoryId:string;sourceAssetId:string;appId:string;destinationAssetId:string;sourceSha256?:string;size?:number}>;
-  /** Each share of an old memory: the App whose new memory keeps it (the creating App) and the Apps that take this memory's nodes and whose new memory the grantee no longer reaches. */
-  shares:Array<{sourceMemoryId:string;granteeId:string;role:string;endsAt:string|null;keptOnAppId:string;droppedAppIds:string[]}>;
+  /**
+   * One decision per (App, person) for a share of an old memory (QAKP "creating", QANW): the App's new memory keeps the share,
+   * keeps it on narrower terms, or has none (`reason` says why). `droppedAppIds` are the other Apps that take nodes of those old
+   * memories and whose new memory the person does not reach.
+   */
+  shares:Array<{appId:string;granteeId:string;outcome:'kept'|'narrowed'|'dropped';reason?:string;role:string|null;endsAt:string|null;grantorId:string|null;sourceMemoryIds:string[];droppedAppIds:string[]}>;
 }
 
 /** Stable value digest; JSON array order is significant. Never emits its input. */

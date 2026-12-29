@@ -173,7 +173,7 @@ copy merely because a process exited.
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
 Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
-pending edges, source configuration, two shares of one person that would meet on one memory with different terms, incompatible comment destinations, deleted
+pending edges, source configuration, incompatible comment destinations, deleted
 node dispositions and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
 identity remains a separate unchanged remainder.
@@ -202,27 +202,30 @@ caller read another tenant's data.
 - **Chat Agent attribution.** A migrated chat is stamped with its source memory's
   Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
   review the preview's chat rows when one user used several Agents.
-- **A share stays only on the memory of the App that created the old memory.** The proof's
-  `creatingApp` for each source memory decides it. That App's new memory gets the share on
-  the old terms (the grantor, the role, the end time, who created it); every other App's new
-  memory starts unshared, so the person it was shared with no longer reaches those chats. A
-  share whose end time has passed is copied with that time and stays ended. The preview's
-  `shares` lists each share, the App that keeps it and the Apps that take that memory's
-  nodes and whose new memory the person no longer reaches: read it with the owner before you apply, because those chats vanish for
-  the grantee. The old memory's own share rows stay on the retired memory. A new holding
-  inherits no subscriptions, integrations or licence grants. `SOURCE_SHARE_CONFLICT` means the share cannot be carried safely (the final rule is Holger's, QANW).
-  An App has one new memory per person, so a live share is carried only when everything that
-  ends up on that memory, and everything already on it, was shared with the same person on the
-  same terms. It refuses when: another old memory of the person lands there and is not shared
-  with that person on the same grantor, role and end time (including a chat that moves in from
-  another App's old memory); the App already has a memory for the person with content that is
-  not shared the same way (a file counts as content); the new memory would be private (an encrypted source or holding),
-  where no share reaches; or the new memory belongs to another organization than the old one, or an existing App memory already shared with someone else would take chats from an old memory not shared with that person
-  (a share could turn from inert to live). A share that has ended gives no access and counts
-  as no share. To clear it, share the other memories on the same terms, or end the share on
-  the old memory, and preview again. Memory configuration rows (`memory_configs`) are still refused with
-  `SOURCE_CONFIG_DISPOSITION_REQUIRED`; the operator removes the configuration, or records
-  it elsewhere to set again on the new memory, then previews again.
+- **A share stays only where nobody sees more than before** (QAKP "creating", QANW,
+  `cor:cht:010:02`). A share of an old memory is a candidate only on the new memory of the
+  App named as its `creatingApp` in the proof; every other App's new memory starts unshared,
+  so the person it was shared with no longer reaches those chats. An App has ONE new memory
+  per person, so the person keeps a share on it only when every old memory that lands there
+  (nodes, files, files copied in) was shared with that person, and so was the person's
+  existing memory in that App when it holds anything (files included) or carries its own
+  share. If all were shared on different terms, the share stays on the narrower: the lower
+  role (reader below writer) and the earlier end time (a date before none), with the grantor
+  of the first old memory by id. Otherwise the share is dropped. A share that has ended
+  counts as not shared. A new memory that would be private (an encrypted source or memory)
+  or belongs to another organization than the old one takes no share. A dropped share also
+  removes the person's existing share row on an existing App memory that now takes content
+  they were not shared. The split does not refuse any of these; the owner can share again
+  afterwards. The preview's `shares` lists one decision per App and person: `kept`,
+  `narrowed` or `dropped` (with the reason: `NOT_SHARED_BY_ALL`, `ENDED`, `PRIVATE_MEMORY`,
+  `OTHER_ORGANIZATION`, `TENANT_UNREADABLE`), the old memories, and `droppedAppIds`, the Apps
+  that take those old memories' nodes and whose new memory the person no longer reaches.
+  Read it with the owner before you apply. The decisions are part of the proof, so a share
+  that ends between the preview and the apply gives `STALE_SPLIT_PROOF`. The old memory's
+  own share rows stay on the retired memory. A new memory inherits no subscriptions,
+  integrations or licence grants. Memory configuration rows (`memory_configs`) are still
+  refused with `SOURCE_CONFIG_DISPOSITION_REQUIRED`; the operator removes the configuration,
+  or records it elsewhere to set again on the new memory, then previews again.
 - **Boot takes table locks.** The first migration adds a `CHECK` constraint and a
   non-concurrent unique index on `memories`, so the boot that applies it holds those locks
   for a scan and an index build. Apply it in a quiet period on a large table.

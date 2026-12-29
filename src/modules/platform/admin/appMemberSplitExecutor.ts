@@ -12,7 +12,7 @@ import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
 import { resyncDerivedIncludesForNodes } from '../../core/lib/includes/writeIncludes.js';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { buildMemberSplitManifest, splitProofHash, splitRowSetHash, normalizedSplitProofs, type SplitInventory, type SplitProof, type SplitManifest } from './appMemberSplitManifest.js';
-import { copyMemoryShareOnto } from '../../core/lib/memoryShareCopy.js';
+import { setMemoryShare, removeMemoryShare } from '../../core/lib/memoryShareCopy.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { memberHoldingTenant } from '../lib/appMemberHolding.js';
 import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
@@ -67,9 +67,6 @@ export interface SplitApplyInput extends SplitGroupInput {
   onStage?:(stage:'locked'|'destinations'|'moved'|'promoted',tx:Prisma.TransactionClient)=>void|Promise<void>;
 }
 const fail=(code:string):never=>{throw new Error(code);};
-function sameShareTerms(a:{role:string;endsAt:Date|null;grantorId:string},b:{role:string;endsAt:Date|null;grantorId:string}):boolean{
-  return a.role===b.role && a.grantorId===b.grantorId && (a.endsAt?.getTime()??null)===(b.endsAt?.getTime()??null);
-}
 function memoryKey(input:SplitGroupInput,m:{id:string;isEncrypted:boolean;keyVerifier:string|null}):EncryptionKey|undefined {
   if(!m.isEncrypted)return undefined;
   const key=input.keys?.get(m.id);
@@ -237,67 +234,68 @@ async function collect(tx:Tx,input:SplitGroupInput){
   for(const asset of sourceAssets)if(asset.deletedAt)block('DELETED_ASSET_DISPOSITION_REQUIRED',[asset.id]);
   if(externalReferences.length || decryptedForeignReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',[...new Set([...externalReferences,...decryptedForeignReferences].map(n=>n.id))]);
   if(opaqueReferences.length)block('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED',sourceAssets.map(a=>a.id));
-  // QAKP "creating" (cor:cht:010:02): a share of an old memory stays only on the memory of the App that created it.
-  // The creating App is the proof's own disposition; every other App's new memory starts unshared. QAKP's ground is that
-  // nobody gains access, and an App has ONE new memory per person: it also takes that App's nodes from the person's other old
-  // memories and may be an existing holding. So a live share is carried only when everything that ends up on that memory,
-  // and everything already on it, was shared with the same person on the same terms (QANW decides the wider rule; Victor's
-  // interim ruling on #9346). An ended share gives no access and counts as no share; it is carried as it stands.
+  // QAKP "creating" + QANW "nobody sees more than before" (cor:cht:010:02): a share of an old memory is a candidate only on
+  // the memory of the App that created it. An App has ONE new memory per person, so the person keeps a share on it only when
+  // EVERY old memory that lands there (nodes, files, files copied in), and the existing App memory when it has content or
+  // its own share, was shared with that person and the share is live now. Different terms narrow it (the lower role, the
+  // earlier end time). An ended share counts as not shared. Otherwise the share is dropped: the split goes through and the
+  // owner can share again. A private memory or another organization's memory takes no share. The preview lists every decision.
   const now=Date.now(),liveShare=(s:{endsAt:Date|null})=>!s.endsAt || s.endsAt.getTime()>now;
-  const landed=new Map<string,{share:typeof shares[number];sourceIds:string[]}>();
+  const roleRank:Record<string,number>={reader:0,writer:1};
+  const candidates=new Map<string,{appId:string;granteeId:string;fromSources:string[]}>();
   for(const s of shares){
     const creating=input.proofs.find(p=>p.sourceMemoryId===s.memoryId)?.provenance.creatingApp;
-    const keptOnAppId=creating?.appId && creating.evidenceRef?creating.appId:undefined;
-    if(!keptOnAppId)continue; // CREATING_APP_DISPOSITION_REQUIRED already blocks this group
-    manifest.shares.push({sourceMemoryId:s.memoryId,granteeId:s.granteeId,role:s.role,endsAt:s.endsAt?s.endsAt.toISOString():null,keptOnAppId,droppedAppIds:[...new Set(manifest.nodes.filter(n=>n.sourceMemoryId===s.memoryId && n.appId!==keptOnAppId).map(n=>n.appId))].sort()});
-    const key=`${keptOnAppId}:${s.granteeId}`,seen=landed.get(key);
-    if(seen){
-      if(!sameShareTerms(seen.share,s))block('SOURCE_SHARE_CONFLICT',[...seen.sourceIds,s.memoryId]);
-      else seen.sourceIds.push(s.memoryId);
-      continue;
-    }
-    landed.set(key,{share:s,sourceIds:[s.memoryId]});
+    const appId=creating?.appId && creating.evidenceRef?creating.appId:undefined;
+    if(!appId)continue; // CREATING_APP_DISPOSITION_REQUIRED already blocks this group
+    const key=`${appId}:${s.granteeId}`;
+    if(!candidates.has(key))candidates.set(key,{appId,granteeId:s.granteeId,fromSources:[]});
+    candidates.get(key)!.fromSources.push(s.memoryId);
   }
-  // An existing App memory that already carries a live share is the same case: what lands on it must carry that share too.
   for(const d of destShares){
     const holding=memories.find(m=>m.id===d.memoryId);
-    if(!holding?.appId || !manifest.appIds.includes(holding.appId) || !liveShare(d))continue;
+    if(!holding?.appId || !manifest.appIds.includes(holding.appId))continue;
     const key=`${holding.appId}:${d.granteeId}`;
-    if(!landed.has(key))landed.set(key,{share:d,sourceIds:[]});
+    if(!candidates.has(key))candidates.set(key,{appId:holding.appId,granteeId:d.granteeId,fromSources:[]});
   }
-  for(const [key,{share:kept,sourceIds:keptSources}] of landed){
-    if(!liveShare(kept))continue;
-    const appId=key.slice(0,key.indexOf(':'));
-    const holding=memories.find(m=>m.appMemberHolding && m.appId===appId);
-    const contributors=new Set<string>([...keptSources,
-      ...manifest.nodes.filter(n=>n.appId===appId).map(n=>n.sourceMemoryId),
-      ...manifest.assets.filter(x=>x.appId===appId).map(x=>x.sourceMemoryId),
-      ...manifest.assetCopies.filter(x=>x.appId===appId).map(x=>x.sourceMemoryId)]);
-    const unsafe=new Set<string>();
-    for(const id of contributors){
-      const own=shares.find(x=>x.memoryId===id && x.granteeId===kept.granteeId);
-      if(!own || !liveShare(own) || !sameShareTerms(own,kept))unsafe.add(id);
+  for(const [,c] of [...candidates].sort(([x],[y])=>x.localeCompare(y))){
+    const holding=memories.find(m=>m.appMemberHolding && m.appId===c.appId);
+    const holdingRow=holding?destShares.find(d=>d.memoryId===holding.id && d.granteeId===c.granteeId):undefined;
+    const holdingHasContent=!!holding && (nodes.some(n=>n.memoryId===holding.id) || assets.some(a=>a.memoryId===holding.id));
+    const landing=[...new Set<string>([...c.fromSources,
+      ...manifest.nodes.filter(n=>n.appId===c.appId).map(n=>n.sourceMemoryId),
+      ...manifest.assets.filter(x=>x.appId===c.appId).map(x=>x.sourceMemoryId),
+      ...manifest.assetCopies.filter(x=>x.appId===c.appId).map(x=>x.sourceMemoryId)])].sort();
+    const memberRows=landing.map(id=>shares.find(x=>x.memoryId===id && x.granteeId===c.granteeId));
+    if(holding && (holdingHasContent || holdingRow))memberRows.push(holdingRow);
+    let reason:string|undefined;
+    if(memberRows.some(r=>!r))reason='NOT_SHARED_BY_ALL';
+    else if(memberRows.some(r=>!liveShare(r!)))reason='ENDED';
+    // The tenant and encryption of the new memory come from the same sources the apply step uses (nodes or the creating App).
+    const assigned=sources.filter(s=>manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===c.appId) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===c.appId));
+    if(!reason && (assigned.some(s=>s.isEncrypted) || holding?.isEncrypted || holding?.class==='private'))reason='PRIVATE_MEMORY';
+    if(!reason){
+      const app=await tx.app.findUnique({where:{id:c.appId},select:{organizationId:true,ownerUserId:true}});
+      const origin=assigned[0]??sources[0];
+      // A tenant that cannot be read means no share, never a thrown preview.
+      const destOrg=holding?holding.organizationId:(app && origin.userMemoryOfAgentId?await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId).then(x=>x.organizationId,()=>undefined):undefined);
+      if(destOrg===undefined)reason='TENANT_UNREADABLE';
+      else if(landing.some(id=>sources.find(s=>s.id===id)?.organizationId!==destOrg))reason='OTHER_ORGANIZATION';
     }
-    if(holding && (nodes.some(n=>n.memoryId===holding.id) || assets.some(a=>a.memoryId===holding.id))){
-      const there=destShares.find(d=>d.memoryId===holding.id && d.granteeId===kept.granteeId);
-      if(!there || !liveShare(there) || !sameShareTerms(there,kept))unsafe.add(holding.id);
-    }else if(holding){
-      const there=destShares.find(d=>d.memoryId===holding.id && d.granteeId===kept.granteeId);
-      if(there && !sameShareTerms(there,kept))unsafe.add(holding.id);
+    const droppedAppIds=[...new Set(manifest.nodes.filter(n=>c.fromSources.includes(n.sourceMemoryId) && n.appId!==c.appId).map(n=>n.appId))].sort();
+    if(reason){
+      manifest.shares.push({appId:c.appId,granteeId:c.granteeId,outcome:'dropped',reason,role:null,endsAt:null,grantorId:null,sourceMemoryIds:landing.filter(id=>c.fromSources.includes(id)),droppedAppIds});
+      continue;
     }
-    // The new memory is private (no share can reach it) when any of its sources is encrypted, and it belongs to the App's
-    // organization, which must be the one the old memories were judged in: a share must not turn live across tenants.
-    // The same set the apply step uses for the new memory's tenant and encryption (nodes or the creating App, not files).
-    const assigned=sources.filter(s=>manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===appId) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===appId));
-    if(assigned.some(s=>s.isEncrypted) || holding?.isEncrypted || holding?.class==='private')for(const id of [...contributors])unsafe.add(id);
-    const app=await tx.app.findUnique({where:{id:appId},select:{organizationId:true,ownerUserId:true}});
-    const origin=assigned[0]??sources[0];
-    // A tenant that cannot be read is a refusal, never a thrown preview.
-    const destOrg=holding?holding.organizationId:(app && origin.userMemoryOfAgentId?await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId).then(x=>x.organizationId,()=>undefined):undefined);
-    for(const id of contributors)if(sources.find(s=>s.id===id)?.organizationId!==destOrg)unsafe.add(id);
-    if(unsafe.size)block('SOURCE_SHARE_CONFLICT',[...new Set([...unsafe,...keptSources])]);
+    const rows=memberRows as typeof shares;
+    const role=rows.reduce((lo,r)=>roleRank[r.role]<roleRank[lo]?r.role:lo,rows[0].role);
+    const ends=rows.map(r=>r.endsAt);
+    const endsAt=ends.some(e=>e===null)&&ends.every(e=>e===null)?null:ends.filter((e):e is Date=>e!==null).reduce((lo,e)=>e<lo?e:lo);
+    const same=rows.every(r=>r.role===role && (r.endsAt?.getTime()??null)===(endsAt?.getTime()??null));
+    manifest.shares.push({appId:c.appId,granteeId:c.granteeId,outcome:same?'kept':'narrowed',reason:undefined,role,endsAt:endsAt?endsAt.toISOString():null,grantorId:rows[0].grantorId,sourceMemoryIds:landing.filter(id=>c.fromSources.includes(id)),droppedAppIds});
   }
-  manifest.shares.sort((a,b)=>a.sourceMemoryId.localeCompare(b.sourceMemoryId) || a.granteeId.localeCompare(b.granteeId));
+  manifest.shares.sort((a,b)=>a.appId.localeCompare(b.appId) || a.granteeId.localeCompare(b.granteeId));
+  // The decisions depend on the clock (an ended share), so they belong to the proof: a share that ends between preview and apply is stale.
+  if(manifest.shares.length)manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,shareDecisions:manifest.shares});
   if(configs.length)block('SOURCE_CONFIG_DISPOSITION_REQUIRED',sourceIds);
   for(const s of sources){
     if(s.source || s.schema || s.requiresLicense || s.listedOnMarketplace)block('SOURCE_POLICY_DISPOSITION_REQUIRED',[s.id]);
@@ -409,13 +407,16 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       destinations.set(appId,target);
     }
     await input.onStage?.('destinations',tx);
-    // The share half of QAKP "creating": the creating App's memory takes each share on the old terms (grantor, role, end
-    // time, who created it); another App's memory takes none. One row per (memory, grantee); a row already there on the
-    // same terms stays, and different terms were refused in the plan.
+    // The share half (QAKP "creating", QANW): the decision of the plan, written under the same locks. A share that is kept or
+    // narrowed lands on the creating App's memory on the carried terms (an existing row is set to them); a dropped share
+    // leaves no row there, an existing row of that person included (what lands on the memory was not all shared with them).
     for(const s of m.shares){
-      const target=destinations.get(s.keptOnAppId)!;
-      if(state.destShares.some(d=>d.memoryId===target.id && d.granteeId===s.granteeId))continue;
-      await copyMemoryShareOnto(tx,state.shares.find(x=>x.memoryId===s.sourceMemoryId && x.granteeId===s.granteeId)!,target.id);
+      const target=destinations.get(s.appId)!;
+      if(s.outcome==='dropped')await removeMemoryShare(tx,target.id,s.granteeId);
+      else{
+        const source=state.shares.find(x=>x.memoryId===s.sourceMemoryIds[0] && x.granteeId===s.granteeId) ?? state.destShares.find(x=>x.granteeId===s.granteeId && destinations.get(s.appId)?.id===x.memoryId)!;
+        await setMemoryShare(tx,target.id,{granteeId:s.granteeId,grantorId:s.grantorId!,role:s.role as 'reader'|'writer',endsAt:s.endsAt?new Date(s.endsAt):null,createdAt:source.createdAt,createdBy:source.createdBy});
+      }
     }
     // R203: exactly the reviewed cross-App set, in the same rollback boundary.
     const removed=await tx.edge.deleteMany({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}});

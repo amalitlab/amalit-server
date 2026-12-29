@@ -1,20 +1,28 @@
-import type { MemoryShare, Prisma } from '../../../generated/prisma/index.js';
+import type { MemoryShareRole, Prisma } from '../../../generated/prisma/index.js';
+
+type Tx = Pick<Prisma.TransactionClient, 'memoryShare'>;
 
 /**
- * #9130 (cor:cht:010:02, QAKP "creating"): copy one share of a retired memory onto a new memory, on the old terms: the
- * grantor, the role, the end time and who created it. The end time is copied as it stands, so a share that had ended stays
- * ended (the read side judges it, memoryShareEnd.ts). Nothing is copied when the new memory already has a row for that
- * grantee; the caller has refused differing terms before it writes. Returns whether a row was written.
+ * #9130 (cor:cht:010:02, QAKP "creating" and QANW): set one share of a memory split off an old memory: the row for the grantee on
+ * `memoryId` takes these terms (created when it is not there). The end time is kept as it stands; the read side judges it
+ * (memoryShareEnd.ts). The caller has decided the terms (the narrower of every old memory that lands there).
  */
-export async function copyMemoryShareOnto(
-  tx: Pick<Prisma.TransactionClient, 'memoryShare'>,
-  from: Pick<MemoryShare, 'granteeId' | 'grantorId' | 'role' | 'endsAt' | 'createdAt' | 'createdBy'>,
+export async function setMemoryShare(
+  tx: Tx,
   memoryId: string,
-): Promise<boolean> {
-  const there = await tx.memoryShare.findUnique({ where: { memoryId_granteeId: { memoryId, granteeId: from.granteeId } } });
-  if (there) return false;
-  await tx.memoryShare.create({
-    data: { memoryId, granteeId: from.granteeId, grantorId: from.grantorId, role: from.role, endsAt: from.endsAt, createdAt: from.createdAt, createdBy: from.createdBy },
-  });
-  return true;
+  terms: { granteeId: string; grantorId: string; role: MemoryShareRole; endsAt: Date | null; createdAt: Date; createdBy: string | null },
+): Promise<void> {
+  const key = { memoryId_granteeId: { memoryId, granteeId: terms.granteeId } };
+  const there = await tx.memoryShare.findUnique({ where: key });
+  if (there) {
+    if (there.role === terms.role && (there.endsAt?.getTime() ?? null) === (terms.endsAt?.getTime() ?? null)) return;
+    await tx.memoryShare.update({ where: key, data: { role: terms.role, endsAt: terms.endsAt } });
+    return;
+  }
+  await tx.memoryShare.create({ data: { memoryId, ...terms } });
+}
+
+/** Remove the grantee's share of `memoryId`, when there is one. */
+export async function removeMemoryShare(tx: Tx, memoryId: string, granteeId: string): Promise<void> {
+  await tx.memoryShare.deleteMany({ where: { memoryId, granteeId } });
 }

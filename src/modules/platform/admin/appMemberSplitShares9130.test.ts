@@ -57,42 +57,55 @@ const reads = async (memoryId: string, userId = ben) => {
   return granteeShareAccess(db, userId, m);
 };
 
-describe('#9130 row 8: a share survives a split only on the memory of the App that created the old memory', () => {
-  it('a group with a share no longer refuses with SOURCE_SHARE_DISPOSITION_REQUIRED', async () => {
+describe('#9130 row 8 (QAKP "creating", QANW): a share survives a split only where nobody sees more than before', () => {
+  const decisionOf = async (appId: string) => (await previewMemberSplitGroup(db, { ownerUserId: owner, proofs })).manifest.shares.find(s => s.appId === appId && s.granteeId === ben);
+  async function secondSource(creatingAppId: string, chatApp?: string) {
+    const agent2 = (await db.agent.create({ data: { name: 'Agent2', urn: `${org.urn}:agent2`, organizationId: org.id, createdBy: owner } })).id;
+    for (const appId of [a, b]) await db.appAgent.create({ data: { appId, agentId: agent2 } });
+    const s2 = (await db.memory.create({ data: { name: 'legacy2', urn: `${org.urn}:legacy2`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: creatingAppId, userMemoryOfAgentId: agent2 } })).id;
+    await db.node.create({ data: { memoryId: s2, loc: 'note2', name: 'note2', content: 'never shared', createdBy: owner } });
+    const chats: any[] = [];
+    if (chatApp) {
+      const r = (await db.node.create({ data: { memoryId: s2, loc: 'chat:two', name: 'chat2', nodeType: 'record', data: { scope: 'private' }, createdBy: owner } })).id;
+      chats.push({ rootNodeId: r, appId: chatApp, evidenceRef: 'reviewed-chat2' });
+    }
+    proofs.push({ sourceMemoryId: s2, provenance: { creatingApp: { appId: creatingAppId, evidenceRef: 'reviewed-source2' }, chats } });
+    return s2;
+  }
+  const holdingRow = (extra: object = {}) => db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId, ...extra } });
+  /** Applies the split and returns what Ben reaches on the App-A memory. */
+  const applyAndRead = async () => { await apply(); const mA = await holdingOf(a); return { mA, row: await db.memoryShare.findUnique({ where: { memoryId_granteeId: { memoryId: mA.id, granteeId: ben } } }), reads: await reads(mA.id) }; };
+
+  it('a group with a share does not refuse (SOURCE_SHARE_DISPOSITION_REQUIRED is gone)', async () => {
     await share(source, ben, 'reader');
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers).toEqual([]);
+    expect((await previewMemberSplitGroup(db, { ownerUserId: owner, proofs })).manifest.blockers).toEqual([]);
   });
 
-  it('Ben reads the creating App\'s memory with the same role and gets nothing from the other App\'s memory', async () => {
+  it('one old memory, shared, split over two Apps: Ben reads the creating App\'s memory with the same role, nothing from the other', async () => {
     await share(source, ben, 'writer');
     await apply();
     const [mA, mB] = [await holdingOf(a), await holdingOf(b)];
     expect(await findLiveMemoryShare(db, mA.id, ben)).toEqual({ role: 'writer' });
-    expect(await reads(mA.id)).toBe(true);
     expect(await granteeShareAccess(db, ben, mA, { requireWrite: true })).toBe(true);
-    expect(await findLiveMemoryShare(db, mB.id, ben)).toBeNull();
     expect(await reads(mB.id)).toBe(false);
     expect(await db.memoryShare.count({ where: { memoryId: mB.id } })).toBe(0);
   });
 
-  it('the copy keeps the grantor, the role and the end time; the old memory\'s own row is left as it was', async () => {
+  it('the copy keeps the grantor, the role, the end time and the creator; the old memory\'s own row stays', async () => {
     await share(source, ben, 'reader', NEXT_YEAR);
-    await apply();
-    const mA = await holdingOf(a);
-    expect(await db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: mA.id, granteeId: ben } } }))
-      .toMatchObject({ grantorId: owner, role: 'reader', endsAt: NEXT_YEAR, createdBy: owner });
+    const { mA, row } = await applyAndRead();
+    expect(row).toMatchObject({ grantorId: owner, role: 'reader', endsAt: NEXT_YEAR, createdBy: owner });
     expect(await db.memoryShare.count({ where: { memoryId: source, granteeId: ben } })).toBe(1);
     expect((await db.memory.findUniqueOrThrow({ where: { id: source } })).deletedAt).not.toBeNull();
+    expect(await reads(mA.id)).toBe(true);
   });
 
-  it('a share whose end time has passed stays ended', async () => {
+  it('an ended share counts as not shared: dropped, with the reason in the preview, and Ben reaches nothing', async () => {
     await share(source, ben, 'reader', LAST_YEAR);
-    await apply();
-    const mA = await holdingOf(a);
-    expect(await db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: mA.id, granteeId: ben } } })).toMatchObject({ endsAt: LAST_YEAR });
-    expect(await findLiveMemoryShare(db, mA.id, ben)).toBeNull();
-    expect(await reads(mA.id)).toBe(false);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'ENDED' });
+    const { row, reads: r } = await applyAndRead();
+    expect(row).toBeNull();
+    expect(r).toBe(false);
   });
 
   it('a person with a shared memory is split and can then start in each App', async () => {
@@ -104,10 +117,10 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     }
   });
 
-  it('the preview lists each share, the memory that keeps it and the Apps whose memory the grantee no longer reaches', async () => {
+  it('the preview lists the decision: the share, the App that keeps it, the Apps whose memory Ben no longer reaches', async () => {
     await share(source, ben, 'reader', NEXT_YEAR);
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.shares).toEqual([{ sourceMemoryId: source, granteeId: ben, role: 'reader', endsAt: NEXT_YEAR.toISOString(), keptOnAppId: a, droppedAppIds: [b] }]);
+    expect(p.manifest.shares).toEqual([{ appId: a, granteeId: ben, outcome: 'kept', role: 'reader', endsAt: NEXT_YEAR.toISOString(), grantorId: owner, sourceMemoryIds: [source], droppedAppIds: [b] }]);
   });
 
   it('a retry returns the same receipt and creates no second share row', async () => {
@@ -125,7 +138,7 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     expect(await db.memory.count({ where: { appMemberHolding: true } })).toBe(0);
   });
 
-  it('a failure after the copy rolls the copy back with the rest', async () => {
+  it('a failure after the share was written rolls it back with the rest', async () => {
     await share(source, ben, 'reader');
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash, onStage: s => { if (s === 'promoted') throw new Error('injected'); } })).rejects.toThrow('injected');
@@ -133,193 +146,141 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     expect(await db.memory.count({ where: { appMemberHolding: true } })).toBe(0);
   });
 
-  it('two old memories shared with one person that would land on one memory with different terms refuse SOURCE_SHARE_CONFLICT', async () => {
-    const agent2 = (await db.agent.create({ data: { name: 'Agent2', urn: `${org.urn}:agent2`, organizationId: org.id, createdBy: owner } })).id;
-    await db.appAgent.create({ data: { appId: a, agentId: agent2 } });
-    const source2 = (await db.memory.create({ data: { name: 'legacy2', urn: `${org.urn}:legacy2`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, userMemoryOfAgentId: agent2 } })).id;
-    await db.node.create({ data: { memoryId: source2, loc: 'note2', name: 'note2', content: 'another', createdBy: owner } });
-    proofs.push({ sourceMemoryId: source2, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source2' }, chats: [] } });
-    await share(source, ben, 'reader');
-    await share(source2, ben, 'writer');
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers).toContainEqual({ code: 'SOURCE_SHARE_CONFLICT', ids: expect.arrayContaining([source, source2]) });
-  });
-
-  it('two old memories shared on identical terms collapse into one share on the creating App\'s memory', async () => {
-    const agent2 = (await db.agent.create({ data: { name: 'Agent2', urn: `${org.urn}:agent2`, organizationId: org.id, createdBy: owner } })).id;
-    await db.appAgent.create({ data: { appId: a, agentId: agent2 } });
-    const source2 = (await db.memory.create({ data: { name: 'legacy2', urn: `${org.urn}:legacy2`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, userMemoryOfAgentId: agent2 } })).id;
-    await db.node.create({ data: { memoryId: source2, loc: 'note2', name: 'note2', content: 'another', createdBy: owner } });
-    proofs.push({ sourceMemoryId: source2, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source2' }, chats: [] } });
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await share(source2, ben, 'reader', NEXT_YEAR);
-    await apply();
-    const mA = await holdingOf(a);
-    expect(await db.memoryShare.count({ where: { memoryId: mA.id } })).toBe(1);
-  });
-
-  // Victor's interim ruling on #9346 (QANW decides the wider rule): a live share is carried only when everything that lands
-  // on that memory, and everything already on it, was shared with the same person on the same terms.
-  async function secondSource(creatingAppId: string, chatApp?: string) {
-    const agent2 = (await db.agent.create({ data: { name: 'Agent2', urn: `${org.urn}:agent2`, organizationId: org.id, createdBy: owner } })).id;
-    for (const appId of [a, b]) await db.appAgent.create({ data: { appId, agentId: agent2 } });
-    const s2 = (await db.memory.create({ data: { name: 'legacy2', urn: `${org.urn}:legacy2`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: creatingAppId, userMemoryOfAgentId: agent2 } })).id;
-    await db.node.create({ data: { memoryId: s2, loc: 'note2', name: 'note2', content: 'never shared', createdBy: owner } });
-    const chats: any[] = [];
-    if (chatApp) {
-      const r = (await db.node.create({ data: { memoryId: s2, loc: 'chat:two', name: 'chat2', nodeType: 'record', data: { scope: 'private' }, createdBy: owner } })).id;
-      chats.push({ rootNodeId: r, appId: chatApp, evidenceRef: 'reviewed-chat2' });
-    }
-    proofs.push({ sourceMemoryId: s2, provenance: { creatingApp: { appId: creatingAppId, evidenceRef: 'reviewed-source2' }, chats } });
-    return s2;
-  }
-  const refused = async () => {
-    const holdingsBefore = await db.memory.count({ where: { appMemberHolding: true } });
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
-    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('SPLIT_BLOCKED');
-    expect(await db.memory.count({ where: { appMemberHolding: true } })).toBe(holdingsBefore);
-    expect(await db.memory.findUniqueOrThrow({ where: { id: source } })).toMatchObject({ deletedAt: null });
-    return p;
-  };
-
-  it('two old memories of one App, only one of them shared: refused, so the grantee reads nothing new', async () => {
-    await secondSource(a);
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await refused();
-  });
-
-  it('an unshared old memory of another App whose chat moves into the creating App\'s memory: refused', async () => {
-    await secondSource(b, a);
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await refused();
-  });
-
-  it('an existing App memory that holds content and is not shared: refused', async () => {
-    await share(source, ben, 'reader', NEXT_YEAR);
-    const holding = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
-    await db.node.create({ data: { memoryId: holding.id, loc: 'already', name: 'already', content: 'content of the App memory', createdBy: owner } });
-    await refused();
-  });
-
-  it('an existing empty App memory does not block a share of a single old memory', async () => {
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers).toEqual([]);
-  });
-
-  it('every memory that lands there shared with the same person on the same terms: goes through', async () => {
+  it('every old memory that lands there shared on identical terms: the share stays, one row', async () => {
     const s2 = await secondSource(a);
     await share(source, ben, 'reader', NEXT_YEAR);
     await share(s2, ben, 'reader', NEXT_YEAR);
-    await apply();
-    expect(await reads((await holdingOf(a)).id)).toBe(true);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'kept' });
+    const { row } = await applyAndRead();
+    expect(row).toMatchObject({ role: 'reader', endsAt: NEXT_YEAR });
   });
 
-  it('an ended share beside an unshared memory gives no access, so it is carried as it stands and nothing refuses', async () => {
-    await secondSource(a);
-    await share(source, ben, 'reader', LAST_YEAR);
-    await apply();
-    expect(await reads((await holdingOf(a)).id)).toBe(false);
-  });
-
-  it('a live share beside an ended one of the same person is a conflict (the ended one counts as no share)', async () => {
+  it('all shared with the person on different roles: the share stays on the lower role', async () => {
     const s2 = await secondSource(a);
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await share(s2, ben, 'reader', LAST_YEAR);
-    await refused();
+    await share(source, ben, 'writer', NEXT_YEAR);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', role: 'reader' });
+    const { mA, row } = await applyAndRead();
+    expect(row).toMatchObject({ role: 'reader' });
+    expect(await granteeShareAccess(db, ben, mA, { requireWrite: true })).toBe(false);
   });
 
-  it('a share to a memory that would be private is refused, not listed as kept', async () => {
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'private', isEncrypted: true, keyVerifier: 'v', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
-    await refused();
+  it('all shared, one with no end and one with a date: the share stays on the earlier end time', async () => {
+    const s2 = await secondSource(a);
+    await share(source, ben, 'reader', null);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', endsAt: NEXT_YEAR.toISOString() });
+    expect((await applyAndRead()).row).toMatchObject({ endsAt: NEXT_YEAR });
   });
 
-  it('a share is not carried into another organization\'s memory (it could turn from inert to live)', async () => {
-    const org2 = await db.organization.create({ data: { name: 'Other', urn: `o-${generateId()}.example` } });
-    await db.orgMember.create({ data: { organizationId: org2.id, userId: ben, role: 'READER' } });
-    await db.app.update({ where: { id: a }, data: { organizationId: org2.id } });
+  it('all shared, two different end dates: the share stays on the earlier one', async () => {
+    const s2 = await secondSource(a);
+    const soon = new Date(Date.now() + 30 * 86_400_000);
     await share(source, ben, 'reader', NEXT_YEAR);
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
+    await share(s2, ben, 'reader', soon);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', endsAt: soon.toISOString() });
+    expect((await applyAndRead()).row).toMatchObject({ endsAt: soon });
   });
 
-  it('an existing empty App memory that already holds a different share for the person: refused', async () => {
-    await share(source, ben, 'reader', NEXT_YEAR);
-    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
-    await share(h.id, ben, 'writer', NEXT_YEAR);
-    await refused();
-  });
-
-  it('two old memories shared with one person differing only in the grantor are refused', async () => {
+  it('two grantors, same role and end time: the share stays (the first old memory\'s grantor)', async () => {
     const s2 = await secondSource(a);
     const other = await user();
     await share(source, ben, 'reader', NEXT_YEAR);
     await db.memoryShare.create({ data: { memoryId: s2, granteeId: ben, grantorId: other, role: 'reader', endsAt: NEXT_YEAR, createdBy: owner } });
-    await refused();
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'kept' });
   });
 
-  it('two old memories shared with one person differing only in the end time (none against a date) are refused', async () => {
-    const s2 = await secondSource(a);
-    await share(source, ben, 'reader', null);
+  it('two old memories of one App, only one shared: no share, the split goes through and Ben reads nothing new', async () => {
+    await secondSource(a);
+    await share(source, ben, 'reader', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'NOT_SHARED_BY_ALL' });
+    const { row, reads: r } = await applyAndRead();
+    expect(row).toBeNull();
+    expect(r).toBe(false);
+  });
+
+  it('an unshared old memory of another App whose chat moves into the creating App\'s memory: no share', async () => {
+    await secondSource(b, a);
+    await share(source, ben, 'reader', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'NOT_SHARED_BY_ALL' });
+  });
+
+  it('a contributor from another App shared on different terms (reader against writer): the lower role', async () => {
+    const s2 = await secondSource(b, a);
+    await share(source, ben, 'writer', NEXT_YEAR);
     await share(s2, ben, 'reader', NEXT_YEAR);
-    await refused();
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', role: 'reader' });
   });
 
-  it('a share added to, or changed on, an existing App memory after the preview makes the proof stale', async () => {
-    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
+  it('an existing App memory that holds content and is not shared: no share', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const h = await holdingRow();
+    await db.node.create({ data: { memoryId: h.id, loc: 'already', name: 'already', content: 'content of the App memory', createdBy: owner } });
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'NOT_SHARED_BY_ALL' });
+  });
+
+  it('an existing empty App memory does not count: the share stays', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await holdingRow();
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'kept' });
+  });
+
+  it('an existing App memory that holds only a file and is not shared: no share', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const h = await holdingRow();
+    await db.asset.create({ data: { memoryId: h.id, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'NOT_SHARED_BY_ALL' });
+  });
+
+  it('an existing App memory already shared on a wider role: its row is narrowed to the carried terms', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const h = await holdingRow();
+    await share(h.id, ben, 'writer', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'narrowed', role: 'reader' });
+    expect((await applyAndRead()).row).toMatchObject({ role: 'reader' });
+  });
+
+  it('an existing App memory shared with someone else takes chats of an old memory not shared with them: that row is removed', async () => {
+    const carol = await user();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: carol, role: 'READER' } });
+    const h = await holdingRow();
+    await share(h.id, carol, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.shares).toContainEqual(expect.objectContaining({ appId: a, granteeId: carol, outcome: 'dropped', reason: 'NOT_SHARED_BY_ALL' }));
+    await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
+    expect(await db.memoryShare.count({ where: { memoryId: h.id, granteeId: carol } })).toBe(0);
+  });
+
+  it('a new memory that would be private takes no share', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await holdingRow({ class: 'private', isEncrypted: true, keyVerifier: 'v' });
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'PRIVATE_MEMORY' });
+  });
+
+  it('another organization\'s memory takes no share (it could turn from inert to live)', async () => {
+    const org2 = await db.organization.create({ data: { name: 'Other', urn: `o-${generateId()}.example` } });
+    await db.orgMember.create({ data: { organizationId: org2.id, userId: ben, role: 'READER' } });
+    await db.app.update({ where: { id: a }, data: { organizationId: org2.id } });
+    await share(source, ben, 'reader', NEXT_YEAR);
+    expect(await decisionOf(a)).toMatchObject({ outcome: 'dropped', reason: 'OTHER_ORGANIZATION' });
+  });
+
+  it('a share added to an existing App memory after the preview makes the proof stale', async () => {
+    const h = await holdingRow();
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     await share(h.id, ben, 'reader', NEXT_YEAR);
     await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('STALE_SPLIT_PROOF');
   });
 
-  it('the preview names only the Apps that take this memory\'s nodes as the ones the grantee no longer reaches', async () => {
-    await share(source, ben, 'reader', NEXT_YEAR);
-    await secondSource(b);
-    await share((await db.memory.findFirstOrThrow({ where: { name: 'legacy2' } })).id, ben, 'reader', NEXT_YEAR);
+  it('a share that ends between the preview and the apply makes the proof stale', async () => {
+    await share(source, ben, 'reader', new Date(Date.now() + 1500));
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.shares.find(s => s.sourceMemoryId === source)).toMatchObject({ keptOnAppId: a, droppedAppIds: [b] });
-    expect(p.manifest.shares.find(s => s.sourceMemoryId !== source)).toMatchObject({ keptOnAppId: b, droppedAppIds: [] });
+    expect(p.manifest.shares[0].outcome).toBe('kept');
+    await new Promise(r => setTimeout(r, 2200));
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('STALE_SPLIT_PROOF');
   });
 
-  it('an existing App memory already shared with someone else takes nothing from an old memory not shared with that person', async () => {
-    const carol = await user();
-    await db.orgMember.create({ data: { organizationId: org.id, userId: carol, role: 'READER' } });
-    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
-    await share(h.id, carol, 'reader', NEXT_YEAR);
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
-    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('SPLIT_BLOCKED');
-  });
-
-  it('an old memory that brings only a file to the creating App\'s memory, and is not shared, is refused', async () => {
-    const agent2 = (await db.agent.create({ data: { name: 'Agent2', urn: `${org.urn}:agent2`, organizationId: org.id, createdBy: owner } })).id;
-    await db.appAgent.create({ data: { appId: a, agentId: agent2 } });
-    const s2 = (await db.memory.create({ data: { name: 'legacy2', urn: `${org.urn}:legacy2`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, userMemoryOfAgentId: agent2 } })).id;
-    await db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
-    proofs.push({ sourceMemoryId: s2, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source2' }, chats: [] } });
-    await share(source, ben, 'reader', NEXT_YEAR);
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
-  });
-
-  it('a contributor from another App shared on different terms (reader against writer) is refused', async () => {
-    const s2 = await secondSource(b, a);
-    await share(source, ben, 'writer', NEXT_YEAR);
-    await share(s2, ben, 'reader', NEXT_YEAR);
-    await refused();
-  });
-
-  it('an existing App memory that holds only a file and is not shared: refused', async () => {
-    await share(source, ben, 'reader', NEXT_YEAR);
-    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
-    await db.asset.create({ data: { memoryId: h.id, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
-    await refused();
-  });
-
-  it('an unshared old memory whose file is copied into the creating App\'s memory (a note of each old memory uses it): refused', async () => {
+  it('an unshared old memory whose file is copied into the creating App\'s memory (a note of each old memory uses it): no share', async () => {
     const s2 = await secondSource(b);
     const asset = await db.asset.create({ data: { memoryId: s2, filename: 'shared.bin', mimeType: 'application/octet-stream', sizeBytes: 4, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
     // the shared old memory's own note (it goes to App A) and the other old memory's note (App B) both use the file
@@ -333,7 +294,7 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     };
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs, objects } as never);
     expect(p.manifest.assetCopies.length).toBeGreaterThan(0);
-    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
+    expect(p.manifest.shares).toContainEqual(expect.objectContaining({ appId: a, granteeId: ben, outcome: 'dropped', reason: 'NOT_SHARED_BY_ALL' }));
   });
 
   it('memory configuration rows still refuse, naming the code', async () => {
