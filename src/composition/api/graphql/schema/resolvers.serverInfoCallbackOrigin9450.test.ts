@@ -36,8 +36,8 @@ describe('#9450 serverInfo.providerCallbacks', () => {
     vi.stubEnv(OVERRIDE, 'https://old.example.com/auth/github/callback');
     const info = await serverInfo({}, {}, {} as Context);
     expect(info.providerCallbacks).toBeNull();
-    // signInPages names GitHub on any server, so the trace to look for is the override's origin and the new field, not the provider.
-    expect(JSON.stringify(info)).not.toMatch(/old\.example\.com|originMatches|providerCallback/);
+    // signInPages names GitHub on any server, so the trace to look for is the override's origin and a check entry (the field itself is null).
+    expect(JSON.stringify(info)).not.toMatch(/old\.example\.com|originMatches/);
   });
 
   it('the field is additive and described in the SDL', () => {
