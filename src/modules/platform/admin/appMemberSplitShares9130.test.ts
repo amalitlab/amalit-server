@@ -283,6 +283,27 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     expect(p.manifest.shares.find(s => s.sourceMemoryId !== source)).toMatchObject({ keptOnAppId: b, droppedAppIds: [] });
   });
 
+  it('an existing App memory already shared with someone else takes nothing from an old memory not shared with that person', async () => {
+    const carol = await user();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: carol, role: 'READER' } });
+    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
+    await share(h.id, carol, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('SPLIT_BLOCKED');
+  });
+
+  it('an old memory that brings only a file to the creating App\'s memory, and is not shared, is refused', async () => {
+    const agent2 = (await db.agent.create({ data: { name: 'Agent2', urn: `${org.urn}:agent2`, organizationId: org.id, createdBy: owner } })).id;
+    await db.appAgent.create({ data: { appId: a, agentId: agent2 } });
+    const s2 = (await db.memory.create({ data: { name: 'legacy2', urn: `${org.urn}:legacy2`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, userMemoryOfAgentId: agent2 } })).id;
+    await db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    proofs.push({ sourceMemoryId: s2, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source2' }, chats: [] } });
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
+  });
+
   it('memory configuration rows still refuse, naming the code', async () => {
     await db.memoryConfig.create({ data: { memoryId: source } });
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });

@@ -258,6 +258,13 @@ async function collect(tx:Tx,input:SplitGroupInput){
     }
     landed.set(key,{share:s,sourceIds:[s.memoryId]});
   }
+  // An existing App memory that already carries a live share is the same case: what lands on it must carry that share too.
+  for(const d of destShares){
+    const holding=memories.find(m=>m.id===d.memoryId);
+    if(!holding?.appId || !manifest.appIds.includes(holding.appId) || !liveShare(d))continue;
+    const key=`${holding.appId}:${d.granteeId}`;
+    if(!landed.has(key))landed.set(key,{share:d,sourceIds:[]});
+  }
   for(const [key,{share:kept,sourceIds:keptSources}] of landed){
     if(!liveShare(kept))continue;
     const appId=key.slice(0,key.indexOf(':'));
@@ -279,11 +286,13 @@ async function collect(tx:Tx,input:SplitGroupInput){
     }
     // The new memory is private (no share can reach it) when any of its sources is encrypted, and it belongs to the App's
     // organization, which must be the one the old memories were judged in: a share must not turn live across tenants.
-    const assigned=sources.filter(s=>contributors.has(s.id) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===appId));
+    // The same set the apply step uses for the new memory's tenant and encryption (nodes or the creating App, not files).
+    const assigned=sources.filter(s=>manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===appId) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===appId));
     if(assigned.some(s=>s.isEncrypted) || holding?.isEncrypted || holding?.class==='private')for(const id of [...contributors])unsafe.add(id);
     const app=await tx.app.findUnique({where:{id:appId},select:{organizationId:true,ownerUserId:true}});
     const origin=assigned[0]??sources[0];
-    const destOrg=holding?holding.organizationId:(app && origin.userMemoryOfAgentId?(await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId)).organizationId:null);
+    // A tenant that cannot be read is a refusal, never a thrown preview.
+    const destOrg=holding?holding.organizationId:(app && origin.userMemoryOfAgentId?await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId).then(x=>x.organizationId,()=>undefined):undefined);
     for(const id of contributors)if(sources.find(s=>s.id===id)?.organizationId!==destOrg)unsafe.add(id);
     if(unsafe.size)block('SOURCE_SHARE_CONFLICT',[...new Set([...unsafe,...keptSources])]);
   }

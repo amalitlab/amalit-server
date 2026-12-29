@@ -217,7 +217,7 @@ caller read another tenant's data.
   with that person on the same grantor, role and end time (including a chat that moves in from
   another App's old memory); the App already has a memory for the person with content that is
   not shared the same way; the new memory would be private (an encrypted source or holding),
-  where no share reaches; or the new memory belongs to another organization than the old one
+  where no share reaches; or the new memory belongs to another organization than the old one, or an existing App memory already shared with someone else would take chats from an old memory not shared with that person
   (a share could turn from inert to live). A share that has ended gives no access and counts
   as no share. To clear it, share the other memories on the same terms, or end the share on
   the old memory, and preview again. Memory configuration rows (`memory_configs`) are still refused with
