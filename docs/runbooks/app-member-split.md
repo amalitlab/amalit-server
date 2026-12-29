@@ -66,6 +66,11 @@ Run against an owned disposable fixture database first:
 node --import tsx scripts/db/split-app-member-holdings.ts --proof-file /private/proof.json
 ```
 
+Run it from a checkout of the commit under review, with `tsx` installed and the database URL of the target in the
+environment: the tool imports `src/`. The production image copies `scripts/`, but the disposable e2e stack's image
+copies only `scripts/e2e` and `scripts/db/upsert-actions.ts` (`scripts/e2e/Dockerfile`), so
+`scripts/db/split-app-member-holdings.ts` is not under that image's `/app`: a run there fails to find the file.
+
 Preview is the default and performs no writes. Output contains the exact proof
 hash, artifact mappings, destination locs and blockers. It omits the owner id and
 never returns node content, data payloads, keys, filenames or account identity.

@@ -31,7 +31,7 @@ describe('the platform list', () => {
     expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['act.described', 'app.members', 'bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart', 'workers.staff']);
     await upsertPlatformActions(db);
     const before = await db.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM actions`);
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 13 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: 13 });
     expect(await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM actions`)).toEqual(before);
   });
 });
@@ -39,22 +39,20 @@ describe('the platform list', () => {
 describe('upsertPlatformActions is idempotent and never deletes', () => {
   it('a first run inserts; a second run changes NOTHING (same tuple versions, same updated_at)', async () => {
     const list = [act('test.s1a.one'), act('test.s1a.two', { enforcement: 'CREDENTIAL', tool: 'hadrontool-x' })];
-    expect(await upsertPlatformActions(db, list)).toEqual({ inserted: 2, updated: 0, unchanged: 0 });
+    expect(await upsertPlatformActions(db, list)).toEqual({ inserted: 2, unchanged: 0 });
     const first = await rows();
     expect(first).toHaveLength(2);
     await new Promise((r) => setTimeout(r, 25));
-    expect(await upsertPlatformActions(db, list)).toEqual({ inserted: 0, updated: 0, unchanged: 2 });
+    expect(await upsertPlatformActions(db, list)).toEqual({ inserted: 0, unchanged: 2 });
     expect(await rows()).toEqual(first);
   });
-  it('a changed definition updates ONLY that row', async () => {
+  it('#9262 (cor:acl:140:02): a changed definition is REFUSED and no row changes (it used to update that row in place)', async () => {
     await upsertPlatformActions(db, [act('test.s1a.one'), act('test.s1a.two')]);
     const first = await rows();
     await new Promise((r) => setTimeout(r, 25));
-    expect(await upsertPlatformActions(db, [act('test.s1a.one', { summaryTemplate: 'Changed {entryNode}' }), act('test.s1a.two')])).toEqual({ inserted: 0, updated: 1, unchanged: 1 });
-    const after = await rows();
-    expect(after[0].summary_template).toBe('Changed {entryNode}');
-    expect(after[0].updated_at.getTime()).toBeGreaterThan(first[0].updated_at.getTime());
-    expect(after[1]).toEqual(first[1]);
+    await expect(upsertPlatformActions(db, [act('test.s1a.one', { summaryTemplate: 'Changed {entryNode}' }), act('test.s1a.two')]))
+      .rejects.toMatchObject({ name: 'ActionMeaningChangedError', changes: [{ action: 'test.s1a.one', field: 'summaryTemplate' }] });
+    expect(await rows()).toEqual(first);
   });
   it('a row missing from the list is never deleted (a grant may name it), even with an empty list', async () => {
     await upsertPlatformActions(db, [act('test.s1a.one'), act('test.s1a.two')]);

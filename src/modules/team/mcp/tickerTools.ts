@@ -45,6 +45,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
+import { cutLineOf, listOffsetRefusal, MCP_LIST_PAGE_SHAPE, pageOfList, pastEndLine } from '../../core/lib/mcpListPage.js';
 
 type Row = Record<string, any>;
 /** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
@@ -491,11 +492,19 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
 
   // #5793: the same Agent gates as GraphQL; these names do not grant any App data access.
   server.tool(
-    'amalit_agent_ticker_subscription_list', 'List ticker names declared by a readable Agent.',
+    'amalit_agent_ticker_subscription_list', 'List ticker names declared by a readable Agent, ordered by normalized name. Shows at most 20 by default (limit, up to 200); a list that is cut ends with a [cut] line naming the next offset.',
     SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST,
-    async ({ agentRef, session }) => read(session, async ctx => {
+    async ({ agentRef, session, limit, offset }) => read(session, async ctx => {
+      // #9340 (cor:api:120:04): the Agent read is gated as before; its names (the table is keyed by Agent and normalized name,
+      // so the order is a total order) are paged here, so a page bounds the answer, not the read.
+      const pastBound = listOffsetRefusal(offset);
+      if (pastBound) return pastBound;
       const entries = await Q.agentTickerSubscriptions({}, { agentRef }, ctx);
-      return entries.length ? entries.map(e => `- ${e.name}`).join('\n') : 'No ticker subscriptions.';
+      if (!entries.length) return 'No ticker subscriptions.';
+      const page = pageOfList(entries, limit, offset);
+      if (page.pastEnd) return pastEndLine(page, 'ticker subscriptions');
+      const note = cutLineOf(page);
+      return `${page.rows.map(e => `- ${e.name}`).join('\n')}${note ? `\n${note}` : ''}`;
     }));
   server.tool(
     'amalit_agent_ticker_subscription_add', 'Add a ticker name to an Agent you manage.',
@@ -681,7 +690,7 @@ const SHAPE_HADRON_TEAM_CHAT_INBOX_ACK = {
   session: z.string().optional().describe('Self: required, the same live bound worker session that received the batch. Host key: omit session and use the receiving key.'),
 };
 
-const SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST = { agentRef: z.string(), session: SESSION_READ };
+const SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST = { agentRef: z.string(), session: SESSION_READ, ...MCP_LIST_PAGE_SHAPE };
 const SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE = { agentRef: z.string(), name: z.string() };
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_LIST = { agentRef: z.string().describe('The Agent: its id or hrn:agent: URN.'), session: SESSION_READ };
 
