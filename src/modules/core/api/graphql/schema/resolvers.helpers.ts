@@ -980,7 +980,10 @@ export async function canReadMemoryRecord(
   // a Worker/session memory record even when their nodes were concealed.
   if (memory.class === 'app') {
     const ids = await accessible();
-    return ids.includes(memory.id);
+    if (ids.includes(memory.id)) return true;
+    // hadron-internal#130: an organization's ADMIN keeps the record of a Worker's working memory, not its contents.
+    return !!ctx.userId && !!memory.organizationId
+      && await memoryAccessRules().workingMemoryReach.managesRecord({ db: ctx.db, caller: ctx, memoryId: memory.id, organizationId: memory.organizationId });
   }
   // findFirst (not findUnique) so a REVOKED (soft-deleted) membership no longer
   // grants access. A user-owned memory (org NULL) has no membership fast-path

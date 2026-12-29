@@ -308,7 +308,7 @@ const MEMBERS = {
   memberHolding: ['licensed'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
   appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
-  workingMemoryReach: ['reach'],
+  workingMemoryReach: ['reach', 'managesRecord'],
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
