@@ -145,6 +145,24 @@ describe('hadron-internal#162: the signer of bootprompt.compile.approve on an or
     expect(await sign(platformOwner, ACTION, { compiledNode: [nodeId] }, own.id)).toBe('FORBIDDEN');
   });
 
+  // #9249 item 2: the control that guards the issuer gate's one-call refactor (the gate must still refuse a caller who manages by neither route).
+  it('a signer who manages the App by neither route is refused, at the gate and at the ceremony', async () => {
+    const stranger = await person('nobody', {});
+    const contributor = await person('contributor', { org: 'CONTRIBUTOR' });
+    const request = await openRequest();
+    for (const [name, p] of [['no role, no membership', stranger], ['org CONTRIBUTOR', contributor]] as const) {
+      expect(await sign(p, ACTION, { compiledNode: [nodeId] }), name).toBe('FORBIDDEN');
+      expect(await prove(request, p), name).toBe(403);
+    }
+  });
+
+  it('a user-owned App: a signer who manages it by neither route is refused', async () => {
+    const own = await db.app.create({ data: { ownerUserId: appOwnerMember.id, name: 'own162b', urn: 'a-owner:own162b' } });
+    const stranger = await person('nobody-own', {});
+    expect(await sign(appOwnerMember, ACTION, { compiledNode: [nodeId] }, own.id)).toBe('OK');
+    expect(await sign(stranger, ACTION, { compiledNode: [nodeId] }, own.id)).toBe('FORBIDDEN');
+  });
+
   it('the other actions a manager of the App signs are unchanged for a platform role', async () => {
     for (const [name, p] of byRoleAlone()) {
       for (const action of ['workers.staff', 'app.members', 'worker.session.restart']) {
