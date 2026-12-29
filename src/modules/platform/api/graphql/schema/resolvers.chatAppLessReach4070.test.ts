@@ -58,7 +58,7 @@ async function retainedHome(who: Context, { keepApp = false, detach = 'legacy' }
   const root = await chatNodeByLocOrThrow(db, started.chatId);
   if (!keepApp) {
     if (detach === 'production') await db.$transaction(tx => detachAppOwnerMemories(tx, [appId]));
-    else await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+    else await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
   }
   return { chatId: started.chatId, memoryId: root.memoryId, rootId: root.id };
 }
@@ -182,7 +182,7 @@ describe('#4105 the knowledge-home shape', () => {
     const started = await M.startChat({}, { agentRef: agentId, appRef: appId, scope: 'private', conversationName: 'flow' }, loneCtx());
     await db.appMember.delete({ where: { appId_userId: { appId, userId: loneId } } });
     const root = await chatNodeByLocOrThrow(db, started.chatId);
-    await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
     expect([memory.class, memory.appId], 'the knowledge-home shape').toEqual(['knowledge', null]);
     await db.node.create({ data: { memoryId: memory.id, loc: 'data', name: 'data', nodeType: 'data', data: { kept: 'old' } } });

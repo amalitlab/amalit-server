@@ -824,13 +824,14 @@ export async function provisionWorkerMemory(
  * memory yet gets one when its session starts, before the prompt is filled: its own, or for a Worker of the App's main
  * Agent the App's shared memory, find-or-created (#8882, `ensureWorkerWorkspace`). A Worker gone by now returns here. Failing to create it refuses the start
  * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
- * other than the worker's own memory, which the cast would have created anyway.
+ * other than the memory this step makes: the worker's own, which the cast would have created anyway, or, for a main-Agent
+ * Worker, the App's shared memory (find-or-created, shared by the App's other main-Agent Workers).
  */
 export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
   // #8882: a main-Agent Worker of an uninstalled App gets nothing here, so the bind's own refusal (APP_UNINSTALLED) is
   // the answer, judged after this step as before. Every other Worker is provisioned as it always was.
   const w = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, appId: true, agentId: true, memoryId: true, app: { select: { uninstalledAt: true } } } });
-  // A Worker gone by now is the bind's own refusal to give, as on main (#8962 blind P2-3).
+  // A Worker gone by now is the bind's own refusal to give, as on main.
   if (!w) return;
   if (w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
   await ensureWorkerWorkspace(ctx, workerId);
@@ -847,7 +848,7 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     where: { id: workerId },
     select: { id: true, name: true, slug: true, appId: true, agentId: true, memoryId: true },
   });
-  if (!worker) throw workerMemoryUnavailable(workerId);
+  if (!worker) throw workerMemoryUnavailable(workerId, false);
   const existing = await resolveWorkerWorkspace(ctx.db, worker);
   if (existing) return existing;
   const app = await ctx.db.app.findUniqueOrThrow({
@@ -856,7 +857,7 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
   });
   if (await usesSharedWorkspace(ctx.db, worker)) {
     // An uninstalled App's shared memory is not made here: the bind's own APP_UNINSTALLED refusal answers it.
-    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId);
+    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId, true);
     try {
       const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
       await findOrCreateAppClassMemory({
@@ -871,11 +872,11 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     }
     const memoryId = await liveSharedMemoryOf(ctx.db, app.id, worker.agentId);
     if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id) };
-    throw workerMemoryUnavailable(workerId);
+    throw workerMemoryUnavailable(workerId, true);
   }
   const memoryId = await provisionWorkerMemory(ctx, app, worker);
   if (memoryId) return { memoryId, locPrefix: '' };
-  throw workerMemoryUnavailable(workerId);
+  throw workerMemoryUnavailable(workerId, false);
 }
 
 /**
@@ -893,9 +894,12 @@ async function workspaceOfParent(
   return row ? resolveWorkerWorkspace(ctx.db, row) : null;
 }
 
-function workerMemoryUnavailable(workerId: string): GraphQLError {
+/** `shared`: the Worker works in the App's shared memory (a main-Agent Worker with none of its own), so that is the one named. */
+function workerMemoryUnavailable(workerId: string, shared: boolean): GraphQLError {
   return new GraphQLError(
-    'This worker has no working memory (its own, or the App\'s shared memory for a main-Agent Worker) and making it failed, so the session was not started; try again.',
+    shared
+      ? 'This worker has no working memory of its own, and the App\'s shared memory, where a main-Agent Worker works, could not be made, so the session was not started; try again.'
+      : 'This worker has no working memory and making it failed, so the session was not started; try again.',
     { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
   );
 }
@@ -2887,7 +2891,7 @@ export async function serveBindInTransaction(
   const role = worker.role ?? agent.personaRole ?? '';
   const variables = await workerPlatformValues({ ...ctx, db: tx as never }, worker, agent, role, bind.llmModel);
   // #1620 (QHT A): the start created the memory before this transaction; a bind never serves an unfilled value.
-  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId);
+  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId, await usesSharedWorkspace(tx, worker));
   await recordServedPrompt(tx, { kind: 'BIND', sessionId: bind.sessionId, appId: bind.appId, agentId: bind.agentId, workerId: bind.workerId }, served, { ...variables });
 }
 

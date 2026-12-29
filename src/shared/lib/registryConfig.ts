@@ -72,6 +72,12 @@ function parseKeyring(raw: string): RegistryConfig['keys'] {
   return keys;
 }
 
+/** Freezes the settings all the way down: the keyring holds private keys, and the answer of {@link activeRegistryConfig} is one object every caller shares (#9316). */
+function deepFreeze<T extends object>(value: T): T {
+  for (const inner of Object.values(value)) if (typeof inner === 'object' && inner !== null) deepFreeze(inner);
+  return Object.freeze(value);
+}
+
 /** null = island (all three unset). Throws {@link RegistryConfigError} when only some are set or a value is malformed. */
 export function readRegistryConfig(env: NodeJS.ProcessEnv = process.env): RegistryConfig | null {
   const [url, serverId, keyring] = NAMES.map((name) => env[name]?.trim() ?? '');
@@ -99,7 +105,9 @@ export function activeRegistryConfig(env: NodeJS.ProcessEnv = process.env): Regi
   const inputs = [...NAMES.map((name) => env[name]?.trim() ?? ''), env.NODE_ENV ?? ''];
   if (memo && memo.inputs.every((value, i) => value === inputs[i])) return memo.config;
   try {
-    const config = readRegistryConfig(env);
+    const read = readRegistryConfig(env);
+    // Frozen: one shared object holds the private keys, and a caller that changed it would change every later answer (#9316).
+    const config = read ? deepFreeze(read) : null;
     memo = config ? { inputs, config } : null;
     return config;
   } catch (error) {

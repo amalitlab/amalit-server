@@ -6,17 +6,18 @@
  * cannot read the host memory gets the Channel's no-match answer from all eight, never a membership code
  * (`cor:api:140:03`). Then a closed encrypted host memory refuses SESSION_EXPIRED (#8888 item 4).
  *
- * - Joining is read access (QAGQ = A, Holger: "you can join channels that you can see"; Vera, chat #213338). A
- *   reader who joins is a member with `canPost` false; a writer with `canPost` true. A Worker never joins by itself
- *   (R23). In a private memory only the owner (D-004).
+ * - Joining needs the host memory's write gate (QALG, Holger 2026-12-28, amalit-server#9244: "Only members that can
+ *   write to the memory are allowed to join."). A reader who may not write is refused CHANNEL_MEMBER_WRITE_REQUIRED; one
+ *   who cannot read the memory still gets the Channel's no-match answer first. A Worker never joins by itself (R23). In
+ *   a private memory only the owner (D-004).
  * - Adding someone else needs the host memory's write gate (the post gate). A person added must be able to read the
- *   memory, judged as that person, which also refuses one whose organization membership is deleted. In a private
- *   memory only Workers or the owner (D-004).
+ *   memory, judged as that person, which also refuses one whose organization membership is deleted; one who may only
+ *   read is added with `canPost` false. QALG rules joining, not adding, so a writer may still add a reader (#9244 gate;
+ *   cor:dmo:090:00, built as, Proposed). In a private memory only Workers or the owner (D-004).
  * - Updating and removing: the member themself, decided on the row's `userId` (no argument names whose row it is), or
  *   anyone who may write the host memory.
- * - Re-joining (#6382 open question 17, pending; built as recommended, fail-closed): a person removed by someone
- *   else cannot join again by themself (CHANNEL_MEMBER_REMOVED); a writer's add brings them back. Who left by
- *   themself may re-join.
+ * - Coming back after a removal (QAMC = no, Holger 2026-12-28, amalit-server#9244): a removed person may join or add
+ *   themself again, whoever removed them. How a person is blocked is DEFERRED (Holger), not built and not a bug.
  * - Membership never grants (cor:dmo:090:04): posting stays gated on the memory; C5 (#8889) adds the member check.
  */
 import { GraphQLError } from 'graphql';
@@ -38,7 +39,6 @@ import {
   ensureChannelMember,
   endChannelMember,
   hostMemoryOpen,
-  RemovedBySomeoneElseError,
   requireHostMemoryOpen,
   workerLicenceFilter,
 } from '../../../lib/channelMembers.js';
@@ -105,6 +105,13 @@ async function personCanPost(ctx: Context, userId: string, channelId: string): P
  * #8890 (security P2-1): a chatbot chat's seated Worker decides which Agent answers it (`resolveChatHomeAgent` reads the seat
  * first), so the seat belongs to the chat surface (`startChat`, adoption), never to the membership doors. People's
  * membership on a chat's Channel stays on the host memory's gate (QAGQ = A); a Worker row on one is not changed here.
+ *
+ * Only the doors that add, move or end the seat call this. `updateChannelMember` does not, and is unguarded on the seat row on
+ * purpose (#9308): it changes `notify`, `canPost` and `active`, and the seat read (`SEATED_WORKER_MEMBER` in `chatHomeAgent.ts`:
+ * a live Worker member of the chat's own Channel, `removedAt` null) ignores all three, so no value of them changes which Agent
+ * answers. It would become harmful the day the seat read honours `active` or `canPost`: a writer of the host memory could then
+ * switch the seat off, or move the chat to another Agent, through this door. Whoever makes the seat read honour either must guard
+ * `updateChannelMember` here in the same change.
  */
 async function requireSeatUntouched(ctx: Context, channelId: string): Promise<void> {
   const channel = await ctx.db.channel.findUnique({ where: { id: channelId }, select: { kind: true } });
@@ -230,16 +237,13 @@ export const channelMemberMutations = {
     if (memory.class === 'private' && memory.userId !== userId) {
       throw memberCode('CHANNEL_MEMBER_PRIVATE_MEMORY', "Only the owner may join a Channel in a private memory.");
     }
-    // QAGQ = A: reading the host memory is enough to join; posting stays the memory's write gate.
-    try {
-      return await ensureChannelMember(ctx.db, gate, { userId }, { canPost: gate.canPost, addedBy: userId, selfJoin: true });
-    } catch (e) {
-      if (e instanceof RemovedBySomeoneElseError) {
-        // #6382 Q17 (pending; recommended No, fail-closed): only someone who may write the host memory adds them back.
-        throw memberCode('CHANNEL_MEMBER_REMOVED', 'You were removed from this Channel; someone who may write the host memory can add you back.');
-      }
-      throw e;
+    // QALG (#9244): only someone who may write the host memory joins. After the read gate, so a caller who cannot read
+    // the memory has had the Channel's no-match answer and learns nothing from this code.
+    if (!gate.canPost) {
+      throw memberCode('CHANNEL_MEMBER_WRITE_REQUIRED', 'Only someone who may write the host memory may join this Channel.');
     }
+    // QAMC = no (#9244): a removed person may come back by themself; the block is deferred (ensureChannelMember).
+    return ensureChannelMember(ctx.db, gate, { userId }, { canPost: true, addedBy: userId });
   },
 
   leaveChannel: async (_: unknown, { channelRef }: { channelRef: string }, ctx: Context): Promise<boolean> => {
@@ -296,18 +300,9 @@ export const channelMemberMutations = {
     // membership among the reasons) is not added, and one who can only read it is added unable to post.
     const theirCanPost = await personCanPost(ctx, userId, gate.channelId);
     if (theirCanPost === null) throw memberCode('FORBIDDEN', 'That person cannot read the host memory, so they cannot be a member.');
-    // #6382 Q17 (pending, fail-closed): adding yourself is a self-join, so a removal by someone else holds against your
-    // own add too, the worker session's holder included (Riana's SECURITY P2). Another writer's add still restores.
-    try {
-      return await ensureChannelMember(ctx.db, gate, { userId }, {
-        notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId, selfJoin: userId === callerId,
-      });
-    } catch (e) {
-      if (e instanceof RemovedBySomeoneElseError) {
-        throw memberCode('CHANNEL_MEMBER_REMOVED', 'You were removed from this Channel; someone else who may write the host memory can add you back.');
-      }
-      throw e;
-    }
+    // QAMC = no (#9244, Victor's FIT 1): adding yourself after a removal brings you back, as joining does, the worker
+    // session's holder included; the block is deferred (ensureChannelMember).
+    return ensureChannelMember(ctx.db, gate, { userId }, { notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId });
   },
 
   updateChannelMember: async (

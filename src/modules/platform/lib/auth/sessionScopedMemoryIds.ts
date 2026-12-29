@@ -104,7 +104,7 @@ export async function sessionScopedMemoryIds(
       userId: true,
       memory: {
         select: {
-          id: true, appId: true, userMemoryOfAgentId: true, organizationId: true,
+          id: true, appId: true, appMemberHolding: true, userMemoryOfAgentId: true, organizationId: true,
           class: true, userId: true, ownerUserId: true, createdBy: true, deletedAt: true,
           workerOf: { select: { id: true } },
         },
@@ -173,12 +173,19 @@ export async function sessionScopedMemoryIds(
     // App AND Agent are the memory's. A NULL app_id matches no App (no installed-agent chain to line up, and
     // admitting it would hand the row to every App installing that Agent), and a foreign App's row is the
     // (app_id, user_id) isolation of spec 008. Either term alone is not enough for these two classes.
-    const admitted = strictClass ? mem.appId !== null && tiedToApp && isAgentsOwnMemory : tiedToApp || isAgentsOwnMemory;
+    // internal#5: an App member holding is the member's own row in the App, whichever Agent provisioned it (its
+    // userMemoryOfAgentId is provenance, not authority), so for a holding the App's tie and a live licensed install
+    // stand in for the Agent match; any other App-scoped personal or private row keeps the App AND Agent match.
+    const admitted = strictClass
+      ? mem.appId !== null && tiedToApp && (isAgentsOwnMemory || mem.appMemberHolding)
+      : tiedToApp || isAgentsOwnMemory;
+    const appOwnerHolding = mem.appId !== null && strictClass;
     // #1719 R5a: a run principal never reaches a private memory, whatever it carries.
     const runBarred = mem.class === 'private' && isRunPrincipal(caller);
     // #1376: every caller is a userless key, for which an AgentMemoryItem is never a grant
     // (cor:dmo:050:09), so an item-linked memory is not admitted here.
-    if (admitted && !runBarred && (await identityMemoryLicensed(db, session, mem))) {
+    if (admitted && !runBarred && (!appOwnerHolding || await hasLicensedInstall()) &&
+        (await identityMemoryLicensed(db, session, mem))) {
       ids.push(mem.id);
     }
   }
@@ -227,13 +234,15 @@ async function liveBinding(db: DbClient, appId: string, sessionId: string): Prom
  */
 async function identityMemoryLicensed(
   db: DbClient,
-  session: { userId: string | null },
+  session: { userId: string | null; agentId: string | null },
   mem: {
+    appId: string | null;
     class: string | null;
     userId: string | null;
     ownerUserId: string | null;
     createdBy: string | null;
     userMemoryOfAgentId: string | null;
+    appMemberHolding: boolean;
   },
 ): Promise<boolean> {
   const strictClass = mem.class === 'personal' || mem.class === 'private';
@@ -247,9 +256,12 @@ async function identityMemoryLicensed(
   // reach it even when the App provisioned both.
   const owner = strictClass ? mem.userId : mem.createdBy;
   if (owner === null || owner !== session.userId) return false;
-  if (mem.userMemoryOfAgentId === null) return false;
+  // A canonical member holding names no Agent of its own: the session's Agent is the one that must be subscribed (internal#5).
+  // Every other row keeps main's rule, the Agent its pointer names.
+  const licensedAgent = mem.appMemberHolding ? session.agentId : mem.userMemoryOfAgentId;
+  if (licensedAgent === null) return false;
   const sub = await db.agentSubscription.findUnique({
-    where: { userId_agentId: { userId: owner, agentId: mem.userMemoryOfAgentId } },
+    where: { userId_agentId: { userId: owner, agentId: licensedAgent } },
   });
   return sub !== null && isActiveAgentSubscription(sub);
 }

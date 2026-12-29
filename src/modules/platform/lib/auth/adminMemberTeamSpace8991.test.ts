@@ -16,6 +16,8 @@ import { computeEffectiveAccess } from './effectiveAccess.js';
 import { memberAppSpaceWhere } from '../../../core/lib/auth/memberAppSpaceCandidates.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { upsertPlatformActions } from '../grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../test/grantFixtures3668.js';
 
 const Q = resolvers.Query as any;
 const ctx = (userId: string, roles: string[], extra: Partial<Context> = {}): Context => ({ db, userId, roles, ...extra }) as Context;
@@ -147,5 +149,80 @@ describe('an admin who is not a member gets nothing of it from the role', () => 
     expect(await searchIds(stranger.id, r)).not.toContain(teamSpace.id);
     // The control: the same search finds it for the member, so the empty answer above is the gate's.
     expect(await searchIds(pat.id, ['READER'])).toContain(teamSpace.id);
+  });
+});
+
+// hadron-internal#287: the same member, with another App in focus, by each kind of credential.
+type Kind = 'selection' | 'session' | 'app key' | 'run';
+const KINDS: Array<[Kind, boolean]> = [['selection', true], ['session', true], ['app key', false], ['run', false]];
+const as = (kind: Kind, appId: string): Partial<AuthContext> => ({
+  selection: { appId, apiKeyId: 'k287' },
+  session: { appId, apiKeyId: 'k287', sessionId: 's287' },
+  'app key': { appId, appKeyId: 'ak287' },
+  run: { appId, clientId: 'run:r287' },
+}[kind]);
+
+async function answers(kind: Kind, appId: string, roles: string[], memoryId: string) {
+  const extra = as(kind, appId);
+  return {
+    gqlList: (await gqlIds(ctx(pat.id, roles, extra as Partial<Context>))).includes(memoryId),
+    gqlPoint: await canOpenMemoryRecordById(ctx(pat.id, roles, extra as Partial<Context>), memoryId),
+    mcpList: (await mcpIds(db, auth(pat.id, roles, extra))).includes(memoryId),
+    mcpPoint: await canReadMemory(db, auth(pat.id, roles, extra), memoryId),
+  };
+}
+const all = (value: boolean) => ({ gqlList: value, gqlPoint: value, mcpList: value, mcpPoint: value });
+
+async function otherApp() {
+  const other = await db.app.create({ data: { id: generateId(), ownerUserId: stranger.id, name: 'other', urn: `u${generateId().toLowerCase()}:other` } });
+  await db.appMember.create({ data: { appId: other.id, userId: pat.id, role: 'reader' } });
+  return other;
+}
+
+describe.each([['READER', ['READER']], ['ADMIN', ['ADMIN']], ['no role', []]] as Array<[string, string[]]>)('another App in focus, role %s', (_label, roles) => {
+  beforeEach(async () => { await db.user.update({ where: { id: pat.id }, data: { roles: roles as never } }); });
+  it.each(KINDS)('%s', async (kind, reads) => {
+    const other = await otherApp();
+    expect({ teamSpace: await answers(kind, other.id, roles, teamSpace.id), install: await answers(kind, other.id, roles, installMemory.id) })
+      .toEqual({ teamSpace: all(reads), install: all(reads) });
+    if (!reads) expect(await canWriteToMemory(db, auth(pat.id, roles, as(kind, other.id)), teamSpace.id)).toBe(false);
+  });
+  it.each(KINDS)('%s, the App itself in focus', async (kind) => {
+    expect((await answers(kind, app.id, roles, teamSpace.id)).mcpPoint).toBe(true);
+  });
+});
+
+describe('a read grant held by the App of a run (ruling 0079)', () => {
+  it('a run with no person behind it still reads the memory its App\'s grant names', async () => {
+    await upsertPlatformActions(db);
+    const other = await otherApp();
+    const run: AuthContext = { workerCredential: null, appId: other.id, roles: [], clientId: 'run:r287' } as AuthContext;
+    const org = await db.organization.create({ data: { name: 'G', urn: `org${generateId().toLowerCase()}.example` } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
+    const granted = await db.memory.create({ data: { id: generateId(), class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, name: 'g', urn: `${org.urn}:g` } });
+    expect(await canReadMemory(db, run, granted.id)).toBe(false);
+    await insertGrantUnguarded({ appId: other.id, userId: owner.id } as World, {
+      user_id: null, grantee_app_id: other.id, issuer_user_id: owner.id, action: 'memory.read', action_values: { memory: granted.id },
+      activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: owner.id,
+    } as never);
+    expect(await canReadMemory(db, run, granted.id)).toBe(true);
+    expect((await gqlIds({ db, ...run } as unknown as Context, granted.id)).includes(granted.id)).toBe(true);
+  });
+});
+
+describe('an organization\'s App, another App in focus', () => {
+  async function orgTeamSpace(as_: 'contributor' | 'member') {
+    const org = await db.organization.create({ data: { name: 'Org', urn: `org${generateId().toLowerCase()}.example` } });
+    const orgApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'theirs', urn: `${org.urn}:theirs` } });
+    if (as_ === 'member') await db.appMember.create({ data: { appId: orgApp.id, userId: pat.id, role: 'reader' } });
+    else await db.orgMember.create({ data: { organizationId: org.id, userId: pat.id, role: 'CONTRIBUTOR' } });
+    return db.memory.create({ data: { id: generateId(), class: 'app', appId: orgApp.id, organizationId: org.id, name: 'org space', urn: `${orgApp.urn}-space` } });
+  }
+  describe.each(['contributor', 'member'] as const)('%s', (standing) => {
+    it.each(KINDS)('%s', async (kind, reads) => {
+      const space = await orgTeamSpace(standing);
+      const other = await otherApp();
+      expect(await answers(kind, other.id, [], space.id)).toEqual(all(reads));
+    });
   });
 });

@@ -258,11 +258,12 @@ const restTypeDefs = `#graphql
     user: ChannelMemberUser
     "Set for a Worker member; null for a person."
     worker: ChannelMemberWorker
-    "The member's own notification setting; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00). A writer may still set another member's."
+    # #9213 (hrn:node:hadronmemory.com:specs:cor:dmo:090:00): notify and lastSeenSeq are nullable because they are the member's own only.
+    "The member's own notification setting; null on anyone else's row. A writer may still set another member's."
     notify: ChannelNotify
     canPost: Boolean!
     active: Boolean!
-    "The read mark: the highest seq this member has seen. The member's own only; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00)."
+    "The read mark: the highest seq this member has seen. The member's own only; null on anyone else's row."
     lastSeenSeq: Int
     createdAt: DateTime!
   }
@@ -12394,11 +12395,11 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
-    can only read it joins with \`canPost\` false. A Worker never joins by itself
-    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
-    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
-    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
+    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
+    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
+    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
+    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
+    keeps the read mark.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 

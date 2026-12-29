@@ -10,7 +10,6 @@ import { generateId } from '../../../shared/lib/id.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
 import { CHANNEL_MEMBER_ERASED_MARKER, eraseChannelMembersOfUser } from './channelMemberPerson.js';
-import { ensureChannelMember, RemovedBySomeoneElseError } from './channelMembers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 let memoryId: string;
@@ -83,17 +82,6 @@ describe('#9182 erasure replaces the erased person in added_by and removed_by on
     await member(c.id, { workerId: w.id }, { addedBy: gone.id });
     await deleteUserAccount(db, { targetUserId: gone.id, actorUserId: admin.id, reason: 'requested by the person' });
     expect(await db.channelMember.findFirstOrThrow()).toMatchObject({ addedBy: CHANNEL_MEMBER_ERASED_MARKER });
-  });
-
-  it('keeps a removal in force after the remover is erased: the removed person cannot rejoin by themself, a writer\'s add restores them', async () => {
-    const [c, remover, gone] = [await channel(), await user('remover-g'), await user('removed-g')];
-    await member(c.id, { userId: gone.id }, { removedAt: new Date(), removedBy: remover.id });
-    await erase(remover.id);
-    const head = { channelId: c.id, lastSeq: 0, incarnation: 1 } as never;
-    await expect(ensureChannelMember(db, head, { userId: gone.id }, { canPost: true, addedBy: gone.id, selfJoin: true })).rejects.toBeInstanceOf(RemovedBySomeoneElseError);
-    expect(await db.channelMember.findFirstOrThrow({ where: { userId: gone.id } })).toMatchObject({ removedBy: CHANNEL_MEMBER_ERASED_MARKER });
-    const back = await ensureChannelMember(db, head, { userId: gone.id }, { canPost: true, addedBy: null });
-    expect(back.removedAt).toBeNull();
   });
 
   it('uses the same marker for every erased person, and the marker is no user id', async () => {
