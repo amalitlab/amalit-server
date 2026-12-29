@@ -19,7 +19,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { horizonThrottleForTest, logStalledHorizon, readTeamEvents, teamEventHorizonSettled } from './resolvers.agentTask.js';
-import { checkedTeamEventRead, describeHorizonHolders, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, describeHorizonHolders, raceCheckedHorizonDb, settleTeamEventHorizonAt, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 useTeamEventHorizonTimeout(); // this file's two-connection pins wait on the horizon
 
@@ -33,18 +33,19 @@ let appId: string, userId: string;
 const probeFaults: Array<Record<string, unknown>> = [];
 const recordedDb = Object.create(db) as typeof db;
 {
-  const real = db.$queryRaw.bind(db) as unknown as (...args: unknown[]) => Promise<unknown>;
-  (recordedDb as unknown as { $queryRaw: unknown }).$queryRaw = (...args: unknown[]) =>
+  const real = raceCheckedHorizonDb(db, () => settledX).$queryRaw.bind(db) as unknown as (...args: unknown[]) => Promise<unknown>;
+  Object.defineProperty(recordedDb, '$queryRaw', { configurable: true, writable: true, value: (...args: unknown[]) =>
     real(...args).catch((error: unknown) => {
       const e = error as { name?: string; code?: unknown; message?: unknown; meta?: unknown };
       probeFaults.push({ name: e?.name, code: e?.code, message: String(e?.message ?? error).slice(0, 600), meta: e?.meta });
       throw error;
-    });
+    }) });
 }
-beforeEach(() => { probeFaults.length = 0; });
+beforeEach(() => { probeFaults.length = 0; settledX = undefined; });
 const context = (over: Partial<Context> = {}): Context => ({ db: recordedDb, userId, roles: ['READER'], workerCredential: null, ...over });
 const event = (at: number, app = appId) => db.agentTeamEvent.create({ data: { appId: app, type: 'task.created', createdAt: new Date(at) } });
-const settle = () => settleTeamEventHorizon(db);
+let settledX: string | undefined; // #9306: the id the last settle passed; the probe and the forward read are judged from it
+const settle = async () => { settledX = await settleTeamEventHorizonAt(db); };
 
 /** One `team_events.horizon_lag` line per console.log spy call, parsed; other lines are dropped. */
 const lagLines = (spy: { mock: { calls: unknown[][] } }) =>
@@ -316,7 +317,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
     // A fresh object exposing only the seam logStalledHorizon uses ($queryRaw) isolates the probe's
     // client by construction: under the pre-fold-2 shape the probe would run on `c.db` (the transaction
     // client) and this object would never see the statement.
-    const realQueryRaw = db.$queryRaw.bind(db) as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>;
+    const realQueryRaw = raceCheckedHorizonDb(db, () => settledX).$queryRaw as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>; // #9306
     const probeDb = {
       $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
         // The horizon check is the only statement naming "heldBack"; it is counted only when THIS object runs it.
@@ -333,7 +334,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       // The read's own statements run on the transaction client (as under the key arm); the probe is
       // handed the ROOT client beside them — exactly what the resolver threads through as probeDb.
       await db.$transaction(async (tx) => {
-        rows = await readTeamEvents({ db: tx } as unknown as Context, { id: appId }, { appRef: appId, limit: 10 } as never, 10, probeDb);
+        rows = await readTeamEvents({ db: raceCheckedHorizonDb(db, () => settledX, tx) } as unknown as Context, { id: appId }, { appRef: appId, limit: 10 } as never, 10, probeDb);
       });
       await teamEventHorizonSettled();
       expect(rows).toHaveLength(1); // the below-horizon row only: the page is unchanged

@@ -79,9 +79,17 @@ export async function settleTeamEventHorizon(
   db: Pick<PrismaClient, '$queryRaw'>,
   options: { budgetMs?: number } = {},
 ): Promise<void> {
+  await settleTeamEventHorizonAt(db, options);
+}
+/** #9306: `settleTeamEventHorizon` that also returns the transaction id the horizon is now past, for `raceCheckedHorizonDb`. */
+export async function settleTeamEventHorizonAt(
+  db: Pick<PrismaClient, '$queryRaw'>,
+  options: { budgetMs?: number } = {},
+): Promise<string> {
   const budgetMs = options.budgetMs ?? TEAM_EVENT_HORIZON_WAIT_MS;
   const x = await currentXid(db);
   await waitPast(db, x, Date.now() + budgetMs, budgetMs);
+  return x;
 }
 async function currentXid(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
   const [{ x }] = await db.$queryRaw<Array<{ x: string }>>`SELECT pg_current_xact_id()::text AS x`;
@@ -120,12 +128,17 @@ export async function checkedTeamEventRead<T>(
   read: () => Promise<T>,
   options: {
     budgetMs?: number;
+    /**
+     * #9306: settle and judge from this transaction id instead of a fresh one: the id an earlier `settleTeamEventHorizon`
+     * returned. A fresh id is above the xid of a transaction THIS test holds open on purpose, so waiting past it never ends.
+     */
+    xid?: string;
     /** Called before each re-read with the recorded xids that ended during the read (the #8569 pins observe it). */
     onReRead?: (ended: string[]) => void;
   } = {},
 ): Promise<T> {
   const budgetMs = options.budgetMs ?? TEAM_EVENT_HORIZON_WAIT_MS;
-  const x = await currentXid(db);
+  const x = options.xid ?? await currentXid(db);
   const deadline = Date.now() + budgetMs;
   for (;;) {
     await waitPast(db, x, deadline, budgetMs);
@@ -143,6 +156,50 @@ export async function checkedTeamEventRead<T>(
     }
     options.onReRead?.(ended);
   }
+}
+/**
+ * #9306: a client whose horizon statements (a forward read, the #4316 lag probe: any raw statement that embeds
+ * `thisDatabaseEventHorizon()`) are run as a `checkedTeamEventRead`. The product statement is NOT race-free in a test
+ * cluster (#8569): a transaction of another database that is in the statement's snapshot and ends before the
+ * statement looks it up in `pg_stat_activity` cannot be proven elsewhere, so it holds the horizon for that one
+ * statement, though a settle just passed it. In a loaded parallel run that is rare (about 1 in 15 runs of the
+ * #4316 file under load) and it surfaces as whichever test reads next: a served row missing, a lag line on a caught-up
+ * App, or a probe fault (the lowered horizon reaches back to a 58-day-old fixture row whose age overflows the probe's
+ * `::int`). Routing the statement through the checked read repeats it when such a transaction ended during it.
+ * `settledAt` is the id the test's last settle returned: the check judges from it, so a transaction the test holds open
+ * on purpose (opened after the settle, hence above it) does not stall the wait, and a test that has not settled yet is
+ * not wrapped. Every other statement passes through untouched, and the checked read's own statements use `base`.
+ * `via` is the client the statement itself runs on when that is not `base`: a transaction client of the same database. Test-side only: the
+ * product statement is unchanged.
+ */
+export function raceCheckedHorizonDb<T extends Pick<PrismaClient, '$queryRaw'>>(
+  base: Pick<PrismaClient, '$queryRaw'>,
+  settledAt: () => string | undefined,
+  via: T = base as T,
+): T {
+  const checked = Object.create(via) as T;
+  const real = via.$queryRaw.bind(via) as unknown as (...args: unknown[]) => Promise<unknown>;
+  // defineProperty, not assignment: the Prisma client is a Proxy, and an assignment on an object derived from it can
+  // reach its `set` trap and replace `$queryRaw` on the client itself (every statement, `base`'s own included).
+  Object.defineProperty(checked, '$queryRaw', { configurable: true, writable: true, value: (...args: unknown[]) => {
+    const values = args.slice(1);
+    // A nested `Prisma.sql` fragment (it is a value of the tagged template); `Prisma.Sql` is not a runtime class to test with.
+    const horizon = values.some(v => typeof (v as { sql?: unknown } | null)?.sql === 'string' && (v as { sql: string }).sql.includes('pg_snapshot_xmax'));
+    const xid = horizon ? settledAt() : undefined;
+    if (xid === undefined) return real(...args);
+    // A statement that REJECTS under a lowered horizon (the lag probe's `::int` on a fixture row's age) must reach the
+    // ended-check too, or the race shows as a fault: its rejection is carried out of the read and thrown after the check.
+    type Outcome = { value: unknown } | { error: unknown };
+    return checkedTeamEventRead<Outcome>(
+      base,
+      () => real(...args).then((value): Outcome => ({ value }), (error): Outcome => ({ error })),
+      { xid },
+    ).then(outcome => {
+      if ('error' in outcome) throw outcome.error;
+      return outcome.value;
+    });
+  } });
+  return checked;
 }
 /** Preserve the real resolvers/gates; a forward read is a checked read (#8569), a newest-first read is direct. */
 export function settledTeamEventQueries<T extends Record<string, any>>(queries: T, db: Pick<PrismaClient, '$queryRaw'>): T {
