@@ -16,7 +16,7 @@ let owner: string, proofs: any[];
 beforeEach(async () => {
   await cleanDb(db);
   await waitUntilTablesUnlocked(db, SPLIT_LOCKED_TABLES);
-  owner = (await db.user.create({ data: { githubId: Math.floor(Math.random() * 1e8), githubUsername: generateId(), handle: `u-${generateId()}` } })).id;
+  owner = (await db.user.create({ data: { githubId: Number.parseInt(generateId().replace(/\D/g, '').slice(0, 8) || '1', 10) + Math.floor(Math.random() * 1e6), githubUsername: generateId(), handle: `u-${generateId()}` } })).id;
   const org = await db.organization.create({ data: { name: 'Split', urn: `s-${generateId()}.example` } });
   const agent = await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: org.id, createdBy: owner } });
   const app = async (name: string) => (await db.app.create({ data: { name, urn: `${org.urn}:${name}`, organizationId: org.id } })).id;
@@ -31,8 +31,17 @@ beforeEach(async () => {
   proofs = [{ sourceMemoryId: source, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source' }, chats: [{ rootNodeId: root, appId: b, evidenceRef: 'reviewed-chat' }] } }];
 });
 
+const holdersOf = (message: string): any[] => {
+  const body = message.split('at the refusal (#9356):\n')[1];
+  return JSON.parse(body.replace(/\n\(truncated\)$/, ''));
+};
+const busy = () => { throw new Error('SPLIT_TABLES_BUSY'); };
+const row = (relation: string | null, locktype = 'relation') => ({ pid: 1, state: 'active', wait_event_type: null, wait_event: null, locktype, relation, mode: 'RowExclusiveLock', granted: true, query: 'q' });
+const readerOf = (rowsPerCall: unknown[][]) => { let n = 0; return { $queryRaw: async () => rowsPerCall[Math.min(n++, rowsPerCall.length - 1)] } as any; };
+
 describe('#9356 withSplitRefusalReport', () => {
   it('names the backend that holds a locked table when the apply is refused, and keeps the typed refusal as the cause', async () => {
+    expect(SPLIT_LOCKED_TABLES).toContain('org_members');
     const apply = withSplitRefusalReport(applyMemberSplitGroup, SPLIT_LOCKED_TABLES);
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     let release!: () => void; const released = new Promise<void>((r) => { release = r; });
@@ -42,22 +51,52 @@ describe('#9356 withSplitRefusalReport', () => {
       ready(); await released;
     }, { timeout: 30_000, maxWait: 10_000 });
     await isReady;
-    let err: any = null;
-    try { await apply(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }); } catch (e) { err = e; } finally { release(); await held; }
-    expect(err.message).toContain('SPLIT_TABLES_BUSY');
-    expect(err.message).toContain('lock holders on');
-    expect(err.message).toMatch(/"relation": "org_members"/);
-    expect(err.message).toMatch(/"granted": true/);
+    let outcome: Promise<unknown>;
+    try {
+      outcome = apply(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
+      await expect(outcome).rejects.toThrow('SPLIT_TABLES_BUSY');
+    } finally { release(); await held.catch(() => undefined); }
+    const err: any = await outcome!.then(() => null, (e) => e);
+    expect(err.cause.message).toBe('SPLIT_TABLES_BUSY');
+    const holders = holdersOf(err.message);
+    expect(holders.some((h) => h.relation === 'org_members' && h.granted === true && h.mode === 'RowExclusiveLock')).toBe(true);
+  });
+
+  it('keeps the tuple, transaction and advisory rows from the first table only, and each later table only for its own relation', async () => {
+    const reader = readerOf([[row('a'), row(null, 'tuple'), row('b')], [row('a'), row(null, 'tuple'), row('b')]]);
+    const err: any = await withSplitRefusalReport(busy as any, ['a', 'b'])(reader).then(() => null, (e: any) => e);
+    expect(holdersOf(err.message)).toEqual([row('a'), row(null, 'tuple'), row('b'), row('b')]);
+  });
+
+  it('marks a truncated holder list', async () => {
+    const reader = readerOf([Array.from({ length: 41 }, () => row('a'))]);
+    const err: any = await withSplitRefusalReport(busy as any, ['a'])(reader).then(() => null, (e: any) => e);
+    expect(err.message).toMatch(/\n\(truncated\)$/);
+    expect(holdersOf(err.message)).toHaveLength(40);
+  });
+
+  it('says so when the capture fails and still throws the typed refusal as the cause', async () => {
+    const reader = { $queryRaw: async () => { throw new Error('connection gone'); } } as any;
+    const err: any = await withSplitRefusalReport(busy as any, ['a'])(reader).then(() => null, (e: any) => e);
+    expect(err.message).toContain('(capture failed: connection gone)');
     expect(err.cause.message).toBe('SPLIT_TABLES_BUSY');
   });
 
-  it('passes a success through and keeps a non-Prisma error and a Prisma error code intact', async () => {
-    const ok = withSplitRefusalReport((async () => 'done') as any, SPLIT_LOCKED_TABLES);
-    expect(await ok(db, {})).toBe('done');
+  it('copies the refusal\'s own typed fields onto the rethrown error', async () => {
+    const typed = Object.assign(new Error('SPLIT_TABLES_BUSY'), { code: 'X1', extra: 7 });
+    const err: any = await withSplitRefusalReport((async () => { throw typed; }) as any, ['a'])(readerOf([[]])).then(() => null, (e: any) => e);
+    expect(err).toMatchObject({ code: 'X1', extra: 7 });
+  });
+
+  it('passes a success through, rethrows a non-Prisma error (even one with a code) untouched, and adds the Prisma code to a Prisma error', async () => {
+    const reader = readerOf([[]]);
+    expect(await withSplitRefusalReport((async () => 'done') as any, ['a'])(reader)).toBe('done');
     const plain = new Error('STALE_SPLIT_PROOF');
-    await expect(withSplitRefusalReport((async () => { throw plain; }) as any, SPLIT_LOCKED_TABLES)(db, {})).rejects.toBe(plain);
+    await expect(withSplitRefusalReport((async () => { throw plain; }) as any, ['a'])(reader)).rejects.toBe(plain);
+    const node = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+    await expect(withSplitRefusalReport((async () => { throw node; }) as any, ['a'])(reader)).rejects.toBe(node);
     const prismaLike = Object.assign(new Error('timeout'), { code: 'P2028', meta: { x: 1 } });
-    const err: any = await withSplitRefusalReport((async () => { throw prismaLike; }) as any, SPLIT_LOCKED_TABLES)(db, {}).then(() => null, (e: any) => e);
+    const err: any = await withSplitRefusalReport((async () => { throw prismaLike; }) as any, ['a'])(reader).then(() => null, (e: any) => e);
     expect(err.code).toBe('P2028');
     expect(err.message).toContain('prisma code=P2028');
   });
