@@ -20,3 +20,12 @@ it.each([
 ])('offers nothing to %s', (_label, caller) => {
   expect(memberAppSpaceWhere(caller)).toBeUndefined();
 });
+
+// hadron-internal#287: the clause each credential gets.
+it.each([
+  ['an App key', { userId: 'u1', appId: 'b', appKeyId: 'k' }, 'b'],
+  ['a run', { userId: 'u1', appId: 'b', clientId: 'run:r' }, 'b'],
+  ['a selection', { userId: 'u1', appId: 'b' }, undefined],
+])('limits the offer by App for %s as its credential says', (_label, caller, appId) => {
+  expect(memberAppSpaceWhere(caller)?.appId).toBe(appId);
+});
