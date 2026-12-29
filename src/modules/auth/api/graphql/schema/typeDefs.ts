@@ -945,7 +945,7 @@ export const authTypeDefs = `#graphql
     """
     Update an Organization.
 
-    Accepts the entity's ID or URN.
+    ref accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     updateOrganization(
       ref: ID!
@@ -957,31 +957,31 @@ export const authTypeDefs = `#graphql
     """
     Soft-delete an Organization.
 
-    Accepts the entity's ID or URN.
+    ref accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     deleteOrganization(ref: ID!): Boolean!
     """
     Link a GitHub App installation to an organization (org ADMIN or platform ADMIN).
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     linkGithubApp(orgRef: ID!, installationId: Int!): Organization!
     """
     Set GitHub App credentials for an organization (encrypted at rest).
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     updateOrgGithubApp(orgRef: ID!, appId: String!, privateKey: String!): Organization!
     """
     Remove all GitHub App config from an organization.
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     unlinkGithubApp(orgRef: ID!): Organization!
     """
     User invitations (org ADMIN or platform ADMIN).
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
     null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT

@@ -284,3 +284,61 @@ export async function withLockHolders<T>(
     throw new Error(`${(err as Error).message}\nlock holders on ${relation} at the failure (#3272):\n${holders}`, { cause: err });
   }
 }
+
+/**
+ * #4676 F7: the advisory-key observers the node-lock tests share. A one-argument key (`pg_advisory_xact_lock(bigint)`, the memory
+ * structure lock) shows in `pg_locks` as `objsubid = 1` with the signed 32-bit key split into `classid` (the sign bits) and `objid`;
+ * a two-argument key (`pg_advisory_xact_lock(int, int)`, a memory's path locks) as `objsubid = 2`, `classid` the first argument,
+ * `objid` the second. Each reads the backend by its exact pid, so a hit is attributed to that backend and no other.
+ */
+export function advisoryKeyParts(key: number): { classid: number; objid: number } {
+  return { classid: key < 0 ? 4_294_967_295 : 0, objid: key >>> 0 };
+}
+
+/** True when `pid` waits (not granted) on the one-argument advisory `key`. */
+export async function waitingOnAdvisoryKey(db: LockWaitReader, pid: number, key: number): Promise<boolean> {
+  const { classid, objid } = advisoryKeyParts(key);
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${classid}::bigint::oid AND objid = ${objid}::bigint::oid AND objsubid = 1) AS hit`;
+  return readHit(db, sql);
+}
+
+/** True when `pid` holds (granted) the one-argument advisory `key`. */
+export async function holdsAdvisoryKey(db: LockWaitReader, pid: number, key: number): Promise<boolean> {
+  const { classid, objid } = advisoryKeyParts(key);
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${classid}::bigint::oid AND objid = ${objid}::bigint::oid AND objsubid = 1) AS hit`;
+  return readHit(db, sql);
+}
+
+/** True when `pid` waits on a two-argument advisory key `(first, second)` for any `second` in `seconds`. */
+export async function waitingOnPathKey(db: LockWaitReader, pid: number, first: number, seconds: readonly number[]): Promise<boolean> {
+  if (seconds.length === 0) return false; // `objid IN ()` is not valid SQL, and nothing can match an empty list
+  const list = seconds.map((s) => `${s >>> 0}::bigint::oid`).join(', ');
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${first >>> 0}::bigint::oid AND objid IN (${list}) AND objsubid = 2) AS hit`;
+  return readHit(db, sql);
+}
+
+/** True when `pid` holds the two-argument advisory key `(first, second)`. */
+export async function holdsPathKey(db: LockWaitReader, pid: number, first: number, second: number): Promise<boolean> {
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${first >>> 0}::bigint::oid AND objid = ${second >>> 0}::bigint::oid AND objsubid = 2) AS hit`;
+  return readHit(db, sql);
+}
+
+/**
+ * Runs one `SELECT … AS hit` and reads the boolean. The statements above are built with `Number(pid)` and `>>> 0` integers only, never a
+ * caller string, which is why the unsafe raw form is safe here.
+ */
+type UnsafeReader = { $queryRawUnsafe<T>(query: string): Promise<T> };
+const isPrismaReader = (db: LockWaitReader): db is LockWaitReader & UnsafeReader => '$queryRawUnsafe' in db;
+
+async function readHit(db: LockWaitReader, sql: string): Promise<boolean> {
+  if (isPrismaReader(db)) return (await db.$queryRawUnsafe<Array<{ hit: boolean }>>(sql))[0]!.hit;
+  return ((await (db as Exclude<LockWaitReader, Pick<PrismaClient, '$queryRaw'>>).query(sql)).rows as Array<{ hit: boolean }>)[0]!.hit;
+}
