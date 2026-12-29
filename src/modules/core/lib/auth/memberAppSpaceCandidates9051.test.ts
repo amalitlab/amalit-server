@@ -1,6 +1,6 @@
 /** #9051: each clause of the candidate prefilter, so none can be dropped or loosened unnoticed (cor:acl:010:01). */
 import { expect, it } from 'vitest';
-import { memberAppSpaceWhere } from './memberAppSpaceCandidates.js';
+import { adminCandidateWhere, memberAppSpaceWhere } from './memberAppSpaceCandidates.js';
 
 it('offers only live, person-owned Apps the caller is a member of, and only their team spaces and install memories', () => {
   expect(memberAppSpaceWhere({ userId: 'u1' })).toStrictEqual({
@@ -22,7 +22,6 @@ it.each([
 });
 
 // #9307: the admin candidate query keeps what `scope` carries in `AND` and `OR`; the exclusion joins them, never replaces them.
-import { adminCandidateWhere } from './memberAppSpaceCandidates.js';
 const EXCLUDE = { NOT: { class: 'personal' as const } };
 it('keeps an AND array that scope carries, next to the exclusion', () => {
   const own = { class: 'knowledge' as const };
