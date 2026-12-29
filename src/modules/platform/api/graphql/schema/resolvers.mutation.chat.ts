@@ -2266,7 +2266,7 @@ export const chatMutations = {
       // comment, governed or protected row in scope.
       const messages = `${chatNode.loc}:messages`;
       await inTx(async (tx) => {
-        const rows = (await tx.node.findMany({
+        const readScope = async () => (await tx.node.findMany({
           where: {
             memoryId: chatNode.memoryId,
             deletedAt: null,
@@ -2278,6 +2278,7 @@ export const chatMutations = {
           },
           select: { id: true, loc: true, role: true, isRunnable: true },
         })).filter((n) => n.id === chatNode.id || n.loc === messages || n.loc.startsWith(`${messages}:`));
+        const rows = await readScope();
         const scope = rows.map((n) => n.id);
         // #1641 — a chat root is never a question or a log (chatLocFilter), but
         // the subtree it takes may hold a log beneath it; withdrawn, never
@@ -2290,6 +2291,14 @@ export const chatMutations = {
         await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding', own ? { movingChannelId: own.id } : {});
         // A turn in flight holds the chat-root lock; the delete waits for it, and a later turn finds the Channel deleted.
         await lockPathForCreateUnder(tx, chatNode.memoryId, messages, { ownsChannelRoot: chatNode.id, op: 'delete' });
+        // #9308 (security N1): the scope above was read BEFORE this lock, and the gates above judged exactly those rows. A turn that held
+        // the lock while this waited may have committed another message under the chat (READ COMMITTED: the next statement sees it), which
+        // the delete would leave live under a deleted chat. Read it again now that no turn can add one; a scope that is not the one the
+        // gates judged fails closed and deletes nothing (the caller deletes again, and the gates run over the new scope).
+        const locked = new Set((await readScope()).map((n) => n.id));
+        if (locked.size !== scope.length || scope.some((id) => !locked.has(id))) {
+          throw new GraphQLError('This chat changed while it was being deleted; delete it again.', { extensions: { code: 'CHAT_TURN_BUSY', retryable: true } });
+        }
 
         const at = new Date();
         await tx.node.updateMany({
