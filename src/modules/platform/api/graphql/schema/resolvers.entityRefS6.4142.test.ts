@@ -251,28 +251,26 @@ describe('#4142 S6 chunk B — memory writes', () => {
     // Only orgRef == null (omitted) takes the user-owned branch. A blank is
     // caller input and must refuse before anything is written, so a mutant
     // that treated '' as omitted cannot silently mint a user-owned memory.
-    // #4493: blank chosen refs refuse with BAD_USER_INPUT before resolution;
-    // a nonblank unknown ref still takes the organization resolver path.
+    // #4493: blank chosen refs refuse before resolution; a nonblank unknown ref still takes the organization resolver path.
+    // #4417 item 1 (gate ruling): pin only that BOTH blanks refuse, not which code or wording they answer with, so a later
+    // normalisation of blank refs does not read as a regression. The refusal text itself is no longer pinned here.
     const empty = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-empty", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: '' },
     ));
-    expect(empty).toEqual({
-      message: 'orgRef must not be blank; omit it for a user-owned memory.',
-      code: 'BAD_USER_INPUT',
-    });
     const spaces = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-spaces", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: '   ' },
     ));
+    expect(empty.code, 'an empty orgRef refuses').toBeTruthy();
+    expect(spaces.code, 'a whitespace orgRef refuses').toBeTruthy();
     const unknown = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-miss", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: generateId() },
     ));
-    expect(spaces).toEqual(empty);
     expect(unknown.code).toBe('ORGANIZATION_NOT_FOUND');
     expect(await db.memory.count({ where: { name: { startsWith: 'blank' } } })).toBe(0);
   });
@@ -781,6 +779,23 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
       { m: `  ${hidden.id}  `, o: `  ${missing}  ` },
     ));
     expect(paddedHiddenDelete).toEqual(paddedHidden);
+  });
+
+  it('deleteMemorySubscription: with the org resolving, a padded ref to a hidden memory refuses as the memory miss (#4417 item 3)', async () => {
+    // The org ref resolves here, so the answer comes from concealUnreadableDenial rather than from the org-error conversion the test
+    // above covers. A padded ref to a hidden memory and one to a missing memory give the same answer. Since #5168 the miss never
+    // quotes the ref, so the padding is no longer observable and a no-trim mutant is equivalent: this pins the concealment, not the trim.
+    const hidden = await db.memory.create({
+      data: {
+        id: generateId(), organizationId: subscriberOrg.id, urn: `${subscriberOrg.urn}:s6-hidden-delete`,
+        name: 's6-hidden-delete', class: 'knowledge', visibility: 'ORGANIZATION',
+      },
+    });
+    const del = `mutation($m: ID!, $o: ID!) { deleteMemorySubscription(memoryRef: $m, orgRef: $o) }`;
+    const paddedHidden = await refusal(ask(readerCtx(), del, { m: `  ${hidden.id}  `, o: subscriberOrg.id }));
+    const paddedMissing = await refusal(ask(readerCtx(), del, { m: `  ${generateId()}  `, o: subscriberOrg.id }));
+    expect(paddedHidden).toEqual({ message: 'No match for memoryRef.', code: 'NOT_FOUND' });
+    expect(paddedHidden).toEqual(paddedMissing);
   });
 
   // -- app membership ---------------------------------------------------
