@@ -39,9 +39,12 @@ describe('what a push does to an id this server holds', () => {
     await userWithIdentity(id, 'held1');
     await setCursor(0);
     block(id);
+    expect((await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).lastRegistryWordAt).toBeNull();
     expect((await post({ changes: ctx.fake.pendingPush('eu') })).status).toBe(204);
     expect(await suspendedAt(id)).not.toBeNull();
     expect(await cursorOf()).toBe(1);
+    // a push the registry made is word from it: the silence clock restarts
+    expect((await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).lastRegistryWordAt).not.toBeNull();
 
     ctx.fake.unblockIdentity(id);
     const [lifted] = ctx.fake.pendingPush('eu').slice(-1);
@@ -91,24 +94,32 @@ describe('what a push does to an id this server holds', () => {
 });
 
 describe('what a push may not do', () => {
-  const heldAndGood = async () => {
+  const held = async () => {
     const id = identityOf(5);
     await userWithIdentity(id, 'held5');
     await setCursor(0);
+    return id;
+  };
+  const heldAndGood = async () => {
+    const id = await held();
     block(id);
     return { id, good: ctx.fake.pendingPush('eu')[0]! };
   };
 
   it('a bad signature, another `typ` and a `revoked` key each get 401 and move no cursor, also when the bad token is the last of several good ones', async () => {
-    const { id, good } = await heldAndGood();
-    const [h, p, s] = good.split('.');
+    const id = await held();
+    const [h, p, s] = (await ctx.fake.forgeChange({ seq: 1, id, change: 'suspended' })).split('.');
     const badSignature = `${h}.${p}.${s!.slice(0, -4)}AAAA`;
-    const otherTyp = await ctx.fake.forgeChange({ seq: 2, id: identityOf(6), change: 'suspended', typ: 'amalit-receipt+jwt' });
+    const otherTyp = await ctx.fake.forgeChange({ seq: 1, id, change: 'suspended', typ: 'amalit-receipt+jwt' });
     const oldKey = ctx.fake.registryKeys()[0]!.kid;
-    const revoked = await ctx.fake.forgeChange({ seq: 2, id: identityOf(6), change: 'suspended', kid: oldKey });
+    const revoked = await ctx.fake.forgeChange({ seq: 1, id, change: 'suspended', kid: oldKey });
     ctx.fake.rotateRegistryKey();
     ctx.fake.setRegistryKeyState(oldKey, 'revoked');
-    await refreshDirectory(db); // the copy now shows the old key as revoked
+    await refreshDirectory(db); // the copy now shows the old key as revoked and holds the new current one
+    const good = await ctx.fake.forgeChange({ seq: 1, id, change: 'suspended' }); // signed by the new current key: it verifies
+    expect((await post({ changes: [good] })).status).toBe(204); // the control: the same token alone is applied
+    await db.user.update({ where: { identityId: id }, data: { registrySuspendedAt: null } });
+    await setCursor(0);
     for (const bad of [badSignature, otherTyp, revoked]) {
       const res = await post({ changes: [good, bad] });
       expect(res.status).toBe(401);
