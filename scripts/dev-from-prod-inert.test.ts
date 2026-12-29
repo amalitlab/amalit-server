@@ -233,12 +233,18 @@ describe('the inert step', () => {
       expect(rows.map((r) => r.v).sort()).toEqual((path ? [CLEAN_URL, 'https://plain.test:8443/a/b'] : ['https://example.test', 'https://plain.test:8443']).sort());
     });
 
-  it.each([['mcp_servers', 'url'], ['ai_service_configs', 'endpoint']])('reads an @ after a ? or # that the authority cannot hold as ambiguous, and writes an inert address (%s.%s)', async (table, column) => {
-    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b', 'https://u:p/ss@host.test/x', '//u:p/ss@host.test/x'];
+  it.each([['mcp_servers', 'url'], ['ai_service_configs', 'endpoint']])('writes an inert address for an address whose user-info cannot be told from query or path text (%s.%s)', async (table, column) => {
+    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b', 'https://u:p/ss@host.test/x', '//u:p/ss@host.test/x', 'u:p/ss@host.test/x', 'https://u:p?x/y@host.test/z', ' https://u:p@host.test/x'];
     for (const input of ambiguous) await seed(table!, { [column!]: input });
     expect(runInert().status).toBe(0);
     const rows = await db.$queryRawUnsafe<Array<{ v: string }>>(`SELECT "${column}" AS v FROM ${table}`);
     expect(rows.map((r) => r.v)).toEqual(ambiguous.map(() => 'https://inert.invalid/'));
+  });
+
+  it('writes an inert address for a digits-only user-info that holds a / where the path is dropped', async () => {
+    await seed('mcp_servers', { url: 'https://u:123/ss@host.test/x' });
+    expect(runInert().status).toBe(0);
+    expect(await one('mcp_servers', 'url')).toBe('https://inert.invalid/');
   });
 
   it('strips the user-info of a scheme-less and a scheme-relative address, and a query or fragment on a bare host', async () => {
@@ -249,6 +255,8 @@ describe('the inert step', () => {
       ['host.test/path?key=SECRET', 'host.test/path'],
       ['user:pw@host.test/x', 'host.test/x'],
       ['//user:pw@host.test/x', '//host.test/x'],
+      ['https://host.test/a?e=a@b', 'https://host.test/a'],
+      ['https://medium.com/@user/post', 'https://medium.com/@user/post'],
     ];
     for (const [input] of odd) await seed('ai_service_configs', { endpoint: input });
     expect(runInert().status).toBe(0);
