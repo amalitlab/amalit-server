@@ -21,9 +21,10 @@
 import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-lib-js';
 
 /**
- * The scheme of every URN the server writes: still `hrn:` (hadron-server#4534, PR 2). The library's composers write
- * `ama:`; `./urn.js` turns that back into this scheme, so the server reads `ama:` before any client sends it and writes
- * it only in a later step.
+ * The scheme of every URN the server writes: `ama:`, the library's canonical scheme (hadron-server#7852, step 3 of #4534).
+ * Two things stay `hrn:` on purpose: an automation pin keeps `hrn:` inside its hash (`automationPin1719.test.ts`, block
+ * `#4534`), and a URN already stored is not rewritten; both are read as before, and `./urn.js` reads `hrn:` and `urn:`
+ * input as it did.
  */
 export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
 
