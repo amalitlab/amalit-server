@@ -12740,7 +12740,7 @@ const restTypeDefs = `#graphql
       Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
       USER-OWNED App owned by the caller — rooted on the caller's bare handle
       (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
-      org's ID or URN.
+      org's ID, slug or URN.
       """
       orgRef: ID
       """
