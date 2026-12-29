@@ -15,7 +15,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { recordCredentialSwitchOn } from '../../../lib/workerSessionCredential.js';
+import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../../lib/workerSessionCredential.js';
 import { resolveCredentialContextWithStatus } from '../../../../auth/middleware/auth.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import type { Request } from 'express';
@@ -119,7 +119,9 @@ describe('#8888 joining is read access (QAGQ = A)', () => {
     const row = await join(reader);
     await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 3 } });
     expect(await M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id))).toBe(true);
-    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    const left = await db.channelMember.findUniqueOrThrow({ where: { id: row.id } });
+    expect(left.removedAt).not.toBeNull();
+    expect(left.removedBy).toBe(reader.id); // #9180: a self-leave is stamped with the member themselves (the moderator's removal: see Q17 below)
     expect((await members(owner)).items).toEqual([]);
     const back = await join(reader);
     expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 3 });
@@ -158,8 +160,10 @@ describe('#8888 joining is read access (QAGQ = A)', () => {
   describe('#9199: a REAL worker-session credential, whose reach covers the host memory', () => {
     const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
     let saved: string | undefined;
-    beforeEach(() => { saved = process.env[SWITCH]; process.env[SWITCH] = 'true'; });
-    afterEach(() => { if (saved === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = saved; });
+    // The switch-on memo outlives `cleanDb` (it can stay true after the row is deleted), so it is reset with the env, as
+    // `workerSessionCredentialSwitchOn1880` does.
+    beforeEach(() => { saved = process.env[SWITCH]; process.env[SWITCH] = 'true'; resetCredentialSwitchOnMemo(); });
+    afterEach(() => { if (saved === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = saved; resetCredentialSwitchOnMemo(); });
 
     /**
      * The context the token step builds for the credential `startSession` issued to `owner` for Ada: not built by hand, so

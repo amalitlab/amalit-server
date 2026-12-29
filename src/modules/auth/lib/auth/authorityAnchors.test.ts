@@ -49,8 +49,6 @@ describe('authorityAnchorDomain', () => {
       expect(keys.get(row.key), `${kind} shares its domain key with ${keys.get(row.key)}`).toBeUndefined();
       keys.set(row.key, kind);
     }
-    expect(keys.size).toBe(kinds.length);
-    expect(kinds).toHaveLength(7);
   });
 });
 

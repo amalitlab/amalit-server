@@ -4,7 +4,7 @@
  * private keys.
  *
  * It lives in `shared` because the memory-only server checks it at boot and loads nothing of `fed`
- * (`composition/test/memoryOnlyImports6899.test.ts`); `fed/lib/registryConfig.ts` is `fed`'s name for it.
+ * (`composition/test/memoryOnlyImports6899.test.ts`); `fed` imports it from here.
  */
 import { createHash, createPrivateKey, createPublicKey, type JsonWebKey } from 'node:crypto';
 
@@ -93,13 +93,23 @@ export function readRegistryConfig(env: NodeJS.ProcessEnv = process.env): Regist
  * half-set or malformed configuration is an island.
  */
 export function activeRegistryConfig(env: NodeJS.ProcessEnv = process.env): RegistryConfig | null {
+  // #9288: the keyring is JSON and up to two Ed25519 derivations; the settings are read on every use, so the answer is kept
+  // only while the raw values it came from stand. Whatever changes any of them (NODE_ENV too: it decides what the URL
+  // allows) is parsed anew; a refusal or an island is never kept.
+  const inputs = [...NAMES.map((name) => env[name]?.trim() ?? ''), env.NODE_ENV ?? ''];
+  if (memo && memo.inputs.every((value, i) => value === inputs[i])) return memo.config;
   try {
-    return readRegistryConfig(env);
+    const config = readRegistryConfig(env);
+    memo = config ? { inputs, config } : null;
+    return config;
   } catch (error) {
+    memo = null;
     if (env.NODE_ENV !== 'production' && error instanceof RegistryConfigError) return null;
     throw error;
   }
 }
+
+let memo: { inputs: string[]; config: RegistryConfig } | null = null;
 
 /** Production: throws on a half-set or malformed configuration. Elsewhere: warns and the server runs as an island. */
 export function assertProductionRegistryConfig(env: NodeJS.ProcessEnv = process.env): void {
