@@ -193,6 +193,31 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
     }
   });
 
+  it('a held-back event older than 24.8 days still logs its lag line, not a probe error (#9320: the age is not an int4)', async () => {
+    await event(T);
+    await settle();
+    const pg = await openPg();
+    let open = false;
+    try {
+      await pg.query('BEGIN');
+      open = true;
+      await pg.query('SELECT pg_current_xact_id()');
+      const DAY = 86_400_000;
+      await event(Date.now() - 40 * DAY); // 40 days: 3_456_000_000 ms, past the int4 maximum of 2_147_483_647
+      await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context());
+      await teamEventHorizonSettled();
+      expect(probeErrorLines(log)).toEqual([]); // red on `::int`: Postgres 22003, integer out of range
+      const lines = lagLines(log);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ event: 'team_events.horizon_lag', appId, heldBack: 1 });
+      expect(typeof lines[0].oldestAgeMs).toBe('number');
+      expect(Math.abs((lines[0].oldestAgeMs as number) - 40 * DAY)).toBeLessThan(300_000);
+    } finally {
+      if (open) await pg.query('ROLLBACK');
+      await pg.end();
+    }
+  });
+
   it('a caught-up App runs the check once per window, not on every poll (#4372 fold: the stamp is on the check)', async () => {
     await event(T); // nothing held back: the App is healthy, so no line — but the probe still runs once
     await settle();
