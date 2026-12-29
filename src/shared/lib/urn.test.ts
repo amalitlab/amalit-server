@@ -347,7 +347,7 @@ describe('parseUrn — golden-set parity', () => {
       const result = parseUrn(c.input);
       expect(result.type).toBe(c.expectedType);
       // The golden file spells the scheme the library wrote when it was made; the server now writes `ama:` (#7852).
-      expect(result.parserCanonical).toBe(inEmittedScheme(c.expectedParserCanonical));
+      expect(result.parserCanonical).toBe(inEmittedScheme(c.expectedParserCanonical ?? ''));
       // Rewrites: compare as sorted arrays (order within parserRewrites
       // is implementation-defined; the contract is that each fired
       // category appears once).
