@@ -49,7 +49,8 @@ function hold(body: (tx: Tx) => Promise<unknown>) {
 
 /**
  * The backends of this database waiting on a lock, each with whether it holds THIS account's authority anchor (the advisory
- * lock `pg_advisory_xact_lock(hashtext(authorityAnchorDomain('user')), hashtext(id))`, a two-integer key: classid, objid):
+ * lock `pg_advisory_xact_lock(hashtext(authorityAnchorDomain('user')), hashtext(id))`, a two-integer key: classid, objid, held
+ * EXCLUSIVE: a shared anchor does not count):
  * polled, no sleep. An advisory lock of another kind or account does not count (#9313).
  */
 async function waiters(userId: string, ms = 5_000): Promise<Array<{ pid: number; holdsAnchor: boolean }>> {
@@ -58,7 +59,7 @@ async function waiters(userId: string, ms = 5_000): Promise<Array<{ pid: number;
     const rows = await db.$queryRaw<Array<{ pid: number; holds_anchor: boolean }>>`
       SELECT DISTINCT w.pid, EXISTS (
           SELECT 1 FROM pg_locks a
-           WHERE a.pid = w.pid AND a.granted AND a.locktype = 'advisory' AND a.objsubid = 2
+           WHERE a.pid = w.pid AND a.granted AND a.locktype = 'advisory' AND a.mode = 'ExclusiveLock' AND a.objsubid = 2
              AND a.classid = hashtext(${authorityAnchorDomain('user')})::oid AND a.objid = hashtext(${userId})::oid) AS holds_anchor
         FROM pg_locks w JOIN pg_stat_activity s ON s.pid = w.pid
        WHERE NOT w.granted AND s.datname = current_database() AND w.pid <> pg_backend_pid()`;
