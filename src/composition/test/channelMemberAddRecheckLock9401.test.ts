@@ -7,6 +7,7 @@ import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { appendChatMessage } from '../../modules/platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../modules/core/lib/nodeCrypto.js';
 import { platformChannelsOfMemory } from '../../modules/platform/lib/channelsOfMemory.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 
 // #9401: a Channel member add (addChannelMember, joinChannel) takes the lock a merge's and a transfer's member recheck holds,
 // so no person is added between that recheck and the move into a private memory. The merge's Channel phase holds both
@@ -34,9 +35,13 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   }
 }
 
+/** Every hold a test made: released after each test, so a failed assertion never leaves a transaction open (BLIND F9). */
+const holds: Array<() => void> = [];
+
 function gate() {
   let open!: () => void;
   const opened = new Promise<void>((r) => (open = r));
+  holds.push(open);
   let reach!: () => void;
   const reached = new Promise<void>((r) => (reach = r));
   return { open, opened, reach, reached };
@@ -125,6 +130,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  for (const open of holds.splice(0)) open();
   vi.restoreAllMocks();
 });
 
@@ -195,6 +201,27 @@ describe('#9401: no deadlock with a post or a delete (the lock order of #9191 it
     expect(await codeOf(post.done)).toBe('OK');
   });
 
+  it('a transfer to the added person (their users row, then the memory row) and the add: both finish, no 40P01 (LOCAL F1)', async () => {
+    const ch = await channelIn(src.id);
+    // The transfer's own order, as `transferMemoryOwnership` takes it: the destination user's row FOR UPDATE
+    // (`lockDestinationRoot`), then the memory row FOR UPDATE (`afterLock`). Held between the two.
+    const g = gate();
+    const transferLike = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${other.id} FOR UPDATE`;
+      g.reach();
+      await g.opened;
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${src.id} FOR UPDATE`;
+    }, { timeout: 30_000 });
+    await g.reached;
+    const add = M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, as(admin.id));
+    expect(await settledOrWaiting(add), 'the add waits for the user row').toBe('waiting');
+    g.open();
+    const [transferCode, addCode] = await Promise.all([codeOf(transferLike), codeOf(add)]);
+    expect(transferCode, 'no deadlock (40P01)').toBe('OK');
+    expect(addCode, 'no deadlock (40P01)').toBe('OK');
+    expect(await db.channelMember.count({ where: { channelId: ch.id, userId: other.id, removedAt: null } })).toBe(1);
+  });
+
   it('a delete waiting on a post, and an add behind the delete: all three finish, and the add is refused', async () => {
     const ch = await channelIn(src.id);
     const post = await heldPost(src.id, ch.chatRootNodeId, ch.loc);
@@ -207,8 +234,43 @@ describe('#9401: no deadlock with a post or a delete (the lock order of #9191 it
     const [postCode, delCode, addCode] = await Promise.all([codeOf(post.done), codeOf(del), codeOf(add)]);
     expect(postCode).toBe('OK');
     expect(delCode).toBe('OK');
-    expect(['OK', 'CHANNEL_NOT_FOUND'], `no deadlock (40P01) or timeout: ${addCode}`).toContain(addCode);
-    const live = await db.channelMember.count({ where: { channelId: ch.id, userId: other.id, removedAt: null, channel: { deletedAt: null } } });
-    expect(live, 'no live membership in a deleted Channel').toBe(0);
+    // BLIND F1: the add queued behind the delete's structure key, so it is judged after the delete and refused.
+    expect(addCode, 'refused after the delete, never a deadlock (40P01) or a timeout').toBe('CHANNEL_NOT_FOUND');
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).deletedAt, 'the Channel is deleted').not.toBeNull();
+    expect(await db.channelMember.count({ where: { channelId: ch.id, userId: other.id } }), 'and no row was written for the add').toBe(0);
+  });
+});
+
+describe('#9401: the member insert inside the add transaction (BLIND F2)', () => {
+  it('two adds of the same person at once: one row, both answer it', async () => {
+    const ch = await channelIn(src.id);
+    const [a, b] = await Promise.all([
+      M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, as(admin.id)),
+      M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, as(admin.id)),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect(await db.channelMember.count({ where: { channelId: ch.id, userId: other.id } })).toBe(1);
+  });
+
+  it('a removed row comes back as the same row', async () => {
+    const ch = await channelIn(src.id);
+    const first = await M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, as(admin.id));
+    await db.channelMember.update({ where: { id: first.id }, data: { removedAt: new Date(), removedBy: admin.id } });
+    const back = await M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, as(admin.id));
+    expect(back.id).toBe(first.id);
+    expect(back.removedAt).toBeNull();
+    expect(await db.channelMember.count({ where: { channelId: ch.id, userId: other.id } })).toBe(1);
+  });
+
+  it('a Worker is added under the same locks, in a private memory too (D-004 limits persons only)', async () => {
+    const priv = await db.memory.create({ data: { id: generateId(), urn: `${org.urn}:priv`, name: 'priv', class: 'private', organizationId: org.id, userId: admin.id } });
+    const ch = await channelIn(priv.id);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'w', urn: `${org.urn}:w` } });
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'a', urn: `${org.urn}:a`, visibility: 'ORGANIZATION' } });
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Wren', slug: 'wren' } });
+    const row = await M.addChannelMember({}, { channelRef: ch.id, workerRef: worker.id }, as(admin.id));
+    expect(row).toMatchObject({ channelId: ch.id, workerId: worker.id, removedAt: null });
+    const again = await M.addChannelMember({}, { channelRef: ch.id, workerRef: worker.id }, as(admin.id));
+    expect(again.id).toBe(row.id);
   });
 });
