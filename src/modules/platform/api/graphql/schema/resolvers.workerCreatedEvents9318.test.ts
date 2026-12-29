@@ -64,11 +64,11 @@ async function advisoryWaiters(key: string): Promise<number> {
         AND classid::text::bigint = ((k.h >> 32) & 4294967295) AND objid::text::bigint = (k.h & 4294967295)`;
   return n;
 }
-/** Backends of this database waiting on a row (a tuple or another transaction), read from pg_locks. */
-async function rowWaiters(): Promise<number> {
+/** Backends of this database waiting on any lock (an advisory key of either form, a row, a relation), read from pg_locks. */
+async function blockedBackends(): Promise<number> {
   const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
     SELECT count(DISTINCT l.pid)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-      WHERE NOT l.granted AND l.locktype IN ('tuple', 'transactionid') AND a.datname = current_database()`;
+      WHERE NOT l.granted AND a.datname = current_database()`;
   return n;
 }
 async function until(cond: () => Promise<boolean>, timeoutMs = 5_000): Promise<boolean> {
@@ -203,7 +203,7 @@ describe('acceptance 2: a reinstall that revives a retired Worker writes one wor
 });
 
 describe('acceptance 3: two reinstalls racing on one pair write exactly one worker.revived', () => {
-  it('both queued on the pair lock: the first revives, the second finds nothing to revive', async () => {
+  it('two installAgentIntoApp calls, both queued: the first revives; the second, behind it, is refused DUPLICATE_APP_AGENT and writes nothing', async () => {
     const a = await agent('Alpha');
     await install(a.id);
     const [w] = await liveOf(a.id);
@@ -214,17 +214,49 @@ describe('acceptance 3: two reinstalls racing on one pair write exactly one work
       await other.query('BEGIN');
       await other.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`install-workers:${app.id}:${a.id}`]);
       const racing = [install(a.id), install(a.id)].map((p: Promise<unknown>) => p.then(() => 'OK', (e) => e?.extensions?.code ?? String(e)));
-      // Both queued, read from pg_locks: one on the pair lock held here, the other behind it on the install structure's rows.
+      // Both queued, read from pg_locks: one on the pair lock held here, the other behind the first on the install structure's own
+      // lock (lockAppInstallation, a two-key advisory lock). Recorded, so a failure says which shape it saw.
       const pairKey = `install-workers:${app.id}:${a.id}`; // lockInstallWorkers' key
-      expect(await until(async () => (await advisoryWaiters(pairKey)) === 1 && (await rowWaiters()) >= 1)).toBe(true);
+      let seen = { pair: 0, blocked: 0 };
+      const queued = await until(async () => {
+        seen = { pair: await advisoryWaiters(pairKey), blocked: await blockedBackends() };
+        return seen.pair === 1 && seen.blocked >= 2;
+      }, 4_000);
+      expect({ queued, seen }).toMatchObject({ queued: true });
       await other.query('COMMIT');
-      expect(await Promise.all(racing)).toEqual(['OK', 'OK']);
+      expect((await Promise.all(racing)).sort()).toEqual(['DUPLICATE_APP_AGENT', 'OK']);
     } finally {
       await other.end();
     }
     expect((await events(['worker.revived'])).map((e) => e.subjectWorkerId)).toEqual([w.id]);
     expect((await events(['worker.created'])).map((e) => e.subjectWorkerId)).toEqual([w.id]); // the first install's only
-  });
+  }, 20_000);
+
+  it('two reconciles of the pair (two acts that each found the witness), both queued on the pair lock: one worker.revived', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [w] = await liveOf(a.id);
+    await uninstall(a.id);
+    await db.appAgent.create({ data: { appId: app.id, agentId: a.id } }); // the witness both acts see
+    const pairKey = `install-workers:${app.id}:${a.id}`;
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    let outs: Array<{ created: string | null; revived: string[] }> = [];
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [pairKey]);
+      const reconcile = () => db.$transaction((tx) => reconcileInstallWorkers(tx, { appId: app.id, agentId: a.id, byUserId: admin.id, make: true, onNoWitness: 'strand' }));
+      const racing = [reconcile(), reconcile()];
+      expect(await until(async () => (await advisoryWaiters(pairKey)) === 2, 4_000)).toBe(true);
+      await other.query('COMMIT');
+      outs = await Promise.all(racing);
+    } finally {
+      await other.end();
+    }
+    expect(outs.map((o) => o.revived).sort((x, y) => x.length - y.length)).toEqual([[], [w.id]]);
+    expect(outs.every((o) => o.created === null)).toBe(true);
+    expect((await events(['worker.revived'])).map((e) => e.subjectWorkerId)).toEqual([w.id]);
+  }, 20_000);
 });
 
 describe('acceptance 4: the readers are cor:agt:050:21\'s', () => {
