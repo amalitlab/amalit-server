@@ -118,8 +118,8 @@ case "$action" in
       trap 'rm -- "$archive"' EXIT
       # Staged/tracked files only; never ship untracked notes or secrets.
       # #9261: the archive keeps each file's mode, so a checkout made under umask 077 unpacks as root with mode-600 files that the
-      # non-root SeaweedFS cannot read (s3 exits 255). The unpack makes the tree world-readable instead of relying on the host's tar
-      # (GNU `--mode` is not in bsdtar). The files are dev-only and tracked, so nothing secret becomes readable.
+      # non-root SeaweedFS cannot read (s3 exits 255). The chmod after the unpack (inside the Linux instance) makes the tree
+      # world-readable, so the host's tar needs no mode option (GNU `--mode` is not in bsdtar). The files are dev-only and tracked, so nothing secret becomes readable.
       git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src .dockerignore scripts/e2e scripts/objectstore scripts/db/upsert-actions.ts |
         tar -C "$ROOT" --null -T - -cf "$archive"
       # Not /tmp (#2858): the instance mounts a tmpfs there shortly after

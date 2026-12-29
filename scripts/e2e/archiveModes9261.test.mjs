@@ -20,6 +20,7 @@ test('the unpacked source is world-readable even when the archive carries mode 6
   const bin = join(root, 'bin'); mkdirSync(bin);
   const opt = join(root, 'opt'); mkdirSync(opt);
   const realTar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).stdout.trim();
+  assert(realTar, 'tar must be on PATH');
   writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   // Extraction as a mode-600 archive would leave it. Archive creation (no -x) is untouched.
   writeFileSync(join(bin, 'tar'), `#!/bin/sh
@@ -38,7 +39,7 @@ esac
   writeFileSync(join(bin, 'incus'), `#!/bin/sh
 case "$1" in
 info) exit 1 ;;
-file) if [ "$2" = push ]; then for last; do :; done; cp "$3" '${opt}/hadron-source.tar' 2>/dev/null; fi; exit 0 ;;
+file) if [ "$2" = push ]; then cp "$3" '${opt}/hadron-source.tar' || exit 1; fi; exit 0 ;;
 exec)
   case "$*" in
     *"mkdir -p /opt/hadron"*) shift 3; cmd=$(printf '%s' "$3" | sed "s#/opt/#${opt}/#g"); sh -c "$cmd" ;;
