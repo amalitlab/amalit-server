@@ -11,18 +11,31 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
-import { withLockHolders } from '../../../shared/test/lockWait.js';
+import { describeLockHolders } from '../../../shared/test/lockWait.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 
-// #9356: the executor's NOWAIT table lock refuses with 55P03 when a writer holds a listed table, and vitest cuts a Prisma error to its
-// first line ("Invalid `prisma.$executeRawUnsafe()` invocation"). Every apply here reports the whole failure: on a 55P03 the holders
-// of the tables on a separate connection (`withLockHolders`), on any other Prisma error its code, meta and cause. It reports; it does
-// not retry, wait or change the refusal (the lock stays NOWAIT; #9361 is the production order).
+// #9356: the executor's NOWAIT table lock refuses when a writer holds a listed table. Since #9361 that refusal is the typed
+// SPLIT_TABLES_BUSY, which carries no detail on purpose, so a failure here would not say who held what. Every apply here reports
+// the holders on a separate connection: for each locked table the backends that hold or wait on it (the first query adds the
+// transaction, tuple and advisory rows once). On any other Prisma error it reports the code, meta and cause (vitest cuts a Prisma
+// error to its first line). It reports; it does not retry, wait or change the refusal (the lock stays NOWAIT).
 const applyMemberSplitGroup=(d:typeof db,input:Parameters<typeof applySplitRaw>[1])=>
- withLockHolders(d,'org_members',()=>applySplitRaw(d,input)).catch((e:any)=>{
-  if(typeof e?.message==='string'&&e.message.includes('lock holders on ')||(e?.code===undefined&&e?.meta===undefined))throw e;
+ applySplitRaw(d,input).catch(async(e:any)=>{
+  if(e?.message==='SPLIT_TABLES_BUSY'){
+   let holders:string;
+   try{
+    const rows:unknown[]=[];let truncated=false;
+    for(const [i,t] of SPLIT_LOCKED_TABLES.entries()){
+     const found=await describeLockHolders(d,t);truncated=truncated||found.truncated;
+     rows.push(...found.rows.filter((r:any)=>i===0||r.relation===t));
+    }
+    holders=JSON.stringify(rows,null,1)+(truncated?'\n(truncated)':'');
+   }catch(captureErr){holders=`(capture failed: ${String((captureErr as Error)?.message??captureErr)})`;}
+   throw new Error(`${e.message}\nlock holders on ${SPLIT_LOCKED_TABLES.join(', ')} at the refusal (#9356):\n${holders}`,{cause:e});
+  }
+  if(e?.code===undefined&&e?.meta===undefined)throw e;
   throw new Error(`${e.message}\nprisma code=${e.code} meta=${JSON.stringify(e.meta)} cause=${String(e.cause)}`,{cause:e});
  });
 let owner: string, source: string, a: string, b: string, root: string, child: string;
@@ -554,7 +567,7 @@ it('counts a content-only file reference inside a verified encrypted foreign mem
 });
 
 describe('#9356 a refused table lock names its holders',()=>{
- it('reports the 55P03, its cause and who holds the table, when a second connection holds org_members',async()=>{
+ it('reports who holds the table when the apply is refused SPLIT_TABLES_BUSY, a second connection holding org_members',async()=>{
   const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
   let release!:()=>void;const released=new Promise<void>(r=>{release=r;});let ready!:()=>void;const isReady=new Promise<void>(r=>{ready=r;});
   const holder=db.$transaction(async tx=>{await tx.$executeRawUnsafe('LOCK TABLE org_members IN ROW EXCLUSIVE MODE');ready();await released;},{timeout:30_000,maxWait:10_000});
@@ -562,8 +575,8 @@ describe('#9356 a refused table lock names its holders',()=>{
   let err:any;
   try{await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});}catch(e){err=e;}finally{release();await holder;}
   expect(err).toBeInstanceOf(Error);
-  expect(err.message).toMatch(/55P03|could not obtain lock/);
-  expect(err.message).toContain('lock holders on org_members');
+  expect(err.message).toMatch(/^SPLIT_TABLES_BUSY\n/);
+  expect(err.message).toContain('lock holders on ');
   expect(err.message).toContain('LOCK TABLE org_members');
   expect(err.cause).toBeDefined();
  },30_000);
