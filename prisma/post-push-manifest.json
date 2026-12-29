@@ -1234,6 +1234,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_workers_boot_prompt_source",
+      "kind": "check-constraint",
+      "file": "worker-boot-prompt-source-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_workers_leave_alone_shape",
       "kind": "check-constraint",
       "file": "desired-state-invariants.sql",
@@ -2239,6 +2245,12 @@
       "name": "hadron_user_deletion_audit_immutable",
       "kind": "function",
       "file": "post-push.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_worker_boot_prompt_source_default",
+      "kind": "function",
+      "file": "worker-boot-prompt-source-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -4075,6 +4087,12 @@
       "name": "worker_wake_settings.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "workers.worker_boot_prompt_source_default",
+      "kind": "trigger",
+      "file": "worker-boot-prompt-source-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

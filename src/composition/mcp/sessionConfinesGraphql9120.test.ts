@@ -43,13 +43,27 @@ async function ownMemoryOfAppA(memoryClass: 'personal' | 'private') {
   return made;
 }
 
+/** The two credentials a person's own GraphQL call comes on: their sign-in, and one of their API keys (`hdr_user_`, which sets `apiKeyId`). */
+const CREDENTIALS = {
+  'a sign-in': { signInCredential: true },
+  'an API key': { apiKeyId: 'key-9120' },
+} as const;
+type Credential = keyof typeof CREDENTIALS;
+
+/** The person's own authenticated call, with no session named: the unbound auth the binding step starts from. */
+const unboundAuth = (credential: Credential) =>
+  ({ workerCredential: null, userId: owner.id, roles: ['READER'], clientId: `user:${owner.id}`, ...CREDENTIALS[credential] }) as AuthContext;
+
+/** The call with no session at all: the unbound auth as it is, never bound. */
+const ownCallNoSession = (credential: Credential): Context => ({ db, ...unboundAuth(credential) }) as Context;
+
 /**
  * The person's own GraphQL call that names a session of App B, bound the way the server binds it (`bindPresentedSession`, the
- * `X-Amalit-Session` header on a sign-in or key): a real session of App B owned by the person. The binding sets the session id
- * and no App; the first two expects say so, so the cases below are about that call and not about a hand-made one.
+ * `X-Amalit-Session` header): a real session of App B owned by the person. The binding sets the session id and no App; the
+ * first two expects say so, so the cases below are about that call and not about a hand-made one.
  */
-async function ownCallNamingBSession(): Promise<Context> {
-  const auth = { workerCredential: null, userId: owner.id, signInCredential: true, roles: ['READER'], clientId: `user:${owner.id}` } as AuthContext;
+async function ownCallNamingBSession(credential: Credential): Promise<Context> {
+  const auth = unboundAuth(credential);
   await bindPresentedSession({ headers: { 'x-amalit-session': sessionOfB } } as never, db, auth);
   const ctx = { db, ...auth } as Context;
   expect(ctx.sessionId).toBe(sessionOfB);
@@ -57,29 +71,38 @@ async function ownCallNamingBSession(): Promise<Context> {
   return ctx;
 }
 /** The same call given App B (the shape an MCP tool call has): the rule confines it. */
-const callWithApp = async (): Promise<Context> => ({ ...(await ownCallNamingBSession()), appId: appB.id });
+const callWithApp = async (credential: Credential): Promise<Context> => ({ ...(await ownCallNamingBSession(credential)), appId: appB.id });
 
-const read = async (ctx: Context, mem: { urn: string }) => {
-  try { return await resolvers.Query.memory(null, { ref: `hrn:mem:${mem.urn}` } as never, ctx); } catch { return null; }
-};
+/** `Query.memory` answers null for a memory the call cannot read; any throw is something else and fails the test. */
+const read = (ctx: Context, mem: { urn: string }) => resolvers.Query.memory(null, { ref: `hrn:mem:${mem.urn}` } as never, ctx);
+/** The list resolver, `Query.memories`: the ids it returns. */
+const listedByResolver = async (ctx: Context) => (await resolvers.Query.memories(null, {} as never, ctx)).items.map((m: { id: string }) => m.id);
 
-describe.each(['personal', 'private'] as const)("#9120: a person's own GraphQL call naming a session of App B, own %s memory of App A", (memoryClass) => {
-  it('reads the memory (Query.memory)', async () => {
-    const mem = await ownMemoryOfAppA(memoryClass);
-    expect((await read(await ownCallNamingBSession(), mem))?.id).toBe(mem.id);
-    expect(await read(await callWithApp(), mem), 'control: the same call with App B on it is confined').toBeNull();
-  });
+describe.each(Object.keys(CREDENTIALS) as Credential[])("#9120: a person's own GraphQL call on %s naming a session of App B", (credential) => {
+  describe.each(['personal', 'private'] as const)('own %s memory of App A', (memoryClass) => {
+    it('reads the memory (Query.memory)', async () => {
+      const mem = await ownMemoryOfAppA(memoryClass);
+      expect((await read(await ownCallNamingBSession(credential), mem))?.id).toBe(mem.id);
+      expect(await read(await callWithApp(credential), mem), 'control: the same call with App B on it is confined').toBeNull();
+    });
 
-  it('lists the memory (the accessible set that narrowToSessionApp narrows)', async () => {
-    const mem = await ownMemoryOfAppA(memoryClass);
-    expect(await getAccessibleMemoryIds(await ownCallNamingBSession())).toContain(mem.id);
-    expect(await getAccessibleMemoryIds(await callWithApp()), 'control: the same call with App B on it is confined').not.toContain(mem.id);
-  });
+    it('lists the memory (the accessible set that narrowToSessionApp narrows)', async () => {
+      const mem = await ownMemoryOfAppA(memoryClass);
+      expect(await getAccessibleMemoryIds(await ownCallNamingBSession(credential))).toContain(mem.id);
+      expect(await getAccessibleMemoryIds(await callWithApp(credential)), 'control: the same call with App B on it is confined').not.toContain(mem.id);
+    });
 
-  it('is the same with no session at all: the session changes nothing for the person', async () => {
-    const mem = await ownMemoryOfAppA(memoryClass);
-    const { sessionId: _s, ...noSession } = await ownCallNamingBSession();
-    expect((await read(noSession as Context, mem))?.id).toBe(mem.id);
-    expect(new Set(await getAccessibleMemoryIds(noSession as Context))).toEqual(new Set(await getAccessibleMemoryIds(await ownCallNamingBSession())));
+    it('lists the memory (the list resolver, Query.memories)', async () => {
+      const mem = await ownMemoryOfAppA(memoryClass);
+      expect(await listedByResolver(await ownCallNamingBSession(credential))).toContain(mem.id);
+      expect(await listedByResolver(await callWithApp(credential)), 'control: the same call with App B on it is confined').not.toContain(mem.id);
+    });
+
+    it('is the same as a call that never named a session: the session changes nothing for the person', async () => {
+      const mem = await ownMemoryOfAppA(memoryClass);
+      expect((await read(ownCallNoSession(credential), mem))?.id).toBe(mem.id);
+      expect(new Set(await getAccessibleMemoryIds(ownCallNoSession(credential)))).toEqual(new Set(await getAccessibleMemoryIds(await ownCallNamingBSession(credential))));
+      expect(new Set(await listedByResolver(ownCallNoSession(credential)))).toEqual(new Set(await listedByResolver(await ownCallNamingBSession(credential))));
+    });
   });
 });

@@ -125,9 +125,11 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
   });
 
   it('the browse total counts what the page can show', async () => {
+    // An info sibling under the same prefix keeps the total discriminating: a count that ignored the default would be 4.
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: `${CHAT_ROOT}-notes`, name: 'Harbor notes', abstract: 'harbor plan' } });
     const res = await findNodes({ filter: { memoryRefs: [memory.id], locPrefix: `${CHAT_ROOT}` }, includeTotal: true, limit: 50 });
-    expect(locs(res)).toEqual([]); // the chat root is not an info node (#5452)
-    expect(res.total).toBe(0);
+    expect(locs(res)).toEqual([`${CHAT_ROOT}-notes`]); // the chat root and its messages are not info nodes (#5452)
+    expect(res.total).toBe(1);
   });
 
   it.each(MODES)('%s: explicit nodeType chat-message returns them', async (_m, args) => {

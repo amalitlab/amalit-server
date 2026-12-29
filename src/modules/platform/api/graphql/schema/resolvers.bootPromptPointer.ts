@@ -167,10 +167,27 @@ const fields = <P>(
   bootPromptServe,
 });
 
+/**
+ * #8881 (cor:agt:040:07) — `Worker.bootPromptSource`: OWN or APP, behind the gate of `Worker.bootPromptRef` (the worker read
+ * gate, WORKING-STATE); null with no pointer or for a caller who may not see it.
+ */
+async function workerPointerSource(w: { id: string; appId: string; bootPromptNodeId?: string | null; bootPromptSource?: string | null }, ctx: Context) {
+  const row = w.bootPromptNodeId !== undefined && w.bootPromptSource !== undefined
+    ? { bootPromptNodeId: w.bootPromptNodeId, bootPromptSource: w.bootPromptSource }
+    : await ctx.db.worker.findUnique({ where: { id: w.id }, select: { bootPromptNodeId: true, bootPromptSource: true } });
+  if (!row?.bootPromptNodeId) return null;
+  if (!(await maySeeWorkerInternals(ctx, w.appId))) return null;
+  return row.bootPromptSource ?? null;
+}
+
 export const bootPromptPointerFieldResolvers = {
   Agent: fields(agentPointer, bootPromptServeResolvers.Agent),
   AppAgent: fields(appAgentPointer, bootPromptServeResolvers.AppAgent),
-  Worker: fields(workerPointer, bootPromptServeResolvers.Worker),
+  Worker: {
+    ...fields(workerPointer, bootPromptServeResolvers.Worker),
+    bootPromptSource: (w: { id: string; appId: string; bootPromptNodeId?: string | null; bootPromptSource?: string | null }, _: unknown, ctx: Context) =>
+      workerPointerSource(w, ctx),
+  },
 };
 
 /**

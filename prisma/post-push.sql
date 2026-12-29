@@ -1326,6 +1326,10 @@ COMMIT;
 -- verbatim with migration 20261227130000_worker_retired_reason_8876.
 \ir worker-retirement-invariants.sql
 
+-- #8881 (#6382 W7): whose choice a Worker's boot-prompt pointer is (the OWN backfill, the expand-safety default and the CHECK).
+-- One source, shared verbatim with migration 20261228160000_worker_boot_prompt_source_8881. After boot-prompt-pointer-invariants.sql.
+\ir worker-boot-prompt-source-invariants.sql
+
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.
 \ir pii-access-app-owner-invariants.sql
