@@ -13,7 +13,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { anchorNow, lockStopFence } from '../../lib/stopSignals/state.js';
+import { lockStopFence } from '../../lib/stopSignals/state.js';
 import { setStopSignal } from '../../lib/stopSignals/lifecycle.js';
 import { matchQueuedTasks, matchTaskNow } from '../../../proj/lib/agentTasks/matcher.js';
 
