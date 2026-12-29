@@ -40,7 +40,9 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  *
  * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
  * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
- * then removed, or one who left, comes back paused. Only `updateChannelMember` ends a pause, under its rule.
+ * then removed, or one who left, comes back paused. Only `updateChannelMember` ends a pause, under its rule. The database
+ * holds the same rule for every writer of a return (`channel-member-pause-invariants.sql`), and brings a row only a read
+ * mark made back active: that row's `active = false` is not a pause.
  */
 export async function ensureChannelMember(
   db: DbClient,

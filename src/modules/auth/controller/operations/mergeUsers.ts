@@ -143,8 +143,9 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   node_role_rules: ['created_by', 'updated_by'],
   memory_config_templates: ['created_by', 'updated_by', 'deleted_by'],
   channels: ['created_by', 'updated_by', 'deleted_by'],
-  // #8885: who added a Channel member and who removed one; the member rows themselves move in platform's `usersMerged` handler.
-  channel_members: ['added_by', 'removed_by'],
+  // #8885: who added a Channel member and who removed one; #9212: who paused one. The member rows themselves move in platform's
+  // `usersMerged` handler.
+  channel_members: ['added_by', 'removed_by', 'paused_by'],
   dashboard_widgets: ['created_by', 'updated_by'],
   organizations: ['created_by', 'updated_by', 'deleted_by'],
   register_entries: ['created_by', 'updated_by', 'deleted_by'],

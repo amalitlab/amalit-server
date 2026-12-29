@@ -251,7 +251,7 @@ describe('#9212 the decision and the write are one: a pause that lands first win
 
 describe('#9212 the schema: expand-safe', () => {
   const file = (p: string) => readFileSync(new URL(`../../../../../../prisma/${p}`, import.meta.url), 'utf8');
-  const MIGRATION = 'migrations/20261229120000_channel_member_paused_by_9212/migration.sql';
+  const MIGRATION = 'migrations/20261229170000_channel_member_paused_by_9212/migration.sql';
 
   it('the migration applies channel-member-pause-invariants.sql verbatim, and post-push applies it', () => {
     expect(file(MIGRATION)).toContain(file('channel-member-pause-invariants.sql'));
@@ -267,10 +267,27 @@ describe('#9212 the schema: expand-safe', () => {
     await code(setActive(r.id, true, ctx(reader.id)), 'CHANNEL_MEMBER_PAUSED');
   });
 
-  it('an active row never keeps a record of who paused, also on insert', async () => {
+  it('an active row never keeps a record of who paused, on update and on insert', async () => {
     const r = await addReader();
     await db.$executeRaw`UPDATE channel_members SET paused_by = ${owner.id} WHERE id = ${r.id}`;
     expect((await row(r.id)).pausedBy).toBeNull();
+    const made = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, active: true, pausedBy: owner.id } });
+    expect(made).toMatchObject({ active: true, pausedBy: null, pausedByWorkerId: null });
+  });
+
+  it('the previous image brings a removed member back with active = true: the database keeps the pause and its record', async () => {
+    const r = await addReader();
+    await setActive(r.id, false, ctx(owner.id));
+    await M.removeChannelMember({}, { memberId: r.id }, ctx(owner.id));
+    await db.$executeRaw`UPDATE channel_members SET removed_at = NULL, removed_by = NULL, active = true WHERE id = ${r.id}`;
+    expect(await row(r.id)).toMatchObject({ removedAt: null, active: false, pausedBy: owner.id });
+  });
+
+  it('a write to a member that is not a return is not changed: a writer still ends a pause by writing active alone', async () => {
+    const r = await addReader();
+    await setActive(r.id, false, ctx(owner.id));
+    await db.$executeRaw`UPDATE channel_members SET active = true WHERE id = ${r.id}`;
+    expect(await row(r.id)).toMatchObject({ active: true, pausedBy: null });
   });
 
   it('the migration file, run whole, twice, keeps paused rows paused with no record (read as a writer\'s pause)', async () => {
