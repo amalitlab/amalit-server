@@ -9,6 +9,9 @@
  *
  * To record again ON PURPOSE (the deletion's order of locks and writes is being changed, which is a change of
  * behaviour): `AMALIT_RECORD_DELETION_ORDER=1 pnpm vitest run <this file>`, and say why in the pull request.
+ *
+ * Recorded again on purpose once, for amalit-server#6332 A2 (slot ruling, issue comment 8195079814): the one new operation
+ * is `erasePersonChatbotValues`'s delete, right after `erasePersonMemberships`; every other line kept its place.
  */
 import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -85,9 +88,9 @@ describe('account deletion sends the same operations in the same order as before
     // Two neighbours that differ, swapped: the first of them is named.
     const i = lines.findIndex((line, k) => k >= 10 && line !== lines[k + 1]);
     const swapped = [...lines]; [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
-    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (58 sent, 58 recorded)`);
-    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 58 differs from the recording \(57 sent, 58 recorded\)/);
-    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 59 differs from the recording \(59 sent, 58 recorded\)/);
+    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (59 sent, 59 recorded)`);
+    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 59 differs from the recording \(58 sent, 59 recorded\)/);
+    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 60 differs from the recording \(60 sent, 59 recorded\)/);
   });
 
   it('an administrator erasing another person, with a reason (the audit row and the notice)', async () => {

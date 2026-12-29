@@ -72,6 +72,7 @@
  * | `releasePersonHoldsAndSessions` | `platform` | Clears the worker names the person held and deletes the person's sessions. |
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
  * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups. |
+ * | `erasePersonChatbotValues` | `platform` | Deletes every chatbot value about the person, in every App, shared or not (amalit-server#6332; the slot ruling, issue comment 8195079814). Answers only how many rows went. |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
  * | `endPersonGrants` | `platform` | Ends the grants the person held and removes the person as issuer and requester. The last locks of the transaction. |
@@ -211,6 +212,8 @@ export interface AuthNeeds {
   releasePersonHoldsAndSessions: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
   erasePersonConnections: (tx: Prisma.TransactionClient, userId: string) => Promise<AfterCommit>;
   erasePersonMemberships: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  /** amalit-server#6332: a count only, never a key, a value or a row id. Asked while `userId` still names the person, before the user row is scrubbed. */
+  erasePersonChatbotValues: (tx: Prisma.TransactionClient, userId: string) => Promise<{ removed: number }>;
   deleteOwnerSecrets: (tx: Prisma.TransactionClient, ownerType: 'user' | 'org', ownerId: string) => Promise<void>;
   detachOwnerFromLedger: (tx: Prisma.TransactionClient, owner: OwnerRef) => Promise<void>;
   endPersonGrants: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
@@ -262,6 +265,7 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   releasePersonHoldsAndSessions: { required: true },
   erasePersonConnections: { required: true },
   erasePersonMemberships: { required: true },
+  erasePersonChatbotValues: { required: true },
   deleteOwnerSecrets: { required: true },
   detachOwnerFromLedger: { required: true },
   endPersonGrants: { required: true },
