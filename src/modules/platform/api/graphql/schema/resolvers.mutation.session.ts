@@ -115,7 +115,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import {
-  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp,
+  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, reissueWorkerSessionCredential, whyNotTakeWorkerOfApp,
   workerSessionCredentialEnabled, type WorkerSessionCredentialLineage,
 } from '../../../lib/workerSessionCredential.js';
 import { hostLaunchConsentLive } from '../../../lib/hostLaunchConsent.js';
@@ -153,7 +153,7 @@ import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOO
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
-import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
 import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -953,6 +953,8 @@ type ResumeSessionInput = {
   transcriptPath?: string | null;
   /** #7987: recorded on a session the redemption starts; an open session it resumes keeps its start label. */
   accountLabel?: string | null;
+  /** #8997: the session credential was lost: a RESUMED session's is issued again, by a rotation. A person act. */
+  credentialLost?: boolean | null;
   /**
    * #3822: the worker the caller expects to recover (the CLI worktree's last-bound worker). #5163: a reference, an id
    * or a worker URN (cor:api:140:01).
@@ -1094,6 +1096,56 @@ async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, ap
   });
   const app = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
   return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx, app));
+}
+
+/** #8997: `worker-credential.reissue` is person-only; every other shape of caller gets this one answer. */
+const refuseCredentialReissue = () => forbiddenError('Only the person who holds the worker may ask for its session credential again, with their own login.');
+
+/**
+ * #8997 (S6, QMF A): issue the credential of the caller's own open worker session again, because it was lost. The one door
+ * behind `reissueSessionCredential` and `resumeSession`'s `credentialLost`. A person act (`worker-credential.reissue`):
+ * a worker session credential, an impersonation, a run or an App key is refused (QMF: the old credential never earns a new
+ * one). Another person's session, and one that does not exist, are SESSION_NOT_FOUND. A credential that ended for good is
+ * CREDENTIAL_NOT_REISSUED with a closed `reason` (`reissueWorkerSessionCredential`), told to the holder only.
+ *
+ * Under the anchors a hand bind takes, so a door that takes the holder's access away (which takes them exclusively)
+ * either commits first and is judged here, or waits for the new credential and ends it. The presented login is judged
+ * again inside (`liveTxContext`): a key revoked while the call waited issues nothing. The refusal is answered after the
+ * transaction commits, so an end it found stays stamped.
+ */
+async function reissueOwnSessionCredential(ctx: Context, sessionId: string): Promise<string> {
+  await requirePersonOnlyAct(ctx, 'worker-credential.reissue', refuseCredentialReissue);
+  const lineage = bindLineageOf(ctx);
+  if (!ctx.userId || !lineage) throw refuseCredentialReissue();
+  const userId = ctx.userId;
+  const own = await ctx.db.session.findFirst({ where: { id: sessionId, userId, deletedAt: null }, select: { appId: true } });
+  if (!own) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
+  const anchors: AuthorityAnchor[] = [{ kind: 'user', id: userId }];
+  if (own.appId) {
+    const app = await ctx.db.app.findUnique({ where: { id: own.appId }, select: { organizationId: true, ownerUserId: true } });
+    anchors.unshift(
+      { kind: 'app', id: own.appId },
+      ...(app?.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app?.ownerUserId && app.ownerUserId !== userId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    );
+  }
+  const outcome = await ctx.db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, anchors, 'shared');
+    const asked = await liveTxContext(ctx, tx).catch((e: unknown) => {
+      if (e instanceof Error && e.message === 'Forbidden') return null;
+      throw e;
+    });
+    if (!asked) return { forbidden: true as const };
+    return reissueWorkerSessionCredential(tx, { sessionId, holderUserId: userId, lineage });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  if ('forbidden' in outcome) throw refuseCredentialReissue();
+  if ('refused' in outcome) {
+    throw new GraphQLError(
+      `This session's credential is not issued again (${outcome.refused}): it ended for good, not lost. Bind the worker again.`,
+      { extensions: { code: 'CREDENTIAL_NOT_REISSUED', reason: outcome.refused, sessionId } },
+    );
+  }
+  return outcome.raw;
 }
 
 export const sessionMutations = {
@@ -2313,6 +2365,16 @@ export const sessionMutations = {
      * once, and only by this caller. Replaces any unused claim for the same session. The receipt names no claim id:
      * redemption is judged by the caller's token, so there is nothing to present.
      */
+    /**
+     * #8997 (S6 of #1880): the caller's own session credential was lost (a dropped startSession answer, a process that no
+     * longer has it): issue it again, by a rotation that ends the old one. See {@link reissueOwnSessionCredential}.
+     */
+    reissueSessionCredential: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
+      const raw = await reissueOwnSessionCredential(ctx, sessionId);
+      const session = await ctx.db.session.findUniqueOrThrow({ where: { id: sessionId }, include: SESSION_INCLUDE });
+      return attachIssuedCredential(session, raw);
+    },
+
     createResumeClaim: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
       const own = await ownSessionForClaim(ctx, sessionId);
       if (own.endedAt) throw sessionEndedForClaim(sessionId);
@@ -2342,6 +2404,8 @@ export const sessionMutations = {
       const given = input ?? {};
       if (!ctx.userId || ctx.impersonation) throw nothingToResume();
       const userId = ctx.userId;
+      // #8997: a resume that asks for the credential again is a person act, judged before any claim is read or spent.
+      if (given.credentialLost === true) await requirePersonOnlyAct(ctx, 'worker-credential.reissue', refuseCredentialReissue);
       // #2086: a bad family refuses BEFORE any claim is read or spent. It sits after the NOTHING_TO_RESUME line
       // above, so an App key or an impersonation learns nothing about the value either way.
       const explicitFamily = explicitFamilyOrThrow(given.family);
@@ -2504,7 +2568,11 @@ export const sessionMutations = {
         if (verdict === 'GONE') throw nothingToResume();
         if (verdict === 'ELSEWHERE') throw sessionDrivenElsewhere(elsewhere!);
         if (verdict === 'REFUSED') throw resumeRefused((await lapsedResumeVerdict(ctx, sessionId)) === 'DORMANT');
-        return resumed(sessionId, 'RESUMED');
+        const answer = await resumed(sessionId, 'RESUMED');
+        // #8997: a plain resume never rotates (QMF: issued again only if it was lost); one that says it was lost does,
+        // after the resume committed. A refusal answers that the credential was not issued again; the resume stands.
+        if (given.credentialLost === true) attachIssuedCredential(answer.session, await reissueOwnSessionCredential(ctx, sessionId));
+        return answer;
       };
       const redeem = async (c: (typeof claims)[number]) => {
         const claimed = await ctx.db.session.findUnique({ where: { id: c.sessionId }, select: { endedAt: true, deletedAt: true } });

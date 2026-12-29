@@ -14,7 +14,8 @@ import { lockSecretRow } from '../secrets/appSecrets.js';
  *     them and to this request by its challenge: SHA-256 of the grant signature payload (cor:acl:140:09).
  *     `completeGrantSigning` judges everything under its locks and then, in ONE transaction, spends the ceremony,
  *     verifies the assertion, records the signature, completes the request and ACTIVATES the grant (the signer becomes
- *     the issuer). Every refusal rolls the whole transaction back, so nothing is half-written.
+ *     the issuer). Every refusal rolls the whole transaction back, so nothing is half-written; #8365: one that judged the
+ *     ceremony then spends it in its own write (`spendJudgedCeremony`), so the refused assertion never completes later.
  *
  * LOCK ORDER at completion (the refold's C row): the authority anchors (App, its org, its owner, the signer; shared), the
  * App and org rows (`withAuthorizedTx`), then the GRANT_SIGN ceremony, the signer's App and org memberships (FOR SHARE,
@@ -40,7 +41,7 @@ import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.j
 import { composeWorkerUrnV2 } from '../../../../shared/lib/urn.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
 import { verifySigningAssertion } from '../../../auth/lib/signing/verify.js';
-import { grantSignaturePayloadBytes } from './grantPayload.js';
+import { grantPayloadHasAttempt, grantSignaturePayloadBytes } from './grantPayload.js';
 import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
@@ -69,12 +70,47 @@ export function grantProofChallenge(requestId: string, ceremonyId: string): Buff
 
 export interface RequestPins { id: string; grantId: string; version: number; termsHash: string; payloadVersion: string }
 
-/** The signing challenge of a request: SHA-256 of its grant signature payload. Throws for a pin the payload cannot hold. */
-function grantSigningChallenge(r: RequestPins): Buffer {
-  return signatureChallenge(grantSignaturePayloadBytes(r.payloadVersion, {
+/**
+ * The bytes one attempt signs. #8365 item 2 (cor:acl:140:09 v2): a v2 request's payload carries `attempt <the GRANT_SIGN
+ * ceremony's id>`, so every ceremony of one request signs its own bytes; a v1 request's (mid-flight) carries none.
+ */
+function grantAttemptPayload(r: RequestPins, ceremonyId: string): Buffer {
+  return grantSignaturePayloadBytes(r.payloadVersion, {
     grantId: r.grantId, recordVersion: r.version, termsHash: r.termsHash, requestId: r.id,
-  }));
+    ...(grantPayloadHasAttempt(r.payloadVersion) ? { attempt: ceremonyId } : {}),
+  });
 }
+
+/** The signing challenge of one attempt: SHA-256 of its payload. Throws for a pin the payload cannot hold. */
+function grantSigningChallenge(r: RequestPins, ceremonyId: string): Buffer {
+  return signatureChallenge(grantAttemptPayload(r, ceremonyId));
+}
+
+/**
+ * #8365 item 2 (QAAP = B): a completion refusal that judged the ceremony spends it, in its own transaction after the completion's has
+ * rolled back, so the refused assertion (which names this ceremony) can never complete the request later; the signer proves again and
+ * signs a new attempt on the same open request. A refusal before the ceremony is judged (another browser, another request, an expired
+ * or spent ceremony) spends nothing. Also the selection completion's (`grantSelectionCeremony.ts`).
+ */
+export async function spendJudgedCeremony(db: PrismaClient, c: { id: string; browserNonceHash: string; purpose: 'GRANT_SIGN' | 'GRANT_SELECTION_SIGN' }): Promise<void> {
+  // #9224 BLIND P2-1: the caller rethrows the typed refusal it caught, so this never throws in its place. A failed spend leaves the
+  // ceremony live until its short expiry (the rule before #8365), and says so in the log.
+  try {
+    await judgedSpend.write(db, c);
+  } catch {
+    console.warn('grant.signing.judged_ceremony_spend_failed');
+  }
+}
+
+/** The spend's one write, bounded like the other writes after a refusal. An object so a test can make it fail. */
+export const judgedSpend = {
+  write: (db: PrismaClient, c: { id: string; browserNonceHash: string; purpose: 'GRANT_SIGN' | 'GRANT_SELECTION_SIGN' }) =>
+    db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL lock_timeout = '750ms'`;
+      await tx.$executeRaw`SET LOCAL statement_timeout = '1000ms'`;
+      await consumeCeremony(tx, c);
+    }, { maxWait: 1000, timeout: 1500 }),
+};
 
 /** Open a proof ceremony for the browser. Reads nothing about the request: the same answer for every id. */
 export async function openGrantProofCeremony(
@@ -485,10 +521,12 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
         AND browser_nonce_hash IN (${a.browserNonceHash}, ${sha256Hex(sessionNonce)}) AND consumed_at IS NULL`;
     // One judgement: the reason and `canSign` can not drift apart.
     if (view.unsignableReason !== null) return { outcome: 'open' as const, view, canSign: false };
+    // #8365: the ceremony's id is minted first: on a v2 request it is the attempt's nonce inside the bytes it signs.
+    const signingCeremonyId = randomBytes(32).toString('base64url');
     let challenge: Buffer;
-    try { challenge = grantSigningChallenge(row); } catch { return endedAnswer('STALE'); }
+    try { challenge = grantSigningChallenge(row, signingCeremonyId); } catch { return endedAnswer('STALE'); }
     await tx.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind)
-      VALUES (${randomBytes(32).toString('base64url')}, 'GRANT_SIGN', ${sha256Hex(sessionNonce)}, ${sha256Hex(challenge)},
+      VALUES (${signingCeremonyId}, 'GRANT_SIGN', ${sha256Hex(sessionNonce)}, ${sha256Hex(challenge)},
               (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(secs => ${GRANT_SIGN_TTL_SECONDS}), ${cred.owner_id}, 'sign')`;
     return { outcome: 'open' as const, view, canSign: true, sessionNonce };
   });
@@ -508,14 +546,22 @@ export async function currentGrantSigningChallenge(db: PrismaClient, a: { reques
 }> {
   const row = await db.grantSigningRequest.findUnique({ where: { id: a.requestId } });
   if (!row) throw new CeremonyRefused();
-  let challenge: Buffer;
-  try { challenge = grantSigningChallenge(row); } catch { throw new CeremonyRefused(); }
-  const [cer] = await db.$queryRaw<Array<{ id: string; user_id: string | null }>>`
-    SELECT id, user_id FROM passkey_ceremonies
-     WHERE purpose = 'GRANT_SIGN' AND browser_nonce_hash = ${a.browserNonceHash} AND challenge_hash = ${sha256Hex(challenge)}
+  // #8365: a v2 challenge depends on the ceremony's own id, so the live ceremonies of this browser nonce are read and the one whose
+  // stored challenge is THIS request's attempt is taken. Each proof binds its ceremony to a fresh nonce, so there is at most one; the
+  // limit only bounds the read.
+  const live = await db.$queryRaw<Array<{ id: string; user_id: string | null; challenge_hash: string }>>`
+    SELECT id, user_id, challenge_hash FROM passkey_ceremonies
+     WHERE purpose = 'GRANT_SIGN' AND browser_nonce_hash = ${a.browserNonceHash}
        AND consumed_at IS NULL AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')
-     ORDER BY created_at DESC LIMIT 1`;
-  if (!cer?.user_id) throw new CeremonyRefused();
+     ORDER BY created_at DESC LIMIT 8`;
+  let cer: { id: string; user_id: string | null } | undefined;
+  let challenge: Buffer | undefined;
+  for (const c of live) {
+    let mine: Buffer;
+    try { mine = grantSigningChallenge(row, c.id); } catch { throw new CeremonyRefused(); }
+    if (c.challenge_hash === sha256Hex(mine)) { cer = c; challenge = mine; break; }
+  }
+  if (!cer?.user_id || !challenge) throw new CeremonyRefused();
   const creds = await db.$queryRaw<Array<{ credential_id: Buffer }>>`SELECT credential_id FROM passkey_credentials
     WHERE owner_id = ${cer.user_id} AND revoked_at IS NULL AND enrollment_rp_id = ${a.rpId}`;
   return { ceremonyId: cer.id, challenge: challenge.toString('base64url'), rpId: a.rpId, allowCredentials: creds.map((c) => Buffer.from(c.credential_id).toString('base64url')) };
@@ -558,7 +604,7 @@ async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: stri
  */
 async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, loc: Located, a: {
   requestId: string; ceremonyId: string; browserNonceHash: string; credentialId: Buffer;
-}) {
+}, judged: () => void) {
   // S4: secret before ceremony/grant/request/credential, matching protection and reveal.
   const pre=await readGrant(tx,loc.request.grantId,loc.appId);
   // #8417: the read-client issuer rule reads the secret, its newest version and its events, which are written under the secret
@@ -609,11 +655,13 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
 
   // The ceremony: this browser's, unspent, unexpired, bound to THIS request by its challenge.
   let challenge: Buffer;
-  try { challenge = grantSigningChallenge(pins); } catch { throw new CeremonyRefused(); }
+  try { challenge = grantSigningChallenge(pins, a.ceremonyId); } catch { throw new CeremonyRefused(); }
   if (cer.consumed_at || cer.expires_at.getTime() <= now.getTime() || cer.browser_nonce_hash !== a.browserNonceHash
       || cer.challenge_hash !== sha256Hex(challenge)) {
     throw new CeremonyRefused();
   }
+  // #8365 item 2: from here every refusal judged THIS ceremony, so the caller spends it after the rollback.
+  judged();
   // The request, then the grant.
   const state = effectiveRequestState({ state: request.state, expiresAt: request.expires_at }, now);
   if (state !== 'open') throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This signing request has ended.', { state: state.toUpperCase() });
@@ -626,6 +674,12 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'You can no longer issue this grant.');
   // hadron-internal#121, #248: nobody signs it (the proof already showed it as not signable).
   if (await grantNotSignable(tx, g)) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
+  // #8365 item 1 (QAAH = A, cor:acl:140:07): the signer must still be able to read the summary, judged again here, inside the
+  // completion's transaction and after its locks, as a selection's completion judges it. The issuer rule's rows are held
+  // (lockIssuerRuleRows); a node the summary names only as `entryNode` or `compiledNode` is read, not locked, so a loss of access
+  // that commits between this read and the commit is not seen (#9224 SECURITY P3-1). Same answer as the other grants nobody
+  // signs: no node, holder or term is named.
+  if (!(await signerCanReadSummary(tx, loc.signerId, g))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
   // #4001/#4594: historical pending rows must also obey the finite deletion rule at activation. Judged only here, after the ceremony's
   // binding to this request, the request state and the issuer check: the typed answer (#4635) must not tell a caller who is not the proven
   // issuer of this grant one of its terms.
@@ -644,6 +698,14 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   return { g, pins, credential, rpId };
 }
 
+/** #8365 item 1: whether the signer, as themself on this transaction, can read every node, memory and ref the summary names. Also the selection's per-item judgement. */
+export async function signerCanReadSummary(tx: Prisma.TransactionClient, signerId: string, g: GrantRow): Promise<boolean> {
+  const signer = await personContext(tx, signerId);
+  const app = await tx.app.findUnique({ where: { id: g.app_id }, select: { urn: true } });
+  if (!signer || !app) return false;
+  return (await summaryFor(signer, tx, g, emitEntityUrnV2('app', app.urn))) !== null;
+}
+
 /**
  * Complete: ONE transaction judges everything under its locks, then spends the ceremony, verifies the assertion, records the
  * signature, completes the request, activates the grant (the signer becomes its issuer) and writes one ACTIVATE event. A
@@ -654,15 +716,30 @@ export async function completeGrantSigning(db: PrismaClient, a: {
 }): Promise<void> {
   const loc = await locate(db, a, { issuerRows: true });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
+  let judged = false;
+  try {
+    await completeInTx(db, ctx, loc, a, () => { judged = true; }, () => { judged = false; });
+  } catch (e) {
+    if (judged && e instanceof GrantSigningRefusal) {
+      await spendJudgedCeremony(db, { id: a.ceremonyId, browserNonceHash: a.browserNonceHash, purpose: 'GRANT_SIGN' });
+    }
+    throw e;
+  }
+}
+
+async function completeInTx(db: PrismaClient, ctx: Context, loc: Located, a: {
+  requestId: string; ceremonyId: string; browserNonceHash: string; credentialId: Buffer; assertion: AssertionParts;
+}, judged: () => void, attemptStarts: () => void): Promise<void> {
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
-    const { g, pins, credential, rpId } = await lockAndJudge(tx, txCtx, loc, a);
+    attemptStarts();
+    const { g, pins, credential, rpId } = await lockAndJudge(tx, txCtx, loc, a, judged);
     if (!(await consumeCeremony(tx, { id: a.ceremonyId, browserNonceHash: a.browserNonceHash, purpose: 'GRANT_SIGN' }))) throw new CeremonyRefused();
     let newCounter: number;
     try {
       ({ newCounter } = await verifySigningAssertion({
         assertion: a.assertion,
         credential: { credentialId: credential.credential_id, publicKey: credential.public_key, counter: credential.counter },
-        payload: grantSignaturePayloadBytes(pins.payloadVersion, { grantId: pins.grantId, recordVersion: pins.version, termsHash: pins.termsHash, requestId: pins.id }),
+        payload: grantAttemptPayload(pins, a.ceremonyId),
         rpId,
         origins: signingCeremonyOrigins(),
       }));
@@ -680,6 +757,8 @@ export async function completeGrantSigning(db: PrismaClient, a: {
         grantId: g.id, signingRequestId: pins.id, signerId: loc.signerId, passkeyCredentialId: credential.id,
         version: pins.version, termsHash: pins.termsHash, holderKind: holder.kind, holderId: holder.id,
         payloadVersion: pins.payloadVersion, rpId,
+        // #8365: the attempt's nonce, kept with the other signed values so a verifier rebuilds the bytes from the record alone.
+        attemptNonce: grantPayloadHasAttempt(pins.payloadVersion) ? a.ceremonyId : null,
         authenticatorData: new Uint8Array(a.assertion.authenticatorData),
         clientDataJson: new Uint8Array(a.assertion.clientDataJson),
         signature: new Uint8Array(a.assertion.signature),
@@ -739,7 +818,7 @@ export async function declineGrantSigning(db: PrismaClient, a: { requestId: stri
     if (!request) throw new CeremonyRefused();
     let challenge: Buffer;
     try {
-      challenge = grantSigningChallenge({ id: request.id, grantId: request.grant_id, version: request.version, termsHash: request.terms_hash, payloadVersion: request.payload_version });
+      challenge = grantSigningChallenge({ id: request.id, grantId: request.grant_id, version: request.version, termsHash: request.terms_hash, payloadVersion: request.payload_version }, a.ceremonyId);
     } catch { throw new CeremonyRefused(); }
     if (cer.challenge_hash !== sha256Hex(challenge)) throw new CeremonyRefused();
     if (!(await consumeCeremony(tx, { id: a.ceremonyId, browserNonceHash: a.browserNonceHash, purpose: 'GRANT_SIGN' }))) throw new CeremonyRefused();

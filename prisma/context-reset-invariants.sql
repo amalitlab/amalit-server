@@ -89,7 +89,7 @@ CREATE TRIGGER trg_context_resets_forward_only
 -- cor:agt:070:01 (Proposed) — a host declares only capability-gated operation types it performs.
 ALTER TABLE host_registrations DROP CONSTRAINT IF EXISTS chk_host_registrations_capabilities;
 ALTER TABLE host_registrations ADD CONSTRAINT chk_host_registrations_capabilities CHECK (
-  capabilities <@ ARRAY['worker.reset-context']::text[]
+  capabilities <@ ARRAY['worker.reset-context', 'worker.relaunch']::text[]
 );
 
 -- #4225 S4b (epic #4229; cor:agt:050:27 part 12, Proposed): a reset may be asked for by an Agent's context cap, with no task.
