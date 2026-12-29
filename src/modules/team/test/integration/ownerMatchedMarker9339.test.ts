@@ -1,0 +1,75 @@
+/**
+ * #9339: the `assignment.matched` event records, in an optional payload field, the worker whose create call was ANSWERED with the
+ * match (`answeredWorkerId`): only the create-time attempt (`matchTaskNow` with no claim, and the batch in-tx variant) answers a
+ * caller. The recovery sweep and the periodic matcher answer no one, so they leave it out. It is a marker on the event, not a
+ * delivery row: a delivered row would move the worker's wake floor (dueWakes.ts, `last`).
+ */
+import { beforeEach, afterEach, expect, it } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { recoverInterruptedMatches, matchQueuedTasks, matchTaskNow, matchTaskNowInTx } from '../../../proj/lib/agentTasks/matcher.js';
+
+const M = resolvers.Mutation as any;
+const T0 = new Date('2026-11-04T12:00:00.000Z');
+const BOUND = 300 * 1000;
+let app: any, user: any, agent: any, creator: any, assignee: any;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  process.env.DISABLE_TASK_MATCHER = 'true';
+  const n = generateId();
+  user = await db.user.create({ data: { handle: `om-${n}` } });
+  const org = await db.organization.create({ data: { name: 'Owner match', urn: `om-${n}.example` } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+  agent = await M.createAgent({}, { orgRef: org.id, name: 'Team' }, { db, userId: user.id, roles: ['READER'] });
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Match', urn: `${org.urn}:app` } });
+  creator = await worker('Creator', 'planner');
+  assignee = await worker('Reviewer', 'reviewer');
+});
+afterEach(() => { delete process.env.DISABLE_TASK_MATCHER; });
+
+async function worker(name: string, role: string) {
+  const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name, slug: name.toLowerCase(), role } });
+  await db.session.create({ data: { id: generateId(), appId: app.id, workerId: w.id, agentId: agent.id, role, family: 'claude', llmModel: 'claude-sonnet-5-5', startedAt: T0, updatedAt: T0 } });
+  return w;
+}
+/** A task the creator worker owns and made, waiting for the matcher; `reserved` = made with match now. */
+const queued = (reserved: boolean, extra: Record<string, unknown> = {}) =>
+  db.agentTask.create({
+    data: { appId: app.id, title: 'Queued', ownerWorkerId: creator.id, createdByWorkerId: creator.id, status: 'pending', matchPending: reserved, createdAt: T0, requirements: { role: 'reviewer' }, ...extra },
+  });
+const matchedPayload = async (taskId: string) => (await db.agentTeamEvent.findFirstOrThrow({ where: { taskId, type: 'assignment.matched' } })).payload as Record<string, unknown>;
+
+it('the create-time attempt names the creator in the payload, beside the assignee', async () => {
+  const t = await queued(true);
+  expect(await matchTaskNow(db, t.id, new Date())).toBeNull();
+  expect(await matchedPayload(t.id)).toMatchObject({ assignee: { workerId: assignee.id }, answeredWorkerId: creator.id });
+});
+
+it('the batch create-time attempt (in a transaction) names the creator too', async () => {
+  const t = await queued(true);
+  const out = await db.$transaction((tx) => matchTaskNowInTx(tx, t.id, new Date(), new Set(), new Set([assignee.id])));
+  expect('workerId' in out).toBe(true);
+  expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
+});
+
+it('a task made by a person has no worker to name: no field', async () => {
+  const t = await queued(true, { createdByWorkerId: null, createdBy: user.id });
+  await matchTaskNow(db, t.id, new Date());
+  expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
+});
+
+it('the recovery sweep answers no create call: no field', async () => {
+  const t = await queued(true);
+  expect(await recoverInterruptedMatches(db, new Date(T0.getTime() + BOUND))).toBe(1);
+  expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
+});
+
+it('the periodic matcher (a task queued without match now) answers no create call: no field', async () => {
+  const t = await queued(false);
+  expect((await matchQueuedTasks(db, new Date(T0.getTime() + BOUND), { appId: app.id })).map((m) => m.taskId)).toEqual([t.id]);
+  expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
+});

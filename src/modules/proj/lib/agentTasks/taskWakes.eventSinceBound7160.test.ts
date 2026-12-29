@@ -212,7 +212,9 @@ async function eventScans(sql: Prisma.Sql): Promise<Array<{ readPerPass: number;
   const plan = (row!['QUERY PLAN'] as Array<{ Plan: PlanNode }>)[0]!.Plan;
   const scans: PlanNode[] = [];
   const walk = (n: PlanNode) => {
-    if (n['Relation Name'] === 'agent_team_events') scans.push(n);
+    // The event scan is the statement's `e`. #9339's own-task check reads the ONE task's later events through `x` (by task_id,
+    // a few rows, and only for a subscription with `ownTasksOnly`); it is not a read of the App's history, so it is not judged here.
+    if (n['Relation Name'] === 'agent_team_events' && n.Alias === 'e') scans.push(n);
     for (const c of n.Plans ?? []) walk(c);
   };
   walk(plan);
@@ -224,7 +226,7 @@ async function eventScans(sql: Prisma.Sql): Promise<Array<{ readPerPass: number;
   }));
 }
 type PlanNode = {
-  'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Index Recheck'?: number;
+  'Relation Name'?: string; Alias?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Index Recheck'?: number;
   'Index Cond'?: string; 'Recheck Cond'?: string; Filter?: string; Plans?: PlanNode[];
 };
 

@@ -918,7 +918,9 @@ async function tryAssignInTx(
   if (readAt) readAt.at = await decisionClock(tx);
   await appendTaskEvent(tx, {
     appId: task.appId, taskId: task.id, actor: PLATFORM_ACTOR, createdAt: now,
-    event: { type: 'assignment.matched', assignee: { workerId }, family, closeSessionWhenDone: task.closeSessionWhenDone },
+    // #9339: only the create-time attempt (match now, no sweep claim) answers a caller, and the caller it answers is the task's creator.
+    event: { type: 'assignment.matched', assignee: { workerId }, family, closeSessionWhenDone: task.closeSessionWhenDone,
+      ...(matchNow && claim === undefined && task.createdByWorkerId ? { answeredWorkerId: task.createdByWorkerId } : {}) },
   });
   return 'assigned';
 }

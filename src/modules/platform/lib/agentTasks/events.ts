@@ -180,7 +180,11 @@ export type TaskEventPayload =
   | { type: 'task.parked' }
   | { type: 'task.ready' }
   | { type: 'assignment.queued' }
-  | { type: 'assignment.matched'; assignee: { workerId: string }; family: string; closeSessionWhenDone: boolean };
+  /**
+   * `answeredWorkerId` (#9339, optional): the worker whose create call was answered with this match, set only by the create-time
+   * attempt. A ticker that wakes a task's owner on a match (`eventOwnTasksOnly`) skips a match its owner was already told of.
+   */
+  | { type: 'assignment.matched'; assignee: { workerId: string }; family: string; closeSessionWhenDone: boolean; answeredWorkerId?: string };
 
 /** The event actor for the current request: `userId` from the credential, Worker / Agent from #1610. */
 export function eventActor(userId: string | null | undefined): EventActor {
@@ -267,7 +271,7 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'assignment.queued':
       return {};
     case 'assignment.matched':
-      return { assignee: partyJson(e.assignee), family: e.family, closeSessionWhenDone: e.closeSessionWhenDone };
+      return { assignee: partyJson(e.assignee), family: e.family, closeSessionWhenDone: e.closeSessionWhenDone, ...(e.answeredWorkerId ? { answeredWorkerId: e.answeredWorkerId } : {}) };
   }
 }
 

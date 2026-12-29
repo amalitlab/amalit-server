@@ -171,7 +171,7 @@ export async function renderTicker(t: Row, ctx: Context): Promise<string> {
   return [
     `- ${t.name} · ${urn ?? t.id} · every ${t.cadenceSeconds}s · ${t.enabled ? 'enabled' : 'disabled'} · relevance ${t.relevance}· reasons ${(t.reasons as string[]).map((x) => x.toLowerCase().replace(/_/g, '-')).join('+')}`,
     `  code ${t.tickCode} · ${registerLoc ? 'register task loc ' + registerLoc : 'no register entry you can read'}`,
-    ...(t.eventReasons?.length ? [`  event reasons ${(t.eventReasons as string[]).join(', ')}${t.eventTag ? ` · tag ${t.eventTag}` : ''}${t.eventAssigneeRole ? ` · assignee role ${t.eventAssigneeRole}` : ''}`] : []),
+    ...(t.eventReasons?.length ? [`  event reasons ${(t.eventReasons as string[]).join(', ')}${t.eventTag ? ` · tag ${t.eventTag}` : ''}${t.eventAssigneeRole ? ` · assignee role ${t.eventAssigneeRole}` : ''}${t.eventOwnTasksOnly ? ' · only tasks the subscriber owns' : ''}`] : []),
     `  anchor ${iso(t.anchorAt)}${quiet ? ` · ${quiet}` : ''}${readable.length ? ` · ${readable.length} channel(s)` : ''}`,
     `  owner ${ownerLabel(owner)} · subscribers: ${names.length ? names.join(', ') : 'none'}${subs.hasNextPage ? ' (more)' : ''}`,
   ].join('\n');
@@ -615,6 +615,7 @@ const SHAPE_HADRON_TICKER_CREATE = {
   eventReasons: z.array(z.string()).optional().describe('#6311: task and assignment event codes that wake every subscribed worker once per event, each task:<type> or assignment:<type> (task:finished, task:edited, task:waiting.set, assignment:matched, ...; every task event type and the two assignment types, nothing else). Same resolver and rules as GraphQL eventReasons: absent keeps the current ones, [] removes them. A ticker may carry event codes alone. The nudge names the task and the event type, never the event text, and only to a caller who may read the App\'s tasks.'),
   eventTag: z.string().optional().describe('#6311: with eventReasons, only a task carrying this tag wakes (exact, 1 to 64 characters).'),
   eventAssigneeRole: z.string().optional().describe('#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive, 1 to 64 characters).'),
+  eventOwnTasksOnly: z.boolean().optional().describe('#9339: only with eventReasons of exactly [assignment:matched]: wake a subscriber only for a task it owns that the matcher gave to another worker, while that assignment stands and the owner has not acted on it. Dropping it (false) admits every task.'),
   enabled: z.boolean().optional().describe('Default true.'),
   session: SESSION_WRITE,
 };
@@ -634,6 +635,7 @@ const SHAPE_HADRON_TICKER_UPDATE = {
   eventReasons: z.array(z.string()).optional().describe('#6311: task and assignment event codes that wake every subscribed worker once per event, each task:<type> or assignment:<type> (task:finished, task:edited, task:waiting.set, assignment:matched, ...; every task event type and the two assignment types, nothing else). Same resolver and rules as GraphQL eventReasons: absent keeps the current ones, [] removes them. A ticker may carry event codes alone. The nudge names the task and the event type, never the event text, and only to a caller who may read the App\'s tasks.'),
   eventTag: z.string().optional().describe('#6311: with eventReasons, only a task carrying this tag wakes (exact, 1 to 64 characters).'),
   eventAssigneeRole: z.string().optional().describe('#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive, 1 to 64 characters).'),
+  eventOwnTasksOnly: z.boolean().optional().describe('#9339: only with eventReasons of exactly [assignment:matched]: wake a subscriber only for a task it owns that the matcher gave to another worker, while that assignment stands and the owner has not acted on it. Dropping it (false) admits every task.'),
   clearEventTag: z.boolean().optional().describe('#6311: remove the tag limit.'),
   clearEventAssigneeRole: z.boolean().optional().describe('#6311: remove the role limit.'),
   enabled: z.boolean().optional(),
