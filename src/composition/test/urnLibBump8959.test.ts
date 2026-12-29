@@ -20,6 +20,7 @@ import { SecretNotFoundError } from '../../shared/lib/entityRef/errors.js';
 import { normalizeHandle, userHandleRoot } from '../../modules/auth/lib/userHandle.js';
 import { validateOrgRoot } from '../../modules/auth/lib/org/orgRoot.js';
 import { validateKeepingHeldTmp } from '../../modules/auth/lib/principal/heldTmpRoot.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { encryptToken } from '../../shared/lib/tokenCrypto.js';
 
 const failureOf = (fn: () => unknown): unknown => { try { fn(); } catch (e) { return e; } return null; };
@@ -163,5 +164,19 @@ describe('#8959 a held tmp- name', () => {
     expect(failureOf(() => validateKeepingHeldTmp(validateOrgSlug, 'TMP-Old.com', 'TMP-Old.com'))).toBeInstanceOf(UrnParseError);
     expect(failureOf(() => validateKeepingHeldTmp(validateOrgSlug, 'hrn', 'hrn'))).toBeInstanceOf(UrnParseError);
     expect(failureOf(() => validateKeepingHeldTmp(validateOrgSlug, 'tmp-', 'tmp-'))).toBeInstanceOf(UrnParseError);
+  });
+});
+
+describe('#8959 QANX = no: query.user(ref) still accepts a padded reference', () => {
+  beforeEach(async () => { await cleanDb(db); });
+
+  it('a handle or user URN padded with white space resolves, as before the bump; a padded unknown handle is still null', async () => {
+    const user = await db.user.create({ data: { id: generateId(), handle: 'padded-one', roles: ['READER'] } });
+    const ctx = { db, userId: user.id, roles: ['ADMIN'] } as never;
+    const Q = resolvers.Query as unknown as Record<string, (...a: unknown[]) => Promise<{ id: string } | null>>;
+    for (const ref of ['  padded-one  ', 'padded-one ', '\tpadded-one\n', '  hrn:user:padded-one  ', `  ${user.id}  `]) {
+      expect((await Q.user!({}, { ref }, ctx))?.id, JSON.stringify(ref)).toBe(user.id);
+    }
+    expect(await Q.user!({}, { ref: '  nobody-here  ' }, ctx)).toBeNull();
   });
 });

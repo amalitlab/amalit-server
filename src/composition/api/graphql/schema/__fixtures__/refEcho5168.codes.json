@@ -351,7 +351,7 @@
   "query.session(id) padded": "NO_ERROR",
   "query.session(id) well-formed": "NO_ERROR",
   "query.user(ref) bare": "NO_ERROR",
-  "query.user(ref) padded": "URN_NOT_QUALIFIED",
+  "query.user(ref) padded": "NO_ERROR",
   "query.user(ref) well-formed": "URN_NOT_QUALIFIED",
   "query.impersonationSession(ref) bare": "NO_ERROR",
   "query.impersonationSession(ref) padded": "NO_ERROR",
