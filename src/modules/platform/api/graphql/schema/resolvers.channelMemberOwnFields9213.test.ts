@@ -144,7 +144,7 @@ describe('#9213 every mutation answer that returns a membership', () => {
   });
 
   it('LOCAL F1: a Worker caller does not see another Worker\'s row, and a caller with no identity sees nothing', async () => {
-    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: workerA.agentId, name: 'Bo', slug: 'bo' } });
+    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId, name: 'Bo', slug: 'bo' } });
     const rowA = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
     const rowB = await M.addChannelMember({}, { channelRef: pc.id, workerRef: other.id, notify: 'NONE' }, ctx(owner.id));
     const asA = { ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as unknown as Context;
