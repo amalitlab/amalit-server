@@ -56,7 +56,7 @@ const NOT_FOUND = { code: 'SESSION_NOT_FOUND', message: 'Session not found' };
 /** An open session of a worker; `launched` is the host that started it for the platform. */
 async function session(worker: { id: string }, launched: string | null, extra: Record<string, unknown> = {}) {
   return db.session.create({
-    data: { id: generateId(), type: 'DEVELOPER', appId, workerId: worker.id, userId: holderId, agentId, tool: 'claude-code', launchHostId: launched, ...extra },
+    data: { id: generateId(), type: 'DEVELOPER', appId, workerId: worker.id, userId: holderId, agentId, tool: 'claude-code', ...(launched ? { launchHostId: launched, launchOperationId: generateId(), launchIssuedBy: 'platform' } : {}), ...extra },
   });
 }
 const read = (id: string) => db.session.findUniqueOrThrow({ where: { id } });
@@ -218,8 +218,9 @@ describe('#9336 which sessions a host may report', () => {
     const otherHosts = await session(kit, 'orca2');
     const ended = await session(ada, 'orca1', { endedAt: new Date() });
     const deleted = await session(ada, 'orca1', { deletedAt: new Date() });
-    const unbound = await db.session.create({ data: { id: generateId(), type: 'DEVELOPER', appId, userId: holderId, launchHostId: 'orca1' } });
-    const elsewhere = await session(kit, 'orca1', { appId: otherAppId, workerId: null });
+    const unbound = await db.session.create({ data: { id: generateId(), type: 'DEVELOPER', appId, userId: holderId } });
+    const zed = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: otherAppId, agentId, name: 'Zed', slug: 'zed' } });
+    const elsewhere = await session(zed, 'orca1', { appId: otherAppId });
     for (const sessionId of [generateId(), otherHosts.id, ended.id, deleted.id, unbound.id, elsewhere.id]) {
       expect(await refusal(report(orca1, { sessionId }))).toEqual(NOT_FOUND);
     }
