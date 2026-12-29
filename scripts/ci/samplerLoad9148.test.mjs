@@ -3,6 +3,10 @@
 // not shown. This pins that both loops carry /proc/loadavg and a short vmstat (its `st` column is CPU stolen by the host), and
 // that what they add to a public log is small and holds numbers and column names only (nothing secret). The commands are run, so a
 // mistyped one fails here and not in a shard.
+// #9241: every line of the sampler section of the step's run text is judged, not only the loop body. Accepted limit: the section
+// ends at the first line that is the EXIT trap, so a later duplicate of that line is not judged (it is outside the sampler).
+// #9302: the step's other keys are judged too (shell, env, working-directory, anything else), because a key outside the run text
+// (`shell: bash -x`) changes what the public log prints without touching a line of it. The key set and every value are exact.
 import { test, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -23,7 +27,7 @@ for (const [job, def] of Object.entries(wf.jobs)) {
     const line = step.run.split('\n').find((l) => /echo "\[sampler\] \$\(date/.test(l));
     if (line) {
       samplers.push({ job, line: line.trim() });
-      steps.push({ job, text: step.run });
+      steps.push({ job, text: step.run, step });
     }
   }
 }
@@ -77,6 +81,54 @@ function samplerSectionProblems(text) {
   });
   return problems;
 }
+/**
+ * #9302: the sampler step's keys other than `run`, exactly as test.yml has them in each lane. The set of keys is exact (an unknown
+ * key fails, and so does a missing one) and so is every value, `env` included. `shell` and `working-directory` are absent on purpose:
+ * the default shell is the one the run text was judged for.
+ */
+const ENV = {
+  AMALIT_TEST_MAX_WORKERS: "${{ github.event.repository.private && '2' || '3' }}",
+  VITEST_TIMEOUT_ARGS: "${{ github.event.repository.private && '--testTimeout=30000 --hookTimeout=60000' || '' }}",
+  WATCHDOG_MINUTES: '40',
+  WATCHDOG_STEP_TIMEOUT_MINUTES: '45',
+};
+const EXPECTED_STEP_KEYS = {
+  'test-shard': {
+    name: 'Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})',
+    id: 'suite',
+    if: '${{ !(github.event.repository.private && matrix.pg == 16) }}',
+    'timeout-minutes': 45,
+    env: ENV,
+  },
+  'test-related': {
+    name: 'Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG17)',
+    id: 'suite',
+    'timeout-minutes': 45,
+    env: ENV,
+  },
+};
+/** The canonical text of a value: objects with their keys sorted, so only content (not key order) is compared. */
+const canon = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+/** What is wrong with a sampler step's keys other than `run`: an empty list when they are exactly the expected ones. */
+function stepKeyProblems(job, step) {
+  const { run: _run, ...keys } = step;
+  const want = EXPECTED_STEP_KEYS[job];
+  if (!want) return [`${job}: no expected keys for this job`];
+  const problems = [];
+  for (const k of Object.keys(keys)) if (!(k in want)) problems.push(`${job}: unexpected key: ${k}`);
+  for (const [k, v] of Object.entries(want)) {
+    if (!(k in keys)) problems.push(`${job}: missing key: ${k}`);
+    else if (canon(keys[k]) !== canon(v)) problems.push(`${job}: key ${k} changed`);
+  }
+  return problems;
+}
+/** What is wrong with the `defaults` keys of a parsed workflow: none may exist on it or on a job that holds a sampler. */
+function defaultsProblems(workflow) {
+  const problems = [];
+  if ('defaults' in workflow) problems.push('the workflow has defaults');
+  for (const { job } of steps) if ('defaults' in workflow.jobs[job]) problems.push(`${job}: the job has defaults`);
+  return problems;
+}
 const run = (command) => spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 25_000 });
 
 test('the samplers this file judges are the two test lanes', () => {
@@ -117,6 +169,39 @@ test.each(Object.keys(EVASIONS))('a mutated sampler step with env | head -3 %s f
     expect(mutated, `${job}: the mutation changed nothing`).not.toBe(text);
     expect(samplerSectionProblems(mutated), job).not.toEqual([]);
   }
+});
+
+test('the sampler step carries exactly the expected keys besides run, and no shell or defaults changes it (#9302)', () => {
+  for (const { job, step } of steps) expect(stepKeyProblems(job, step), job).toEqual([]);
+  // A default shell set for the whole workflow or a whole job (defaults.run.shell) reaches the step as `shell` would.
+  expect(defaultsProblems(wf), 'defaults').toEqual([]);
+});
+test('a default shell on the workflow or on a sampler job fails the defaults check', () => {
+  const deflt = { run: { shell: 'bash -x {0}' } };
+  expect(defaultsProblems({ ...wf, defaults: deflt })).not.toEqual([]);
+  for (const { job } of steps) expect(defaultsProblems({ ...wf, jobs: { ...wf.jobs, [job]: { ...wf.jobs[job], defaults: deflt } } }), job).not.toEqual([]);
+});
+
+// #9302: the same check on mutated copies of the real parsed step; each adds or changes one key and must fail.
+const KEY_MUTATIONS = {
+  'shell: bash -x': (step) => ({ ...step, shell: 'bash -x' }),
+  'a working-directory': (step) => ({ ...step, 'working-directory': '/' }),
+  'an extra env entry': (step) => ({ ...step, env: { ...step.env, BASH_XTRACEFD: '1' } }),
+  'a changed env value': (step) => ({ ...step, env: { ...step.env, WATCHDOG_MINUTES: '400' } }),
+  'a removed env entry': (step) => ({ ...step, env: Object.fromEntries(Object.entries(step.env).filter(([k]) => k !== 'WATCHDOG_MINUTES')) }),
+  'an unknown key': (step) => ({ ...step, 'continue-on-error': true }),
+  'a removed key (id)': ({ id: _id, ...step }) => step,
+  'a changed timeout-minutes': (step) => ({ ...step, 'timeout-minutes': 450 }),
+};
+test.each(Object.keys(KEY_MUTATIONS))('a sampler step with %s fails the key check', (what) => {
+  for (const { job, step } of steps) {
+    const mutated = KEY_MUTATIONS[what](step);
+    expect(canon(mutated), `${job}: the mutation changed nothing`).not.toBe(canon(step));
+    expect(stepKeyProblems(job, mutated), job).not.toEqual([]);
+  }
+});
+test('the unchanged step passes the same check the mutations fail', () => {
+  for (const { job, step } of steps) expect(stepKeyProblems(job, { ...step }), job).toEqual([]);
 });
 
 test('the load commands run, and what they print is few lines, small, and numbers and column names only', () => {
