@@ -7,7 +7,7 @@
  *   credential; no App key, run, impersonation or worker session bound at init or per request, and no refused
  *   binding). Every other caller is served no held key of a `personal` memory.
  *
- * `sessionKeyPublishers6909.test.ts` scans the source: `publishUser(` is called here and in `requestActor.ts` only.
+ * `encryptedPersonal6909.test.ts` (composition) scans the source: `publishUser(` is called here and in `requestActor.ts` only.
  */
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { publishKeyOwner, publishUser } from '../../../../shared/lib/requestActor.js';

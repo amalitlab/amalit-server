@@ -190,7 +190,7 @@ export class SessionKeyCache {
    * a time, outside any request. The key turns the asset's stored object path into the plain one; no plaintext content
    * is produced. For a `personal` memory it is served without the request's caller and WITHOUT touching the idle clock,
    * so a sweep never keeps an idle owner's key alive; for `private` it is today's lookup. Any other caller is a bypass of
-   * the owner rule: `sessionKeyServerWork6909.test.ts` scans the source and allows these four files only.
+   * the owner rule: `encryptedPersonal6909.test.ts` (composition) scans the source and allows these four files only.
    */
   keyForServerWork(memoryId: string): EncryptionKey | null {
     const entry = this.byMemory.get(memoryId);

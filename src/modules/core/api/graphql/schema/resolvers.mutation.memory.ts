@@ -87,6 +87,7 @@ import {
 } from '../../../../../shared/lib/requestOperationKey.js';
 import { getRequestKey, requestKeyStorage, takeRequestFirstEncryption } from '../../../lib/requestKeys.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
+import { actsAsThemselves } from '../../../lib/auth/granteeShareAccess.js';
 import {
   generateKdfSalt,
   deriveDataKeyFromPassphrase,
@@ -362,6 +363,8 @@ const PREFIXED_OR_HIERARCHICAL_SLUG = new RegExp(`^(?:${ANY_SCHEME_PATTERN}|memo
 
 /** #6909 (cor:sec:040:02): the classes that may be encrypted. QON A supersedes D-2026-07-06-B's private-only rule. */
 const isEncryptableClass = (memoryClass: string): boolean => memoryClass === 'private' || memoryClass === 'personal';
+/** #6909: only the owner acting as themselves encrypts a `personal` memory (the caller its key is served to). */
+const PERSONAL_ENCRYPT_REFUSAL = 'Only the owner, signed in as themselves, may encrypt a personal memory.';
 const ENCRYPTABLE_CLASS_REFUSAL = "Only class='private' or class='personal' memories support encryption (cor:sec:040:02).";
 
 /** #6909: no Git mirror binding is attached to an encrypted `personal` memory (it would never be cleaned). */
@@ -2419,6 +2422,12 @@ export const memoryMutations = {
             extensions: { code: 'FORBIDDEN' },
           });
         }
+        // #6909 (cor:sec:040:02): a `personal` memory's key is served only to its owner acting as themselves, so only they
+        // encrypt it: an App key carrying the owner's session, a run, a Worker session or an impersonation is refused,
+        // as it would be refused the key it set.
+        if (memory.class === 'personal' && !actsAsThemselves(ctx)) {
+          throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+        }
       });
       // Class gate (cor:sec:040:02): only `private` and `personal` encrypt. #6909 part 1: Holger's QON A (2026-12-16,
       // D-2026-12-16-R8) SUPERSEDES D-2026-07-06-B's "'private' is the ONLY encryptable class": a `personal` memory may be
@@ -2577,6 +2586,9 @@ export const memoryMutations = {
               !(appCompletionOnly && current.appId === ctx.appId && current.userId === memory.userId &&
                 current.class === 'private' && current.isEncrypted))) {
             throw new GraphQLError('Only the memory owner may encrypt it.', { extensions: { code: 'FORBIDDEN' } });
+          }
+          if (current.class === 'personal' && !actsAsThemselves(ctx)) {
+            throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
           }
         });
         if (!current || !isEncryptableClass(current.class) || !current.isEncrypted || !current.keyVerifier ||
