@@ -14,7 +14,10 @@ export function trackBackgroundWork<T>(work: Promise<T>): Promise<T> {
   return work;
 }
 
-/** Resolves once every registered piece of work has settled, including work registered while waiting. Never rejects. */
+/**
+ * Resolves once every registered piece of work has settled, including work registered while waiting. Never rejects.
+ * For a test (or a caller about to swap the client): it is NOT a shutdown drain, and the server does not call it on exit.
+ */
 export async function backgroundWorkSettled(): Promise<void> {
   while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
 }

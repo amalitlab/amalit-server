@@ -26,6 +26,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.automationTeamSnapshotGrant.id': 'an automation team-snapshot grant row; no URN or resolver (not the grants table resolveGrantRef reads)',
   'Query.hostDesiredState.hostId': "a host's token within its App (what a key's host:operate scope names); no resolver",
   'Query.hostSweepRuns.hostId': "a host's token within its App (what a key's host:operate scope names); no resolver",
+  'Query.hostSweepRunsPage.hostId': "a host's token within its App (what a key's host:operate scope names); no resolver",
   'Query.hostSetup.hostId': "a host's token within its App (what a key's host:operate scope names); no resolver",
   'Query.agentTeamHost.hostId': "#5259: a host's token within its App (what a key's host:operate scope names); no resolver",
   'Query.contextReset.resetId': 'a context reset has no URN or resolver',

@@ -166,6 +166,43 @@ describe('#7160 same answer as main', () => {
   }, 120_000);
 });
 
+describe('#9339 the own-task check reads one task\'s events through the task_id index', () => {
+  it('with ownTasksOnly, the correlated lookup `later` is an index scan on task_id and reads about one task\'s events per candidate', async () => {
+    // 300 tasks owned by W0 and given by the matcher to W1, each with its match and 29 later events of others: 9,000 events. The
+    // later events are by another worker, so every candidate passes the owner conditions and the lookup runs 300 times.
+    const tasks: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      const t = await db.agentTask.create({
+        data: { appId: app.id, title: `Own${i}`, ownerWorkerId: workers[0]!.id, assigneeWorkerId: workers[1]!.id, assignedAt: new Date(T0 - DAY), createdAt: new Date(T0 - 2 * DAY), status: 'pending' },
+        select: { id: true },
+      });
+      tasks.push(t.id);
+    }
+    const data: Prisma.AgentTeamEventCreateManyInput[] = [];
+    tasks.forEach((taskId, i) => {
+      data.push({ id: generateId(), appId: app.id, taskId, type: 'assignment.matched', subjectWorkerId: workers[1]!.id, createdAt: new Date(T0 - DAY + i * 1000),
+        payload: { type: 'assignment.matched', assignee: { workerId: workers[1]!.id }, family: 'f', closeSessionWhenDone: false } });
+      for (let k = 0; k < 29; k++) data.push({ id: generateId(), appId: app.id, taskId, type: 'task.progress', actorWorkerId: workers[2]!.id, payload: {}, createdAt: new Date(T0 - DAY + 60_000 + i * 1000 + k) });
+    });
+    await db.agentTeamEvent.createMany({ data });
+    await db.$executeRawUnsafe('ANALYZE agent_team_events, agent_tasks, workers, worker_delivery_task_events');
+    const spec = [{ workerId: workers[0]!.id, subscriptions: [{ types: ['assignment.matched'], since: new Date(T0 - 3 * DAY), tag: null, assigneeRole: null, ownTasksOnly: true }] }];
+    const sent: Prisma.Sql[] = [];
+    const spy = { $queryRaw: (sql: Prisma.Sql) => { sent.push(sql); return db.$queryRaw(sql); } } as unknown as PrismaClient;
+    const out = await pendingSubscribedEventWakes(spy, app.id, spec);
+    expect((out.get(workers[0]!.id) ?? []).length).toBe(300);
+    const lookups = await eventScans(sent[0]!, 'later', true);
+    for (const scan of lookups) {
+      // The indexes of agent_team_events that lead on task_id today: (task_id, type) (agent_team_events_task_id_type_idx) and the
+      // unique (app_id, task_id, type, episode_start) (agent_team_events_episode_app_uniq, whose app_id and task_id are both equalities here).
+      expect(['agent_team_events_task_id_type_idx', 'agent_team_events_episode_app_uniq'], 'the lookup uses one of the task_id indexes').toContain(scan.index);
+      expect(scan.indexCond, 'the index condition is the task').toMatch(/task_id = /);
+      expect(scan.loops, 'it ran once per candidate').toBeGreaterThan(0);
+      expect(scan.readPerPass, 'one pass reads about one task\'s events').toBeLessThanOrEqual(31);
+    }
+  }, 120_000);
+});
+
 describe('#7160 rows read', () => {
   it('page 1 reads only events at or after the earliest since and of a subscribed type; page 2 none older than its cursor', async () => {
     // 21,000 events over 30 days, 2 in 7 of the subscribed type. One subscriber from 4 days back: 2,800 events in range, 800 of
@@ -207,25 +244,36 @@ describe('#7160 rows read', () => {
  * not summed over loops: a planner may rescan a bounded scan once per outer row (hosted CI did, without statistics), which reads
  * no event outside the bound. On main `since` was only a join filter and the types a semi join, so no scan carried them.
  */
-async function eventScans(sql: Prisma.Sql): Promise<Array<{ readPerPass: number; indexCond: string; conditions: string }>> {
-  const [row] = await db.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
+async function eventScans(sql: Prisma.Sql, alias = 'e', noJoinPlans = false): Promise<Array<{ readPerPass: number; indexCond: string; conditions: string; loops: number; index: string }>> {
+  // `noJoinPlans`: the plan is read inside a transaction with hash joins, merge joins and sequential scans switched off for it, so the
+  // statement can only reach `agent_team_events` through an index and a nested loop. That is what the test asks (is a task_id index
+  // there for the per-task lookup), not which plan the planner would pick at a given row count, which varies with the statistics.
+  const [row] = noJoinPlans
+    ? await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('enable_hashjoin', 'off', true), set_config('enable_mergejoin', 'off', true), set_config('enable_seqscan', 'off', true)`;
+        return tx.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
+      })
+    : await db.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
   const plan = (row!['QUERY PLAN'] as Array<{ Plan: PlanNode }>)[0]!.Plan;
   const scans: PlanNode[] = [];
   const walk = (n: PlanNode) => {
-    if (n['Relation Name'] === 'agent_team_events') scans.push(n);
+    // The event scan is the statement's `e`. #9339's own-task check reads the ONE task's later events through `later`: it is judged on
+    // its own, by alias, in its own test below (a task_id index lookup per candidate row), not as a read of the App's history.
+    if (n['Relation Name'] === 'agent_team_events' && n.Alias !== undefined && new RegExp(`^${alias}(_\\d+)?$`).test(n.Alias)) scans.push(n);
     for (const c of n.Plans ?? []) walk(c);
   };
   walk(plan);
-  expect(scans.length, 'the plan scans agent_team_events').toBeGreaterThan(0);
+  expect(scans.length, `the plan scans agent_team_events as ${alias}`).toBeGreaterThan(0);
   return scans.map((n) => ({
+    loops: n['Actual Loops'], index: n['Index Name'] ?? '(not an index scan)',
     readPerPass: n['Actual Rows'] + (n['Rows Removed by Filter'] ?? 0) + (n['Rows Removed by Index Recheck'] ?? 0),
     indexCond: n['Index Cond'] ?? n['Recheck Cond'] ?? '(none: not an index scan)',
     conditions: [n['Index Cond'], n['Recheck Cond'], n.Filter].filter(Boolean).join(' AND '),
   }));
 }
 type PlanNode = {
-  'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Index Recheck'?: number;
-  'Index Cond'?: string; 'Recheck Cond'?: string; Filter?: string; Plans?: PlanNode[];
+  'Relation Name'?: string; Alias?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Index Recheck'?: number;
+  'Index Cond'?: string; 'Recheck Cond'?: string; 'Index Name'?: string; Filter?: string; Plans?: PlanNode[];
 };
 
 // ---- main 31b0642220's statement, verbatim, as the reference answer ---------------------------------------------------------

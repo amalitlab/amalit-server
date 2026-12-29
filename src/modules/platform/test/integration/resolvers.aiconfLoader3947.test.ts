@@ -62,9 +62,9 @@ async function distinctOwners() {
     const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: `A${i}`, urn: `${org.urn}:app${i}` } });
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: `G${i}`, urn: `${org.urn}:agent${i}`, visibility: 'ORGANIZATION' } });
     out.push(
-      { parent: { name: `c${i}`, ownerType: 'ORGANIZATION', ownerId: org.id }, urn: `hrn:aiconf:${org.urn}:org:c${i}` },
-      { parent: { name: `c${i}`, ownerType: 'APP', ownerId: app.id }, urn: `hrn:aiconf:${org.urn}:app:app${i}:c${i}` },
-      { parent: { name: `c${i}`, ownerType: 'AGENT', ownerId: agent.id }, urn: `hrn:aiconf:${org.urn}:agent:agent${i}:c${i}` },
+      { parent: { name: `c${i}`, ownerType: 'ORGANIZATION', ownerId: org.id }, urn: `ama:aiconf:${org.urn}:org:c${i}` },
+      { parent: { name: `c${i}`, ownerType: 'APP', ownerId: app.id }, urn: `ama:aiconf:${org.urn}:app:app${i}:c${i}` },
+      { parent: { name: `c${i}`, ownerType: 'AGENT', ownerId: agent.id }, urn: `ama:aiconf:${org.urn}:agent:agent${i}:c${i}` },
     );
   }
   return out;
@@ -106,10 +106,10 @@ describe('#3947 item 2 — waves and requests', () => {
     const parent: Parent = { name: 'default', ownerType: 'APP', ownerId: app.id };
     const { c, reads } = countingCtx();
     expect(await Promise.all([T.urn(parent, {}, c), T.urn(parent, {}, c)])).toEqual([
-      `hrn:aiconf:${org.urn}:app:before:default`, `hrn:aiconf:${org.urn}:app:before:default`,
+      `ama:aiconf:${org.urn}:app:before:default`, `ama:aiconf:${org.urn}:app:before:default`,
     ]);
     await db.app.update({ where: { id: app.id }, data: { urn: `${org.urn}:after` } });
-    expect(await T.urn(parent, {}, c)).toBe(`hrn:aiconf:${org.urn}:app:after:default`);
+    expect(await T.urn(parent, {}, c)).toBe(`ama:aiconf:${org.urn}:app:after:default`);
     expect(reads).toEqual({ app: 2 });
   });
 });
@@ -138,12 +138,12 @@ describe('#3947 item 3 — a HADRON_SERVER owner id is always present; only the 
         T.urn({ name: 'mine', ownerType: 'HADRON_SERVER', ownerId: current.id }, {}, c),
         T.urn({ name: 'theirs', ownerType: 'HADRON_SERVER', ownerId: other.id }, {}, c),
         T.urn({ name: 'ghost', ownerType: 'HADRON_SERVER', ownerId: generateId() }, {}, c),
-      ])).toEqual(['hrn:aiconf:server:mine', null, null]);
+      ])).toEqual(['ama:aiconf:server:mine', null, null]);
     } finally {
       spy.mockRestore();
     }
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:mine' }, adminCtx())).toMatchObject({ kind: 'aiconf' });
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:theirs' }, adminCtx())).toBeNull();
-    expect(await Q.resolveUrn(null, { urn: 'hrn:aiconf:server:ghost' }, adminCtx())).toBeNull();
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:mine' }, adminCtx())).toMatchObject({ kind: 'aiconf' });
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:theirs' }, adminCtx())).toBeNull();
+    expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:ghost' }, adminCtx())).toBeNull();
   });
 });

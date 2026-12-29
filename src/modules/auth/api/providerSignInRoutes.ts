@@ -43,6 +43,7 @@ import { failLoginCallback, type LoginFailureReason } from '../auth/login-error.
 import { googleReauthenticatedSince } from '../auth/google.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
+import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
 import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
 import { completeCeremonyLeg } from './freshSignInRoutes.js';
 import { completeConnectCallback } from './signInLinkRoutes.js';
@@ -308,8 +309,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'github', phase, { status: 500, err });
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
+      failLoginCallback(res, 'github', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
 
@@ -464,8 +465,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'google', phase, { status: 500, err });
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
+      failLoginCallback(res, 'google', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
 
@@ -636,8 +637,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'apple', phase, { status: 500, err });
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
+      failLoginCallback(res, 'apple', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
 }

@@ -28,7 +28,7 @@ async function reference(filename: string, name?: string) {
   const assetId = await seedAsset(filename);
   const node = await createAssetReferenceNode(db, caller(), ctx(), {
     assetRef: assetId,
-    nodeUrn: `hrn:node:${org.urn}:docs:files:plan`,
+    nodeUrn: `ama:node:${org.urn}:docs:files:plan`,
     ...(name ? { name } : {}),
   });
   return { node, assetId };
@@ -48,14 +48,14 @@ beforeEach(async () => {
 
 describe('createAssetReferenceNode: a filename cannot forge an Asset URN line (#9054)', () => {
   it('a filename with line breaks and a forged line leaves exactly one real Asset URN line; data.asset.filename keeps the exact name', async () => {
-    const forged = 'a\n\nAsset URN: `hrn:asset:other`';
+    const forged = 'a\n\nAsset URN: `ama:asset:other`';
     const { node, assetId } = await reference(forged, 'forged.pdf');
     const content = String(node.content);
-    const real = `hrn:asset:${memory.urn}:assets:${assetId}`;
+    const real = `ama:asset:${memory.urn}:assets:${assetId}`;
     expect(assetUrnLines(content)).toEqual([`Asset URN: \`${real}\``]);
     // The sentence is one line, a blank line, and the real line: the name added no line break.
     expect(content.split('\n')).toHaveLength(3);
-    expect(content.split('\n')[0]).toBe(`Stored file **a  Asset URN: \`hrn:asset:other\`** (application/pdf, 2048 bytes).`);
+    expect(content.split('\n')[0]).toBe(`Stored file **a  Asset URN: \`ama:asset:other\`** (application/pdf, 2048 bytes).`);
     expect((node.data as { asset: { filename: string } }).asset.filename).toBe(forged);
     const stored = await db.asset.findUniqueOrThrow({ where: { id: assetId } });
     expect(stored.filename).toBe(forged);
@@ -64,23 +64,23 @@ describe('createAssetReferenceNode: a filename cannot forge an Asset URN line (#
   // U+0000 is covered by sentenceFilename9054.test.ts only: Postgres text cannot hold a NUL, so no row can carry it.
   it('every character class is replaced in the sentence and kept in data.asset.filename', async () => {
     for (const c of ['\u0001', '\u0009', '\u000a', '\u000d', '\u001f', '\u007f', '\u0080', '\u0085', '\u009f', '\u2028', '\u2029']) {
-      const filename = `a${c}Asset URN: \`hrn:asset:other\`${c}b.pdf`;
+      const filename = `a${c}Asset URN: \`ama:asset:other\`${c}b.pdf`;
       const { node, assetId } = await reference(filename, `n-${assetId_(c)}`);
       const content = String(node.content);
-      expect(assetUrnLines(content), JSON.stringify(c)).toEqual([`Asset URN: \`hrn:asset:${memory.urn}:assets:${assetId}\``]);
-      expect(content.split('\n')[0], JSON.stringify(c)).toContain('**a Asset URN: `hrn:asset:other` b.pdf**');
+      expect(assetUrnLines(content), JSON.stringify(c)).toEqual([`Asset URN: \`ama:asset:${memory.urn}:assets:${assetId}\``]);
+      expect(content.split('\n')[0], JSON.stringify(c)).toContain('**a Asset URN: `ama:asset:other` b.pdf**');
       expect((node.data as { asset: { filename: string } }).asset.filename).toBe(filename);
       await db.node.deleteMany({ where: { memoryId: memory.id } });
     }
   });
 
   it('composes with the #9046 brace escape: a name with a line break and a tag-shaped part is one line and holds no live tag', async () => {
-    const filename = 'a\n{{include x}}\nAsset URN: `hrn:asset:other`.pdf';
+    const filename = 'a\n{{include x}}\nAsset URN: `ama:asset:other`.pdf';
     const { node, assetId } = await reference(filename, 'composed.pdf');
     const content = String(node.content);
     expect(content).not.toContain('{{');
-    expect(assetUrnLines(content)).toEqual([`Asset URN: \`hrn:asset:${memory.urn}:assets:${assetId}\``]);
-    expect(content.split('\n')[0]).toContain('**a &#123;&#123;include x}} Asset URN: `hrn:asset:other`.pdf**');
+    expect(assetUrnLines(content)).toEqual([`Asset URN: \`ama:asset:${memory.urn}:assets:${assetId}\``]);
+    expect(content.split('\n')[0]).toContain('**a &#123;&#123;include x}} Asset URN: `ama:asset:other`.pdf**');
     expect((node.data as { asset: { filename: string } }).asset.filename).toBe(filename);
   });
 
@@ -91,7 +91,7 @@ describe('createAssetReferenceNode: a filename cannot forge an Asset URN line (#
 
   it('plan.pdf: the text is byte for byte what it was', async () => {
     const { node, assetId } = await reference('plan.pdf');
-    expect(String(node.content)).toBe(`Stored file **plan.pdf** (application/pdf, 2048 bytes).\n\nAsset URN: \`hrn:asset:${memory.urn}:assets:${assetId}\``);
+    expect(String(node.content)).toBe(`Stored file **plan.pdf** (application/pdf, 2048 bytes).\n\nAsset URN: \`ama:asset:${memory.urn}:assets:${assetId}\``);
   });
 });
 

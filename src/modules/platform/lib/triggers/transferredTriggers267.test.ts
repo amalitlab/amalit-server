@@ -74,13 +74,13 @@ async function triggerRows() {
 async function seed() {
   const byId = await addSchedule(LEGACY_ENTRY.replace(LOC, 'flows:renamed'), { entryNodeId: nodeId }); // the entry was renamed: the id still finds it
   const byUrn = await addSchedule(LEGACY_ENTRY); // no entry id (a row never launched since the stamp): the URN finds it
-  const both = await addSchedule(`hrn:node:${SRC}:specs:${LOC}`, { entryNodeId: nodeId }); // id and URN agree: ONE row
+  const both = await addSchedule(`ama:node:${SRC}:specs:${LOC}`, { entryNodeId: nodeId }); // id and URN agree: ONE row
   const hook = await addWebhook(LEGACY_ENTRY, { entryNodeId: nodeId });
   const poll = await addPoll(LEGACY_ENTRY);
   const disabled = await addSchedule(LEGACY_ENTRY, { enabled: false });
   const controls = {
     foreign: await addSchedule(LEGACY_ENTRY, { orgId: foreign.id, appId: appForeign.id }), // another tenant's reference
-    newOwner: await addSchedule(`hrn:node:${DEST}:specs:${LOC}`, { orgId: dest.id, appId: appDest.id, entryNodeId: nodeId }),
+    newOwner: await addSchedule(`ama:node:${DEST}:specs:${LOC}`, { orgId: dest.id, appId: appDest.id, entryNodeId: nodeId }),
     deleted: await addSchedule(LEGACY_ENTRY, { deleted: true }),
     cancelledPoll: await addPoll(LEGACY_ENTRY, { cancelled: true }),
     untransferred: await addSchedule(`urn:node:${SRC}:other:${LOC}`, { entryNodeId: otherNodeId }),

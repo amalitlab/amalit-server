@@ -135,8 +135,8 @@ describe('#4626 item 13 (coverage only): the App-secret URN the proof emits', ()
     if (p.outcome !== 'change') throw new Error('change expected');
     const appUrn = (await db.app.findUniqueOrThrow({ where: { id: appId } })).urn;
     const [root, slug] = appUrn.split(':');
-    expect(p.summary.app).toBe(`hrn:app:${appUrn}`);
-    expect(p.summary.secret).toBe(`hrn:secret:${root}:app:${slug}:canary`);
+    expect(p.summary.app).toBe(`ama:app:${appUrn}`);
+    expect(p.summary.secret).toBe(`ama:secret:${root}:app:${slug}:canary`);
   });
 });
 

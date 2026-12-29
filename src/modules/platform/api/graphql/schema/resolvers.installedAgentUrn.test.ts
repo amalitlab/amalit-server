@@ -2,7 +2,7 @@
  * App.installedAgentUrn — grammar-v2 (#697 Stage 2, D10).
  *
  * An installed agent stays AUTHOR-ROOTED forever: `installedAgentUrn` now returns
- * the installed Agent's own author-rooted v2 URN (`hrn:agent:<author>:<slug>`).
+ * the installed Agent's own author-rooted v2 URN (`ama:agent:<author>:<slug>`).
  * The v1 R2 install chain (`<installing-org>::<app>::<author-org>:<slug>`) is
  * retired — the App's identity no longer appears in the URN. Two same-slug agents
  * from different authors still stay distinct, now at the ROOT (author) atom.
@@ -52,7 +52,7 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
     const app = await makeApp(micromentorOrg.id, micromentorOrg.urn, 'coding-app', agent.id);
 
     // Rooted at the AUTHOR (hadronmemory.com), NOT the installing org.
-    expect(await installedAgentUrn(app)).toBe('hrn:agent:hadronmemory.com:coding-agent');
+    expect(await installedAgentUrn(app)).toBe('ama:agent:hadronmemory.com:coding-agent');
   });
 
   it('two same-slug agents from different authors stay distinct at the author root', async () => {
@@ -71,8 +71,8 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
     const updatedApp = await db.app.findUniqueOrThrow({ where: { id: app.id } });
     const withCompetitor = await installedAgentUrn(updatedApp);
 
-    expect(withAmalit).toBe('hrn:agent:hadronmemory.com:coding-agent');
-    expect(withCompetitor).toBe('hrn:agent:competitor.com:coding-agent');
+    expect(withAmalit).toBe('ama:agent:hadronmemory.com:coding-agent');
+    expect(withCompetitor).toBe('ama:agent:competitor.com:coding-agent');
     // Distinct ONLY at the author root atom.
     expect(withAmalit).not.toBe(withCompetitor);
   });
@@ -82,7 +82,7 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
     const agent = await makeAgent(amalitOrg.id, amalitOrg.urn, 'coding-agent');
     const app = await makeApp(amalitOrg.id, amalitOrg.urn, 'coding-app', agent.id);
 
-    expect(await installedAgentUrn(app)).toBe('hrn:agent:hadronmemory.com:coding-agent');
+    expect(await installedAgentUrn(app)).toBe('ama:agent:hadronmemory.com:coding-agent');
   });
 
   it('drops a legacy @ owner sigil on a user-authored agent', async () => {
@@ -95,7 +95,7 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
     });
     const app = await makeApp(org.id, org.urn, 'my-app', agent.id);
 
-    expect(await installedAgentUrn(app)).toBe('hrn:agent:holger:helper');
+    expect(await installedAgentUrn(app)).toBe('ama:agent:holger:helper');
   });
 
   it('returns null when the App has no agent attached (008 orphan path)', async () => {
@@ -113,7 +113,7 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
     const app = await makeApp(micromentorOrg.id, micromentorOrg.urn, 'coding-app', agent.id);
 
     const appWithAgent = { ...app, agent };
-    expect(await installedAgentUrn(appWithAgent)).toBe('hrn:agent:hadronmemory.com:coding-agent');
+    expect(await installedAgentUrn(appWithAgent)).toBe('ama:agent:hadronmemory.com:coding-agent');
   });
 
   it('#520 — fails soft (null + warn) when the agent URN can’t emit v2', async () => {

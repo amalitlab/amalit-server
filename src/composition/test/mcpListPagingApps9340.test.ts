@@ -22,7 +22,7 @@ import { afterEach } from 'vitest';
 afterEach(() => { if (saved === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = saved; });
 
 const pad = (i: number) => String(i).padStart(3, '0');
-const appsOf = (text: string) => [...text.matchAll(/\*\*hrn:app:[^*]*?:(home|away)(\d{3})\*\*/g)].map((m) => `${m[1]}${m[2]}`);
+const appsOf = (text: string) => [...text.matchAll(/\*\*(?:ama|hrn):app:[^*]*?:(home|away)(\d{3})\*\*/g)].map((m) => `${m[1]}${m[2]}`);
 const cutLine = (text: string) => text.split('\n').filter((l) => l.startsWith('[cut]') || l.startsWith('[end]'));
 
 const HOME = 12;

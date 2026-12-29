@@ -79,7 +79,7 @@ describe('agentTask global search (#3945)', () => {
       expect(h.handle).toBe(taskX.handle);
       expect(h.name).toBe('Rotate the zebra keys');
       // #3950: the served task URN (was null until #3878 served it).
-      expect(h.urn).toBe(`hrn:agenttask:${appX.urn}:${taskX.handle.toLowerCase()}`);
+      expect(h.urn).toBe(`ama:agenttask:${appX.urn}:${taskX.handle.toLowerCase()}`);
       expect(h.memoryId).toBeNull();
       expect(h.organizationId).toBe(orgId);
     }
@@ -112,7 +112,7 @@ describe('agentTask global search (#3945)', () => {
   it('a non-participant (including an org member who is not a task actor) gets nothing, like a nonexistent task', async () => {
     const empty = await search(userCtx(participant), 'no-such-thing-xyz');
     for (const u of [orgOnly, stranger]) {
-      for (const q of [taskX.handle, 'zebra', 'hrn:agenttask:x:' + taskX.handle]) {
+      for (const q of [taskX.handle, 'zebra', 'ama:agenttask:x:' + taskX.handle]) {
         const r = await search(userCtx(u), q);
         expect(agentTaskHits(r)).toEqual([]);
         expect(r.total).toBe(0);
@@ -303,7 +303,7 @@ describe('agentTask global search (#3945)', () => {
 
   it('a task id (PK-sniffed) returns no task; a task URN (URN-sniffed) returns it since #3950', async () => {
     expect((await search(userCtx(participant), taskX.id)).hits).toEqual([]);
-    expect((await search(userCtx(participant), `hrn:agenttask:${appX.urn}:${taskX.handle}`)).hits.map((h: any) => h.id)).toEqual([taskX.id]);
+    expect((await search(userCtx(participant), `ama:agenttask:${appX.urn}:${taskX.handle}`)).hits.map((h: any) => h.id)).toEqual([taskX.id]);
   });
 
   it('unrestricted search includes the type and an org narrowing never widens it', async () => {
