@@ -79,4 +79,47 @@ describe.each(SCOPES)('use time, scope %s', (scope) => {
     await grant(nodes[scope].id, s.id);
     expect(await hasBatchGrant(db, workerId, nodes[scope])).toBe(true);
   });
+
+  // #9249 item 2: neither route (no platform role, no organization role, no App membership).
+  it('a signer who manages the App by neither route: not honoured', async () => {
+    const stranger = await user('stranger', []);
+    const contributor = await user('contrib', [], undefined);
+    await db.orgMember.create({ data: { organizationId: orgId, userId: contributor.id, role: 'CONTRIBUTOR' } });
+    for (const s of [stranger, contributor]) await grant(nodes[scope].id, s.id);
+    expect(await hasBatchGrant(db, workerId, nodes[scope])).toBe(false);
+  });
+});
+
+// #9249 item 3: a user-owned App (no organization): its owner manages it in their own right, a platform role never does.
+describe.each(['APP_ROLE', 'WORKER'] as const)('use time, a user-owned App, scope %s', (scope) => {
+  let ownerId: string;
+  beforeEach(async () => {
+    ownerId = (await db.user.create({ data: { handle: 'owner192', roles: [] } })).id;
+    appId = (await db.app.create({ data: { id: generateId(), name: 'U192', urn: 'owner192:app', ownerUserId: ownerId } })).id;
+    agentId = (await db.agent.create({ data: { id: generateId(), name: 'UAg', urn: 'owner192:agent', ownerUserId: ownerId } })).id;
+    await db.appAgent.create({ data: { appId, agentId } });
+    installId = (await db.memory.create({
+      data: { id: generateId(), class: 'system', name: 'uinst', urn: 'owner192:inst', ownerUserId: ownerId, appId, installOfAgentId: agentId, isInstallMemory: true },
+    })).id;
+    workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: 'UW', slug: 'uw192' } })).id;
+    nodes.WORKER = await mkNode(installId, `boot:workers:${workerId}:compiled`);
+    nodes.APP_ROLE = await mkNode(installId, 'boot:compiled');
+  });
+
+  it('its owner: honoured', async () => {
+    const g = await grant(nodes[scope].id, ownerId);
+    expect(await findBatchGrant(db, workerId, nodes[scope])).toBe(g);
+  });
+
+  it('a platform admin who does not own it: not honoured', async () => {
+    const s = await user('plat-u', ['ADMIN']);
+    await grant(nodes[scope].id, s.id);
+    expect(await hasBatchGrant(db, workerId, nodes[scope])).toBe(false);
+  });
+
+  it('a signer who manages it by neither route: not honoured', async () => {
+    const s = await user('stranger-u', []);
+    await grant(nodes[scope].id, s.id);
+    expect(await hasBatchGrant(db, workerId, nodes[scope])).toBe(false);
+  });
 });
