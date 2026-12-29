@@ -26,7 +26,6 @@ async function user() {
 async function share(memoryId: string, granteeId: string, role: 'reader' | 'writer', endsAt: Date | null = null) {
   await db.memoryShare.create({ data: { memoryId, granteeId, grantorId: owner, role, endsAt, createdBy: owner } });
 }
-const holdingOf = (appId: string) => db.memory.findFirstOrThrow({ where: { appId, userId: owner, appMemberHolding: true } });
 
 beforeEach(async () => {
   await cleanDb(db);
