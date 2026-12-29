@@ -175,7 +175,8 @@ describe('#2774 golden projection (requires the en_US.UTF-8 database collation, 
     // line removed the output hashes to the previous baselines (cc1f4791…, 7099c697…).
     const baseline = { abstract: '2c4f6c196f756cc4649b791b03d589f9f028147d2fbbfca17c1561df5b13ce50', all: 'edbcd43e9367301814f047f9aa7006023d7e0cd433e4f5cd2fad73a466279582' };
     // #7852: the server writes `ama:` now, where these baselines hashed `hrn:`. With each `ama:` URN spelled `hrn:` again the
-    // output hashes to the same baselines, so only the scheme moved.
+    // output hashes to the same baselines, so only the scheme moved. This hash cannot see the scheme itself (and the rewrite would
+    // also touch an `ama:` typed into node content): that the output is `ama:` is held by `src/shared/test/urnEmitsAma7852.test.ts`.
     const inPreRenameScheme = result.text.replace(/(?<![A-Za-z0-9_])ama:/g, 'hrn:');
     expect(createHash('sha256').update(inPreRenameScheme).digest('hex'), projectionHashDiagnostic(inPreRenameScheme, projectionBaseline.scopes[scope].fields)).toBe(baseline[scope]);
     expect.soft(result.loads.reduce((n, l) => n + l.endpointBodyBytes, 0)).toBe(0);
