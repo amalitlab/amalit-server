@@ -1,6 +1,7 @@
 {
   "nonEntityTypes": {
     "MergeFieldOutcome": "value",
+    "RenameServer": "value",
     "MergeEntitlementOutcome": "value",
     "MergePreviewBlocker": "value",
     "MergeCredentialEffects": "value",
