@@ -63,7 +63,7 @@ import { memoryVectorIndexFieldResolvers } from './resolvers.memoryVectorIndex.j
 import { memoryRemoteImagesFieldResolvers } from './resolvers.memoryRemoteImages.js';
 import { nodeApprovalFieldResolvers } from './resolvers.nodeApproval.js';
 import { nodeAttributionFieldResolvers } from './resolvers.nodeAttribution.js';
-import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from './resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories, nodeEdgesPage } from './resolvers.nodeBatchEdges.js';
 import { reconciledNodeForParent, resolveNodeRevision } from './resolvers.nodeRevision.js';
 import { signingFieldResolvers } from './resolvers.signing.js';
 import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
@@ -448,6 +448,9 @@ const nodeFields = {
     outgoingEdges: async (n: { id: string; memoryId: string }, _: unknown, ctx: Context, info?: GraphQLResolveInfo) =>
       batchReadEdges(n, ctx, 'out', await outgoingRowsAfterMark(n, ctx, info)),
     incomingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'in'),
+    // #9342: a page of the same list, read for itself (never from `n.outgoingEdges`), by the same predicate.
+    outgoingEdgesPage: (n: { id: string; memoryId: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => nodeEdgesPage(n, ctx, 'out', args),
+    incomingEdgesPage: (n: { id: string; memoryId: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => nodeEdgesPage(n, ctx, 'in', args),
     /** hadron-server#6049 — the node's edge-set freshness marker (0 before any recorded edge write). */
     edgeSetSeq: (n: { id: string }, _: unknown, ctx: Context) => edgeSetMarkFor(n, ctx),
     /**
