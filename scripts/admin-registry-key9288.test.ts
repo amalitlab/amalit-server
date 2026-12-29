@@ -1,6 +1,6 @@
 /** amalit-server#9288 — the key script: retire never touches the signing key; the `.env` load is pinned. */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -34,6 +34,20 @@ describe('#9288 item 1: retire refuses the signing key whatever the keyring hold
     expect(out.join(' ')).toContain('first');
   });
 
+  it('a one-key keyring: the refusal says it is the only key and what to do first (#9316)', async () => {
+    const { first, envWith } = await joined();
+    const { out } = await run(['retire', '--kid', first.kid], envWith([first]), noCall);
+    expect(out.join(' ')).toMatch(/only one/);
+    expect(out.join(' ')).toMatch(/second key/);
+    expect(out.join(' ')).not.toMatch(/Move the new key first/);
+  });
+
+  it('the script loads the registry client only inside the command, after the entry has read .env (#9316)', () => {
+    const source = readFileSync(resolve('scripts/admin-registry-key.ts'), 'utf8');
+    expect(source).not.toMatch(/^import[^\n]*registryClient/m);
+    expect(source).toMatch(/await import\('\.\.\/src\/modules\/fed\/lib\/registryClient\.js'\)/);
+  });
+
   it('a one-key keyring: the registry sees no request and keeps the key active', async () => {
     const { fake, first, envWith } = await joined();
     let calls = 0;
@@ -62,6 +76,8 @@ describe('#9288 item 1: retire refuses the signing key whatever the keyring hold
   });
 });
 
+// Cost, said plainly (#9316): this one starts `tsx` as a child process (about 90 s on a loaded machine, hence its timeout) and needs
+// `node_modules/.bin/tsx` at the repository root. It stays: it is the only test that runs the script as the command line does.
 describe('#9288 item 6: the script loads `.env` from its working directory', () => {
   it('a `.env` in the working directory supplies the settings (a throwaway directory, never the repo\'s)', async () => {
     const { privateJwk, kid } = await generateServerKeyPair();

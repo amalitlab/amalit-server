@@ -12404,11 +12404,11 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
-    can only read it joins with \`canPost\` false. A Worker never joins by itself
-    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
-    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
-    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
+    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
+    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
+    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
+    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
+    keeps the read mark.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
