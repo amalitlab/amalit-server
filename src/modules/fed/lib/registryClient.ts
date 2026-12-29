@@ -23,8 +23,9 @@ export function buildRegistryClient(config: RegistryConfig, fetchImpl?: typeof f
     serverId: config.serverId,
     key: config.keys[0],
     fetch: fetchImpl,
-    // The settings admit `http` for localhost outside production only.
-    allowInsecureHttp: config.url.startsWith('http:'),
+    // The settings admit `http` for localhost outside production only; the builder holds to the same rule, so an http address that is
+    // not localhost is refused by the client even if a caller hands it one (#9316).
+    allowInsecureHttp: new URL(config.url).protocol === 'http:' && new URL(config.url).hostname === 'localhost',
   });
 }
 
