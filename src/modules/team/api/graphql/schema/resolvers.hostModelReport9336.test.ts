@@ -14,6 +14,9 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { serveAgentBootPrompt } from '../../../../platform/test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { lockHostSetup } from '../../../lib/hostOperations/assignments.js';
+import type { Prisma } from '../../../../../generated/prisma/index.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -202,6 +205,85 @@ describe('#9336 the newest information counts (QANZ)', () => {
     await M.resumeSession({}, { input: { session: s.id, llmModel: 'claude-sonnet-5-6' } }, ctx(holderId));
     seen.push(await version(s.id));
     expect(new Set(seen).size).toBe(3);
+  });
+
+  it('a report about the same instant as the one that stands counts', async () => {
+    const s = await session(kit, 'orca1');
+    const at = new Date(Date.now() - 1_000);
+    const first = await report(orca1, { sessionId: s.id, observedAt: at });
+    expect((await report(orca1, { sessionId: s.id, observedAt: at, llmModel: 'claude-haiku-5-5', observedVersion: first.modelReportVersion })).applied).toBe(true);
+  });
+});
+
+/** Takes a lock in a transaction of its own, starts `call`, and once it waits behind that lock runs `then` and commits. */
+async function behind<T>(
+  lock: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  call: () => Promise<T>,
+  then: (tx: Prisma.TransactionClient) => Promise<unknown>,
+): Promise<T> {
+  let pending!: Promise<T>;
+  try {
+    await db.$transaction(async (tx) => {
+      await lock(tx);
+      pending = call();
+      pending.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, await backendPid(tx), 1, 3_000);
+      await then(tx);
+    }, { timeout: 20_000 });
+  } finally {
+    // The call must be over before the test is, also when an assertion above failed: it would run into the next test.
+    await pending?.catch(() => undefined);
+  }
+  return pending;
+}
+const lockWorker = (w: { id: string }) => (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR UPDATE`;
+
+// Longer than the wait for a lock waiter, so a lock that is gone fails its own test and leaves no transaction open behind it.
+describe('#9336 a report judges what stands when it holds its locks', { timeout: 30_000 }, () => {
+  it('a version that moves while the report waits for the session row discards it', async () => {
+    const s = await session(kit, 'orca1');
+    const late = await behind(
+      (tx) => tx.$queryRaw`SELECT id FROM sessions WHERE id = ${s.id} FOR UPDATE`,
+      () => report(orca1, { sessionId: s.id }),
+      (tx) => tx.session.update({ where: { id: s.id }, data: { llmModel: 'claude-sonnet-5-6', modelReportVersion: 'moved' } }),
+    );
+    expect(late).toEqual({ applied: false, modelReportVersion: 'moved' });
+    expect((await read(s.id)).llmModel).toBe('claude-sonnet-5-6');
+  });
+
+  it('takes the worker row before the session row, the order a bind takes them in', async () => {
+    const s = await session(kit, 'orca1');
+    const answer = await behind<{ applied: boolean }>(
+      lockWorker(kit),
+      () => report(orca1, { sessionId: s.id }),
+      // Refused outright (55P03) if the waiting report already holds the session.
+      () => db.$queryRaw`SELECT id FROM sessions WHERE id = ${s.id} FOR UPDATE NOWAIT`,
+    );
+    expect(answer.applied).toBe(true);
+  });
+
+  it('a placement removed while the report waits for the host setup refuses it', async () => {
+    await platformPlacements([kit]);
+    const s = await session(kit, null);
+    const answer = behind(
+      (tx) => lockHostSetup(tx, appId, 'exclusive'),
+      () => report(orca1, { sessionId: s.id }),
+      (tx) => tx.hostWorkerAssignment.deleteMany({ where: { appId, workerId: kit.id } }),
+    );
+    expect(await refusal(answer)).toEqual(NOT_FOUND);
+    expect((await read(s.id)).llmModel).toBeNull();
+  });
+
+  it('a session bound to another worker while the report waits is not written under the first one\'s lock', async () => {
+    const s = await session(kit, 'orca1');
+    const answer = behind(
+      lockWorker(kit),
+      () => report(orca1, { sessionId: s.id }),
+      // On the holder's own connection: a report that held the session here would be a deadlock Postgres ends, not a hang.
+      (tx) => tx.session.update({ where: { id: s.id }, data: { workerId: ada.id } }),
+    );
+    expect(await refusal(answer)).toEqual(NOT_FOUND);
+    expect((await record(ada)).lastUsedModel).toBeNull();
   });
 });
 
