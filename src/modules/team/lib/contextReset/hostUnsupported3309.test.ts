@@ -29,6 +29,10 @@ async function atPhase(phase: string): Promise<Stage> {
     resetId: s.resetId, epoch: 1, checkpointNode: (await f.checkpoint()).id, sessionId: f.session.id, taskId: s.taskId,
   })).refused).toBeNull();
   if (phase === 'checkpointed') return s;
+  if (phase === 'cleared') {
+    expect((await f.step('reportContextResetCleared', { resetId: s.resetId, epoch: 1, process: PROC })).refused).toBeNull();
+    return s;
+  }
   expect((await f.step('authorizeContextResetStop', { resetId: s.resetId, epoch: 1, process: PROC })).refused).toBeNull();
   if (phase === 'stop-granted') return s;
   expect((await f.step('reportContextResetAgentStopped', { resetId: s.resetId, epoch: 1 })).refused).toBeNull();

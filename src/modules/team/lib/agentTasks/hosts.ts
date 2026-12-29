@@ -124,7 +124,7 @@ export async function registerHost(
   input: HostRegistrationInput,
   now = new Date(),
   hooks: RegisterHostHooks = {},
-): Promise<{ registrationId: string; registered: boolean; notAssigned: string[] }> {
+): Promise<{ registrationId: string; registered: boolean; notAssigned: string[]; capabilitiesNotAccepted: string[] }> {
   const hostId = (input.hostId ?? '').trim();
   const label = (input.label ?? '').trim();
   if (!HOST_ID_PATTERN.test(hostId)) {
@@ -227,14 +227,19 @@ export async function registerHost(
               ${nowNaive}::timestamp, ${nowNaive}::timestamp)
       ON CONFLICT (app_id, host_id) DO NOTHING
       RETURNING id`;
-    const [cur] = await tx.$queryRaw<{ id: string; refreshedAt: Date; pollIntervalSeconds: number; lostAt: Date | null }[]>`
-      SELECT id, refreshed_at AS "refreshedAt", poll_interval_seconds AS "pollIntervalSeconds", lost_at AS "lostAt"
+    const [cur] = await tx.$queryRaw<{ id: string; refreshedAt: Date; pollIntervalSeconds: number; lostAt: Date | null; resetContextEnabled: boolean }[]>`
+      SELECT id, refreshed_at AS "refreshedAt", poll_interval_seconds AS "pollIntervalSeconds", lost_at AS "lostAt",
+             reset_context_enabled AS "resetContextEnabled"
       FROM host_registrations WHERE app_id = ${input.appId} AND host_id = ${hostId} FOR UPDATE`;
     const isNew = inserted.length > 0;
     const wasLapsed = !isNew && (cur.lostAt !== null || !isRegistrationLive(cur, now, checkIns));
+    // #9333 (cor:agt:070:01): `worker.reset-context` is carried only while the host's opt-in is on. With it off the registration
+    // still succeeds, without the capability, and the answer names it (a refusal would fail the host's check-ins).
+    const capabilitiesNotAccepted: string[] = cur.resetContextEnabled ? [] : capabilities.filter((c) => c === 'worker.reset-context');
+    const accepted: string[] = capabilities.filter((c) => !capabilitiesNotAccepted.includes(c));
     await tx.hostRegistration.update({
       where: { id: cur.id },
-      data: { label, pollIntervalSeconds: input.pollIntervalSeconds, refreshedAt: now, lostAt: null, capabilities },
+      data: { label, pollIntervalSeconds: input.pollIntervalSeconds, refreshedAt: now, lostAt: null, capabilities: accepted },
     });
     await tx.hostRegistrationWorker.deleteMany({ where: { registrationId: cur.id } });
     if (workers.size) {
@@ -253,7 +258,7 @@ export async function registerHost(
     }
     // #6366 (QGD A): the tasks held on this host's lapse are held no longer; their workers are started again after the commit.
     held = await endEpisodesOfReturnedHost(tx, { appId: input.appId, hostId, now });
-    return { registrationId: cur.id, registered, notAssigned };
+    return { registrationId: cur.id, registered, notAssigned, capabilitiesNotAccepted };
   });
   // After the commit, through launchForAssignment (never throws), so every start guard applies and a failure never undoes the registration.
   try {
