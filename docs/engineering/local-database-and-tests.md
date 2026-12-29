@@ -216,8 +216,9 @@ DATABASE_URL='postgresql://holger@localhost:5432/hadron' pnpm tsx prisma/seed.ts
 psql postgresql://holger@localhost:5432/hadron -v ON_ERROR_STOP=1 -f prisma/post-push.sql
 
 # Restore a PROD snapshot into a SEPARATE local DB (refuses to touch `hadron`).
-# Excludes _prisma_migrations; restores as `holger`. Encrypted columns won't
-# decrypt locally without the prod key — don't copy it. Add --sync to bring the
+# Excludes _prisma_migrations; restores as `holger`. The copy holds no credential
+# that opens another system (see below); it still holds real people's data and the
+# hashes of API keys. Don't copy the prod key here. Add --sync to bring the
 # snapshot up to your working schema.prisma.
 PROD_DATABASE_URL='postgresql://…prod…' pnpm db:dev-from-prod
 
@@ -239,3 +240,33 @@ pnpm admin:mint-token --email you@example.com
 # production needs its own register grant (ops step O2a (5)).
 pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
 ```
+
+**What the restored copy holds (#8364).** Right after the restore, and before `--sync`, `scripts/dev-from-prod-snapshot.sh` runs
+`scripts/dev-from-prod-inert.sql` in one transaction. The copy holds no credential that opens another system, as far as the list and
+its name rule reach.
+
+- **Made inert.** Every column on `scripts/dev-from-prod-credential-columns.tsv` with an action: `null`; `value`, a fixed text, where a
+  constraint demands a value; `random`, a new unique value (the rows stay); `strip-url`, an address a person typed keeps its scheme, host, port and path and loses its
+  user-info, query and fragment (a key can ride in any of them; for the path see "Still unsafe"); `strip-url-path`, the same without the path
+  (`mcp_servers.url`, `webfetch_poll_bindings.url`: hook addresses, bot tokens and a hosted tool's secret segment live there); an address that is
+  not a plain scheme-and-host form once its user-info is stripped (an `@` that could be user-info or query or path text, a `/`, `?` or `#`
+  in the user-info, an `@` left after the user-info strip such as `/@user` in a path, leading whitespace, a host outside letters, digits, `.`, `-` and `_`) is replaced by `https://inert.invalid/`; `empty-array`; `delete-rows`.
+- **Left, with the reason.** A column that holds a name, a flag, a count or data stays and says why on its line. The content and asset
+  bytes of an `is_encrypted` memory are data and stay as restored, and so does free-form Json (`ai_service_configs.params`, `secrets.metadata`,
+  `secret_change_requests.metadata`, `auth_handoff_codes.login_evidence`): no rule reads Json content, so a person who knows of a credential
+  there clears it by hand.
+- **The check.** A column whose name has `encrypt`, `_enc`, `cipher`, `secret`, `token`, `passw`, `private_key`, `key_material`,
+  `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier`, `credential` or `slug` (and is not a `_hash`, `_id`, `_ids`, `_preview`,
+  `_at` or a token count; the exact rule is in the SQL) must be on the list, or the run stops and the copy is dropped. A migration that
+  adds such a column adds a line to the list; `scripts/dev-from-prod-inert.test.ts` fails first. It is a name rule: a credential kept under
+  another name is not found, so a reviewer of a new column reads it.
+- **Left-out tables.** `secret_app_keys`, `secret_versions`, `secret_change_requests` and `secret_root_check` must come back empty, or the run stops.
+- **When the copy is dropped.** Any exit between the restore and the end of the inert step drops it. A hard kill (`SIGKILL`) skips the
+  trap: drop `$TARGET_DB` by hand. The triggers of the listed tables fire during the step, as they do for any update.
+- **Still unsafe.** A key carried in the PATH of an address stays in the
+  three columns that keep it (`hadron_server.url`, `home_assistant_instances.url`, `ai_service_configs.endpoint`: an address by design; the
+  key is a header there). Free-form Json stays too. The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
+  mail or call web addresses with the developer's own settings. Treat it as production-classified.
+- **Manual check of the drop** (the shell path has no automated test): point `PROD_DATABASE_URL` at a scratch database with the schema, add
+  a column such as `ALTER TABLE ai_service_configs ADD COLUMN extra_token text` to it, and run the script; it must stop on that column,
+  exit 1 and leave no `hadron_prod_snapshot` behind.

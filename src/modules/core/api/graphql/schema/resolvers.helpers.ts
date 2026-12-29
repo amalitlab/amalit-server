@@ -1811,7 +1811,8 @@ async function accessibleMemoryIdsBeforeSession(
         // #1217 — one predicate shared with MCP browse/task discovery and both
         // global-search slices. The strict owner of personal/private is userId;
         // ownerUserId is only authoritative for the other classes.
-        ...(memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }),
+        // #9051: inside `AND`, so an `OR` that `scope` may one day carry is narrowed by this arm, not overwritten.
+        AND: [memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }],
       },
       select: { id: true },
     });

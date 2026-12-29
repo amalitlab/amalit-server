@@ -122,6 +122,9 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
       caller.workerCredential?.id
         ? new Set((await (await credentialReach()).sessionCredentialAgentsReached(db, caller.workerCredential.id, agents)).map((agent) => agent.id))
         : new Set<string>(),
+    organizationReached: async ({ db, caller }) =>
+      // hadron-internal#213: as `allows`, a caller with no credential id here reaches no organization (fails closed).
+      caller.workerCredential?.id ? (await credentialReach()).sessionCredentialOrganizationId(db, caller.workerCredential.id) : null,
   },
   readGrantReach: {
     kind: 'any-row',

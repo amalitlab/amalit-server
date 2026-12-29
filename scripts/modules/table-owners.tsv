@@ -217,3 +217,4 @@ HostLapsedEpisode	host_lapsed_episodes	platform	ruled	the host-lapsed alarm's ep
 InstalledModule	installed_modules	auth	ruled	#6899: the record of installed modules; auth is the lowest module that is always present, and shared holds no table (gate, 2026-12-21)
 MemoryRemoteImagesAudit	memory_remote_images_audits	core	follows	
 ChannelMember	channel_members	platform	follows	a participant's membership of a Channel; the Channel and its rules are platform (#8885)
+TriggerDetachment	trigger_detachments	platform	follows	the operator's record of a trigger switched off after its Memory was transferred away (#267); the triggers are platform

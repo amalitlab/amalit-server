@@ -172,8 +172,13 @@ function chatRootBase(
   // loc's own prefixes, never a `startsWith`, so the unescaped-LIKE hazard in
   // `findings:prisma-string-filters-are-unescaped-like` cannot reach a caller
   // value.
-  base.channel = null;
-  base.memory = { channels: { none: { loc: { in: [...ancestorLocs(chatId), chatId] } } } };
+  //
+  // #8890 (#6382 C6a): a chatbot chat is now a Channel of its own kind, `AGENT_CHAT`, so both clauses exclude only the
+  // team Channels (`CHAT`): a chat's own Channel is the chat. Neither may be widened to all kinds again.
+  // Under `NOT`, a key no caller of this base spreads over (`OR` and `AND` are both rewritten below): the root has no team
+  // Channel. A root with no Channel, or with its own `AGENT_CHAT` one, passes.
+  base.NOT = { channel: { is: { kind: 'CHAT' } } };
+  base.memory = { channels: { none: { kind: 'CHAT', loc: { in: [...ancestorLocs(chatId), chatId] } } } };
   // #1641 (Rook's §10 P1 on #1690) — the same reasoning keyed on the node's
   // ROLE: a question or a question log is not a chat. Every operation below
   // writes the picked node outside writeNodeCore (no memory write gate, no

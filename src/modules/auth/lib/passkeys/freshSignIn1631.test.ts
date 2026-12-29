@@ -107,7 +107,11 @@ describe('IdP leg', () => {
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await db.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
-      await tx.$executeRaw`UPDATE fresh_sign_ins SET expires_at = created_at + interval '1 millisecond', signed_in_at = created_at WHERE id = ${id}`;
+      // #9173: back-dated, so no round trip can finish inside the leg (it once expired 1 ms after creation). created_at
+      // moves too, because chk_fresh_sign_in_shape needs expires_at > created_at; signed_in_at stays created_at.
+      await tx.$executeRaw`UPDATE fresh_sign_ins SET (created_at, signed_in_at, expires_at) =
+        (SELECT t - interval '2 seconds', t - interval '2 seconds', t - interval '1 second' FROM (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS t) n)
+        WHERE id = ${id}`;
     });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(false);
   });

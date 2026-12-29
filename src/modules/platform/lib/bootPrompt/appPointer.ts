@@ -24,15 +24,20 @@ type Tx = Prisma.TransactionClient;
  * Runs `write` with the transaction marked as the App-level writer (`hadron.boot_prompt_app_write`, transaction-local), so the
  * expand-safety trigger (prisma/worker-boot-prompt-source-invariants.sql) leaves an APP Worker's source APP when this writes it a
  * different pointer. Without the mark, a pointer change that leaves the source APP is the previous image writing a person's
- * pointer, and reads OWN. The mark is cleared again before this returns, so nothing else in the transaction inherits it.
+ * pointer, and reads OWN. The mark is cleared again once `write` has succeeded, so nothing else in the transaction inherits it. When
+ * `write` throws, the mark is left as it is: the error is the caller's and the transaction is aborted (a statement after it would fail
+ * with 25P02 and replace it); the mark is transaction-local, so the rollback ends it.
+ *
+ * Until the Worker contract slice (W9) drops the trigger, one case stays open: during the expand window the previous image writing a
+ * person's pointer for the very node the App already points to leaves the source APP (`IS DISTINCT FROM` is false for the same node),
+ * and the next App-level change then replaces it. W9 ends it with the trigger. The trigger's own file is carried verbatim by the
+ * 20261228160000 migration, which is why this note lives here (#9243).
  */
 async function asAppPointerWrite<T>(tx: Tx, write: () => Promise<T>): Promise<T> {
   await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', 'on', true)`;
-  try {
-    return await write();
-  } finally {
-    await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', '', true)`;
-  }
+  const result = await write();
+  await tx.$queryRaw`SELECT set_config('hadron.boot_prompt_app_write', '', true)`;
+  return result;
 }
 
 /**

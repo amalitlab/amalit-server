@@ -24,7 +24,7 @@
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { isUserlessRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
 import { isUserHolding } from '../../../core/lib/auth/userHolding.js';
 import { grantLiveSql } from './live.js';
@@ -37,13 +37,8 @@ export const MEMORY_WRITE_ACTION = 'memory.write';
 /** The `prefix` value that opens the whole of every named memory. */
 export const WHOLE_MEMORY = '*';
 
-/**
- * A headless AppRun acting for its App alone: the run client id, an App, and NO user, session or impersonation. A user-backed run
- * carries its user's authority and gains nothing from this grant.
- */
-export function isUserlessRunPrincipal(auth: Pick<AuthContext, 'clientId' | 'userId' | 'appId' | 'sessionId' | 'impersonation'>): boolean {
-  return isRunPrincipal(auth) && !auth.userId && !!auth.appId && !auth.sessionId && !auth.impersonation;
-}
+/** The identity test lives in `auth` since #9109; re-exported for this module's callers. */
+export { isUserlessRunPrincipal };
 
 /** The two values of a `memory.write` grant, parsed; null when the stored shape is not one this action admits. */
 export interface WriteGrantValues { memoryIds: string[]; prefix: string }
@@ -122,7 +117,8 @@ interface WriteGrantRow { id: string; action_values: unknown; issuer_user_id: st
  *  1. the caller is a userless run principal and the write names a destination;
  *  2. a live `memory.write` grant held by THIS App names the memory and its prefix covers the destination loc (rows held FOR SHARE);
  *  3. the App is live and installed, the memory is live, and {@link memoryWriteTargetRefusal} still passes;
- *  4. the node carries no derived INCLUDE edge (a content write would re-derive edges outside the grant);
+ *  4. the node carries no derived INCLUDE edge (a content write would re-derive edges outside the grant), unless the door judges the
+ *     write's include tags itself ({@link WriteDestination.includesJudged}, #9109);
  *  5. the giver of one such grant still counts: erased (cor:acl:140:08), or still manages the memory.
  */
 export async function userlessRunHoldsMemoryWriteGrant(
@@ -159,7 +155,10 @@ export async function userlessRunHoldsMemoryWriteGrant(
   if (!app || app.organization?.deletedAt) return false;
   const memory = await db.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: WRITE_GRANT_TARGET_SELECT });
   if (!memory || memoryWriteTargetRefusal(app, memory) !== null) return false;
-  if (await db.edge.findFirst({ where: { governedKind: 'INCLUDE', source: { memoryId, loc } }, select: { id: true } })) return false;
+  // #9109: a write whose include tags the door judges itself (`includesJudged`: the run's rules, on the locked row, and no new INCLUDE
+  // edge for this run) may touch a page that holds its own tags; any other content write here would re-derive edges outside the grant.
+  if (!destination.includesJudged
+    && await db.edge.findFirst({ where: { governedKind: 'INCLUDE', source: { memoryId, loc } }, select: { id: true } })) return false;
 
   for (const row of covering) if (await giverStillCounts(db, row.issuer_user_id, memoryId)) return true;
   return false;

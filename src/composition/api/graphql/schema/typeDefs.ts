@@ -145,9 +145,10 @@ const restTypeDefs = `#graphql
 
   # ── Spec 049 Phase 4 — Channels (D-2026-09-13-006) ──
 
-  "What kind of feed a Channel is. CHAT today; BLOCKERS / TASKS when built."
+  "What kind of feed a Channel is. CHAT is a team channel; AGENT_CHAT a chatbot chat (#8890), which the team-channel surface never returns."
   enum ChannelKind {
     CHAT
+    AGENT_CHAT
   }
 
   """
@@ -257,11 +258,12 @@ const restTypeDefs = `#graphql
     user: ChannelMemberUser
     "Set for a Worker member; null for a person."
     worker: ChannelMemberWorker
-    notify: ChannelNotify!
+    "The member's own notification setting; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00). A writer may still set another member's."
+    notify: ChannelNotify
     canPost: Boolean!
     active: Boolean!
-    "The read mark: the highest seq this member has seen."
-    lastSeenSeq: Int!
+    "The read mark: the highest seq this member has seen. The member's own only; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00)."
+    lastSeenSeq: Int
     createdAt: DateTime!
   }
 
@@ -1632,7 +1634,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: amalit-grant-signature-v1. It also verifies as the earlier hadron-grant-signature-v1, and as amalit-grant-signature-v2, whose bytes add an attempt line (amalit-server#8365, hrn:node:hadronmemory.com:specs:cor:acl:140:09 v2; new requests move to it in a later release). A row keeps the tag it was signed with, so read the tag from here, never from a constant."
+    "The payload version the signer signs: amalit-grant-signature-v2, whose bytes add the attempt line (amalit-server#8365, hrn:node:hadronmemory.com:specs:cor:acl:140:09 v2). It also verifies as the earlier amalit-grant-signature-v1 and hadron-grant-signature-v1; a row keeps the tag it was signed with, so a request or signature made before a change reports the tag of its time. Read the tag from here, never from a constant."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!

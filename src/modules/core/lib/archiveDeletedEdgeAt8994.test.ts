@@ -61,12 +61,23 @@ describe('archiveDeletedEdgeAt (#8994)', () => {
     const { graph, edge, row } = await fixture();
     const live = await edge('root:r:leaf', null);
     // The occupant read says "deleted" (a read that went stale: the row was restored in between); the row itself is live.
-    const stale = {
-      edge: {
+    // This client is HAND-BUILT and cast through `unknown`: it mirrors `archiveDeletedEdgeAt` only for the two calls it makes
+    // today, `edge.findUnique` and `edge.updateMany` (#9048, follow-up of #9030). If the helper later makes any other call, the
+    // fake must be updated with it: the Proxy below throws on any other client member or `edge` method, so the test fails
+    // loudly instead of the fake silently diverging from the helper.
+    const only = <T extends object>(what: string, members: T): T =>
+      new Proxy(members, {
+        get(target, key, receiver) {
+          if (key in target || typeof key === 'symbol' || key === 'then') return Reflect.get(target, key, receiver);
+          throw new Error(`archiveDeletedEdgeAt called ${what}.${String(key)}, which this hand-built fake does not mirror (update the fake with the helper)`);
+        },
+      });
+    const stale = only('client', {
+      edge: only('edge', {
         findUnique: async () => ({ id: live.id, deletedAt: new Date() }),
         updateMany: db.edge.updateMany.bind(db.edge),
-      },
-    } as unknown as Parameters<typeof archiveDeletedEdgeAt>[0];
+      }),
+    }) as unknown as Parameters<typeof archiveDeletedEdgeAt>[0];
     await expect(archiveDeletedEdgeAt(stale, graph.id, 'root:r:leaf')).resolves.toBeUndefined();
     expect(await row(live.id)).toEqual(live);
   });

@@ -146,6 +146,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     allows: async () => new Set(),
     appsReached: async () => new Set(),
     agentsReached: async () => new Set(),
+    organizationReached: async () => null,
   },
   readGrantReach: {
     kind: 'any-row',

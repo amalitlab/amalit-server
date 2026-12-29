@@ -172,6 +172,11 @@ async function waitPastExpiry(grantId: string): Promise<void> {
   }
   throw new Error('the grant never expired');
 }
+/**
+ * The own budget of a test that waits out a 4 s DB-clock expiry (#9229): the 4 s is the setup margin the wait note above
+ * protects, so it stays, and the 5 s default would leave the work either side of the wait only about 1 s.
+ */
+const EXPIRY_WAIT_BUDGET_MS = 15_000;
 const unconsumedGrantSign = (userId: string) => db.$queryRawUnsafe<Array<{ n: bigint }>>(
   `SELECT count(*) AS n FROM passkey_ceremonies WHERE purpose = 'GRANT_SIGN' AND user_id = $1 AND consumed_at IS NULL`, userId).then((r) => Number(r[0].n));
 
@@ -633,7 +638,7 @@ describe('refusals at completion are judged before any write', () => {
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'SIGNING_REQUEST_ENDED', state: 'EXPIRED' });
     expect((await grantRow(id)).activated_at).toBeNull();
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('Anne P2 (#3805): a grant that expires while the completion waits on the credential lock is EXPIRED, judged after the last lock', async () => {
     const id = generateId();
@@ -660,7 +665,7 @@ describe('refusals at completion are judged before any write', () => {
     expect(row.activated_at).toBeNull();
     const [{ n }] = await db.$queryRawUnsafe<Array<{ n: bigint }>>('SELECT count(*) AS n FROM grant_signatures WHERE grant_id = $1', id);
     expect(Number(n)).toBe(0);
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('the completion judges the grant itself, not only its request: a revoked grant whose request stayed open is STALE', async () => {
     const g = await insertGrant();

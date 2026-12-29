@@ -15,7 +15,7 @@ import type { ImpersonationContext } from '../../../lib/auth/impersonation.js';
 // three credential shapes that gate admits and a merge still refuses (an API key, an App, a session-bound caller). A caller
 // who may not approve is refused FORBIDDEN before the proof is read; MERGE_CONSENT_REQUIRED stays the answer for a problem
 // with the proof or the fresh login. Each non-person shape below carries signed login evidence for a party of the consent,
-// so only the gate stands between it and an approval. #8308: every shape is checked as the source party and as the target.
+// so only the gate stands between it and an approval. #8308: every shape that has a user is checked as the source party and as the target.
 
 beforeEach(() => cleanDb(db));
 
@@ -65,6 +65,8 @@ const NON_PERSON: Shape[] = [
 /** Built when a shape is used, in each test, never once at module load (#8308): its expiry is a minute from the test's own clock. */
 const freshImpersonation = (): ImpersonationContext => ({ sessionId: 'imp', actorUserId: 'admin', orgId: 'org', expiresAt: new Date(Date.now() + 60_000) });
 /** The credential classes approve refused by its own list before #8299 (with MERGE_CONSENT_REQUIRED); now FORBIDDEN, as begin. */
+// `freshImpersonation()` sits behind a getter, so each read of `.extra` makes a new expiry: that holds only while every consumer
+// reads `.extra` inside the test body. Spreading a shape or reading `.extra` at collection time would freeze one value.
 const CREDENTIAL_CLASSES: Shape[] = [
   { label: 'a user API key', extra: { apiKeyId: 'key' } },
   { label: 'an App key', extra: { appId: 'app', appKeyId: 'app-key' } as Partial<AuthRequest> },
