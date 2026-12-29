@@ -56,11 +56,14 @@ describe('myPasskeysPage', () => {
   });
 
   it.each([
-    ['no user', {}, 'UNAUTHENTICATED'],
-    ['an App key, even one acting for the owner', { userId: () => ana, appId: 'some-app' }, 'UNAUTHENTICATED'],
-    ['an impersonation session', { userId: () => ana, impersonation: () => ({ adminUserId: bea }) }, 'FORBIDDEN'],
-  ])('refuses %s with the old field\'s code, before any passkey is read', async (_c, over, code) => {
-    const resolved = Object.fromEntries(Object.entries(over).map(([k, v]) => [k, typeof v === 'function' ? (v as () => unknown)() : v])) as Partial<AuthRequest>;
+    ['no user', 'none', 'UNAUTHENTICATED'],
+    ['an App key, even one acting for the owner', 'appKey', 'UNAUTHENTICATED'],
+    ['an impersonation session', 'impersonation', 'FORBIDDEN'],
+  ] as const)('refuses %s with the old field\'s code, before any passkey is read', async (_c, kind, code) => {
+    // Resolved here, not in the table: `ana` and `bea` are set in `beforeEach`.
+    const resolved: Partial<AuthRequest> = kind === 'none' ? {}
+      : kind === 'appKey' ? { userId: ana, appId: 'some-app' }
+      : { userId: ana, impersonation: { adminUserId: bea } as unknown as AuthRequest['impersonation'] };
     const find = vi.spyOn(db.passkeyCredential, 'findMany');
     const count = vi.spyOn(db.passkeyCredential, 'count');
     await expect(page(ctx(resolved))).rejects.toMatchObject({ extensions: { code } });

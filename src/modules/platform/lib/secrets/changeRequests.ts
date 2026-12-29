@@ -102,7 +102,9 @@ export async function stageSecretChange(tx: Prisma.TransactionClient, ctx: Conte
  return needsPasskey({ requestId: id, ceremonyUrl: secretChangeCeremonyUrl(id) });
 }
 /** An expired request is never presented as live, even before the clearing sweep. */
-export function visibleChange(r: ChangeRequest, now: Date) {
+/** The columns `visibleChange` reads: a caller that selects only these needs no cast to the full row. */
+export type VisibleChangeRow = Pick<ChangeRequest, 'id' | 'state' | 'operation' | 'created_at' | 'expires_at'>;
+export function visibleChange(r: VisibleChangeRow, now: Date) {
  return { id: r.id, state: r.state === 'open' && r.expires_at <= now ? 'expired' : r.state,
   operation: r.operation, createdAt: r.created_at, expiresAt: r.expires_at, ceremonyUrl: secretChangeCeremonyUrl(r.id) };
 }

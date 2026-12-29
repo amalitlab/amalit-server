@@ -785,7 +785,8 @@ export const authTypeDefs = `#graphql
     for an impersonation session), judged before any passkey is read; the same rows in the same order (newest first, id
     last), and the real total, revoked passkeys included (hrn:node:hadronmemory.com:specs:cor:api:120:04).
     \`limit\` defaults to 20 (\`myPasskeys\` has no cut), 0 returns the count only, a negative limit is 0 and a limit over
-    200 is served as 200 (never refused). \`offset\` below 0 is 0. Present only while passkey registration is enabled.
+    200 is served as 200 (never refused). \`offset\` below 0 is 0. Count and rows are two reads, not one snapshot: under a concurrent
+    write to the caller's own passkeys, \`total\` and \`items\` can differ by one. Present only while passkey registration is enabled.
     """
     myPasskeysPage(limit: Int, offset: Int): PasskeyCredentialPage!
     "One action grant by ID - visible to the grantee or an admin of its org; null otherwise (no existence oracle)."
