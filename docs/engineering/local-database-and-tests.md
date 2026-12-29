@@ -216,8 +216,9 @@ DATABASE_URL='postgresql://holger@localhost:5432/hadron' pnpm tsx prisma/seed.ts
 psql postgresql://holger@localhost:5432/hadron -v ON_ERROR_STOP=1 -f prisma/post-push.sql
 
 # Restore a PROD snapshot into a SEPARATE local DB (refuses to touch `hadron`).
-# Excludes _prisma_migrations; restores as `holger`. Encrypted columns won't
-# decrypt locally without the prod key — don't copy it. Add --sync to bring the
+# Excludes _prisma_migrations; restores as `holger`. The copy holds no credential
+# that opens another system (see below); it still holds real people's data and the
+# hashes of API keys. Don't copy the prod key here. Add --sync to bring the
 # snapshot up to your working schema.prisma.
 PROD_DATABASE_URL='postgresql://…prod…' pnpm db:dev-from-prod
 
@@ -239,3 +240,18 @@ pnpm admin:mint-token --email you@example.com
 # production needs its own register grant (ops step O2a (5)).
 pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
 ```
+
+**What the restored copy holds (#8364).** Right after the restore, and before `--sync`, `scripts/dev-from-prod-snapshot.sh` runs
+`scripts/dev-from-prod-inert.sql` in one transaction. Every column that holds a credential is made inert, so the copy holds no
+credential that opens another system, by construction and whatever key the local server runs with. The list is
+`scripts/dev-from-prod-credential-columns.tsv`: each credential-like column (a name with `encrypt`, `_enc`, `cipher`, `secret`,
+`token`, `passw`, `private_key`, `key_material`, `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier` or `credential`, not ending in
+`_hash`, `_id`, `_ids`, `_preview` or `_at`, and no token count) is either *made inert* (`null`; `value`, a fixed text, where a constraint
+demands a value; `random`, a new unique value; `delete-rows`) or *left*, with the reason. A column on neither list stops the run, and the
+copy is dropped: a new migration that adds such a column must add a line to the list (`scripts/dev-from-prod-inert.test.ts` fails
+first). The rule is a name rule: a credential kept under another name is not found, so a reviewer of a new column reads it. The tables the
+dump leaves out (`secret_app_keys`, `secret_versions`, `secret_change_requests`, `secret_root_check`) must come back empty, or the run
+stops. The content and asset bytes of an `is_encrypted` memory are data and stay as restored. Any exit between the restore and the end of
+that step drops the copy. Still true of the copy: real addresses and due jobs, so a server started on it can mail or call web addresses
+with the developer's own settings.
+
