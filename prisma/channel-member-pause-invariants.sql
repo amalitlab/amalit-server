@@ -17,3 +17,9 @@ END $$;
 DROP TRIGGER IF EXISTS channel_member_pause_record ON channel_members;
 CREATE TRIGGER channel_member_pause_record BEFORE INSERT OR UPDATE ON channel_members
 FOR EACH ROW EXECUTE FUNCTION hadron_channel_member_pause_record();
+
+-- #1162 writer fence: paused_by_worker_id names a Worker, so the channel_members fence (channel-member-invariants.sql) is
+-- re-created with it. This file sorts after channel-member-invariants.sql, so this definition is the one that stands.
+DROP TRIGGER IF EXISTS worker_reference_fence_1162 ON "channel_members";
+CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "channel_members"
+  FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('w:$.worker_id', 'w:$.paused_by_worker_id');
