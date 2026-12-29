@@ -2,6 +2,7 @@ import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -2765,9 +2766,6 @@ export const sessionMutations = {
         if (app.identifyUserMethod === 'SECRET' && !hasSuppliedKey) {
           throw new GraphQLError('A supplied operation key is required in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
-        if (app.identifyUserMethod === 'USER_ID' && hasSuppliedKey) {
-          throw new GraphQLError('An operation key is only accepted in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
-        }
 
         // #2406 / cor:aut:020:02: malformed caller timeouts cannot provision a session.
         assertPositiveSessionTimeout(sessionTimeoutSeconds);
@@ -2778,10 +2776,18 @@ export const sessionMutations = {
         // Resolve user (optional — null means anonymous session)
         let userId: string | null = null;
         if (externalUserId) {
+          // External identity precedes canonical identity. Distinct one-arg
+          // advisory namespace; no path takes it after a holding lock.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([appId, externalUserId])}, 5701))`;
           let user = await tx.user.findFirst({
             where: { externalAppId: appId, externalId: externalUserId, deletedAt: null },
           });
           if (!user) {
+            // A key is accepted outside SECRET mode only for an existing encrypted holding, and a user not known yet has
+            // none: the key gate still answers before the user lookup refusal (#6607) and before any user is created.
+            if (app.identifyUserMethod !== 'SECRET' && hasSuppliedKey) {
+              throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+            }
             if (app.createUserPermission !== 'IMPLICIT') {
               // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
               throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
@@ -2815,72 +2821,26 @@ export const sessionMutations = {
           });
         }
 
-        // Find or lazily provision the user memory for (agent, user)
+        // Canonical holding is keyed by App and owning user, independent of Agent.
         let memoryId: string;
         let memoryIsEncrypted = false;
         if (userId) {
-          const existing = await tx.memory.findFirst({
-            where: { userMemoryOfAgentId: agentId, createdBy: userId, deletedAt: null },
+          const holding = await findOrCreateAppMemberHolding(tx, {
+            appId, userId, agentId, encrypted: app.identifyUserMethod === 'SECRET' && parsedKey !== null,
+            keyVerifier: app.identifyUserMethod === 'SECRET' && parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
-          if (existing) {
-            // #6909 (cor:sec:040:02): a `personal` memory its owner encrypted is opened by its owner only. An App session
-            // is not its owner acting as themselves, so its key is never held from this door: holding it as `private`
-            // would serve it to the App, and holding it as `personal` would serve the owner a key the App supplied.
-            // Refused before the verifier is consulted, so the refusal says nothing about the key.
-            if (existing.isEncrypted && existing.class === 'personal') {
-              throw new GraphQLError('This user memory is an encrypted personal memory; only its owner opens it, not an App session.', {
-                extensions: { code: 'PERSONAL_MEMORY_ENCRYPTED', memoryId: existing.id },
-              });
-            }
-            memoryId = existing.id;
-            memoryIsEncrypted = existing.isEncrypted;
-          } else {
-            const org = await tx.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
+          // #6909 (cor:sec:040:02): a `personal` memory its owner encrypted is opened by its owner only. An App session
+          // is not its owner acting as themselves, so its key is never held from this door: holding it as `private`
+          // would serve it to the App, and holding it as `personal` would serve the owner a key the App supplied.
+          // Refused before the verifier is consulted, so the refusal says nothing about the key. A holding this door
+          // creates is never one (an encrypted one is born `private`), so only an existing holding meets it.
+          if (holding.isEncrypted && holding.class === 'personal') {
+            throw new GraphQLError('This user memory is an encrypted personal memory; only its owner opens it, not an App session.', {
+              extensions: { code: 'PERSONAL_MEMORY_ENCRYPTED', memoryId: holding.id },
             });
-            const opaqueId = generateId();
-            // #697 Stage 3: mint a FLAT single-atom v2 urn (`<org>:<opaqueId>`) —
-            // the `app-user` scope now lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path, so node URNs in this
-            // memory round-trip through splitNodeUrn. The opaque id can't collide,
-            // so this stores `<org>:<opaqueId>` unaliased.
-            const memoryUrn = await mintMemoryUrnV2(tx, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlugFromUrn(agent.urn),
-            });
-            const created = await tx.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `User memory (${agent.name})`,
-                // 005-agent-subscription: per-user memory keyed on userId.
-                // Bidirectional CHECK constraint requires class IN
-                // (personal,private) ⇔ userId IS NOT NULL.
-                userId,
-                // 041 (#516): 'private' is the ONLY encryptable class. In SECRET
-                // mode we birth the memory encrypted, so it must be born 'private'
-                // (owner-only, caller-held key — that IS the private threat model).
-                // Plaintext USER_ID memories stay 'personal'. Both satisfy the
-                // bidirectional CHECK class IN (personal,private) ⇔ userId IS NOT NULL.
-                class: parsedKey !== null ? 'private' : 'personal',
-                // 035-visibility-enum-cleanup: personal/private privacy is
-                // class-driven; visibility is NULL (was PERSONAL).
-                visibility: null,
-                userMemoryOfAgentId: agentId,
-                // 008-agent-installation: personal memories pivot on
-                // (app_id, user_id). The chk_memory_class_app_id constraint
-                // requires app_id when class IN ('app', 'personal').
-                appId,
-                // New user memories in SECRET mode are encrypted from creation.
-                isEncrypted: parsedKey !== null,
-                keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
-                createdBy: userId,
-              },
-            });
-            memoryId = created.id;
-            memoryIsEncrypted = parsedKey !== null;
           }
+          memoryId = holding.id;
+          memoryIsEncrypted = holding.isEncrypted;
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
@@ -2936,6 +2896,9 @@ export const sessionMutations = {
         // If the memory is encrypted, the caller must provide a matching key.
         // (In SECRET mode we already required a supplied key above; this check also
         // handles a later call with USER_ID mode on an already-encrypted mem.)
+        if (app.identifyUserMethod === 'USER_ID' && parsedKey && !memoryIsEncrypted) {
+          throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+        }
         if (memoryIsEncrypted && !parsedKey) {
           throw new GraphQLError('A supplied operation key is required for the encrypted memory.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }

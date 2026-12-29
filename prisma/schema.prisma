@@ -925,6 +925,9 @@ model Memory {
   /// Marks per-user/session/anonymous holdings for exclusion from shared App/team
   /// memory folds. Free-standing personal/private memories leave this and appId NULL.
   userMemoryOfAgentId   String? @map("user_memory_of_agent_id")
+  /// Canonical runtime holding for the (App, strict owning user) pair.
+  /// Legacy holdings stay false until the resumable split is verified.
+  appMemberHolding Boolean @default(false) @map("app_member_holding")
   /// #723 — the IDENTITY of an App's `shared` app-class memory: the Agent whose
   /// shared space this is, under `appId`. Set ONLY on that runtime memory (NULL
   /// on every other row, including the name-addressable `createMemoryInApp`
@@ -11184,6 +11187,26 @@ model AssetPublicLinkAudit {
 
   @@index([assetId, createdAt])
   @@map("asset_public_link_audits")
+}
+
+/// Completion ledger of the offline App/member holding split (internal#5): one row per applied proof, written in the
+/// same transaction as the moves. It holds the exact proof and the original capture-memory mapping, so both stay
+/// available after the rows are relocated, and its unique proof hash makes a second apply of the same proof refuse.
+///
+/// Relationships: `ownerUserId` names the person whose holdings moved; it is deliberately not a foreign key, so the
+/// receipt outlives the account.
+///
+/// Behaviour: written by the offline executor only (`src/modules/platform/admin/appMemberSplitExecutor.ts`); there is
+/// no resolver. Never updated or deleted by a request path.
+model AppMemberSplitRun {
+  id          String   @id
+  ownerUserId String   @map("owner_user_id")
+  proofHash   String   @unique @map("proof_hash")
+  manifest    Json
+  resultHash  String   @map("result_hash")
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  @@map("app_member_split_runs")
 }
 
 /// #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): one row per change of `Memory.authoredRemoteImages`, in the transaction that writes it: who

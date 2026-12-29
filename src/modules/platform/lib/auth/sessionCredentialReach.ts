@@ -16,7 +16,7 @@ type OwnerDb = Pick<PrismaClient, 'workerSessionCredential' | 'app'>;
 
 type CredentialOwner = {
   credential: { appId: string; holderUserId: string; workerId: string };
-  app: { organizationId: string | null; ownerUserId: string | null };
+  app: { organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null };
 };
 
 /**
@@ -32,7 +32,7 @@ async function credentialOwner(db: OwnerDb, credentialId: string): Promise<Crede
     select: { appId: true, holderUserId: true, workerId: true },
   });
   if (!credential) return null;
-  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
+  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true, deletedAt: true } });
   return app ? { credential, app } : null;
 }
 
@@ -111,6 +111,17 @@ export async function sessionCredentialAppWhere(
   if (!owner) return null;
   if (owner.app.organizationId) return { organizationId: owner.app.organizationId };
   return owner.app.ownerUserId ? { organizationId: null, ownerUserId: owner.app.ownerUserId } : null;
+}
+
+/**
+ * hadron-internal#213: the organization that owns a worker session credential's own App, the one organization whose scopes the
+ * credential reads. `null` for a person-owned App (a person's App has no organization, whatever organizations its holder
+ * belongs to) and for a credential or App that is gone.
+ */
+export async function sessionCredentialOrganizationId(db: OwnerDb, credentialId: string): Promise<string | null> {
+  const owner = await credentialOwner(db, credentialId);
+  // A soft-deleted App is gone (cor:dmo:050:12): its credential reads no organization's scopes.
+  return owner && !owner.app.deletedAt ? owner.app.organizationId : null;
 }
 
 /**

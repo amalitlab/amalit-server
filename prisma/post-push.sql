@@ -1081,6 +1081,8 @@ CREATE TRIGGER agent_purge_audits_immutable
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
 
+\ir app-member-holding-invariants.sql
+
 -- #4222: host worker assignments and the App's setup-source switch. One source, shared verbatim with migration
 -- 20261115140000_host_worker_assignments (pinned by src/api/graphql/schema/resolvers.hostAssignment4222.test.ts). After
 -- worker-reference-invariants.sql, whose fence function its trigger uses.
