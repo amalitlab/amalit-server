@@ -68,8 +68,11 @@ describe('#6909: session start on a user memory its owner made an encrypted pers
     sessionKeyCache.clear();
     await db.memory.update({ where: { id: memoryId }, data: { class: 'personal', isEncrypted: false, keyVerifier: null } });
 
-    const second = await start(generateDataKey().raw.toString('base64'));
-    expect(second.memoryId).toBe(memoryId);
+    // Since main's member holding (findOrCreateAppMemberHolding), a SECRET start with a key on a plaintext holding is
+    // refused outright; either way no key is held for the plaintext memory, which is what this pins.
+    await expect(start(generateDataKey().raw.toString('base64')))
+      .rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_ENCRYPTION_CONFLICT' } });
     expect(sessionKeyCache.refCount(memoryId)).toBe(0);
+    expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
   });
 });
