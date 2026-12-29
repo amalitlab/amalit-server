@@ -48,8 +48,7 @@
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
- * closed by #6352 and KNOWN-5 by #6354;
- * KNOWN-7 is a manage cell, which no cross-check covers):
+ * closed by #6352 and KNOWN-5 by #6354; KNOWN-7 was closed by hadron-internal#131):
  *   KNOWN-1  CLOSED by hadron-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
  *            `writer` MemoryShare) and × p:free:o1:reader-share (a `reader` one) were read and written by GraphQL and
  *            refused by MCP; MCP's row and write gates now ask the same predicate (granteeShareAccess) for a person acting
@@ -67,9 +66,6 @@
  *   KNOWN-6  run:app1:o1-contrib × p:in-app-gone, p:in-app1:no-sub: GraphQL's node gate reads, for a run, the owner's
  *            personal memory of ANOTHER App and of an Agent with no subscription (the user branch admits every userId match
  *            and filters only private rows through MCP for runs); MCP refuses both (App isolation, subscription).
- *   KNOWN-7  run:app1:o1-contrib × pv:free:o1, pv:in-app1: requireMemoryManageAccess answers M (owner check only, no
- *            isRunPrincipal) while #1719 R5a makes private categorically unavailable to every AppRun and every read and
- *            write column refuses. (No cross-check covers manage; the golden pins it.)
  *
  * ODDITIES, PINNED AND NOT JUDGED HERE. Cells that read oddly but are no disagreement a cross-check states, listed so a
  * reader of the golden does not take them for unnoticed:
