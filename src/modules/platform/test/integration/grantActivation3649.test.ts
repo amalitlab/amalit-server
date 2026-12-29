@@ -132,6 +132,11 @@ async function waitPastExpiry(grantId: string): Promise<void> {
   }
   throw new Error('the grant never expired');
 }
+/**
+ * The own budget of a test that waits out a 4 s DB-clock expiry (#9229): the 4 s is the setup margin the wait note above
+ * protects, so it stays, and the 5 s default would leave the work either side of the wait only about 1 s.
+ */
+const EXPIRY_WAIT_BUDGET_MS = 15_000;
 
 describe('the activation arm refuses on its own, whatever path writes', () => {
   it('a grant past its expiry by the DB clock', async () => {
@@ -140,7 +145,7 @@ describe('the activation arm refuses on its own, whatever path writes', () => {
     await refused(activate(g, s), /append-only|activat/);
     const [row] = await query<{ activated_at: Date | null }>('SELECT activated_at FROM grants WHERE id = $1', g);
     expect(row.activated_at).toBeNull();
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('a grant whose holder has departed', async () => {
     // A real departure (Gloria P3, #3805 delta: no DISABLE TRIGGER, which takes ACCESS EXCLUSIVE on grants): the worker holder
