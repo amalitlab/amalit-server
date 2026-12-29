@@ -25,7 +25,7 @@ import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-
  * `ama:`; `./urn.js` turns that back into this scheme, so the server reads `ama:` before any client sends it and writes
  * it only in a later step.
  */
-export const EMITTED_SCHEME: string = PRE_RENAME_SCHEME;
+export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
 
 /**
  * `ama:` is the scheme after the rename to Amalit and `hrn:` the one before it; both are read forever. This is the step the
