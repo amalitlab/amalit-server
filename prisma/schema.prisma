@@ -538,6 +538,7 @@ model User {
   // cannot see a partial index, so declaring it here made every later db push try to re-add it. It is not declared:
   // prisma/partial-index-invariants.sql (post-push) owns it. Nothing reads the generated externalAppId_externalId key.
   @@map("users")
+  chatbotValues ChatbotValue[]
 }
 
 /// The record of one account merge (`mergeUsers`): the source account was merged into the target account, and the
@@ -1225,6 +1226,7 @@ model Memory {
   @@index([legacyUrn])
   @@index([appId, userId, class])
   @@map("memories")
+  chatbotValues ChatbotValue[]
 }
 
 /// A file (a document or an image) stored for a Memory. The bytes are in object storage; this row holds the
@@ -4511,6 +4513,7 @@ model App {
   externalTasksReportedBy           String?              @map("external_tasks_reported_by")
   @@index([chatbotAiConfigId])
   @@map("apps")
+  chatbotValues ChatbotValue[]
 }
 
 /// An API key of an App. A request that presents the key acts as that App. An App can have several keys, and
@@ -7562,6 +7565,7 @@ model Channel {
   registerEntries RegisterEntry[]
   readStates      ChannelReadState[]
   members         ChannelMember[]
+  chatbotValues   ChatbotValue[]
 
   /// One Channel per address.
   @@unique([memoryId, loc])
@@ -9848,6 +9852,77 @@ model ChannelMember {
   @@index([userId])
   @@index([workerId])
   @@map("channel_members")
+}
+
+/// A value the chatbot saved (amalit-server#6332 Slice A; hrn:node:hadronmemory.com:specs:cor:cht:010:02, section "Where the
+/// chatbot's data is filed"). It belongs to an App (`appId`), is narrowed by its word (`scope`) to the whole App, one task or
+/// one chat, and is optionally about one person (`userId`, the account id, never a handle). `memoryId` is set only for a value
+/// kept with a chat's memory outside the App's shared memory: that memory's readers, its key, deleted with it.
+///
+/// One row per declared field, or per item of a list; no history. Every read and write goes through
+/// `src/modules/platform/lib/chatbotValues/store.ts`, whose access is decided only by `access.ts`. The raw-SQL rules
+/// (the place rules, the key charset, the one-value-per-place unique index, the Worker fence) are in
+/// `prisma/chatbot-value-invariants.sql`.
+///
+/// Relationships: the foreign keys cascade as a backstop only. Deleting a chat, a memory, an App or an account soft-deletes
+/// its row, so each of those deletes removes the values explicitly. `taskId` is an id only (the task is `proj`'s, above
+/// `platform`). `sourceChannelId` is the chat a value came from, provenance only, never a deletion key.
+model ChatbotValue {
+  id                String              @id @default(cuid())
+  appId             String              @map("app_id")
+  scope             ChatbotValueScope
+  taskId            String?             @map("task_id")
+  channelId         String?             @map("channel_id")
+  memoryId          String?             @map("memory_id")
+  userId            String?             @map("user_id")
+  key               String
+  itemKey           String?             @map("item_key")
+  shape             ChatbotValueShape   @default(SINGLE)
+  shared            Boolean?
+  value             Json
+  isEncrypted       Boolean             @default(false) @map("is_encrypted")
+  logNextSeq        Int?                @map("log_next_seq")
+  writtenByKind     ChatbotValueWriter  @map("written_by_kind")
+  writtenByAgentId  String?             @map("written_by_agent_id")
+  writtenByWorkerId String?             @map("written_by_worker_id")
+  sourceChannelId   String?             @map("source_channel_id")
+  createdAt         DateTime            @default(now()) @map("created_at")
+  createdBy         String?             @map("created_by")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+  updatedBy         String?             @map("updated_by")
+
+  app     App      @relation(fields: [appId], references: [id], onDelete: Cascade)
+  channel Channel? @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  memory  Memory?  @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([appId])
+  @@index([channelId])
+  @@index([memoryId])
+  @@index([userId])
+  @@map("chatbot_values")
+}
+
+/// Where a chatbot value is narrowed to (#6332): `APP` the whole App (or, with `memoryId`, the whole memory it is kept
+/// with), `TASK` one task, `CHANNEL` one chat. A value about a person carries `userId` beside its scope.
+enum ChatbotValueScope {
+  APP
+  TASK
+  CHANNEL
+}
+
+/// A chatbot value's shape (#6332, D-2026-12-08-005): one value, an append-only log (one row, its entries in `value`),
+/// or one item of a list (one row per item, `itemKey` set).
+enum ChatbotValueShape {
+  SINGLE
+  LOG
+  LIST_ITEM
+}
+
+/// Who wrote a chatbot value (#6332): an Agent in its turn, or the App with its key.
+enum ChatbotValueWriter {
+  AGENT
+  APP_KEY
 }
 
 /// A person's standing permission for one host of one App to start the workers they hold, with no personal token on

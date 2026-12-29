@@ -448,6 +448,48 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_chatbot_value_encrypted",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_chatbot_value_item_key",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_chatbot_value_key",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_chatbot_value_place",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_chatbot_value_shape",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_chatbot_value_shared",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_chatbot_value_writer",
+      "kind": "check-constraint",
+      "file": "chatbot-value-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_comment_meta_state_top_level",
       "kind": "check-constraint",
       "file": "comment-invariants.sql",
@@ -3208,6 +3250,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "chatbot_values.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "chatbot-value-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "comment_meta.comment_meta_changed",
       "kind": "trigger",
       "file": "comment-invariants.sql",
@@ -4651,6 +4699,12 @@
       "name": "trigger_detachments_one_open_uniq",
       "kind": "unique-index",
       "file": "trigger-detachment-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "uq_chatbot_values_place",
+      "kind": "unique-index",
+      "file": "chatbot-value-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
