@@ -1,4 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #9337 (slice C of #2252) — `TeamRoster.freeByTier`: how many workers are free now, and how many there are, per model
  * tier (hrn:node:hadronmemory.com:specs:cor:agt:060:04, Proposed). One row each for low, mid and high, then one for the
@@ -16,6 +15,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { registerHost } from '../../lib/agentTasks/hosts.js';
 
 const M = resolvers.Mutation as any;
@@ -150,9 +150,16 @@ describe('#9337 TeamRoster.freeByTier', () => {
     const w = await worker('Una', { lastUsedFamily: 'claude', lastUsedModel: 'claude-sonnet-5-5' });
     await launchable(w, null);
     const before = await rows();
-    await db.agentTask.create({ data: { appId: app.id, title: 'Heavy', ownerUserId: mia.id, runTier: 'high', runModel: 'claude-opus-5-5' } });
+    const task = await db.agentTask.create({ data: { appId: app.id, title: 'Heavy', ownerUserId: mia.id, runTier: 'high', runModel: 'claude-opus-5-5' } });
     expect(await rows()).toEqual(before);
     expect(byTier(before, 'mid')).toEqual({ tier: 'mid', free: 1, total: 1 });
+    // The same task open and assigned to the worker: the worker's own load makes it not free (a fact of the worker, not of
+    // the task's settings), but the task's high tier and exact model leave it under mid: nothing moves to high.
+    await db.agentTask.update({ where: { id: task.id }, data: { assigneeWorkerId: w.id, assignedAt: new Date() } });
+    const held = await rows();
+    expect(byTier(held, 'mid')).toEqual({ tier: 'mid', free: 0, total: 1 });
+    expect(byTier(held, 'high')).toEqual({ tier: 'high', free: 0, total: 0 });
+    expect(held.reduce((n, x) => n + x.total, 0)).toBe(1);
   });
 
   it('keeps the roster\'s read gate: a caller refused the roster gets the same refusal, with or without the field', async () => {
