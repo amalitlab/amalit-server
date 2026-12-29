@@ -64,8 +64,9 @@ Worker.updateMany {"data":{"heldAt":null,"heldByUserId":null},"where":{"heldByUs
 Session.deleteMany {"where":{"userId":"<ANA>"}}
 AuthCode.deleteMany {"where":{"userId":"<ANA>"}}
 AuthHandoffCode.deleteMany {"where":{"userId":"<ANA>"}}
-ExchangeConnection.findMany {"select":{"provider":true,"toolConnectionId":true},"where":{"toolConnectionId":{"not":null},"userId":"<ANA>"}}
+ExchangeConnection.findMany {"select":{"id":true,"provider":true,"toolConnectionId":true},"where":{"toolConnectionId":{"not":null},"userId":"<ANA>"}}
 ExchangeConnection.deleteMany {"where":{"userId":"<ANA>"}}
+$queryRaw {"sql":"INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at) SELECT replace(gen_random_uuid()::text, '-', ''), ?, ?, ?, ?, 'PENDING', 0, (clock_timestamp() AT TIME ZONE 'UTC') WHERE NOT EXISTS ( SELECT 1 FROM exchange_connections WHERE tool_connection_id = ? AND provider = ? AND deleted_at IS NULL) ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING RETURNING id, kind, provider, tool_connection_id","values":["gmail","gmail","tool-6153","<id>","tool-6153","gmail"]}
 ConnectionGrant.deleteMany {"where":{"grantedByUserId":"<ANA>"}}
 PrincipalGrant.deleteMany {"where":{"principalId":"<ANA>"}}
 MemoryShare.deleteMany {"where":{"OR":[{"granteeId":"<ANA>"},{"grantorId":"<ANA>"}]}}
@@ -73,6 +74,8 @@ MemoryMember.deleteMany {"where":{"userId":"<ANA>"}}
 AppMember.deleteMany {"where":{"userId":"<ANA>"}}
 AgentSubscription.deleteMany {"where":{"userId":"<ANA>"}}
 ChannelMember.deleteMany {"where":{"userId":"<ANA>"}}
+ChannelMember.updateMany {"data":{"addedBy":"erased"},"where":{"addedBy":"<ANA>"}}
+ChannelMember.updateMany {"data":{"removedBy":"erased"},"where":{"removedBy":"<ANA>"}}
 DashboardWidget.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidgetPreset.deleteMany {"where":{"userId":"<ANA>"}}
 MemoryConfigTemplate.deleteMany {"where":{"ownerUserId":"<ANA>"}}

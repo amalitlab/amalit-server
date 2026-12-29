@@ -8,6 +8,8 @@ export interface SplitInventory extends Omit<MemberSplitInventory, 'nodes'> {
     nodeType: string;
     /** Only the scope discriminator is exported; content/data values stay out of manifests. */
     data: { scope?: unknown } | null;
+    /** Soft-deleted (#9350): the node stays on the retired old memory; it is listed, never moved. */
+    deleted?: boolean;
   }>;
   /** Digest of complete persisted dependencies, including ciphertext, never their values. */
   persistedHash?: string;
@@ -38,6 +40,14 @@ export interface SplitManifest {
   revisions: Array<{sourceMemoryId: string; revisionId: string; nodeId: string; appId: string; captureMemoryId: string}>;
   assets: Array<{sourceMemoryId: string; assetId: string; appId: string}>;
   assetCopies:Array<{sourceMemoryId:string;sourceAssetId:string;appId:string;destinationAssetId:string;sourceSha256?:string;size?:number}>;
+  /**
+   * One decision per (App, person) for a share of an old memory (QAKP "creating", QANW): the App's new memory keeps the share,
+   * keeps it on narrower terms, or has none (`reason` says why). `droppedAppIds` are the other Apps that take nodes of those old
+   * memories and whose new memory the person does not reach.
+   */
+  shares:Array<{appId:string;granteeId:string;outcome:'kept'|'narrowed'|'dropped';reason?:string;role:string|null;endsAt:string|null;grantorId:string|null;sourceMemoryIds:string[];droppedAppIds:string[]}>;
+  /** Soft-deleted nodes (#9350, QAOC = A): left on the retired old memory, not moved, deleted or altered. `appId` is the App each would have gone to (null when no proof names it). */
+  deletedNodes:Array<{sourceMemoryId:string;nodeId:string;appId:string|null}>;
 }
 
 /** Stable value digest; JSON array order is significant. Never emits its input. */
@@ -71,13 +81,14 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       })),
       proofs:normalizedSplitProofs(proofs),
     }),sourceMemoryIds:inventories.map(i=>i.memory.id).sort(),appIds:[],
-    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],
+    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],shares:[],deletedNodes:[],
   };
   const block=(code:string,ids:string[])=>m.blockers.push({code,ids:[...new Set(ids)].sort()});
   if (!inventories.length || ownerIds.length!==1 || !ownerIds[0]) block('SINGLE_OWNER_GROUP_REQUIRED',m.sourceMemoryIds);
   const seenSources=new Set<string>();
   const byNode=new Map<string,string>();
   const allNodeIds=new Set<string>();
+  const deletedIds=new Set(inventories.flatMap(i=>i.nodes.filter(n=>n.deleted).map(n=>n.id)));
   for (const i of inventories) {
     const id=i.memory.id;
     if (seenSources.has(id)) block('DUPLICATE_SOURCE',[id]);
@@ -100,7 +111,11 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
     const rootApps=new Map<string,string>();
     for(const root of roots){
       const evidence=p.chats.filter(c=>c.rootNodeId===root.id);
-      if(evidence.length!==1 || !evidence[0].appId || !evidence[0].evidenceRef){block('CHAT_APP_DISPOSITION_REQUIRED',[root.id]);continue;}
+      if(evidence.length!==1 || !evidence[0].appId || !evidence[0].evidenceRef){
+        // A deleted chat root stays behind: its App is listed when the proof names it, and is needed only when a live node sits under it.
+        if(root.deleted && !i.nodes.some(n=>!n.deleted && n.id!==root.id && (n.loc===root.loc || n.loc.startsWith(`${root.loc}:`))))continue;
+        block('CHAT_APP_DISPOSITION_REQUIRED',[root.id]);continue;
+      }
       rootApps.set(root.id,evidence[0].appId);
     }
     for(const c of p.chats)if(!roots.some(r=>r.id===c.rootNodeId))block('UNKNOWN_CHAT_PROVENANCE',[c.rootNodeId]);
@@ -110,6 +125,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       const apps=[...new Set(containing.map(r=>rootApps.get(r.id)))];
       if(apps.length>1){block('NESTED_CHAT_APP_CONFLICT',containing.map(r=>r.id));continue;}
       const appId=containing.length ? apps[0] : creating;
+      if(n.deleted){m.deletedNodes.push({sourceMemoryId:id,nodeId:n.id,appId:appId??null});continue;}
       if(appId){byNode.set(n.id,appId);const choices=placements.filter(x=>{const root=i.nodes.find(r=>r.id===x.rootNodeId);return root && (n.loc===root.loc || n.loc.startsWith(`${root.loc}:`));}).sort((a,b)=>i.nodes.find(r=>r.id===b.rootNodeId)!.loc.length-i.nodes.find(r=>r.id===a.rootNodeId)!.loc.length);
         const choice=choices[0],root=choice?i.nodes.find(r=>r.id===choice.rootNodeId):undefined;
         const destLoc=choice && root?choice.destinationLoc+n.loc.slice(root.loc.length):n.loc;
@@ -127,17 +143,23 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
   for(const i of inventories){
     const sourceMemoryId=i.memory.id;
     for(const e of i.edges){
+      if(deletedIds.has(e.sourceId) && deletedIds.has(e.targetId))continue; // between deleted nodes: stays where it is
       const a=byNode.get(e.sourceId),b=byNode.get(e.targetId);
       if(!a || !b)block('EDGE_ENDPOINT_DISPOSITION_REQUIRED',[e.id]);
       else if(a!==b)m.removedEdges.push({edgeId:e.id,sourceNodeId:e.sourceId,targetNodeId:e.targetId,sourceAppId:a,targetAppId:b});
       else m.edges.push({sourceMemoryId,edgeId:e.id,appId:a});
     }
-    for(const r of i.revisions){const appId=byNode.get(r.nodeId);
+    for(const r of i.revisions){
+      if(deletedIds.has(r.nodeId))continue; // a deleted node's history stays with it
+      const appId=byNode.get(r.nodeId);
       if(appId)m.revisions.push({sourceMemoryId,revisionId:r.id,nodeId:r.nodeId,appId,captureMemoryId:sourceMemoryId});
       else block('REVISION_NODE_DISPOSITION_REQUIRED',[r.id]);
     }
     for(const a of i.assets){
-      const apps=[...new Set(a.referenceNodeIds.map(id=>byNode.get(id)))];
+      const liveRefs=a.referenceNodeIds.filter(id=>!deletedIds.has(id));
+      // A file only deleted nodes use must not surface in a live memory: it keeps needing a disposition.
+      if(a.referenceNodeIds.length && !liveRefs.length)block('ASSET_REFERENCE_DISPOSITION_REQUIRED',[a.id]);
+      const apps=[...new Set(liveRefs.map(id=>byNode.get(id)))];
       if(apps.includes(undefined))block('ASSET_REFERENCE_DISPOSITION_REQUIRED',[a.id]);
       if(apps.length>1){
         for(const appId of apps)if(appId)m.assetCopies.push({sourceMemoryId,sourceAssetId:a.id,appId,destinationAssetId:splitProofHash({kind:'member-split-asset',sourceMemoryId,assetId:a.id,appId}).slice(0,32)});
@@ -154,6 +176,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
   for(const key of ['nodes','edges','revisions','assets'] as const)m[key].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   m.assetCopies.sort((a,b)=>a.destinationAssetId.localeCompare(b.destinationAssetId));
   m.removedEdges.sort((a,b)=>a.edgeId.localeCompare(b.edgeId));
+  m.deletedNodes.sort((a,b)=>a.nodeId.localeCompare(b.nodeId));
   m.blockers.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   return m;
 }

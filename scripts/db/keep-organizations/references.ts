@@ -31,6 +31,15 @@ const NOT_A_REFERENCE = new Set([
   'users.external_id',
   'users.github_id',
   'users.google_id',
+  // amalit-server#8922: the registry's and its servers' ids, not rows of this database. The claim's principal ids
+  // name principals, which have no rule to judge them: the table is emptied.
+  'users.identity_id',
+  'registry_claims.identity_id',
+  'registry_claims.principal_id',
+  'registry_claims.previous_principal_id',
+  'registry_pending_links.identity_id',
+  'registry_refused_links.identity_id',
+  'registry_link_targets.server_id',
   'worker_availability.set_by',
   'include_retention_generation.source_high_water_id',
   'node_edge_removals.edge_id',

@@ -34,6 +34,7 @@ import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, appendWorkerLifecycleChangedEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
 import { effectiveLifecycle } from '../../../../platform/lib/workerLifecycle.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
+import { withModelReportVersions } from '../../../lib/hostOperations/modelReport.js';
 import { AGENT_LIFECYCLES, loadHostDesiredState, SWEEP_MODES, type AgentLifecycle, type SweepMode } from '../../../lib/desiredState/desiredState.js';
 
 /** The longest leave-alone reason, after trimming. */
@@ -63,7 +64,9 @@ export const desiredStateQueries = {
         }
         const state = hostId ? await loadHostDesiredState(c.db, app.id, hostId, new Date(), selector) : null;
         if (!state) throw hostNotFound(hostId);
-        return state;
+        // #9336: the host's own key gets the report version of each session it may report on, from the same snapshot.
+        if (!key || (await keyHostId(c.db, key)) !== hostId) return state;
+        return { ...state, workers: await withModelReportVersions(c.db, app.id, hostId, state.workers) };
         // Coherent: every fact a row is composed from comes from one repeatable-read snapshot (#4242 blind P2-2).
       }, false, undefined, { coherent: true });
       const key = appKeyCaller(ctx);

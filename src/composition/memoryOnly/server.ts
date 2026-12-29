@@ -37,7 +37,7 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
 import { assertRequiredNeedsFilled } from '../../shared/lib/needs.js';
 import { assertProductionAddresses } from '../../shared/lib/ownAddresses.js';
 import { activeRegistryConfig, assertProductionRegistryConfig } from '../../shared/lib/registryConfig.js';
-import { publishUser } from '../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.js';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { slowRequestMs } from '../../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../../shared/lib/telemetry/jobLine.js';
@@ -90,7 +90,7 @@ export const memoryOnlySessionStep: SessionStep = {
     const header = readRenamedHeader(req, 'session');
     const named = Array.isArray(header) ? header[0] : header;
     if (named) auth.sessionBindingRefused = true;
-    publishUser(auth.userId ?? null);
+    publishRequestCaller(auth); // #6909: the user, and the caller a held personal key may be served to
   },
   isRefusal: (_error: unknown): _error is GraphQLError => false,
 };

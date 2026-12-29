@@ -96,13 +96,13 @@ describe('encryptMemory — passphrase path (spec 041)', () => {
     expect(node.name).toBe('Entry 1'); // plaintext boundary: name stays cleartext
   });
 
-  it('rejects non-private classes and non-owners (typed)', async () => {
-    // personal keeps the owner (chk_personal_visibility_user) and pins the
-    // exact user-facing boundary: personal does NOT encrypt, private does.
+  it('encrypts a personal memory for its owner (#6909) and rejects non-owners (typed)', async () => {
+    // #6909 part 1 (QON A supersedes D-2026-07-06-B): the exact user-facing boundary is now private AND personal encrypt;
+    // the classes with an audience stay refused (encryptedPersonal6909.test.ts).
     await db.memory.update({ where: { id: memoryId }, data: { class: 'personal' } });
     await expect(
-      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, ownerCtx()),
-    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, { ...ownerCtx(), signInCredential: true }),
+    ).resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
     await db.memory.update({ where: { id: memoryId }, data: { class: 'private' } });
     await expect(
       encryptWithSecret(

@@ -63,7 +63,7 @@ import { memoryVectorIndexFieldResolvers } from './resolvers.memoryVectorIndex.j
 import { memoryRemoteImagesFieldResolvers } from './resolvers.memoryRemoteImages.js';
 import { nodeApprovalFieldResolvers } from './resolvers.nodeApproval.js';
 import { nodeAttributionFieldResolvers } from './resolvers.nodeAttribution.js';
-import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from './resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories, nodeEdgesPage } from './resolvers.nodeBatchEdges.js';
 import { reconciledNodeForParent, resolveNodeRevision } from './resolvers.nodeRevision.js';
 import { signingFieldResolvers } from './resolvers.signing.js';
 import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
@@ -448,6 +448,9 @@ const nodeFields = {
     outgoingEdges: async (n: { id: string; memoryId: string }, _: unknown, ctx: Context, info?: GraphQLResolveInfo) =>
       batchReadEdges(n, ctx, 'out', await outgoingRowsAfterMark(n, ctx, info)),
     incomingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'in'),
+    // #9342: a page of the same list, read for itself (never from `n.outgoingEdges`), by the same predicate.
+    outgoingEdgesPage: (n: { id: string; memoryId: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => nodeEdgesPage(n, ctx, 'out', args),
+    incomingEdgesPage: (n: { id: string; memoryId: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => nodeEdgesPage(n, ctx, 'in', args),
     /** hadron-server#6049 — the node's edge-set freshness marker (0 before any recorded edge write). */
     edgeSetSeq: (n: { id: string }, _: unknown, ctx: Context) => edgeSetMarkFor(n, ctx),
     /**
@@ -857,16 +860,17 @@ export const coreTypeResolvers = {
     // individual user via MemoryShare only when class = 'personal' (spec 023
     // FR-018); this lets the CLI/portal gate the share action up front instead
     // of surfacing InvalidMemoryClassForShareError at execution time.
-    shareable: async (g: { id: string; class?: string }, _: unknown, ctx: Context) => {
+    // #6909 part 1: and not encrypted (an encrypted memory is not shared yet; createMemoryShare refuses it).
+    shareable: async (g: { id: string; class?: string; isEncrypted?: boolean }, _: unknown, ctx: Context) => {
       // Partial-select-safe: some query paths select Memory without `class`
       // (mirrors the `shares` resolver). Fetch it rather than defaulting to
       // false for a real personal memory.
-      if (g.class !== undefined) return g.class === 'personal';
+      if (g.class !== undefined && g.isEncrypted !== undefined) return g.class === 'personal' && !g.isEncrypted;
       const m = await ctx.db.memory.findUnique({
         where: { id: g.id },
-        select: { class: true },
+        select: { class: true, isEncrypted: true },
       });
-      return m?.class === 'personal';
+      return m?.class === 'personal' && !m.isEncrypted;
     },
     // 023-app-shape US3: cross-user grants on this Memory. Empty for
     // non-personal-class memories. Visible to (a) the principal

@@ -138,7 +138,7 @@ describe('#9015 part 2: the includer\'s render does not reach into a literal nod
     const sealed = (await db.memory.create({
       data: { id: generateId(), class: 'system', name: 'sealed', urn: `lit-${n}.example:sealed`, organizationId: orgId, isEncrypted: true },
     })).id;
-    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
     try {
       const info = { id: sealed, isEncrypted: true };
       const fields = encryptNodeFields({ content: 'r {{name}}', data: { appRunId: 'run-1' } }, info);
@@ -209,7 +209,7 @@ describe('#9015 part 3 of the write: the cycle walk stops at a literal node', ()
     const sealed = (await db.memory.create({
       data: { id: generateId(), class: 'system', name: 'sealed-w', urn: `lit-${n}.example:sealed-w`, organizationId: orgId, isEncrypted: true },
     })).id;
-    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
     try {
       const fields = encryptNodeFields({ content: 'back {{> w}}', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
       await put('w', 'plain', {}, sealed);

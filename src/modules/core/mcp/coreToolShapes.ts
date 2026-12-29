@@ -91,8 +91,8 @@ export const SHAPE_HADRON_LIST_SCOPES = {
   ownerType: z.enum(['ORGANIZATION', 'AGENT', 'APP']).optional().describe('With ownerRef: list one owner\'s scopes instead of an App context.'),
   ownerRef: z.string().optional().describe('URN or id of the owner (with ownerType).'),
   name: z.string().optional().describe('Only scopes with exactly this name.'),
-  limit: z.number().int().optional().describe('Page size (default 20, cap 200).'),
-  offset: z.number().int().optional().describe('Page offset.'),
+  limit: z.number().int().optional().describe('Page size, an integer clamped to 1-200 (default 20). A list that is cut ends with a [cut] line naming the next offset.'),
+  offset: z.number().int().optional().describe('Page offset: skip this many scopes. A page past the end says how many there are.'),
 };
 
 export const SHAPE_HADRON_CREATE_SCOPE = {

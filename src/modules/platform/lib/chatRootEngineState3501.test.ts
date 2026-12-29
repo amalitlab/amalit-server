@@ -123,7 +123,7 @@ it('malformed non-name legacy values stay in data while valid state edits procee
 
 it('4/16: state AND mirrors are encrypted, row-only edits preserve ciphertext root and stamp', async () => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: (await raw()).data }, info).data! } });
   await updateChatRootData(db, root, info, d => ({ ...d, stageName: 'secret-stage' }));
@@ -139,12 +139,12 @@ it('4/16: state AND mirrors are encrypted, row-only edits preserve ciphertext ro
 });
 it.each(['wrong-key', 'tampered'])('13: %s state refuses before callback, no writes or reseed', async kind => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: (await raw()).data }, info).data! } });
   await updateChatRootData(db, root, info, d => d);
   const encrypted = encryptNodeFields({ data: { conversationName: 'intake', stageName: 'first' } }, info).data as unknown as { __enc: string };
-  if (kind === 'wrong-key') { sessionKeyCache.clear(); sessionKeyCache.set(generateId(), root.memoryId, generateDataKey()); }
+  if (kind === 'wrong-key') { sessionKeyCache.clear(); sessionKeyCache.set(generateId(), root.memoryId, generateDataKey(), { memoryClass: 'private' }); }
   else encrypted.__enc = encrypted.__enc.slice(0, -4) + 'AAAA';
   await db.chatRootEngineState.update({ where: { chatRootNodeId: root.id }, data: { state: encrypted } });
   const before = await raw(), state = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } });
@@ -168,7 +168,7 @@ it('11: encryptMemory converts state on live AND tombstoned roots in its real co
   const rows = await db.chatRootEngineState.findMany({ where: { chatRootNodeId: { in: [root.id, dead.id] } } });
   expect(rows).toHaveLength(2);
   for (const row of rows) { expect(row.state).toHaveProperty('__enc'); expect(JSON.stringify(row.state)).not.toContain('stage'); }
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await updateChatRootData(db, root, { id: root.memoryId, isEncrypted: true }, d => ({ ...d, lastOffTrackReason: 'still works' }));
 });
 it('10: plaintext clone carries operational state through the node-id map', async () => {
@@ -293,7 +293,7 @@ it('5: a real on-behalf-of run rename records a revision without HUMAN', async (
 
 it('1a encrypted FIRST unchanged-mirror turn strips legacy state without ciphertext-order drift or lost stamp', async () => {
   const info = { id: root.memoryId, isEncrypted: true };
-  sessionKeyCache.set(generateId(), root.memoryId, generateDataKey());
+  sessionKeyCache.set(generateId(), root.memoryId, generateDataKey(), { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   // Deliberately not the object-property order the engine overlay constructs.
   const data = { conversationName: 'intake', title: 'Before', stageName: 'first', scope: 'private', userId, goalStack: [], routeHistory: [] };
@@ -419,7 +419,7 @@ it.each([{ stageName: '\t', unknown: 'keep opaque' }, ['malformed', 'shape'], 42
   await db.$transaction(tx => encryptChatEngineStateWithKey(tx, root.id, key));
   const stored = (await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } })).state;
   expect(stored).toHaveProperty('__enc');
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   expect(decryptNodeFields({ data: stored }, { id: root.memoryId, isEncrypted: true }).data).toEqual(state);
   expect(await db.$transaction(tx => encryptChatEngineStateWithKey(tx, root.id, key))).toBe('unchanged');
 });
@@ -434,7 +434,7 @@ it('security: real encryptMemory completes past malformed engine state and encry
   const after = await db.node.findUniqueOrThrow({ where: { id: later.id } });
   expect(state).toHaveProperty('__enc');
   expect(after.content).not.toContain('SYNTHETIC-LATER-CONTENT');
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   expect(decryptNodeFields({ content: after.content }, { id: root.memoryId, isEncrypted: true }).content).toBe('SYNTHETIC-LATER-CONTENT');
   expect(decryptNodeFields({ data: state }, { id: root.memoryId, isEncrypted: true }).data).toEqual({ stageName: '\t' });
   const before = await raw();
@@ -444,7 +444,7 @@ it('security: real encryptMemory completes past malformed engine state and encry
 
 it('3501: lazy seed on an unchanged encrypted turn is ciphertext at birth', async () => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: (await raw()).data }, info).data! } });
   await updateChatRootData(db, root, info, d => d);
