@@ -2659,7 +2659,7 @@ export const sessionMutations = {
       const hasSuppliedKey = hasRequestOperationKey();
       // Lock the App before provisioning any dependent row. The lock and all
       // writes commit together, so uninstall cannot pass the check mid-flight.
-      const { session, memoryId, parsedKey } = await ctx.db.$transaction(async (tx) => {
+      const { session, memoryId, parsedKey, memoryIsEncrypted } = await ctx.db.$transaction(async (tx) => {
         await lockSessionAppActive(tx, appId);
         const app = await tx.app.findUniqueOrThrow({ where: { id: appId } });
 
@@ -2755,6 +2755,15 @@ export const sessionMutations = {
             where: { userMemoryOfAgentId: agentId, createdBy: userId, deletedAt: null },
           });
           if (existing) {
+            // #6909 (cor:sec:040:02): a `personal` memory its owner encrypted is opened by its owner only. An App session
+            // is not its owner acting as themselves, so its key is never held from this door: holding it as `private`
+            // would serve it to the App, and holding it as `personal` would serve the owner a key the App supplied.
+            // Refused before the verifier is consulted, so the refusal says nothing about the key.
+            if (existing.isEncrypted && existing.class === 'personal') {
+              throw new GraphQLError('This user memory is an encrypted personal memory; only its owner opens it, not an App session.', {
+                extensions: { code: 'PERSONAL_MEMORY_ENCRYPTED', memoryId: existing.id },
+              });
+            }
             memoryId = existing.id;
             memoryIsEncrypted = existing.isEncrypted;
           } else {
@@ -2904,13 +2913,14 @@ export const sessionMutations = {
           },
         });
 
-        return { session, memoryId, parsedKey };
+        return { session, memoryId, parsedKey, memoryIsEncrypted };
       });
 
       // The cache must only observe a committed session.
-      // #6909: a key supplied at session start births the memory `private` (above), so the holding is private's; a
-      // `personal` memory is never held from this door.
-      if (parsedKey) sessionKeyCache.set(session.id, memoryId, parsedKey, { memoryClass: 'private' });
+      // #6909: a key is held only for an encrypted memory, after its verifier passed. Such a memory is `private` here:
+      // one born under a supplied key is born `private` (above), and an encrypted `personal` one was refused (above).
+      // A key supplied for a plaintext memory is not held.
+      if (parsedKey && memoryIsEncrypted) sessionKeyCache.set(session.id, memoryId, parsedKey, { memoryClass: 'private' });
       return session;
     },
 
