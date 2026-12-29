@@ -117,7 +117,8 @@ describe('buildEdgeFrontmatter', () => {
     // description, data, runnable, condition, priority.
     const condition = { '==': [1, 1] };
     const [full] = buildEdgeFrontmatter([
-      { deletedAt: null,
+      {
+        deletedAt: null,
         target: { id: 't1', loc: 'a:b' },
         name: 'gated',
         loc: 'src:edge:01',
@@ -353,7 +354,8 @@ describe('exporter → importer round-trip (frontmatter format)', () => {
 
   it('round-trips edge data and an empty description through a fresh graph load', async () => {
     const fm = buildNodeFrontmatter({ id: 'src1', name: 'Source', tags: [] }, [
-      { deletedAt: null,
+      {
+        deletedAt: null,
         target: { id: 'tgt1', loc: 'target' },
         name: 'uses',
         description: '',

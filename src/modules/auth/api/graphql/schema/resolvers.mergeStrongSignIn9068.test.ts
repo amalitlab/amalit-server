@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { orgQueries } from './resolvers.query.org.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
@@ -283,8 +284,11 @@ describe('#9133 (BLIND item 6): outcomes the first suite left open', () => {
       // This transaction holds the source row and connects Google; the merge starts and waits on the row lock.
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${p.s.id} FOR UPDATE`;
       await tx.user.update({ where: { id: p.s.id }, data: { googleId: 'g-concurrent' } });
+      const holder = await backendPid(tx);
       merge = p.execute().then(() => undefined, (e) => e);
-      await new Promise((r) => setTimeout(r, 400));
+      // Commit only once the merge's backend is observed waiting behind this one (#9177): a fixed sleep let a late
+      // merge start pass without ever showing the lock wait. Bounded; a merge that never waits fails here, loudly.
+      await waitForLockWaitersBlockedBy(db, holder);
     });
     expect(await merge).toMatchObject(refused);
     await p.nothingMoved();

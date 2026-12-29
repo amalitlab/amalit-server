@@ -176,6 +176,14 @@ describe('#8762 which children are signalled as a group', () => {
 });
 
 describe('#8762 the server-exit handler signals only groups whose leader has not been reaped', () => {
+  // Remove every 'exit' listener the test added, so a setup failure inside `freshExitHandler` (after the handler is
+  // installed) cannot leak it into the rest of the worker (#9024).
+  let exitBefore: Set<(...args: unknown[]) => void>;
+  beforeEach(() => { exitBefore = new Set(process.listeners('exit') as Array<(...args: unknown[]) => void>); });
+  afterEach(() => {
+    for (const l of process.listeners('exit')) if (!exitBefore.has(l as (...args: unknown[]) => void)) process.removeListener('exit', l);
+  });
+
   // The handler is installed on process 'exit' the first time a detached leader is tracked. A fresh module instance makes
   // that happen here, so the handler can be found as the one listener it added and called directly.
   async function freshExitHandler(): Promise<{ execGitFresh: typeof execGit; handler: () => void }> {

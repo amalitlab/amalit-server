@@ -217,6 +217,7 @@ describe('#6742 the round trip: soft-delete the edge, export, sync from that exp
     expect(await db.edge.count({ where: { sourceId: src.id, targetId: drop.id, name: 'rt2-dead', deletedAt: null } })).toBe(0);
     expect(await db.edge.findUniqueOrThrow({ where: { id: dead.id } })).toEqual(tomb);
     expect(await db.edge.count({ where: { sourceId: src.id, targetId: keep.id, name: 'rt2-live', deletedAt: null } })).toBe(1);
-    expect((await db.edge.findUniqueOrThrow({ where: { id: live.id } })).deletedAt).toEqual(liveBefore.deletedAt);
+    // The whole row, as the tombstone is compared: a sync that rewrote or replaced the live edge must not pass (#9050).
+    expect(await db.edge.findUniqueOrThrow({ where: { id: live.id } })).toEqual(liveBefore);
   });
 });
