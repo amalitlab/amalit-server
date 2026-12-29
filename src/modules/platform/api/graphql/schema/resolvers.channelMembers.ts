@@ -6,8 +6,8 @@
  * cannot read the host memory gets the Channel's no-match answer from all eight, never a membership code
  * (`cor:api:140:03`). Then a closed encrypted host memory refuses SESSION_EXPIRED (#8888 item 4).
  *
- * - Joining needs the host memory's write gate ("Only members that can write to the memory are allowed to join", Holger,
- *   2026-12-28, amalit-server issue 9244). A reader who may not write is refused CHANNEL_MEMBER_WRITE_REQUIRED; one who
+ * - Joining needs the host memory's write gate ("Only members that can write to the memory are allowed to join": the product
+ *   owner's ruling of 2026-12-28, amalit-server issue 9244). A reader who may not write is refused CHANNEL_MEMBER_WRITE_REQUIRED; one who
  *   cannot read the memory still gets the Channel's no-match answer first. A Worker never joins by itself (R23). In a
  *   private memory only the owner (D-004).
  * - Adding someone else needs the host memory's write gate (the post gate). A person added must be able to read the
@@ -17,7 +17,7 @@
  * - Updating and removing: the member themself, decided on the row's `userId` (no argument names whose row it is), or
  *   anyone who may write the host memory.
  * - Coming back after a removal: a removed person may join or add themself again, whoever removed them. Blocking a person
- *   is not built (Holger has not ruled how), so a removal is no sanction. Whether a person who returns keeps a muted state
+ *   is not built (how a person is blocked is not decided), so a removal is no sanction. Whether a person who returns keeps a muted state
  *   (`canPost` false) is not decided; it takes effect with the member check of #8889.
  * - Membership never grants (cor:dmo:090:04): posting stays gated on the memory; C5 (#8889) adds the member check.
  */

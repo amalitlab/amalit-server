@@ -41,7 +41,7 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  *
  * The answer is always the row as it stands: the restoring write and the read of its result run in one transaction, so a
  * removal cannot land between them. A restoring write that matches nothing means another writer got to the row first, and
- * the answer is that writer's row only when it is active. A row found removed after a restore that was not ours is tried once
+ * the answer is that writer's row only when it is active. A first join that meets a row another write just made takes the same path: the row is read again and restored if it was ended. A row found removed after a restore that was not ours is tried once
  * more, then refused with the retryable `CHANNEL_MEMBER_RESTORE_RACE`: a join is never answered with a removed row.
  */
 export async function ensureChannelMember(
@@ -53,7 +53,11 @@ export async function ensureChannelMember(
   const where = participantWhere(head.channelId, who);
   for (let attempt = 0; attempt < 2; attempt++) {
     const existing = await db.channelMember.findUnique({ where });
-    if (!existing) return createMember(db, head, who, settings, where);
+    if (!existing) {
+      const made = await createMember(db, head, who, settings);
+      if (made) return made;
+      continue; // another write made the row first: look at it as it stands, and restore it if it was ended
+    }
     if (!existing.removedAt) return existing;
     const answer = await restore(db, existing, head, settings);
     if (answer) return answer;
@@ -93,13 +97,13 @@ async function restore(
   return '$transaction' in db ? (db as Prisma.DefaultPrismaClient).$transaction((tx) => run(tx)) : run(db);
 }
 
+/** Make the row for a first join or add. Null when another write made it first (the unique decides): the caller reads it again. */
 async function createMember(
   db: DbClient,
   head: ChannelHead,
   who: Participant,
   settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
-  where: Prisma.ChannelMemberWhereUniqueInput,
-): Promise<ChannelMember> {
+): Promise<ChannelMember | null> {
   try {
     return await db.channelMember.create({
       data: {
@@ -113,10 +117,7 @@ async function createMember(
       },
     });
   } catch (e) {
-    // Two joins at once: the unique decides, and the second answers with the first's row.
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      return db.channelMember.findUniqueOrThrow({ where });
-    }
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return null;
     throw e;
   }
 }
