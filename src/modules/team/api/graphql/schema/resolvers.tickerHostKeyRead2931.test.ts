@@ -188,7 +188,7 @@ describe('#2931 admit — a live host key reads its own host workers\' tickers (
 
 describe('#2931 refusals, byte-identical to a non-participant\'s', () => {
   it('G1: the host key on another App\'s ref, or an unknown ref, is refused as a non-participant is', async () => {
-    for (const ref of [appY.id, appY.urn, 'hrn:app:nowhere.example:none']) {
+    for (const ref of [appY.id, appY.urn, 'ama:app:nowhere.example:none']) {
       const today = await refusal(tickers(ctx(outsider.id), ref));
       expect(today.extensions).toMatchObject({ code: 'APP_NOT_FOUND' });
       expect(await refusal(tickers(keyCtx(hostKey), ref))).toEqual(today);

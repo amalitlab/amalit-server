@@ -157,7 +157,7 @@ describe('#2223 through the actual GraphQL schema', () => {
 
   it('projects the closed WorkerHolder with a canonical urn', async () => {
     const anne = (await run(mia.id)).find((e) => e.worker.name === 'Anne');
-    expect(anne.heldBy).toEqual({ id: hal.id, handle: hal.handle, urn: `hrn:user:${hal.handle}`, name: null });
+    expect(anne.heldBy).toEqual({ id: hal.id, handle: hal.handle, urn: `ama:user:${hal.handle}`, name: null });
     expect(anne.heldAt).toBe('2026-10-01T00:00:00.000Z');
     expect((await run(coMember.id)).find((e) => e.worker.name === 'Anne').heldBy.name).toBe('Hal Holder');
   });

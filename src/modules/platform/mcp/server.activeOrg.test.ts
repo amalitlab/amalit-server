@@ -103,7 +103,7 @@ describe('amalit_set_active_org', () => {
   it('a FOREIGN org and a NONEXISTENT one answer identically, listing memberships', async () => {
     const srv = server('cli-2');
     const foreign = await srv.callTool('amalit_set_active_org', { org: foreignOrg.urn });
-    const missing = await srv.callTool('amalit_set_active_org', { org: `hrn:org:nope-${generateId()}.com` });
+    const missing = await srv.callTool('amalit_set_active_org', { org: `ama:org:nope-${generateId()}.com` });
     for (const r of [foreign, missing]) {
       const text = r.content[0]?.text ?? '';
       expect(text.startsWith('[org_not_found]')).toBe(true);

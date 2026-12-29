@@ -65,11 +65,11 @@ beforeEach(async () => {
   memoryId = graph.id;
   const app = await db.app.create({ data: { organizationId: orgId, name: 'gs-app', urn: `${org.urn}:gs-app` } });
   appId = app.id;
-  appUrn = `hrn:app:${app.urn}`;
+  appUrn = `ama:app:${app.urn}`;
   const node = await createDbNode(db, { loc: 'flows:nightly', memoryId, name: 'Nightly', content: 'x' });
   entryNodeId = node.id;
   const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } });
-  entryNodeUrn = `hrn:node:${mem.urn}:flows:nightly`;
+  entryNodeUrn = `ama:node:${mem.urn}:flows:nightly`;
   const agent = await db.agent.create({ data: { organizationId: orgId, name: 'gs-agent', urn: `${org.urn}:gs-agent` } });
   const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name: 'gs-worker', slug: 'gs-worker' } });
   workerId = worker.id;
@@ -514,7 +514,7 @@ describe('#4855: signing a worker.session.restart grant', () => {
     const req = await openRequest(id);
     const p = await prove(req.id, admin);
     expect(p.json.canSign).toBe(true);
-    const urn = (slug: string) => `hrn:worker:${appUrn.replace(/^hrn:app:/, '')}:${slug}`;
+    const urn = (slug: string) => `ama:worker:${appUrn.replace(/^hrn:app:/, '')}:${slug}`;
     expect(p.json.view.summary).toBe(`End a dark open session of any worker among ${urn('gs-kit')}, ${urn('gs-worker')} in ${appUrn} and start that worker again`);
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);

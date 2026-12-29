@@ -39,7 +39,7 @@ describe('Node.portalUrl', () => {
   it('is <origin>/app/u/<the same urn Node.urn returns>', async () => {
     process.env.FRONTEND_URL = PORTAL;
     const urn = await resolvers.Node.urn(node as never, {}, ctx());
-    expect(urn).toBe('hrn:node:micromentor.org:mmdata:services:academy-active-courses');
+    expect(urn).toBe('ama:node:micromentor.org:mmdata:services:academy-active-courses');
     expect(await resolvers.Node.portalUrl(node as never, {}, ctx())).toBe(
       `${PORTAL}/app/u/${urn}`,
     );

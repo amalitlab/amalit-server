@@ -282,7 +282,7 @@ describe('#2458 cast uses the same checks (R222: no role override)', () => {
   });
 
   it('a user-owned App: the owner\'s own agent or an active subscription licenses it, nothing else does', async () => {
-    const mine = await db.app.create({ data: { ownerUserId: admin.id, name: 'Mine', urn: `hrn:app:test:mine-${generateId()}` } });
+    const mine = await db.app.create({ data: { ownerUserId: admin.id, name: 'Mine', urn: `ama:app:test:mine-${generateId()}` } });
     const own = await M.createAgent({}, { name: 'Own', personaRole: 'own-role' }, ctx());
     const vendor = await db.organization.create({ data: { name: 'Vendor3', urn: `vendor3-${generateId().toLowerCase()}.example` } });
     await db.orgMember.create({ data: { organizationId: vendor.id, userId: outsider.id, role: 'ADMIN' } });

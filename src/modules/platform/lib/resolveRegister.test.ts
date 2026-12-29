@@ -69,18 +69,18 @@ beforeEach(async () => {
   worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris', heldByUserId: admin.id } });
   channel = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id })).channel;
   const node = await db.node.create({ data: { id: generateId(), memoryId: appMem.id, loc: 'tasks:go', name: 'go', nodeType: 'task', content: 'go', isRunnable: true } });
-  entry = `hrn:node:${appMem.urn}:${node.loc}`;
+  entry = `ama:node:${appMem.urn}:${node.loc}`;
   await serveEveryAgent(db); // #2712: binds and runs need a served prompt
 });
 
 describe('resolveRegister', () => {
   it('the install default applies to the Worker through its Agent; standing is the actor\'s', async () => {
     const asAdmin = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) });
-    expect(asAdmin?.attendeeUrn).toBe(`hrn:worker:${org.urn}:team:iris`);
+    expect(asAdmin?.attendeeUrn).toBe(`ama:worker:${org.urn}:team:iris`);
     expect(asAdmin?.rows).toHaveLength(1);
     expect(asAdmin?.rows[0]).toMatchObject({
       entry: { namedBy: 'AGENT', installDefault: true, role: 'BOTH' },
-      channel: { id: channel.id, loc: 'chats:team', hostMemoryUrn: `hrn:mem:${appMem.urn}`, lastSeq: 0 },
+      channel: { id: channel.id, loc: 'chats:team', hostMemoryUrn: `ama:mem:${appMem.urn}`, lastSeq: 0 },
       canRead: true, canPost: true, disclosure: null,
     });
     const asReader = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(reader.id) });
@@ -96,7 +96,7 @@ describe('resolveRegister', () => {
     });
     expect(subjectDenied?.rows[0]).toMatchObject({
       canRead: false, canPost: false, disclosure: 'HOST_MEMORY_NOT_READABLE',
-      channel: { hostMemoryId: appMem.id, hostMemoryUrn: `hrn:mem:${appMem.urn}` },
+      channel: { hostMemoryId: appMem.id, hostMemoryUrn: `ama:mem:${appMem.urn}` },
     });
 
     const viewerDenied = await resolveRegister(db, {
@@ -287,7 +287,7 @@ describe('resolveRegister', () => {
 
   it('channelReadState returns the attendee cursor without evaluating the viewer\'s access', async () => {
     const state = await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(admin.id));
-    expect(state).toMatchObject({ attendeeUrn: `hrn:worker:${org.urn}:team:iris`, channelId: channel.id, lastSeenSeq: 0 });
+    expect(state).toMatchObject({ attendeeUrn: `ama:worker:${org.urn}:team:iris`, channelId: channel.id, lastSeenSeq: 0 });
     expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(stranger.id))).toBeNull();
   });
 });

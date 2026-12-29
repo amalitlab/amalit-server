@@ -27,7 +27,7 @@ let memory: { id: string; urn: string };
 
 const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const mcpAs = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
-const nodeUrn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
+const nodeUrn = (loc: string) => `ama:node:${memory.urn}:${loc}`;
 const node = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, content: `Body ${loc}` } });
 const requestIdOf = (text: string) => /Signing request (\S+)/.exec(text)![1];
 

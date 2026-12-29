@@ -72,7 +72,7 @@ describe('#8827 a Worker with no name', () => {
 
   it('displayName answers its URN and name is null (#8876: nullable from W3); a named Worker answers its name', async () => {
     const nameless = await namelessWorker();
-    const urn = `hrn:worker:${org.urn}:w1-team:${nameless.slug}`;
+    const urn = `ama:worker:${org.urn}:w1-team:${nameless.slug}`;
     expect(await W.displayName(nameless, {}, ctx(admin.id))).toBe(urn);
     expect(await W.name(nameless, {}, ctx(admin.id))).toBeNull(); // #8876 (W3): Worker.name is nullable; displayName shows it
     const named = await db.worker.create({
@@ -90,7 +90,7 @@ describe('#8827 a Worker with no name', () => {
 
   it('is shown on server-rendered surfaces by its URN, then its slug, then its id', () => {
     expect(workerDisplayName({ id: 'w1', name: 'Iris', slug: 'iris' }, 'acme.example:ops')).toBe('Iris');
-    expect(workerDisplayName({ id: 'w1', name: null, slug: 'quill-2' }, 'acme.example:ops')).toBe('hrn:worker:acme.example:ops:quill-2');
+    expect(workerDisplayName({ id: 'w1', name: null, slug: 'quill-2' }, 'acme.example:ops')).toBe('ama:worker:acme.example:ops:quill-2');
     expect(workerDisplayName({ id: 'w1', name: null, slug: 'quill-2' }, null)).toBe('quill-2');
     expect(workerDisplayName({ id: 'w1', name: null }, null)).toBe('w1');
   });

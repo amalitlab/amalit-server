@@ -26,9 +26,9 @@ type Agent = { id: string; mem: string; memUrn: string };
 const gctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 const mcp = (tool: string, params: Record<string, unknown>) =>
   createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
-const baseUrn = (loc: string) => `hrn:node:${base.memUrn}:${loc}`;
-const middleUrn = (loc: string) => `hrn:node:${middle.memUrn}:${loc}`;
-const childUrn = (loc: string) => `hrn:node:${child.memUrn}:${loc}`;
+const baseUrn = (loc: string) => `ama:node:${base.memUrn}:${loc}`;
+const middleUrn = (loc: string) => `ama:node:${middle.memUrn}:${loc}`;
+const childUrn = (loc: string) => `ama:node:${child.memUrn}:${loc}`;
 
 async function agent(slug: string, baseId?: string): Promise<Agent> {
   const memUrn = `${org.urn}:${slug}-system`;

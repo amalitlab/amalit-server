@@ -171,7 +171,7 @@ describe('GraphQL reads resolve public identity only (#1610)', () => {
     const row = await db.node.findUniqueOrThrow({ where: { id: n.id } });
     const ctx = as();
     expect(await resolvers.Node.createdByWorker(row, {}, ctx)).toEqual({
-      id: worker.id, name: 'Dara', urn: 'hrn:worker:attr.example:team:dara',
+      id: worker.id, name: 'Dara', urn: 'ama:worker:attr.example:team:dara',
     });
     expect(await resolvers.Node.createdByAgent(row, {}, ctx)).toMatchObject({
       id: agent.id, name: 'server-engineer', urn: expect.stringMatching(/^hrn:agent:attr\.example:server-engineer$/),
@@ -196,7 +196,7 @@ describe('revision and MCP reads (#1610)', () => {
   it('amalit_get_node prints who created and last edited the node, and nothing when no actor was behind it', async () => {
     const lines = async (loc: string) => {
       const mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: [], clientId: `user:${user.id}` });
-      const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
+      const text = await mcp.callToolText('amalit_get_node', { urn: `ama:node:${memory.urn}:${loc}` });
       return text.split('\n').filter((line) => line.startsWith('Created by:') || line.startsWith('Last edited by:'));
     };
     const n = await runAsActor(W(), () => makeNode('m:1'));

@@ -181,7 +181,7 @@ describe('an admin may switch a holding\'s public link OFF, never ON (hadron-int
     expect(out.ok).toMatchObject({ memoryId: '' });
     const fields = (resolvers as any).Asset;
     const urn = await fields.urn(out.ok, {}, as('orgadmin'));
-    expect(urn).toBe(`hrn:asset:unknown:assets:${asset}`);
+    expect(urn).toBe(`ama:asset:unknown:assets:${asset}`);
     expect(await fields.publicUrl(out.ok, {}, as('orgadmin'))).toBeNull();
     expect(await fields.canManagePublicLink(out.ok, {}, as('orgadmin'))).toBe(false);
     const text = JSON.stringify(out) + urn;

@@ -20,7 +20,7 @@ const ctx = (): Context => ({ workerCredential: null, db, userId: mover.id, role
 const node = (memoryId: string, loc: string) => db.node.create({
   data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}` },
 });
-const nodeUrn = (m: { urn: string }, loc: string) => `hrn:node:${m.urn}:${loc}`;
+const nodeUrn = (m: { urn: string }, loc: string) => `ama:node:${m.urn}:${loc}`;
 const edgeUrn = (m: { urn: string }, loc: string) => safeEdgeUrnV2(m.urn, loc);
 /** Derived: no loc supplied, so createEdge derives `<src>:<name>:<tgt>`. Authored: the caller's loc. */
 const link = async (src: { id: string }, tgt: { id: string }, name: string, loc?: string) =>

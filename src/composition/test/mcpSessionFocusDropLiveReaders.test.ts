@@ -93,7 +93,7 @@ describe('a dropped App focus leaves the organization the person chose (F1)', ()
     const r = await rig();
     const clientId = `live-readers-${generateId().slice(-6)}`;
     const { sid } = await open(r.token, clientId);
-    expect(await call(r.token, sid, 'amalit_set_active_org', { org: `hrn:org:${r.orgB.urn}` }, clientId)).toMatch(/^Active organization set to .* and stored for this client\./);
+    expect(await call(r.token, sid, 'amalit_set_active_org', { org: `ama:org:${r.orgB.urn}` }, clientId)).toMatch(/^Active organization set to .* and stored for this client\./);
     // The one App they take part in is in focus by default, and its organization outranks the choice.
     expect(await activeOrgLine(r.token, sid, clientId)).toBe(`active organization: hrn:org:${r.orgA.urn} (via app)`);
 

@@ -123,7 +123,7 @@ describe('#2061 teamComposition', () => {
     const load = vi.spyOn(rosterLoader, 'loadTeamRoster');
     const transaction = vi.spyOn(db, '$transaction');
     try {
-      const result = await query(composition, memberId, `hrn:app:${app.urn}`);
+      const result = await query(composition, memberId, `ama:app:${app.urn}`);
       expect(result.errors).toBeUndefined();
       expect((result.data as any).teamComposition.appId).toBe(appId);
       expect(load).toHaveBeenCalledTimes(1);

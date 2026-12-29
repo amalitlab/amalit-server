@@ -23,12 +23,12 @@ let sealedUrn: string;
 let writer: { id: string };
 const as = (): Context => ({ workerCredential: null, db, userId: writer.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
+const urn = (loc: string) => `ama:node:${memoryUrn}:${loc}`;
 const COPY = 'cp.example:copy';
 /** Stored directly, as text a guarded write could not produce today. */
 const seed = (loc: string, content: string, mem = memoryId) =>
   db.node.create({ data: { id: generateId(), memoryId: mem, loc, name: loc, content } });
-const clone = () => M.cloneMemory(null, { ref: memoryId, targetUrn: `hrn:mem:${COPY}` }, as());
+const clone = () => M.cloneMemory(null, { ref: memoryId, targetUrn: `ama:mem:${COPY}` }, as());
 const refusal = async (p: Promise<unknown>) => {
   try { await p; return { code: 'NO_ERROR', tag: undefined as unknown }; } catch (e: any) {
     return { code: String(e.extensions?.code ?? e.message), tag: e.extensions?.tag };
@@ -137,7 +137,7 @@ describe('extract: copied tags resolve where they land (cor:dmo:150:04, :06)', (
   const EX = (slug: string) => `cp.example:${slug}`;
   const extract = async (slug: string, move = false) => {
     const parent = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'sub' } });
-    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `hrn:mem:${EX(slug)}`, move }, as());
+    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `ama:mem:${EX(slug)}`, move }, as());
   };
   const exEdges = async (slug: string) => (await db.edge.findMany({
     where: { memory: { urn: EX(slug) }, governedKind: 'INCLUDE' }, include: { source: true, target: true },
@@ -197,10 +197,10 @@ describe('extract: copied tags resolve where they land (cor:dmo:150:04, :06)', (
 
 describe('extract rebinds include tags that name a copied node (R180, cor:api:160:01)', () => {
   const EX = 'cp.example:ex';
-  const exUrn = (loc: string) => `hrn:node:${EX}:${loc}`;
+  const exUrn = (loc: string) => `ama:node:${EX}:${loc}`;
   const extract = async (move = false) => {
     const parent = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'sub' } });
-    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `hrn:mem:${EX}`, move }, as());
+    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `ama:mem:${EX}`, move }, as());
   };
   // loc-scope-ok: scoped to the extracted memory by its URN.
   const exNode = (loc: string) => db.node.findFirstOrThrow({ where: { memory: { urn: EX }, loc } });

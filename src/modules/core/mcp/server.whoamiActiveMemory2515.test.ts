@@ -86,7 +86,7 @@ describe('#2515 — amalit_whoami active memory report', () => {
     await db.memory.update({ where: { id: memA.id }, data: { deletedAt: new Date() } });
     expect(await s.callToolText('amalit_whoami', {})).toContain('active memory: none');
     await db.memory.update({ where: { id: memA.id }, data: { deletedAt: null } });
-    expect(await s.callToolText('amalit_whoami', {})).toContain('hrn:mem:' + memA.urn);
+    expect(await s.callToolText('amalit_whoami', {})).toContain('ama:mem:' + memA.urn);
   });
 
   it('is per connection: two connections keep distinct selections', async () => {

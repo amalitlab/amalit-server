@@ -89,7 +89,7 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
     // Outside the listed parent: nothing of it may be read, however deep (the prefix bounds the aggregate too).
     for (let e = 0; e < elsewhere; e++) rows.push(`topx:e${e}`, `topx:e${e}:a:b:c:d`, `top-x:e${e}:a:b:c:d`);
     await seed(memory.id, rows);
-    return { srv, memoryUrn: `hrn:mem:${memory.urn}` };
+    return { srv, memoryUrn: `ama:mem:${memory.urn}` };
   }
 
   it.each([1, 2, 3])('depth %i: a subtree eight times larger below the window reads the same statements and rows', async (depth) => {
@@ -148,7 +148,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
       const target = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: on } });
       await comment(memory.id, loc, target.id, user.id);
     }
-    return { srv, memoryUrn: `hrn:mem:${memory.urn}` };
+    return { srv, memoryUrn: `ama:mem:${memory.urn}` };
   }
 
   const PLAIN: Array<[string, Record<string, unknown>]> = [
@@ -201,7 +201,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
       'tasks:own', 'tasks:own:sub', 'tasks:own:sub:leaf',
       { loc: 'tasks:over', name: 'Overridden' }, 'tasks:over:own-child',
     ]);
-    return { srv, memoryUrn: `hrn:mem:${derived.memUrn}` };
+    return { srv, memoryUrn: `ama:mem:${derived.memUrn}` };
   }
 
   const INHERITED: Array<[string, Record<string, unknown>]> = [
@@ -233,7 +233,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     ]);
     await activeGrant({ memory: m.id, branch: 'docs' });
     await activeGrant({ memory: m.id, branch: 'team:notes' });
-    const text = await createTestableMcpServer(keyAuth()).callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${m.urn}`, ...args });
+    const text = await createTestableMcpServer(keyAuth()).callToolText('amalit_list_nodes', { memoryUrn: `ama:mem:${m.urn}`, ...args });
     same(_label, text.replaceAll(m.urn, 'MEM'));
   });
 
@@ -244,14 +244,14 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     await activeGrant({ memory: m.id, branch: 'team:notes' });
     const srv = createTestableMcpServer(keyAuth());
     for (const args of [{ depth: 1 }, { depth: 2 }, { depth: 3 }, { parentRel: 'team', depth: 1 }, { parentRel: 'team', depth: 3 }]) {
-      const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${m.urn}`, ...args });
+      const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: `ama:mem:${m.urn}`, ...args });
       for (const outside of ['hidden', 'notesx', 'teamx']) expect(text).not.toContain(outside);
       expect(text).not.toMatch(/team — |team \[/); // the branch root's parent is never a row
     }
     // Under a parent above the branch root, rows outside the branch are not read either, not even into the aggregate.
-    const before = await measured(srv, { memoryUrn: `hrn:mem:${m.urn}`, parentRel: 'team', depth: 1 });
+    const before = await measured(srv, { memoryUrn: `ama:mem:${m.urn}`, parentRel: 'team', depth: 1 });
     await seed(m.id, Array.from({ length: 12 }, (_, i) => `team:hidden${i}:deep:x`));
-    const after = await measured(srv, { memoryUrn: `hrn:mem:${m.urn}`, parentRel: 'team', depth: 1 });
+    const after = await measured(srv, { memoryUrn: `ama:mem:${m.urn}`, parentRel: 'team', depth: 1 });
     expect(after.text).toBe(before.text);
     expect(after.rows).toBe(before.rows);
   });
@@ -294,11 +294,11 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     await seed(bobs.id, ['top:SECRETX:deep1', 'top:a:SECRETY:deep2:x', 'top:a:b:SECRETZ:deep3', 'SECRETW:one:two']);
     // N1: '_' in a listed prefix is a literal; 'tXp' would match an unescaped 't_p:%'.
     await seed(own.id, ['tXp:k:deep:x', 'tXp:other:deep:y']);
-    const memoryUrn = `hrn:mem:${own.urn}`;
+    const memoryUrn = `ama:mem:${own.urn}`;
     const calls: Array<Record<string, unknown>> = [
       { memoryUrn, depth: 1 }, { memoryUrn, depth: 2 },
       { memoryUrn, parentRel: 'top', depth: 1 }, { memoryUrn, parentRel: 'top', depth: 2 },
-      { parentRel: `hrn:node:${own.urn}:top`, depth: 1 }, { parentRel: `hrn:node:${own.urn}:top:a`, depth: 1 },
+      { parentRel: `ama:node:${own.urn}:top`, depth: 1 }, { parentRel: `ama:node:${own.urn}:top:a`, depth: 1 },
     ];
     for (const args of calls) {
       const text = await srv.callToolText('amalit_list_nodes', args);

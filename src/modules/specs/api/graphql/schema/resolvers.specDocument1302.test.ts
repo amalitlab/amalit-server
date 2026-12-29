@@ -127,7 +127,7 @@ describe('the document (acceptance 1, 1a-1e, 2)', () => {
     for (const e of doc.entries) {
       const row = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: e.loc } });
       expect(e.revision).toBe(row.revSeq);
-      expect(e.urn).toBe(`hrn:node:${draft.urn.replace(/::/g, ':')}:${e.loc}`);
+      expect(e.urn).toBe(`ama:node:${draft.urn.replace(/::/g, ':')}:${e.loc}`);
     }
     expect(byLoc.get('fx:110:03')!.approvalStatus).toMatchObject({ state: 'SUPERSEDED', approval: { revision: 1 } });
     expect(byLoc.get('fx:110:03')!.revision).toBeGreaterThan(1);
@@ -199,8 +199,8 @@ describe('refusals (acceptance 3, 4, 8, 9)', () => {
     const missingId = await refusalOf(read('zz:01', as(), byId[1]), byId[1]);
     expect(unreadableId).not.toBe('NO_ERROR');
     expect(unreadableId).toBe(missingId);
-    const unreadableUrn = `hrn:mem:${foreign.urn}`;
-    const missingUrn = `hrn:mem:${other.urn}:no-such`;
+    const unreadableUrn = `ama:mem:${foreign.urn}`;
+    const missingUrn = `ama:mem:${other.urn}:no-such`;
     const a = await refusalOf(read('zz:01', as(), unreadableUrn), unreadableUrn);
     const b = await refusalOf(read('zz:01', as(), missingUrn), missingUrn);
     expect(a).not.toBe('NO_ERROR');

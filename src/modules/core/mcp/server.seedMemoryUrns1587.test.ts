@@ -68,7 +68,7 @@ async function fixture(root: string) {
   if (!memory) throw new Error(`Missing personal fixture for ${root}`);
   expect(memory.userId).toBe(mike.id);
   const client = createTestableMcpServer({ workerCredential: null, userId: mike.id, roles: mike.roles as NonNullable<AuthContext['roles']>, clientId: `user:${mike.id}` });
-  expect(await client.callToolText('amalit_set_active_app', { app: `hrn:app:${app.urn}` })).toContain(`Active App set to: **hrn:app:${app.urn}**`);
+  expect(await client.callToolText('amalit_set_active_app', { app: `ama:app:${app.urn}` })).toContain(`Active App set to: **hrn:app:${app.urn}**`);
   return { memory, client };
 }
 function savedUrn(text: string) {

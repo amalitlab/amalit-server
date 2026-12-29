@@ -457,7 +457,7 @@ describe('#6715 fix cycle 1, Jamir part 2 P2: the tester judge decides the platf
 });
 
 describe('#6715 fix cycle 1: the remaining doors on both transports and both kinds', () => {
-  const memUrnOf = async (memoryId: string) => `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn}`;
+  const memUrnOf = async (memoryId: string) => `ama:mem:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn}`;
   const installInAcmeApp = async () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme team', urn: `${acme.id.toLowerCase()}:team2-6715` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });

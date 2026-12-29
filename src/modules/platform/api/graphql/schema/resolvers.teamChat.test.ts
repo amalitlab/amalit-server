@@ -675,7 +675,7 @@ describe('teamChatMessages — mentions round trip', () => {
     const byName = await read(ctx(appMember.id), { mentionsRef: s.workerName.toUpperCase() });
     expect(byName.total).toBe(1);
 
-    const forUser = await read(ctx(appMember.id), { mentionsRef: `hrn:user:${appMember.handle}` });
+    const forUser = await read(ctx(appMember.id), { mentionsRef: `ama:user:${appMember.handle}` });
     expect(forUser.total).toBe(1);
     expect(forUser.items[0].body).toContain('merged');
 
@@ -691,7 +691,7 @@ describe('teamChatMessages — mentions round trip', () => {
 
   it('an unresolvable mentionsRef collapses to the empty page, never an error', async () => {
     await post(ctx(appMember.id), { body: '@nobody hello' });
-    const page = await read(ctx(appMember.id), { mentionsRef: 'hrn:agent:no-such-org.com:ghost' });
+    const page = await read(ctx(appMember.id), { mentionsRef: 'ama:agent:no-such-org.com:ghost' });
     expect(page).toMatchObject({ items: [], total: 0 });
   });
 
@@ -1482,7 +1482,7 @@ describe('#1209 — TeamChatMessage.urn', () => {
     expect(items).toHaveLength(2);
     for (const m of items) {
       const node = await db.node.findUniqueOrThrow({ where: { id: m.nodeId }, include: { memory: { select: { urn: true } } } });
-      expect(m.urn).toBe(`hrn:node:${node.memory.urn}:${node.loc}`);
+      expect(m.urn).toBe(`ama:node:${node.memory.urn}:${node.loc}`);
     }
     expect(new Set(items.map((m: { urn: string }) => m.urn)).size).toBe(2);
   });

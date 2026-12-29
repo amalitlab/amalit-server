@@ -1,6 +1,6 @@
 /**
- * #6849: the personal-data access record gives people and workers an addressable `urn` (a person `hrn:user:<handle>`, a worker
- * `hrn:worker:<root>:<app-slug>:<worker-slug>`, built on the slug), and a `REVIEWERS_CHANGE` row carries `reviewers` beside
+ * #6849: the personal-data access record gives people and workers an addressable `urn` (a person `ama:user:<handle>`, a worker
+ * `ama:worker:<root>:<app-slug>:<worker-slug>`, built on the slug), and a `REVIEWERS_CHANGE` row carries `reviewers` beside
  * `reviewerUserIds`. A null `urn` is never an error and is never the viewer's doing (cor:acl:070:01); a name the viewer may not
  * see is the handle in `reviewers`. Who may read the record and the reviewers does not change.
  */
@@ -63,8 +63,8 @@ describe('#6849 the reviewers carry a urn', () => {
   it('appSecurityReviewers and setAppSecurityReviewers return hrn:user:<handle>', async () => {
     const set = await run(SET_REVIEWERS, { a: app.id, u: [member] }, as(manager));
     expect(set.code).toBeUndefined();
-    expect(set.data.setAppSecurityReviewers).toEqual([{ userId: member, name: 'Max Member', urn: 'hrn:user:max' }]);
-    expect((await run(GET_REVIEWERS, { a: app.id }, as(manager))).data.appSecurityReviewers).toEqual([{ userId: member, name: 'Max Member', urn: 'hrn:user:max' }]);
+    expect(set.data.setAppSecurityReviewers).toEqual([{ userId: member, name: 'Max Member', urn: 'ama:user:max' }]);
+    expect((await run(GET_REVIEWERS, { a: app.id }, as(manager))).data.appSecurityReviewers).toEqual([{ userId: member, name: 'Max Member', urn: 'ama:user:max' }]);
   });
 });
 
@@ -74,9 +74,9 @@ describe('#6849 the actors carry a urn', () => {
     const old = await makeWorker('olga-slug', 'Olga', true);
     await accessRow({ actorUserId: member }); await accessRow({ workerId: live }); await accessRow({ workerId: old });
     const items = await log();
-    expect(actorOf(items, member)).toMatchObject({ kind: 'PERSON', name: 'Max Member', urn: 'hrn:user:max', erased: false });
-    expect(actorOf(items, live)).toMatchObject({ kind: 'WORKER', name: 'Wendy The Worker', urn: 'hrn:worker:pii.example:team:wendy-slug', erased: false });
-    expect(actorOf(items, old)).toMatchObject({ kind: 'WORKER', urn: 'hrn:worker:pii.example:team:olga-slug', erased: false });
+    expect(actorOf(items, member)).toMatchObject({ kind: 'PERSON', name: 'Max Member', urn: 'ama:user:max', erased: false });
+    expect(actorOf(items, live)).toMatchObject({ kind: 'WORKER', name: 'Wendy The Worker', urn: 'ama:worker:pii.example:team:wendy-slug', erased: false });
+    expect(actorOf(items, old)).toMatchObject({ kind: 'WORKER', urn: 'ama:worker:pii.example:team:olga-slug', erased: false });
   });
 
   it('an erased account keeps its id and loses its name and urn; the rest of the page is intact', async () => {
@@ -84,7 +84,7 @@ describe('#6849 the actors carry a urn', () => {
     await db.user.update({ where: { id: member }, data: { deletedAt: new Date() } });
     const items = await log();
     expect(actorOf(items, member)).toEqual({ kind: 'PERSON', id: member, name: null, urn: null, erased: true });
-    expect(actorOf(items, manager)).toMatchObject({ urn: 'hrn:user:mia', erased: false });
+    expect(actorOf(items, manager)).toMatchObject({ urn: 'ama:user:mia', erased: false });
   });
 
   it('an account whose handle cannot form a urn has a null urn and no error', async () => {
@@ -120,7 +120,7 @@ describe('#6849 a REVIEWERS_CHANGE row carries reviewers beside reviewerUserIds'
     expect(empty.reviewers).toEqual([]);
     expect(both.reviewerUserIds).toEqual([member, rex].sort());
     expect(both.reviewers.map((r: { id: string }) => r.id)).toEqual(both.reviewerUserIds);
-    expect(both.reviewers.find((r: { id: string }) => r.id === member)).toEqual({ id: member, name: 'Max Member', urn: 'hrn:user:max', erased: false });
+    expect(both.reviewers.find((r: { id: string }) => r.id === member)).toEqual({ id: member, name: 'Max Member', urn: 'ama:user:max', erased: false });
     const access = items.find((i) => i.kind === 'ACCESS');
     expect(access.reviewerUserIds).toBeNull();
     expect(access.reviewers).toBeNull();
@@ -138,6 +138,6 @@ describe('#6849 a REVIEWERS_CHANGE row carries reviewers beside reviewerUserIds'
     await run(SET_REVIEWERS, { a: app.id, u: [rex] }, as(manager));
     await db.orgMember.deleteMany({ where: { userId: rex } }); // rex left the organization: no shared organization with the reader
     const change = (await log(manager)).find((i) => i.kind === 'REVIEWERS_CHANGE');
-    expect(change.reviewers).toEqual([{ id: rex, name: 'rex', urn: 'hrn:user:rex', erased: false }]);
+    expect(change.reviewers).toEqual([{ id: rex, name: 'rex', urn: 'ama:user:rex', erased: false }]);
   });
 });

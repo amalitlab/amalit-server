@@ -983,7 +983,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
       createdAt: new Date('2026-01-03T00:00:00Z'),
     });
 
-    const self = await Q.heldWorkers({}, { userRef: 'hrn:user:held-self' }, ctx(admin.id));
+    const self = await Q.heldWorkers({}, { userRef: 'ama:user:held-self' }, ctx(admin.id));
     expect(self.total).toBe(1);
     expect(self.items[0].id).toBe(first.id);
 
@@ -997,7 +997,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     expect(other.total).toBe(2);
     expect(other.items.map((row: { id: string }) => row.id)).not.toContain(second.id);
     expect(other.items).toHaveLength(1);
-    expect(await W.appUrn(other.items[0], {}, ctx(admin.id))).toBe(`hrn:app:${app.urn}`);
+    expect(await W.appUrn(other.items[0], {}, ctx(admin.id))).toBe(`ama:app:${app.urn}`);
 
     const negativeOffset = await Q.heldWorkers(
       {},
@@ -1218,7 +1218,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     const page = await Q.heldWorkers({}, { userRef: admin.id }, ctx(admin.id));
     const item = page.items.find((row: { id: string }) => row.id === held.id);
     const expected = (resolvers as any).App.urn({ urn: legacy.urn });
-    expect(expected).toBe(`hrn:app:${org.urn}:legacy-team`);
+    expect(expected).toBe(`ama:app:${org.urn}:legacy-team`);
     expect(await W.appUrn(item, {}, ctx(admin.id), { operation: { operation: 'query' } })).toBe(expected);
   });
 

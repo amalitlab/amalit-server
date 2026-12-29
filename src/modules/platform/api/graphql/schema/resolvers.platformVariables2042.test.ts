@@ -23,7 +23,7 @@ describe('applyPlatformVariables', () => {
   const values = {
     'worker.name': 'Ada', 'worker.role': 'coordinator', 'agent.name': 'Coord',
     'worker.reportsTo.name': 'Bo', 'worker.signature': 'sig', 'worker.trailer': 'trl',
-    'worker.url': 'https://p/x', 'worker.memory': 'hrn:mem:acme.com:m', 'session.llmModel': 'm-1',
+    'worker.url': 'https://p/x', 'worker.memory': 'ama:mem:acme.com:m', 'session.llmModel': 'm-1',
   };
 
   it('fills the whole closed set and leaves everything else as written', () => {

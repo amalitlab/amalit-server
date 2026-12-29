@@ -323,7 +323,7 @@ describe('#2045 the pair CHECK refuses a half-set pointer on every owner table',
         : db.worker.update({ where: { id: f.worker.id }, data });
     const table = field === 'AGENT' ? 'agents' : field === 'APP_AGENT' ? 'app_agents' : 'workers';
     await expect(half({ bootPromptNodeId: f.nodes.agent.id })).rejects.toThrow(new RegExp(`chk_${table}_boot_prompt_pointer_pair`));
-    await expect(half({ bootPromptUrn: 'hrn:node:x:y' })).rejects.toThrow(new RegExp(`chk_${table}_boot_prompt_pointer_pair`));
+    await expect(half({ bootPromptUrn: 'ama:node:x:y' })).rejects.toThrow(new RegExp(`chk_${table}_boot_prompt_pointer_pair`));
   });
 });
 

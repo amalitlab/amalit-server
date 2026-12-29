@@ -146,7 +146,7 @@ describe('explicit recovery reads', () => {
     // Content is a selection-time resolver so encrypted metadata inspection needs no plaintext key.
     const R = resolvers.RecoveryNode as unknown as Record<string, (...a: any[]) => Promise<unknown>>;
     expect(await R.content(recovered, {}, ctx())).toBe('raw {{missing}}');
-    expect(recovered.urn).toBe('hrn:node:recovery2175.example:corpus:a');
+    expect(recovered.urn).toBe('ama:node:recovery2175.example:corpus:a');
   });
   it('conceals deleted content from a reader and treats live nodes as absent on the recovery point read', async () => {
     const n = await node('a');
@@ -233,7 +233,7 @@ describe('single-node restore', () => {
       held(pid); await gate;
     }, { timeout: 15_000 });
     const holderPid = await holding;
-    const moving = M.moveNode({}, { sourceRef: source.id, targetUrn: 'hrn:node:recovery2175.example:corpus:a' }, ctx()).then(() => null, (error: unknown) => error);
+    const moving = M.moveNode({}, { sourceRef: source.id, targetUrn: 'ama:node:recovery2175.example:corpus:a' }, ctx()).then(() => null, (error: unknown) => error);
     let restoration: Promise<any>;
     try {
       await waitForLockWaitersBlockedBy(db, holderPid);
@@ -257,7 +257,7 @@ describe('single-node restore', () => {
       await acquireLockSet(tx, [{ memoryId, loc: 'a' }]); held(pid); await gate;
     }, { timeout: 15_000 });
     const holderPid = await holding;
-    const moving = M.moveNode({}, { sourceRef: live.id, targetUrn: 'hrn:node:recovery2175.example:corpus:moved' }, ctx()).then(
+    const moving = M.moveNode({}, { sourceRef: live.id, targetUrn: 'ama:node:recovery2175.example:corpus:moved' }, ctx()).then(
       (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
     let restoration: Promise<any>;
     try {
@@ -523,11 +523,11 @@ describe('single-node restore', () => {
     const parent = await node('a'), child = await node('a:b'), leaf = await node('a:b:c');
     await expect(M.restoreNode({}, { nodeRef: child.id }, ctx())).rejects.toMatchObject({
       message: 'Restore the deleted ancestor hrn:node:recovery2175.example:corpus:a first.',
-      extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'hrn:node:recovery2175.example:corpus:a' },
+      extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'ama:node:recovery2175.example:corpus:a' },
     });
-    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'hrn:node:recovery2175.example:corpus:a' } });
+    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a' } });
     await M.restoreNode({}, { nodeRef: parent.id }, ctx());
-    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'hrn:node:recovery2175.example:corpus:a:b' } });
+    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a:b' } });
     expect((await M.restoreNode({}, { nodeRef: child.id }, ctx())).deletedAt).toBeNull();
     expect((await M.restoreNode({}, { nodeRef: leaf.id }, ctx())).deletedAt).toBeNull();
   });

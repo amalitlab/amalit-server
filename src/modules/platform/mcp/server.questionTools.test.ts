@@ -125,7 +125,7 @@ describe('#4430 the read carries every decision field (Baloo P2)', () => {
     const neededBy = '2026-12-01T12:00:00.000Z';
     const { urn } = await workerAsks({
       ...ASK, tier: 'SIGNED', authorizes: true, neededBy, defaultAction: 'We wait a week',
-      blocks: [{ node: 'hrn:node:qmcp.example:team-shared:plan' }], sources: [{ ref: 'https://example.test/thread' }],
+      blocks: [{ node: 'ama:node:qmcp.example:team-shared:plan' }], sources: [{ ref: 'https://example.test/thread' }],
       specsTouched: [{ spec: 'cor:dmo:140:09' }], specsMustChange: [{ spec: 'cor:dmo:140:05' }],
     });
     const got = await mcp(holder.id).callToolText('amalit_get_question', { ref: urn });
@@ -242,7 +242,7 @@ describe('#4430 the asker\'s pull and withdraw', () => {
     const byId = await list(holder.id);
     expect(byId).toMatch(/^1 of 1/);
     expect(byId).toContain(urn);
-    expect(await list('hrn:user:q-holder')).toBe(byId);
+    expect(await list('ama:user:q-holder')).toBe(byId);
     expect(await list(reader.id)).toMatch(/^0 of 0/);
   });
 
@@ -261,7 +261,7 @@ describe('#4430 the asker\'s pull and withdraw', () => {
 describe('#4430 doors and absences', () => {
   it('the generic amalit_create_node with role question is refused and names amalit_ask_question', async () => {
     const text = await mcp(holder.id).callToolText('amalit_create_node', {
-      urn: `hrn:node:${memory.urn}:questions:QZZ`, name: 'Sneaky', content: 'x', role: 'question',
+      urn: `ama:node:${memory.urn}:questions:QZZ`, name: 'Sneaky', content: 'x', role: 'question',
     });
     expect(text).toContain('amalit_ask_question');
   });

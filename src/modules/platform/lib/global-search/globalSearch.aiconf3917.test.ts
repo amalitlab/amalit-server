@@ -1,10 +1,10 @@
 /**
- * #3917 — global search finds an AiServiceConfig by its `hrn:aiconf:` URN, and
+ * #3917 — global search finds an AiServiceConfig by its `ama:aiconf:` URN, and
  * the WHOLE aiconf adapter (urn, name, pk) sits behind the id read's gate.
  *
  * Contract under test (gate comment, Victor's FIT condition; cor:api:050:01-03,
  * cor:urn:010:01 V63):
- *   - an `hrn:aiconf:` query matches the config's COMPUTED URN (substring,
+ *   - an `ama:aiconf:` query matches the config's COMPUTED URN (substring,
  *     case-insensitive, via the existing URN sniff), and the hit carries the URN;
  *   - a caller below org ADMIN gets nothing on urn, name AND pk, and the answer
  *     is the same as for a config that does not exist (no hit, same total);
@@ -136,14 +136,14 @@ describe('#3917 — the URN leg', () => {
       expect(idsOf(hit)).toEqual(new Set([cfg[k]!.id]));
       expect(hit.hits[0]!.urn).toBe(cfg[k]!.urn);
     }
-    const server = await search('padmin', 'hrn:aiconf:server:gsdefault');
+    const server = await search('padmin', 'ama:aiconf:server:gsdefault');
     expect(idsOf(server)).toContain(cfg.server!.id);
   });
 
   it('matches a partial and an upper-cased URN (substring, case-insensitive; cor:api:050:01)', async () => {
     const urn = cfg.org!.urn!;
     expect(idsOf(await search('orgAdmin', urn.toUpperCase()))).toEqual(new Set([cfg.org!.id]));
-    expect(idsOf(await search('orgAdmin', urn.slice('hrn:aiconf:'.length)))).toEqual(new Set([cfg.org!.id]));
+    expect(idsOf(await search('orgAdmin', urn.slice('ama:aiconf:'.length)))).toEqual(new Set([cfg.org!.id]));
   });
 });
 
@@ -229,7 +229,7 @@ describe('#3917 — the URN scan is bounded and says so', () => {
     const run = (viewerUserId: string) =>
       globalSearch(
         db,
-        { query: 'hrn:aiconf:', entityTypes: ['aiServiceConfig'], fields: ['urn'], limit: 5 },
+        { query: 'ama:aiconf:', entityTypes: ['aiServiceConfig'], fields: ['urn'], limit: 5 },
         { viewerUserId, isPlatformAdmin: false, accessibleMemoryIds: [], orgIds: [otherOrg.id], viewerOrgIds: [otherOrg.id] },
       );
     const big = await run(u.otherAdmin!.id);
@@ -237,7 +237,7 @@ describe('#3917 — the URN scan is bounded and says so', () => {
     // Under the bound nothing is reported.
     const small = await globalSearch(
       db,
-      { query: 'hrn:aiconf:', entityTypes: ['aiServiceConfig'], fields: ['urn'], limit: 5 },
+      { query: 'ama:aiconf:', entityTypes: ['aiServiceConfig'], fields: ['urn'], limit: 5 },
       { viewerUserId: u.orgAdmin!.id, isPlatformAdmin: false, accessibleMemoryIds: [], orgIds: [org.id], viewerOrgIds: [org.id] },
     );
     expect(small.degraded).toEqual([]);
@@ -365,7 +365,7 @@ describe('#3917 — a deleted organization and another server', () => {
     await db.hadronServer.create({ data: { id: generateId(), url: 'https://other-server.test', createdAt: new Date(Date.now() + 60_000) } });
     const other = await db.hadronServer.findFirstOrThrow({ where: { url: 'https://other-server.test' } });
     await db.aiServiceConfig.create({ data: { id: generateId(), name: 'gsforeign', provider: 'anthropic', model: 'm', hadronServerId: other.id } });
-    expect((await search('padmin', 'hrn:aiconf:server:gsforeign', { fields: ['urn'] })).hits).toEqual([]);
-    expect(idsOf(await search('padmin', 'hrn:aiconf:server:gsdefault', { fields: ['urn'] }))).toContain(cfg.server!.id);
+    expect((await search('padmin', 'ama:aiconf:server:gsforeign', { fields: ['urn'] })).hits).toEqual([]);
+    expect(idsOf(await search('padmin', 'ama:aiconf:server:gsdefault', { fields: ['urn'] }))).toContain(cfg.server!.id);
   });
 });

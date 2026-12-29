@@ -21,8 +21,8 @@ const LETTERS = ['a', 'b', 'c', 'd', 'e'] as const;
 // Edge priority per letter: priority order (e, b, d, c, a) disagrees with loc order (a..e).
 const PRIORITY: Record<string, number> = { a: 3, b: 1, c: 2, d: 1, e: 0 };
 const PRIORITY_ORDER = ['e', 'b', 'd', 'c', 'a'];
-const MEM = 'hrn:mem:edge-org:edgemem';
-const urnOf = (loc: string) => `hrn:node:edge-org:edgemem:${loc}`;
+const MEM = 'ama:mem:edge-org:edgemem';
+const urnOf = (loc: string) => `ama:node:edge-org:edgemem:${loc}`;
 
 beforeEach(async () => {
   await cleanDb(db);

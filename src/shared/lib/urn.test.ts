@@ -51,7 +51,7 @@ describe('parseUrnInput', () => {
   });
 
   it('parses hrn:user: / urn:user: prefix (spec cor:urn:010:01)', () => {
-    expect(parseUrnInput('hrn:user:holger')).toEqual({ type: 'user', value: 'holger' });
+    expect(parseUrnInput('ama:user:holger')).toEqual({ type: 'user', value: 'holger' });
     expect(parseUrnInput('urn:user:holger')).toEqual({ type: 'user', value: 'holger' });
   });
 
@@ -88,11 +88,11 @@ describe('parseUrnInput', () => {
 
 describe('formatUrn', () => {
   it('formats a memory URN', () => {
-    expect(formatUrn('memory', 'hadronmemory.com:core')).toBe('hrn:memory:hadronmemory.com:core');
+    expect(formatUrn('memory', 'hadronmemory.com:core')).toBe('ama:memory:hadronmemory.com:core');
   });
 
   it('formats a node URN', () => {
-    expect(formatUrn('node', 'micromentor.org:mmdata:services:admin')).toBe('hrn:node:micromentor.org:mmdata:services:admin');
+    expect(formatUrn('node', 'micromentor.org:mmdata:services:admin')).toBe('ama:node:micromentor.org:mmdata:services:admin');
   });
 });
 
@@ -102,21 +102,21 @@ describe('formatUrn', () => {
 describe('formatCanonicalUrn', () => {
   describe('memory URNs', () => {
     it('rewrites legacy single-colon bare form to canonical', () => {
-      expect(formatCanonicalUrn('memory', 'acme.com:dev')).toBe('hrn:memory:acme.com::dev');
+      expect(formatCanonicalUrn('memory', 'acme.com:dev')).toBe('ama:memory:acme.com::dev');
     });
 
     it('passes canonical bare form through unchanged', () => {
-      expect(formatCanonicalUrn('memory', 'acme.com::dev')).toBe('hrn:memory:acme.com::dev');
+      expect(formatCanonicalUrn('memory', 'acme.com::dev')).toBe('ama:memory:acme.com::dev');
     });
   });
 
   describe('app URNs', () => {
     it('rewrites legacy single-colon bare form to canonical', () => {
-      expect(formatCanonicalUrn('app', 'acme-corp:notes')).toBe('hrn:app:acme-corp::notes');
+      expect(formatCanonicalUrn('app', 'acme-corp:notes')).toBe('ama:app:acme-corp::notes');
     });
 
     it('passes canonical bare form through unchanged', () => {
-      expect(formatCanonicalUrn('app', 'acme-corp::notes')).toBe('hrn:app:acme-corp::notes');
+      expect(formatCanonicalUrn('app', 'acme-corp::notes')).toBe('ama:app:acme-corp::notes');
     });
   });
 
@@ -140,19 +140,19 @@ describe('formatCanonicalUrn', () => {
       // inside a single path-segment as an atom, where reserved-word
       // rejection doesn't apply.)
       expect(formatCanonicalUrn('node', 'acme.com:dev:services:sort-imports')).toBe(
-        'hrn:node:acme.com::dev::services::sort-imports',
+        'ama:node:acme.com::dev::services::sort-imports',
       );
     });
 
     it('canonical bare with multi-atom leaf preserves the leaf intact', () => {
       expect(formatCanonicalUrn('node', 'acme.com::dev::review:sort-imports')).toBe(
-        'hrn:node:acme.com::dev::review:sort-imports',
+        'ama:node:acme.com::dev::review:sort-imports',
       );
     });
 
     it('canonical bare with 3 hierarchy levels passes through unchanged', () => {
       expect(formatCanonicalUrn('node', 'acme.com::dev::services')).toBe(
-        'hrn:node:acme.com::dev::services',
+        'ama:node:acme.com::dev::services',
       );
     });
   });
@@ -166,7 +166,7 @@ describe('formatCanonicalUrn', () => {
       // inner `:` alone.
       const bare = 'micromentor.org::coding-app::hadronmemory.com:coding-agent';
       expect(formatCanonicalUrn('agent', bare)).toBe(
-        'hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
+        'ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
       );
     });
   });
@@ -219,7 +219,7 @@ describe('formatCanonicalUrn', () => {
       // The load-bearing positive case: input has no `::` anywhere, so
       // every `:` is a hierarchy separator and gets promoted.
       expect(formatCanonicalUrn('memory', 'acme.com:dev')).toBe(
-        'hrn:memory:acme.com::dev',
+        'ama:memory:acme.com::dev',
       );
     });
 
@@ -233,7 +233,7 @@ describe('formatCanonicalUrn', () => {
           'micromentor.org::coding-app::hadronmemory.com:coding-agent',
         ),
       ).toBe(
-        'hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
+        'ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
       );
     });
 
@@ -260,14 +260,14 @@ describe('formatCanonicalUrn', () => {
 
     it('applies cleanly to all valid type prefixes used by MCP', () => {
       // Spec 027 affects MCP-emitted URNs of these types.
-      expect(formatCanonicalUrn('org', 'acme.com')).toBe('hrn:org:acme.com');
-      expect(formatCanonicalUrn('memory', 'acme.com::dev')).toBe('hrn:memory:acme.com::dev');
-      expect(formatCanonicalUrn('app', 'acme.com::coding')).toBe('hrn:app:acme.com::coding');
+      expect(formatCanonicalUrn('org', 'acme.com')).toBe('ama:org:acme.com');
+      expect(formatCanonicalUrn('memory', 'acme.com::dev')).toBe('ama:memory:acme.com::dev');
+      expect(formatCanonicalUrn('app', 'acme.com::coding')).toBe('ama:app:acme.com::coding');
       expect(formatCanonicalUrn('agent', 'acme.com::coding-agent')).toBe(
-        'hrn:agent:acme.com::coding-agent',
+        'ama:agent:acme.com::coding-agent',
       );
       expect(formatCanonicalUrn('node', 'acme.com::dev::services:admin')).toBe(
-        'hrn:node:acme.com::dev::services:admin',
+        'ama:node:acme.com::dev::services:admin',
       );
     });
   });
@@ -364,18 +364,18 @@ describe('parseUrn — golden-set parity', () => {
 });
 
 // =====================================================================
-// Issue #239 — `hrn:` is canonical; legacy `urn:` accepted forever.
+// Issue #239 — `ama:` is canonical; legacy `urn:` accepted forever.
 // =====================================================================
 describe('parseUrn — scheme prefix (issue #239)', () => {
   it('emits canonical hrn: scheme for an hrn: input (no rewrite)', () => {
-    const r = parseUrn('hrn:agent:hadronmemory.com::coding-agent');
-    expect(r.parserCanonical).toBe('hrn:agent:hadronmemory.com::coding-agent');
+    const r = parseUrn('ama:agent:hadronmemory.com::coding-agent');
+    expect(r.parserCanonical).toBe('ama:agent:hadronmemory.com::coding-agent');
     expect(r.parserRewrites).toEqual([]);
   });
 
   it('rewrites a legacy urn: input to canonical hrn: and flags legacy-urn-scheme', () => {
     const r = parseUrn('urn:agent:hadronmemory.com::coding-agent');
-    expect(r.parserCanonical).toBe('hrn:agent:hadronmemory.com::coding-agent');
+    expect(r.parserCanonical).toBe('ama:agent:hadronmemory.com::coding-agent');
     expect(r.parserRewrites).toContain('legacy-urn-scheme');
   });
 
@@ -384,7 +384,7 @@ describe('parseUrn — scheme prefix (issue #239)', () => {
       'urn:agent:micromentor.org::app:coding-app::agent:hadronmemory.com:coding-agent',
     );
     expect(r.parserCanonical).toBe(
-      'hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
+      'ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
     );
     expect([...r.parserRewrites].sort()).toEqual(
       ['legacy-urn-scheme', 'type-marker-optionality'].sort(),
@@ -400,16 +400,16 @@ describe('parseUrn — scheme prefix (issue #239)', () => {
 
   it('isParserCanonical is false for a legacy urn: input (scheme rewrite needed)', () => {
     expect(isParserCanonical('urn:agent:hadronmemory.com::coding-agent')).toBe(false);
-    expect(isParserCanonical('hrn:agent:hadronmemory.com::coding-agent')).toBe(true);
+    expect(isParserCanonical('ama:agent:hadronmemory.com::coding-agent')).toBe(true);
   });
 
   it('parseUrnInput accepts both schemes for the type marker', () => {
-    expect(parseUrnInput('hrn:memory:acme.com:dev')).toEqual({ type: 'memory', value: 'acme.com:dev' });
+    expect(parseUrnInput('ama:memory:acme.com:dev')).toEqual({ type: 'memory', value: 'acme.com:dev' });
     expect(parseUrnInput('urn:memory:acme.com:dev')).toEqual({ type: 'memory', value: 'acme.com:dev' });
   });
 
   it('formatCanonicalUrn rejects a bareValue carrying either scheme', () => {
-    expect(() => formatCanonicalUrn('memory', 'hrn:memory:acme.com::dev')).toThrow(UrnParseError);
+    expect(() => formatCanonicalUrn('memory', 'ama:memory:acme.com::dev')).toThrow(UrnParseError);
     expect(() => formatCanonicalUrn('memory', 'urn:memory:acme.com::dev')).toThrow(UrnParseError);
   });
 
@@ -419,7 +419,7 @@ describe('parseUrn — scheme prefix (issue #239)', () => {
         'urn:app:micromentor.org::coding-app',
         'urn:agent:hadronmemory.com::coding-agent',
       ),
-    ).toBe('hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
+    ).toBe('ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
   });
 });
 
@@ -471,7 +471,7 @@ describe('parseUrn — case sensitivity (D9)', () => {
 
   it('preserves slug case in parserCanonical', () => {
     const result = parseUrn('urn:agent:Hadronmemory.com::Coding-Agent');
-    expect(result.parserCanonical).toBe('hrn:agent:Hadronmemory.com::Coding-Agent');
+    expect(result.parserCanonical).toBe('ama:agent:Hadronmemory.com::Coding-Agent');
   });
 });
 
@@ -481,7 +481,7 @@ describe('toParserCanonical / isParserCanonical', () => {
       'urn:agent:micromentor.org::app:coding-app::agent:hadronmemory.com:coding-agent',
     );
     expect(canonical).toBe(
-      'hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
+      'ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
     );
   });
 
@@ -494,7 +494,7 @@ describe('toParserCanonical / isParserCanonical', () => {
   it('isParserCanonical returns true for already-canonical inputs', () => {
     // Canonical form carries the hrn: scheme (issue #239); a legacy urn:
     // input is non-canonical because it needs the scheme rewrite.
-    expect(isParserCanonical('hrn:agent:hadronmemory.com::coding-agent')).toBe(true);
+    expect(isParserCanonical('ama:agent:hadronmemory.com::coding-agent')).toBe(true);
   });
 
   it('isParserCanonical returns false for inputs needing parser-layer rewrites', () => {
@@ -667,7 +667,7 @@ describe('validateOrgSlug', () => {
   });
 
   it('rejects a scheme prefix with the org-specific message', () => {
-    for (const bad of ['hrn:org:acme', 'urn:org:acme']) {
+    for (const bad of ['ama:org:acme', 'urn:org:acme']) {
       expect(() => validateOrgSlug(bad)).toThrow(UrnParseError);
       try {
         validateOrgSlug(bad);
@@ -703,7 +703,7 @@ describe('validateOrgSlug', () => {
 // case-lenient so any pre-existing uppercase URN still resolves (Postel's law).
 describe('parse path is case-lenient for uppercase slugs (#575)', () => {
   it('parses an uppercase URN without throwing', () => {
-    expect(parseUrnInput('hrn:org:Acme')).toEqual({ type: 'org', value: 'Acme' });
+    expect(parseUrnInput('ama:org:Acme')).toEqual({ type: 'org', value: 'Acme' });
     expect(parseUrnInput('urn:agent:hadronmemory.com:Flow-Lab')).toEqual({
       type: 'agent',
       value: 'hadronmemory.com:Flow-Lab',
@@ -797,7 +797,7 @@ describe('legacyMemoryUrnToCanonical — Memory.urn round-trip (#352)', () => {
 
       // The bare canonical wraps to a valid prefixed URN…
       const prefixed = formatCanonicalUrn('memory', bare);
-      expect(prefixed).toBe(`hrn:memory:${expectedBare}`);
+      expect(prefixed).toBe(`ama:memory:${expectedBare}`);
 
       // …and the prefixed URN parses cleanly (the acceptance criterion).
       expect(() => parseUrn(prefixed)).not.toThrow();
@@ -964,7 +964,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:micromentor.org::coding-app',
         'urn:agent:hadronmemory.com::coding-agent',
       ),
-    ).toBe('hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
+    ).toBe('ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
   });
 
   it('two different authors with same agent slug → distinct install URNs', () => {
@@ -977,8 +977,8 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
       'urn:agent:competitor.com::coding-agent',
     );
     expect(a).not.toBe(b);
-    expect(a).toBe('hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
-    expect(b).toBe('hrn:agent:micromentor.org::coding-app::competitor.com:coding-agent');
+    expect(a).toBe('ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
+    expect(b).toBe('ama:agent:micromentor.org::coding-app::competitor.com:coding-agent');
   });
 
   it('install-by-self (installing org == author org) collapses via D11 cat 1', () => {
@@ -987,7 +987,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:hadronmemory.com::coding-app',
         'urn:agent:hadronmemory.com::coding-agent',
       ),
-    ).toBe('hrn:agent:hadronmemory.com::coding-app::coding-agent');
+    ).toBe('ama:agent:hadronmemory.com::coding-app::coding-agent');
   });
 
   // spec 047 — user-owned entities carry a @<handle> owner/author namespace.
@@ -997,7 +997,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:@holger::gmail-app',
         'urn:agent:hadronmemory.com::coding-agent',
       ),
-    ).toBe('hrn:agent:@holger::gmail-app::hadronmemory.com:coding-agent');
+    ).toBe('ama:agent:@holger::gmail-app::hadronmemory.com:coding-agent');
   });
 
   it('composes an org app hosting a user-authored agent (@handle author context)', () => {
@@ -1006,7 +1006,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:micromentor.org::coding-app',
         'urn:agent:@holger::triage',
       ),
-    ).toBe('hrn:agent:micromentor.org::coding-app::@holger:triage');
+    ).toBe('ama:agent:micromentor.org::coding-app::@holger:triage');
   });
 
   it('user self-install (user app == user agent author) collapses via cat 1', () => {
@@ -1015,7 +1015,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:@holger::gmail-app',
         'urn:agent:@holger::triage',
       ),
-    ).toBe('hrn:agent:@holger::gmail-app::triage');
+    ).toBe('ama:agent:@holger::gmail-app::triage');
   });
 
   it('accepts legacy single-`:` shapes (transitional during migration)', () => {
@@ -1025,7 +1025,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'micromentor.org:coding-app',
         'hadronmemory.com:coding-agent',
       ),
-    ).toBe('hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
+    ).toBe('ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
   });
 
   it('accepts mixed grammar (legacy app, spec-021 agent)', () => {
@@ -1034,7 +1034,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'micromentor.org:coding-app',
         'urn:agent:hadronmemory.com::coding-agent',
       ),
-    ).toBe('hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
+    ).toBe('ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
   });
 
   it('accepts mixed grammar (spec-021 app, legacy agent)', () => {
@@ -1043,7 +1043,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:micromentor.org::coding-app',
         'hadronmemory.com:coding-agent',
       ),
-    ).toBe('hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
+    ).toBe('ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent');
   });
 
   it('throws on an empty appUrn', () => {
@@ -1141,20 +1141,20 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
 describe('parseUrn — node-leaf locs are NOT mangled by cat 4 strip', () => {
   it('preserves a node leaf that begins with a type-marker word', () => {
     const result = parseUrn(
-      'hrn:node:micromentor.org::coding-app::coding-agent::system::app:settings',
+      'ama:node:micromentor.org::coding-app::coding-agent::system::app:settings',
     );
     expect(result.parserCanonical).toBe(
-      'hrn:node:micromentor.org::coding-app::coding-agent::system::app:settings',
+      'ama:node:micromentor.org::coding-app::coding-agent::system::app:settings',
     );
     expect(result.parserRewrites).toEqual([]);
   });
 
   it('preserves a node leaf with a multi-atom path beginning with agent:', () => {
     const result = parseUrn(
-      'hrn:node:micromentor.org::coding-app::coding-agent::system::agent:profile:bio',
+      'ama:node:micromentor.org::coding-app::coding-agent::system::agent:profile:bio',
     );
     expect(result.parserCanonical).toBe(
-      'hrn:node:micromentor.org::coding-app::coding-agent::system::agent:profile:bio',
+      'ama:node:micromentor.org::coding-app::coding-agent::system::agent:profile:bio',
     );
     expect(result.parserRewrites).toEqual([]);
   });
@@ -1165,7 +1165,7 @@ describe('parseUrn — node-leaf locs are NOT mangled by cat 4 strip', () => {
       'urn:node:micromentor.org::app:coding-app::agent:hadronmemory.com:coding-agent::system::review:sort-imports',
     );
     expect(result.parserCanonical).toBe(
-      'hrn:node:micromentor.org::coding-app::hadronmemory.com:coding-agent::system::review:sort-imports',
+      'ama:node:micromentor.org::coding-app::hadronmemory.com:coding-agent::system::review:sort-imports',
     );
     expect(result.parserRewrites).toContain('type-marker-optionality');
   });
@@ -1270,7 +1270,7 @@ describe('splitNodeUrn', () => {
 
   it('decomposes an app-scoped memory node URN — the case that forced the rule', () => {
     expect(
-      splitNodeUrn('hrn:node:micromentor.org::coding-app::coding-agent::app-mem::a:b'),
+      splitNodeUrn('ama:node:micromentor.org::coding-app::coding-agent::app-mem::a:b'),
     ).toEqual({
       memoryUrn: 'micromentor.org:coding-app:coding-agent:app-mem',
       loc: 'a:b',

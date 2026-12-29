@@ -96,7 +96,7 @@ describe('#5360 B4: amalit_get_instructions with no agentRef, over the real tran
     const text = await mcpCall('amalit_get_instructions', { phrase: 'deploy' }, workerSessionId);
     expect(text, text).not.toContain('"isError":true');
     expect(text).toContain('No task matches this phrase.'); // no embeddings: keyword hits are nearest, never a match
-    expect(text).toContain(`hrn:node:${engineerMemoryUrn}:tasks:deploy`); // the inherited task, under its own URN
+    expect(text).toContain(`ama:node:${engineerMemoryUrn}:tasks:deploy`); // the inherited task, under its own URN
     expect(text).toContain('Inherited from:');
     // The proof of the implicit path: the Read-through address is in the CHILD's memory, and only the
     // agentId resolved from the session binding (never a named ref) can name it.

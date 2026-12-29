@@ -52,21 +52,21 @@ describe('the ambient ladder on amalit_find_nodes', () => {
     const out = await server().callToolText('amalit_find_nodes', { query: '*' });
     expect(out).toContain(`scope: app hrn:app:${app.urn}`);
     expect(out).toContain('(via active-app)');
-    expect(out).toContain(`hrn:node:${attached.urn}:alpha`);
-    expect(out).not.toContain(`hrn:node:${other.urn}:alpha`);
+    expect(out).toContain(`ama:node:${attached.urn}:alpha`);
+    expect(out).not.toContain(`ama:node:${other.urn}:alpha`);
   });
 
   it('an explicit memoryUrn OUTRANKS the ambient scope — the everyday call keeps working', async () => {
-    const out = await server().callToolText('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${other.urn}` });
-    expect(out).toContain(`hrn:node:${other.urn}:alpha`);
+    const out = await server().callToolText('amalit_find_nodes', { query: '*', memoryUrn: `ama:mem:${other.urn}` });
+    expect(out).toContain(`ama:node:${other.urn}:alpha`);
     expect(out).not.toContain('scope:');
   });
 
   it('`global` is the organization view; a named scope intersects with an explicit memory', async () => {
     const global = await server().callToolText('amalit_find_nodes', { query: '*', scope: 'global' });
     expect(global).toContain(`scope: global — organization hrn:org:${org.urn}`);
-    expect(global).toContain(`hrn:node:${other.urn}:alpha`);
-    const both = await server().callToolText('amalit_find_nodes', { query: '*', scope: 'app', memoryUrn: `hrn:mem:${other.urn}` });
+    expect(global).toContain(`ama:node:${other.urn}:alpha`);
+    const both = await server().callToolText('amalit_find_nodes', { query: '*', scope: 'app', memoryUrn: `ama:mem:${other.urn}` });
     expect(both).toContain('Found 0 node(s) — the memories you named are outside this scope');
   });
 });
@@ -75,14 +75,14 @@ describe('amalit_set_active_scope — rung 2, persisted, re-authorized', () => {
   it('sets by name in the active App, is used by the next search, survives a reconnect', async () => {
     const key = 'claude-desktop-1';
     const srv = server(key);
-    await srv.callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`hrn:mem:${other.urn}`] });
+    await srv.callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`ama:mem:${other.urn}`] });
     const set = await srv.callToolText('amalit_set_active_scope', { scope: 'lens' });
     expect(set).toContain('Active scope set to "lens"');
     const out = await srv.callToolText('amalit_find_nodes', { query: '*' });
     expect(out).toContain('scope: scope "lens"');
     expect(out).toContain('(via session)');
-    expect(out).toContain(`hrn:node:${other.urn}:alpha`);
-    expect(out).not.toContain(`hrn:node:${attached.urn}:alpha`);
+    expect(out).toContain(`ama:node:${other.urn}:alpha`);
+    expect(out).not.toContain(`ama:node:${attached.urn}:alpha`);
 
     const restored = await loadMcpSessionState(db, { userId: user.id, roles: ['READER'], clientId: `user:${user.id}` } as AuthContext, key);
     expect(restored.activeScopeId).toBeDefined();
@@ -92,7 +92,7 @@ describe('amalit_set_active_scope — rung 2, persisted, re-authorized', () => {
     // A scope named in the call still outranks the session's.
     const named = await srv.callToolText('amalit_find_nodes', { query: '*', scope: 'app' });
     expect(named).toContain('(via call)');
-    expect(named).toContain(`hrn:node:${attached.urn}:alpha`);
+    expect(named).toContain(`ama:node:${attached.urn}:alpha`);
 
     const cleared = await srv.callToolText('amalit_set_active_scope', { clear: true });
     expect(cleared).toContain('Active scope cleared');
@@ -110,7 +110,7 @@ describe('amalit_set_active_scope — rung 2, persisted, re-authorized', () => {
     const out = await srv.callToolText('amalit_find_nodes', { query: '*', scope: 'global' });
     expect(out).toContain(`scope: global — organization hrn:org:${org.urn}`);
     // #1376: a bare key reaches no org-owned ORGANIZATION knowledge, even through its Agent's item.
-    expect(out).not.toContain(`hrn:node:${attached.urn}:alpha`);
+    expect(out).not.toContain(`ama:node:${attached.urn}:alpha`);
   });
 
   it('amalit_search carries the same scope line', async () => {

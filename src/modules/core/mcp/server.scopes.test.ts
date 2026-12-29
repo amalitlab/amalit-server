@@ -56,7 +56,7 @@ describe('scope tools', () => {
     const asAdmin = server(admin.id);
     const created = await asAdmin.callToolText('amalit_create_scope', {
       name: 'research',
-      memoryUrns: [`hrn:mem:${personal.urn}`, `hrn:mem:${mem1.urn}`, mem2.id],
+      memoryUrns: [`ama:mem:${personal.urn}`, `ama:mem:${mem1.urn}`, mem2.id],
       description: 'what I read first',
     });
     expect(created).toContain('Created.');
@@ -74,7 +74,7 @@ describe('scope tools', () => {
     const memberList = await asMember.callToolText('amalit_list_scopes', {});
     expect(memberList).toContain('(+1 memory you cannot read)');
     expect(memberList).not.toContain(personal.urn);
-    expect(memberList).toContain(`hrn:mem:${mem1.urn}`);
+    expect(memberList).toContain(`ama:mem:${mem1.urn}`);
     const explained = await asMember.callToolText('amalit_scope_explain', { name: 'research' });
     expect(explained).toContain('resolved via app owner');
     expect(explained).toContain(`1. hrn:mem:${mem1.urn}`);
@@ -120,7 +120,7 @@ describe('scope tools', () => {
     await db.appMember.create({ data: { appId: second.id, userId: admin.id, role: 'owner' } });
     const conn = server(admin.id);
     expect(await conn.callToolText('amalit_create_scope', { name: 'first', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${app.urn} `);
-    await conn.callToolText('amalit_set_active_app', { app: `hrn:app:${second.urn}` });
+    await conn.callToolText('amalit_set_active_app', { app: `ama:app:${second.urn}` });
     expect(await conn.callToolText('amalit_list_scopes', {})).toContain("No scopes in this App's context");
     expect(await conn.callToolText('amalit_create_scope', { name: 'second', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${second.urn} `);
   });

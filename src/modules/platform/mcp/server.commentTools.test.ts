@@ -50,7 +50,7 @@ const gqlCode = async (p: Promise<unknown>) => {
 /** The refusal code an MCP tool's text envelope carries, or NO_ERROR. */
 const mcpCode = (text: string) => /^\[([a-z_]+)\]/.exec(text)?.[1].toUpperCase() ?? 'NO_ERROR';
 const idOf = (text: string) => /\(id: ([0-9a-z]+)\)/.exec(text)![1];
-const targetUrn = () => `hrn:node:${memory.urn}:${target.loc}`;
+const targetUrn = () => `ama:node:${memory.urn}:${target.loc}`;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -95,7 +95,7 @@ describe('comment tools: a thread through MCP', () => {
     expect(nodeRead).toContain('Feedback: 1 open thread, 0 resolved, 1 comment');
     const batch = await asOther.callToolText('amalit_get_nodes', { refs: [targetUrn()] });
     expect(batch).toContain('Feedback: 1 open thread, 0 resolved, 1 comment');
-    const commentRead = await asOther.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:comments:${rootId}` });
+    const commentRead = await asOther.callToolText('amalit_get_node', { urn: `ama:node:${memory.urn}:comments:${rootId}` });
     expect(commentRead).toContain('Feedback: this node is a comment');
 
     const replied = await asOther.callToolText('amalit_reply_to_comment', { commentRef: rootId, body: 'Yes, see the spec.' });
@@ -125,7 +125,7 @@ describe('comment tools: a thread through MCP', () => {
     expect(deleted).toContain('[deleted');
     expect(deleted).not.toContain('Is this still right?');
 
-    const got = await asOther.callToolText('amalit_get_comment', { commentRef: `hrn:node:${memory.urn}:comments:${rootId}` });
+    const got = await asOther.callToolText('amalit_get_comment', { commentRef: `ama:node:${memory.urn}:comments:${rootId}` });
     expect(got).toContain(`Comment on ${targetUrn()} (The rule).`);
     expect(got).toContain('[deleted');
   });
@@ -378,7 +378,7 @@ describe('comment tools over HTTP: a worker session the CLI started (GraphQL), p
       return text;
     };
 
-    const created = await call('amalit_create_comment', { targetRef: `hrn:node:cmtmcp.example:team-shared:plan`, body: 'From Iris' });
+    const created = await call('amalit_create_comment', { targetRef: `ama:node:cmtmcp.example:team-shared:plan`, body: 'From Iris' });
     expect(created).toContain('worker Iris (hrn:worker:cmtmcp.example:team:iris) (you)');
 
     const meta = await db.commentMeta.findFirstOrThrow({ where: { targetNodeId: appTarget.id }, include: { node: { select: { createdBy: true, createdByWorkerId: true } } } });

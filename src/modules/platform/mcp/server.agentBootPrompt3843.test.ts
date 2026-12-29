@@ -376,16 +376,16 @@ describe('4, 5: masking, judged before anything is resolved', () => {
 
   it('5 (Anne LOCAL P2-F2): an uninstalled App is masked by id and by URN (control: served while installed)', async () => {
     expect((await gql(tokens.admin, { a: agentId, p: appId })).data!.agentServedBootPrompt!.text).toBe(rendered());
-    expect((await gql(tokens.admin, { a: agentId, p: 'hrn:app:bp3843.test:team' })).data!.agentServedBootPrompt!.text).toBe(rendered());
+    expect((await gql(tokens.admin, { a: agentId, p: 'ama:app:bp3843.test:team' })).data!.agentServedBootPrompt!.text).toBe(rendered());
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
     await expectMasked(tokens.admin, { a: agentId, p: appId });
-    await expectMasked(tokens.admin, { a: agentId, p: 'hrn:app:bp3843.test:team' });
+    await expectMasked(tokens.admin, { a: agentId, p: 'ama:app:bp3843.test:team' });
     // Rico §10 revision: the App's own key too, by id and URN.
     await expectMasked(tokens.appKey, { a: agentId, p: appId });
-    await expectMasked(tokens.appKey, { a: agentId, p: 'hrn:app:bp3843.test:team' });
+    await expectMasked(tokens.appKey, { a: agentId, p: 'ama:app:bp3843.test:team' });
     // Xavier 94762: restored live, it is served again (user and key, both ref forms).
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: null } });
-    for (const tok of [tokens.admin, tokens.appKey]) for (const p of [appId, 'hrn:app:bp3843.test:team']) {
+    for (const tok of [tokens.admin, tokens.appKey]) for (const p of [appId, 'ama:app:bp3843.test:team']) {
       expect((await gql(tok, { a: agentId, p })).data!.agentServedBootPrompt!.text).toBe(rendered());
     }
   });

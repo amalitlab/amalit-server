@@ -72,8 +72,8 @@ async function edge(source: string, target: string, name: string) {
   await db.edge.create({ data: { memoryId: src.memoryId, sourceId: ids[source], targetId: ids[target], name, loc: `e${++edgeN}` } });
 }
 
-const nodeUrn = (memUrn: string, loc: string) => `hrn:node:${memUrn}:${loc}`;
-const agentUrn = (a: { urn: string }) => `hrn:agent:${a.urn}`;
+const nodeUrn = (memUrn: string, loc: string) => `ama:node:${memUrn}:${loc}`;
+const agentUrn = (a: { urn: string }) => `ama:agent:${a.urn}`;
 
 const tasks = async (userId = reader) =>
   (await Q.agentTaskList({}, { ref: backend.id }, ctx(userId))) as Array<{ node: any; trigger: string | null }>;
@@ -373,7 +373,7 @@ describe('050:15 S3 / 050:16 S4 — MCP returns the same lists', () => {
   it('tasks: the same entries, in the same order, with the same triggers and bases', async () => {
     const gql = await Promise.all((await tasks()).map(async (t) =>
       [await N.urn(t.node, {}, ctx(reader)), t.trigger, N.inheritedFrom(t.node)?.agentUrn ?? null, null]));
-    const text = await mcp(reader, 'amalit_agent_tasks', { agentRef: `hrn:agent:${backend.urn}` });
+    const text = await mcp(reader, 'amalit_agent_tasks', { agentRef: `ama:agent:${backend.urn}` });
     expect(parse(text)).toEqual(gql);
     expect(text).toContain(`Inherited from: ${agentUrn(engineer)}`);
   });

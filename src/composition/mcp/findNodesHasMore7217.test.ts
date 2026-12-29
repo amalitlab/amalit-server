@@ -21,7 +21,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { nodeQueries } from '../../modules/core/api/graphql/schema/resolvers.query.node.js';
 import { createTestableMcpServer } from './server.js';
 
-const MEM = 'hrn:mem:fn7217:m';
+const MEM = 'ama:mem:fn7217:m';
 let userId: string;
 let memId: string;
 const nodeIds: string[] = [];
@@ -180,7 +180,7 @@ describe('#7217 hasMore null: [has_more_unknown], never the false output', () =>
 describe('#7217 passage pages (granularity: chunk)', () => {
   const passage = (i: number) => ({
     parentNodeId: nodeIds[i],
-    parentNodeUrn: `hrn:node:fn7217:m:n${String(i).padStart(2, '0')}`,
+    parentNodeUrn: `ama:node:fn7217:m:n${String(i).padStart(2, '0')}`,
     chunkIndex: 0,
     charStart: 0,
     charEnd: 10,
