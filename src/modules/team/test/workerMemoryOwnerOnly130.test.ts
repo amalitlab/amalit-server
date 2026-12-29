@@ -144,14 +144,17 @@ describe('hadron-internal#130 a Worker\'s working memory is read by its holder a
     const memories = async () => (await db.memory.findMany({ select: { id: true } })).length;
     const before = await memories();
     const urn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
-    const attempts: Array<() => Promise<unknown>> = [
-      () => M.cloneMemory({}, { ref: memoryId, targetUrn: `w130-clone-${generateId().toLowerCase()}` }, admin),
-      () => M.mergeMemories({}, { input: { source: memoryId, target: other.id } }, admin),
-      () => M.mergeMemories({}, { input: { source: other.id, target: memoryId } }, admin),
-      () => M.updateMemory({}, { ref: memoryId, visibility: 'PUBLIC' }, admin),
-      () => M.updateMemory({}, { ref: memoryId, description: 'changed by an admin', orgRef: orgId }, admin),
-    ];
-    for (const attempt of attempts) await attempt().catch(() => undefined);
+    // The copy and merge doors refuse an `app` memory outright; each is asserted to REFUSE, never swallowed.
+    await expect(M.cloneMemory({}, { ref: memoryId, targetUrn: `w130-clone-${generateId().toLowerCase()}` }, admin)).rejects.toThrow();
+    await expect(M.mergeMemories({}, { input: { source: memoryId, target: other.id } }, admin)).rejects.toThrow();
+    await expect(M.mergeMemories({}, { input: { source: other.id, target: memoryId } }, admin)).rejects.toThrow();
+    // An update may be refused or may land (the ADMIN manages the memory); what it must not do is change who reads it.
+    const visibility = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).visibility;
+    for (const input of [{ visibility: 'PUBLIC' }, { description: 'changed by an admin', orgRef: orgId }]) {
+      await M.updateMemory({}, { ref: memoryId, ...input }, admin).catch((e: any) => expect(e?.extensions?.code ?? e?.message).toBeTruthy());
+    }
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).visibility).toBe(visibility);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).ownerUserId).toBeNull();
     expect(await memories()).toBe(before);
     expect(await db.node.count({ where: { memoryId: { not: memoryId }, content: 'private working note' } })).toBe(0);
     expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).memoryId).toBe(memoryId);
@@ -165,6 +168,10 @@ describe('hadron-internal#130 a Worker\'s working memory is read by its holder a
     expect(await answers(away)).toMatchObject({ ...NO_CONTENT, record: false, manage: false });
     expect((await answers(who.admin)).record).toBe(true);
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
-    expect((await answers(who.admin)).record).toBe(false);
+    try {
+      expect((await answers(who.admin)).record).toBe(false);
+    } finally {
+      await db.app.update({ where: { id: appId }, data: { uninstalledAt: null } });
+    }
   });
 });
