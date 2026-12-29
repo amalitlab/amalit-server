@@ -101,6 +101,23 @@ async function personCanPost(ctx: Context, userId: string, channelId: string): P
   }
 }
 
+/**
+ * #8890 (security P2-1): a chatbot chat's seated Worker decides which Agent answers it (`resolveChatHomeAgent` reads the seat
+ * first), so the seat belongs to the chat surface (`startChat`, adoption), never to the membership doors. People's
+ * membership on a chat's Channel stays on the host memory's gate (QAGQ = A); a Worker row on one is not changed here.
+ *
+ * Only the doors that add, move or end the seat call this. `updateChannelMember` does not, and is unguarded on the seat row on
+ * purpose (#9308): it changes `notify`, `canPost` and `active`, and the seat read (`SEATED_WORKER_MEMBER` in `chatHomeAgent.ts`:
+ * a live Worker member of the chat's own Channel, `removedAt` null) ignores all three, so no value of them changes which Agent
+ * answers. It would become harmful the day the seat read honours `active` or `canPost`: a writer of the host memory could then
+ * switch the seat off, or move the chat to another Agent, through this door. Whoever makes the seat read honour either must guard
+ * `updateChannelMember` here in the same change.
+ */
+async function requireSeatUntouched(ctx: Context, channelId: string): Promise<void> {
+  const channel = await ctx.db.channel.findUnique({ where: { id: channelId }, select: { kind: true } });
+  if (channel?.kind === 'AGENT_CHAT') throw forbiddenError();
+}
+
 /** The gate for a door that names a Channel: read gate (concealing), then the host memory must be open. */
 async function gateChannel(ctx: Context, channelRef: string, opts: { readOnly?: boolean } = {}) {
   const gate = await resolveMembershipChannel(ctx, channelRef, opts);
@@ -241,6 +258,7 @@ export const channelMemberMutations = {
           where: { channelId: gate.channelId, removedAt: null, ...(me.userId ? { userId: me.userId } : { workerId: me.workerId }) },
         })
       : null;
+    if (row?.workerId) await requireSeatUntouched(ctx, gate.channelId);
     if (!row || !(await endChannelMember(ctx.db, row.id, userId))) {
       throw memberCode('NOT_CHANNEL_MEMBER', 'You are not a member of this Channel.');
     }
@@ -261,6 +279,7 @@ export const channelMemberMutations = {
     if (!gate.canPost) throw forbiddenError();
     const notify = args.notify ?? undefined;
     if (args.workerRef) {
+      await requireSeatUntouched(ctx, gate.channelId);
       const { worker } = await resolveReadableWorkerRef(ctx, args.workerRef);
       const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true } });
       // Plan 4.4: a Worker the licence filter hides is one the caller cannot name.
@@ -329,6 +348,7 @@ export const channelMemberMutations = {
     const userId = requireWritingCaller(ctx);
     const { row, gate } = await gateMember(ctx, memberId);
     if (!(await isOwnRow(ctx, row)) && !gate.canPost) throw forbiddenError();
+    if (row.workerId) await requireSeatUntouched(ctx, row.channelId);
     if (!(await endChannelMember(ctx.db, row.id, userId))) throw memberNotFound();
     return true;
   },

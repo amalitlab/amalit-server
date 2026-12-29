@@ -61,8 +61,8 @@ describe('the exact strings, and what new rows still pin', () => {
     expect([SIGNATURE_PAYLOAD_V3_AMALIT, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, GRANT_SELECTION_PAYLOAD_V1_AMALIT, GRANT_TERMS_V1_AMALIT])
       .toEqual(['amalit-signature-v3', 'amalit-grant-signature-v1', 'amalit-grant-selection-signature-v1', 'amalit-grant-terms-v1']);
     expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-signature-v3');
-    // #8365: v2 (the attempt-nonce version) is accepted; new one-grant requests flip to it in a later release (grantPayloadV2_8365.test.ts).
-    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v1');
+    // #8365 item 2 (QAAP = B): new one-grant requests pin v2, the attempt-nonce version; v1 stays accepted (grantPayloadV2_8365.test.ts).
+    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v2');
     expect(CURRENT_GRANT_SELECTION_PAYLOAD_VERSION).toBe('amalit-grant-selection-signature-v1');
   });
 });

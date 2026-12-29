@@ -686,7 +686,7 @@ describe('#8365 item 1 (QAAH = A, cor:acl:140:07): completion re-judges that the
 describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own nonce', () => {
   /**
    * A request pinned to `tag`, inserted as an image that pins it writes one (a request is never updated: its guard). #9224 split
-   * (Xabat, issuecomment-8165185861): this release accepts v2 and keeps pinning amalit v1; the follow-up flips new requests to v2.
+   * (Xabat, issuecomment-8165185861): #9224 accepted v2 and kept pinning amalit v1; the follow-up flips new requests to v2, so a v1 row is the previous image's.
    */
   async function requestPinned(g: string, tag: string, id: string): Promise<{ id: string }> {
     const { grantTermsFromRow, grantTermsHashForPayload } = await import('../lib/grants/terms.js');
@@ -746,10 +746,20 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     expect(ok.status).toBe(200);
   });
 
-  it('this release: a new request still pins amalit v1 and completes on v1 bytes; its record keeps no attempt', async () => {
+  it('the flip: a new request pins v2 and completes on v2 bytes; its record keeps this attempt\'s nonce', async () => {
     const g = await insertGrant();
     const req = await openRequest(g);
-    expect(req.payloadVersion).toBe('amalit-grant-signature-v1');
+    expect(req.payloadVersion).toBe(V2);
+    const p = await prove(req.id, owner);
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(r.status).toBe(200);
+    const [rec] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT payload_version, attempt_nonce FROM grant_signatures WHERE grant_id = $1', g);
+    expect(rec).toEqual({ payload_version: V2, attempt_nonce: p.json.signing.ceremonyId });
+  });
+
+  it('mid-flight: an amalit v1 request the previous image opened still completes on v1 bytes after the flip; its record keeps no attempt', async () => {
+    const g = await insertGrant();
+    const req = await requestPinned(g, 'amalit-grant-signature-v1', 'V1midFlightRequest0001');
     const p = await prove(req.id, owner);
     const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
     expect(r.status).toBe(200);

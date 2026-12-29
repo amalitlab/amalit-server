@@ -30,6 +30,7 @@ describe('#7767 an open fence under a thematic break that ends a list item is cl
     ['--- directly under the item', '- a\n---\n\n  ```'],
     ['*** directly under the item', '- a\n***\n\n  ```'],
     ['_ _ _ directly under the item', '- a\n_ _ _\n\n  ```'],
+    ['___ (unspaced) directly under the item', '- a\n___\n\n  ```'],
     ['--- indented one space', '- a\n\n ---\n\n  ```'],
     ['*** indented one space', '- a\n\n ***\n\n  ```'],
   ])('%s', (_name, body) => {
@@ -72,6 +73,20 @@ describe('#7767 a break that stays inside the item leaves its fence alone', () =
   ])('%s', (_name, body) => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#7767 a --- indented four spaces is not a break', () => {
+  // `SOLID_BREAK_LINE` allows 0 to 3 spaces of indent, so a four-space `---` is never a break that ends the item above it.
+  it('under a list item it is content of the item: the fence stays inside it and the body is left as it is', () => {
+    const body = '- a\n\n    ---\n\n  ```';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it('outside a list it is indented code: the fence below is a top-level one and gets the usual closer', () => {
+    const body = 'a\n\n    ---\n\n  ```';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n\`\`\``);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 });
 

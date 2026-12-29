@@ -20,6 +20,7 @@
  *   session's write (one memory, its own) against its reach.
  * Asked through the register the gate reads, with `platform`'s record filling it. No module is mocked.
  */
+import { credentialAppId } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -181,7 +182,8 @@ describe('appIdReach: the set of Apps a caller takes part in is the participatio
     for (const [name, auth] of personCallers()) {
       const set = await participatingAppIds(auth);
       for (const app of apps) {
-        const point = await isAppParticipant(gctx(auth), app);
+        // hadron-internal#287: an App key or a run takes part through its own App only.
+        const point = (await isAppParticipant(gctx(auth), app)) && (credentialAppId(auth) ?? app.id) === app.id;
         expect([name, app.name, set.includes(app.id)]).toEqual([name, app.name, point]);
         answers.add(String(point));
       }

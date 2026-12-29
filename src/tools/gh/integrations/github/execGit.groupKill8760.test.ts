@@ -178,6 +178,19 @@ describe('#8762 which children are signalled as a group', () => {
 describe('#8762 the server-exit handler signals only groups whose leader has not been reaped', () => {
   // The handler is installed on process 'exit' the first time a detached leader is tracked. A fresh module instance makes
   // that happen here, so the handler can be found as the one listener it added and called directly.
+  // #9024: the cleanup must survive a failure of the setup itself. `freshExitHandler` installs the handler and can fail its own
+  // assertion before the test body runs, so the listeners it added are removed here, whatever failed: every exit listener not
+  // in the pre-test set goes, in `afterEach`, never in a `finally` the failing setup would not reach.
+  let exitListenersBefore = new Set<(...args: unknown[]) => void>();
+  beforeEach(() => {
+    exitListenersBefore = new Set(process.listeners('exit') as Array<(...args: unknown[]) => void>);
+  });
+  afterEach(() => {
+    for (const listener of process.listeners('exit')) {
+      if (!exitListenersBefore.has(listener as (...args: unknown[]) => void)) process.removeListener('exit', listener);
+    }
+  });
+
   async function freshExitHandler(): Promise<{ execGitFresh: typeof execGit; handler: () => void }> {
     vi.resetModules();
     const before = new Set(process.listeners('exit'));
@@ -193,22 +206,18 @@ describe('#8762 the server-exit handler signals only groups whose leader has not
   it('stops the group of a held git still running, and not the group of one that has exited', async () => {
     const { execGitFresh, handler } = await freshExitHandler();
     const scope = await import('./mirrorLockScope.js');
-    try {
-      let exited = 0;
-      await scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['done-8762'], options({ onSpawn: (p) => { exited = p; } })));
-      fakeGit('setInterval(() => {}, 1000);', { helper: false });
-      let running = 0;
-      const pending = scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['run-8762'], options({ onSpawn: (p) => { running = p; } })))
-        .catch((error: unknown) => error);
-      await vi.waitFor(() => expect(running).toBeGreaterThan(0));
-      strays.push(running);
-      const kill = vi.spyOn(process, 'kill');
-      handler();
-      expect(groupSignals(kill, exited), 'the exit handler signalled the group number of a git already reaped').toEqual([]);
-      expect(groupSignals(kill, running), 'the exit handler left a running held git').toEqual([[-running, 'SIGKILL']]);
-      expect(await pending).toMatchObject({ signal: 'SIGKILL' });
-    } finally {
-      process.removeListener('exit', handler);
-    }
+    let exited = 0;
+    await scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['done-8762'], options({ onSpawn: (p) => { exited = p; } })));
+    fakeGit('setInterval(() => {}, 1000);', { helper: false });
+    let running = 0;
+    const pending = scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['run-8762'], options({ onSpawn: (p) => { running = p; } })))
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(running).toBeGreaterThan(0));
+    strays.push(running);
+    const kill = vi.spyOn(process, 'kill');
+    handler();
+    expect(groupSignals(kill, exited), 'the exit handler signalled the group number of a git already reaped').toEqual([]);
+    expect(groupSignals(kill, running), 'the exit handler left a running held git').toEqual([[-running, 'SIGKILL']]);
+    expect(await pending).toMatchObject({ signal: 'SIGKILL' });
   }, 20_000);
 });
