@@ -112,6 +112,27 @@ describe('a failure never ends the agent or the session or changes the task resu
   });
 });
 
+describe('a reset in flight survives the host restarting or its opt-in being turned off', () => {
+  it('the opt-in turned off between issue and report: the claim, the clear and SUCCEEDED still settle', async () => {
+    const s = await f.collectedReset();
+    await db.hostRegistration.updateMany({ data: { resetContextEnabled: false } });
+    expect((await claim(s)).refused).toBeNull();
+    expect(await cleared(s)).toMatchObject({ refused: null, reset: { phase: 'cleared' } });
+    expect(await report(s, { outcome: 'SUCCEEDED' })).toMatchObject({ status: 'succeeded' });
+    expect(await reset(s.resetId)).toMatchObject({ phase: 'done' });
+  });
+
+  it('a host that restarts mid-reset re-collects, reads the phase from the server, and its replayed clear changes nothing', async () => {
+    const s = await claimed();
+    await cleared(s);
+    const before = await reset(s.resetId);
+    await M.collectHostOperations({}, { appRef: f.app.id }, f.keyCtx());
+    expect(await cleared(s)).toMatchObject({ refused: null, replayed: true });
+    expect(await claim(s)).toMatchObject({ refused: null, replayed: true });
+    expect(await reset(s.resetId)).toEqual(before);
+  });
+});
+
 describe('the per-host opt-in (cor:agt:070:01)', () => {
   it('a host that never opted in registers fine without the capability, and is issued no reset', async () => {
     await db.hostRegistration.deleteMany({});
