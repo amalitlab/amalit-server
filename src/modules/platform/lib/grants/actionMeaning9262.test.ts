@@ -16,7 +16,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../test/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, ensureTestAction, insertGrant, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { createPendingGrant } from './create.js';
 import { requireActionIssuer } from './issuers.js';
 import { grantTermsFromRow, grantTermsHash } from './terms.js';
@@ -24,7 +24,7 @@ import { personContext, summaryFor, type GrantRow } from '../signing/grantCeremo
 import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../signing/grantPayload.js';
 import { loadGrantSignatureStatuses } from '../signing/grantStatus.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
-import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
+import { PLATFORM_ACTIONS, actionDrift, upsertPlatformActions, type ActionDefinition } from './actions.js';
 
 const exec = (sql: string, ...params: unknown[]) => db.$executeRawUnsafe(sql, ...params);
 
@@ -214,5 +214,19 @@ describe('#9262 an already-signed grant keeps verifying', () => {
     // And the image that keeps the meaning deploys as a no-op over it.
     expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: PLATFORM_ACTIONS.length });
     expect(await read()).toMatchObject({ state: 'CURRENT', integrityProblems: 0 });
+  });
+});
+
+describe('#9262 a test fixture under a shipped name leaves the table in step', () => {
+  // CI shard 3 of #9298: staff tests called ensureTestAction('workers.staff') / ('app.members'), which wrote a synthetic meaning
+  // (RECORDED_ONLY, TEST_ONLY, 'test') under a shipped name and never removed it; the next upsertPlatformActions in the same database
+  // (movedNodeBranch7034's fixture) refused. The old in-place update had repaired the row silently.
+  it('ensureTestAction of a shipped name writes the shipped meaning, so the next deploy is a no-op', async () => {
+    const names = ['workers.staff', 'app.members'];
+    await exec(`DELETE FROM actions WHERE name = ANY($1::text[])`, names);
+    for (const n of names) await ensureTestAction(n);
+    const drift = await actionDrift(db, PLATFORM_ACTIONS.filter((a) => names.includes(a.name)));
+    expect(drift).toEqual({ checked: 2, missing: [], changed: [] });
+    await expect(upsertPlatformActions(db)).resolves.toBeDefined();
   });
 });
