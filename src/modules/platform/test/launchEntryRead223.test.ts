@@ -32,7 +32,7 @@ async function fixture() {
   const entry = async (urn: string, data: Record<string, unknown>, isRunnable = true) => {
     const memory = await db.memory.create({ data: { name: urn, urn, organizationId: org.id, ...data } as never });
     const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'entry', name: 'E', isRunnable, nodeType: 'task', content: 'ok' } });
-    return { memory, node, urn: `hrn:node:${urn}:entry` };
+    return { memory, node, urn: `ama:node:${urn}:entry` };
   };
   const appEntry = await entry('o223:appmem', { class: 'app', appId: app.id });
   await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: appEntry.memory.id, role: 'read-write' } });
@@ -68,7 +68,7 @@ const answer = (p: Promise<unknown>) => p.then(
   (e: unknown) => ({ code: (e as { extensions?: { code?: string } }).extensions?.code, name: (e as Error).constructor.name, message: (e as Error).message }),
 );
 
-const missing = [{ urn: 'hrn:node:o223:loose:nope' }, { urn: 'hrn:node:o223:nomemory:entry' }];
+const missing = [{ urn: 'ama:node:o223:loose:nope' }, { urn: 'ama:node:o223:nomemory:entry' }];
 
 beforeEach(async () => {
   vi.mocked(canLoadFlowNode).mockClear();

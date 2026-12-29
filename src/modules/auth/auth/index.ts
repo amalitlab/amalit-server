@@ -10,6 +10,8 @@ export {
 export {
   sendMagicLink,
   verifyMagicLink,
+  readMagicLink,
+  useMagicLink,
   buildEmailSendPerIpRateLimit,
   buildEmailRecipientRateLimit,
   parseEmailSendRequest,

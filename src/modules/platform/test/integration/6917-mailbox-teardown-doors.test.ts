@@ -29,6 +29,8 @@ import { deadline, waitBlocked, within } from '../../../../shared/test/lockObser
 import { createToolConnection } from '../../lib/emailClient.js';
 import { chatToolTeardownIdle } from '../../lib/chatToolTeardown.js';
 import { erasePersonConnections } from '../../controller/operations/erasePersonData.js';
+import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
+import { deleteToolConnection } from '../../lib/emailClient.js';
 
 const provider = 'gmail';
 const email = 'doors6917@example.test';
@@ -53,6 +55,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   vi.mocked(createToolConnection).mockReset();
+  vi.mocked(deleteToolConnection).mockClear();
   await cleanDb(db);
   process.env.GMAIL_CLIENT_ID = 'client-6917';
   const user = await db.user.create({ data: { githubId: 6917001, githubUsername: 'doors6917-admin', roles: ['ADMIN'] } });
@@ -145,6 +148,88 @@ describe('#6917: every door records the mailbox tool teardown', () => {
     expect(await db.exchangeConnection.findFirstOrThrow()).toMatchObject({ deletedAt: null, toolConnectionId: 'fresh-tool' });
     expect(await intents()).toEqual([]);
   });
+});
+
+/** A commit that fails AFTER every statement ran (a deferred constraint trigger on the connection rows), then the trigger is dropped. */
+async function withFailingCommit(run: () => Promise<void>) {
+  await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION fail_commit_9351() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'commit refused (#9351)'; END $$`);
+  await db.$executeRawUnsafe('CREATE CONSTRAINT TRIGGER fail_commit_9351 AFTER INSERT OR UPDATE ON exchange_connections DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_commit_9351()');
+  try { await run(); } finally {
+    await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS fail_commit_9351 ON exchange_connections');
+    await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS fail_commit_9351()');
+  }
+}
+
+describe('#9351: a commit that fails after the teardown was recorded leaves no trace of it', () => {
+  it('the connection delete: the row stays, no intent is recorded and the tool is asked nothing', async () => {
+    const row = await existingRow('kept-tool');
+    await withFailingCommit(async () => {
+      expect((await gql(`mutation { deleteExchangeConnection(id: "${row.id}") }`)).errors).toBeDefined();
+    });
+    expect(await db.exchangeConnection.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ deletedAt: null, toolConnectionId: 'kept-tool' });
+    expect(await intents()).toEqual([]);
+    expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
+  });
+
+  it('a reconnect: the row keeps its tool connection, the superseded one is not recorded, and the one the failed connect minted is', async () => {
+    const row = await existingRow('old-tool');
+    const { callback } = await beginConnect(); tool('new-tool');
+    await withFailingCommit(async () => { expect((await callback()).status).toBe(200); });
+    expect(await db.exchangeConnection.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ toolConnectionId: 'old-tool' });
+    expect(await intents()).toEqual([expect.objectContaining({ toolConnectionId: 'new-tool', connectionId: null, state: 'PENDING' })]);
+  });
+});
+
+describe('#9351: more than the first connect', () => {
+  it('a second reconnect records the tool connection the first reconnect made live, and never the one it keeps', async () => {
+    const row = await existingRow('old-tool');
+    const one = await beginConnect(); tool('mid-tool');
+    expect((await one.callback()).status).toBe(200);
+    const two = await beginConnect(); tool('last-tool');
+    expect((await two.callback()).status).toBe(200);
+    expect(await db.exchangeConnection.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ toolConnectionId: 'last-tool' });
+    expect((await intents()).map((i) => i.toolConnectionId)).toEqual(['mid-tool', 'old-tool']);
+  });
+
+  it('a connect that reuses the tool connection the row already holds records nothing', async () => {
+    await existingRow('same-tool');
+    const { callback } = await beginConnect(); tool('same-tool');
+    expect((await callback()).status).toBe(200);
+    expect(await intents()).toEqual([]);
+  });
+});
+
+describe('#9351: the account deletion', () => {
+  it('records one intent per tool connection in its transaction, and the first attempt asks the tool after the commit', async () => {
+    const row = await existingRow('account-tool');
+    await deleteUserAccount(db, { targetUserId: userId, actorUserId: userId });
+    expect(await db.exchangeConnection.count({ where: { id: row.id } })).toBe(0);
+    expect(await intents()).toEqual([expect.objectContaining({ kind: provider, toolConnectionId: 'account-tool', connectionId: row.id, state: 'PENDING', attempts: 1 })]);
+    expect(vi.mocked(deleteToolConnection).mock.calls.map((c) => c[1])).toEqual(['account-tool']);
+  });
+});
+
+describe('#9351: a connect that waits for the mailbox lock longer than its transaction allows', () => {
+  it('fails like any write failure: no row, and the tool connection it minted is recorded for teardown', async () => {
+    const { callback } = await beginConnect(); tool('timed-out-tool');
+    // The same advisory key the connect takes; held by a transaction of this test, so the connect waits on it.
+    const hold = await holdInTransaction(db, async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('mailbox-connect'), hashtext(${orgId} || '/' || ${provider} || '/' || ${email}))`;
+    }, { timeoutMs: 30_000 });
+    // The connect's own transaction (the one with the 30 s timeout) gets a short one here; every other transaction runs as it is.
+    const real = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(db, '$transaction').mockImplementation(((fn: unknown, options?: { timeout?: number }) =>
+      real(fn, options?.timeout === 30_000 ? { ...options, timeout: 400, maxWait: 5_000 } : options)) as never);
+    const dl = deadline(20_000);
+    try {
+      const pending = callback();
+      await new Promise((r) => setTimeout(r, 1_500)); // past the shortened timeout, still holding the lock
+      hold.release();
+      expect((await within(dl, 'timed-out connect', pending)).status).toBe(200);
+    } finally { hold.release(); spy.mockRestore(); }
+    expect(await db.exchangeConnection.count()).toBe(0);
+    expect(await intents()).toEqual([expect.objectContaining({ toolConnectionId: 'timed-out-tool', connectionId: null, state: 'PENDING' })]);
+  }, 60_000);
 });
 
 describe('#6917: two first connects of one mailbox at once', () => {

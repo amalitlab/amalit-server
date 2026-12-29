@@ -5,7 +5,7 @@ import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js'
 import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { makeKeyVerifier } from '../../core/lib/memoryUnlock.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
@@ -13,8 +13,8 @@ import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 import { describeLockHolders } from '../../../shared/test/lockWait.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
+import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
 
-vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 
 // #9356: the executor's NOWAIT table lock refuses when a writer holds a listed table. Since #9361 that refusal is the typed
 // SPLIT_TABLES_BUSY, which carries no detail on purpose, so a failure here would not say who held what. Every apply here reports
@@ -338,6 +338,29 @@ it.each([false,true])('copies R203 shared files into independent per-App rows an
  await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_COMPLETED_OBJECT_DRIFT');
 });
 
+// #7852: a reference stored before the server wrote `ama:` is `hrn:`; the apply rewrites it to the copy's URN as it does an `ama:` one.
+it.each(['ama','hrn'])('rewrites a %s: file reference in the moved node to the copy\'s URN on apply',async(scheme)=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'rewrite.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const oldUrn=`${scheme}:asset:${origin.urn}:assets:${asset.id}`;
+ for(const n of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:n.id},data:{data:{asset:{id:asset.id}},content:`File ${oldUrn}`}});
+ const bytes=new Map<string,Buffer>([[asset.storageKey,Buffer.from('data')]]);
+ const objects={
+  digest:async(key:string)=>{const body=bytes.get(key);return body?{sha256:createHash('sha256').update(body).digest('hex'),size:body.length}:null;},
+  copy:async(from:string,to:string)=>{bytes.set(to,Buffer.from(bytes.get(from)!));},
+  remove:async(key:string)=>{bytes.delete(key);},
+ };
+ const input={ownerUserId:owner,proofs,objects};
+ const p=await previewMemberSplitGroup(db,input);
+ expect(p.manifest.blockers).toEqual([]);
+ const result=await applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash});
+ const node=await db.node.findUniqueOrThrow({where:{id:child}});
+ const copy=await db.asset.findFirstOrThrow({where:{memoryId:node.memoryId,id:{in:result.assetCopies.map(c=>c.destinationAssetId)}}});
+ const target=await db.memory.findUniqueOrThrow({where:{id:node.memoryId}});
+ expect(node.content).toBe(`File ${emitAssetUrnV2(target.urn,copy.id)}`);
+ expect(node.content).not.toContain(asset.id);
+});
+
 it('carries a comment thread and its captured history with the target App',async()=>{
  const comment=await (resolvers.Mutation as any).createComment(null,{targetRef:child,body:'target-dependent feedback'},{db,userId:owner,roles:[]});
  // createComment enqueues the node's embedding after it returns (a fire-and-forget write on nodes); the executor's table
@@ -540,6 +563,21 @@ it('includes content-only file references in R203 copying and foreign-reference 
  const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects});
  expect(blocked.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[ref.id]});
  expect(JSON.stringify(blocked)).not.toContain('Foreign content sentinel');
+});
+
+// #7852: the server writes `ama:` now, while a reference stored before is `hrn:`; the census and the rewrite find both spellings.
+it.each(['ama','hrn'])('finds a foreign file reference spelled %s: in the census',async(scheme)=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:`scheme-${scheme}.bin`,mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const urn=`${scheme}:asset:${origin.urn}:assets:${asset.id}`;
+ const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
+ await db.node.updateMany({where:{id:{in:[child,note.id]}},data:{content:`File ${urn}`}});
+ const objects={digest:async()=>({sha256:'a'.repeat(64),size:4}),copy:async()=>{},remove:async()=>{}};
+ const other=await db.user.create({data:{handle:`outside-${generateId()}`}});
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:private`,class:'private',userId:other.id,ownerUserId:other.id}});
+ const ref=await db.node.create({data:{memoryId:foreign.id,loc:'reference',name:'reference',content:`Foreign ${urn}`}});
+ const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects});
+ expect(blocked.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[ref.id]});
 });
 
 it('refuses a destination App where the owner is no longer a participant even though the Agent stays licensed',async()=>{

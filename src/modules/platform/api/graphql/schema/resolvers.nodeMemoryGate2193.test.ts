@@ -454,7 +454,8 @@ describe('#474 / #2193 — preload and no-preload twins over HTTP', () => {
     // or the refusal it must give. A principal whose list vanished fails here, not silently.
     const expected: Record<string, { ids: string[] } | { refused: true }> = {
       owner: { ids: [node.sys!, node.know!] }, admin: { ids: [node.sys!, node.know!] },
-      reader: { ids: [node.sys!, node.know!] }, member: { ids: [node.sys!] }, stranger: { refused: true },
+      // hadron-internal#129: an org READER who is not in the App gets no installed Agent's definition from the lens.
+      reader: { ids: [node.know!] }, member: { ids: [node.sys!] }, stranger: { refused: true },
     };
     const q = 'query($a: ID!) { appNodes(appRef: $a) { id memory { id name description createdAt } } }';
     for (const who of Object.keys(expected)) {
@@ -479,10 +480,11 @@ describe('#474 / #2193 — preload and no-preload twins over HTTP', () => {
         // the record either: a list that admits a node node(ref) hides still answers null.
         expect(preload.get(id), `${who}: twin of node ${id}`).toEqual(one.data.node ? one.data.node.memory : null);
       }
-      // The reader's twins stay observable: the knowledge record in full, the system record null.
+      // The reader's twins stay observable: the knowledge record in full. The system node is no longer listed for them at
+      // all (hadron-internal#129); a listed row whose record is withheld stays pinned in the #4890 / #5003 scope tests.
       if (who === 'reader') {
         expect(preload.get(node.know!), 'reader: knowledge record').toMatchObject({ id: mem.know, description: 'knowledge description' });
-        expect(preload.get(node.sys!), 'reader: system record').toBeNull();
+        expect(preload.has(node.sys!), 'reader: no definition node').toBe(false);
       }
     }
   });

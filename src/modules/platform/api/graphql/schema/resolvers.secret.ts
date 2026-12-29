@@ -67,7 +67,7 @@ import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIs
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
-import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
+import { myReadClients, myReadClientsPage, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 
 function badInput(message: string): GraphQLError {
@@ -710,6 +710,16 @@ export const secretQueries = {
     if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return [];
     await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
     return myReadClients(ctx, args);
+  },
+
+  /**
+   * #9341 (#2213 S5): `mySecretReadClients` with the real total. The same early empty answer for a caller who can never be
+   * a person (no limiter spent), the same rate admission once per call, and the same rows in the same order.
+   */
+  mySecretReadClientsPage: async (_: unknown, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+    if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return pageEnvelope([], 0, pageArgs(args).skip);
+    await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
+    return myReadClientsPage(ctx, args);
   },
 
   /**

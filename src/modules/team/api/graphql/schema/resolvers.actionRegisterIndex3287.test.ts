@@ -104,11 +104,11 @@ describe('#3287 resolution and states (acceptance 1, 2)', () => {
     expect(r.hasMore).toBe(false);
     const teamBaseMem = await memUrn(teamBase.memoryId), teamMem = await memUrn(team.memoryId);
     expect(r.entries).toEqual([
-      { code: 'a.base', state: 'MAPPED', eventCodeUrn: actionUrn(teamBase.urn, 'a.base'), entryUrn: `hrn:node:${teamBaseMem}:register:a.base`,
-        definedBy: agentUrn(teamBase), taskLoc: 'tasks:alpha', taskUrn: `hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha` },
-      { code: 'b.over', state: 'MAPPED', eventCodeUrn: actionUrn(team.urn, 'b.over'), entryUrn: `hrn:node:${teamMem}:register:b.over`,
-        definedBy: agentUrn(team), taskLoc: 'tasks:beta', taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:beta` },
-      { code: 'c.unres', state: 'UNRESOLVED', eventCodeUrn: actionUrn(teamBase.urn, 'c.unres'), entryUrn: `hrn:node:${teamBaseMem}:register:c.unres`,
+      { code: 'a.base', state: 'MAPPED', eventCodeUrn: actionUrn(teamBase.urn, 'a.base'), entryUrn: `ama:node:${teamBaseMem}:register:a.base`,
+        definedBy: agentUrn(teamBase), taskLoc: 'tasks:alpha', taskUrn: `ama:node:${await memUrn(coder.memoryId)}:tasks:alpha` },
+      { code: 'b.over', state: 'MAPPED', eventCodeUrn: actionUrn(team.urn, 'b.over'), entryUrn: `ama:node:${teamMem}:register:b.over`,
+        definedBy: agentUrn(team), taskLoc: 'tasks:beta', taskUrn: `ama:node:${await memUrn(engineer.memoryId)}:tasks:beta` },
+      { code: 'c.unres', state: 'UNRESOLVED', eventCodeUrn: actionUrn(teamBase.urn, 'c.unres'), entryUrn: `ama:node:${teamBaseMem}:register:c.unres`,
         definedBy: agentUrn(teamBase), taskLoc: 'tasks:none', taskUrn: null },
       { code: 'd.bad', state: 'UNMAPPED', eventCodeUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null },
     ]);
@@ -127,7 +127,7 @@ describe('#3287 resolution and states (acceptance 1, 2)', () => {
 
   it('the base asking resolves its own task, not the child override', async () => {
     const r = await index({ agentRef: engineer.id, code: 'a.base' });
-    expect(r.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
+    expect(r.entries[0].taskUrn).toBe(`ama:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
   });
 
   it('a nearest malformed entry is UNMAPPED: the farther well-formed one is never used', async () => {
@@ -248,9 +248,9 @@ describe('#3287 filters (acceptance 4)', () => {
 describe('#3287 the asking Agent (acceptance 5, ruling 0106)', () => {
   it('a worker session with no agentRef resolves through its own Agent', async () => {
     const r = await asWorker(coder.id, () => index({ agentRef: undefined, code: 'a.base' }));
-    expect(r.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
+    expect(r.entries[0].taskUrn).toBe(`ama:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
     const viaEngineer = await asWorker(engineer.id, () => index({ agentRef: undefined, code: 'a.base' }));
-    expect(viaEngineer.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
+    expect(viaEngineer.entries[0].taskUrn).toBe(`ama:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
   });
 
   it('a person with no agentRef is refused BAD_USER_INPUT', async () => {
@@ -259,7 +259,7 @@ describe('#3287 the asking Agent (acceptance 5, ruling 0106)', () => {
 
   it('a cast worker Agent not installed in the App may be named', async () => {
     const r = await index({ agentRef: agentUrn(coder), code: 'a.base' });
-    expect(r.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
+    expect(r.entries[0].taskUrn).toBe(`ama:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
   });
 
   it('a retired worker no longer admits its Agent: refused like an unknown Agent', async () => {
@@ -599,19 +599,19 @@ describe('#3319 task-side inheritance and soft-delete pins', () => {
     await task(engineer.memoryId, 'tasks:p', { role: 'boot-prompt' });     // nearer, not inheritable
     await task(engBase.memoryId, 'tasks:p');                               // farther, eligible
     const r = await index({ code: 'p.boot' });
-    expect(r.entries).toEqual([expect.objectContaining({ code: 'p.boot', state: 'MAPPED', taskUrn: `hrn:node:${await memUrn(engBase.memoryId)}:tasks:p` })]);
+    expect(r.entries).toEqual([expect.objectContaining({ code: 'p.boot', state: 'MAPPED', taskUrn: `ama:node:${await memUrn(engBase.memoryId)}:tasks:p` })]);
 
     // The asking Agent's OWN memory serves anything, the excluded role included.
     await entry(teamBase.memoryId, 'q.own', 'tasks:q');
     await task(coder.memoryId, 'tasks:q', { role: 'boot-prompt' });
     const own = await index({ code: 'q.own' });
-    expect(own.entries).toEqual([expect.objectContaining({ code: 'q.own', state: 'MAPPED', taskUrn: `hrn:node:${await memUrn(coder.memoryId)}:tasks:q` })]);
+    expect(own.entries).toEqual([expect.objectContaining({ code: 'q.own', state: 'MAPPED', taskUrn: `ama:node:${await memUrn(coder.memoryId)}:tasks:q` })]);
   });
 
   it('a soft-deleted nearer task is absent, not non-runnable: the base task is MAPPED (not UNRESOLVED, not the deleted node)', async () => {
     await db.node.updateMany({ where: { memoryId: coder.memoryId, loc: 'tasks:alpha' }, data: { deletedAt: new Date() } });
     const r = await index({ code: 'a.base' });
-    expect(r.entries).toEqual([expect.objectContaining({ code: 'a.base', state: 'MAPPED', taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:alpha` })]);
+    expect(r.entries).toEqual([expect.objectContaining({ code: 'a.base', state: 'MAPPED', taskUrn: `ama:node:${await memUrn(engineer.memoryId)}:tasks:alpha` })]);
   });
 
   it('a soft-deleted entry in the Team Agent own memory is absent: unlisted with no other entry, the base entry shows through otherwise', async () => {
@@ -627,8 +627,8 @@ describe('#3319 task-side inheritance and soft-delete pins', () => {
     const shown = await index({ code: 'b.over' });
     expect(shown.entries).toEqual([expect.objectContaining({
       code: 'b.over', state: 'MAPPED', definedBy: agentUrn(teamBase), taskLoc: 'tasks:base-b',
-      entryUrn: `hrn:node:${await memUrn(teamBase.memoryId)}:register:b.over`,
-      taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:base-b`,
+      entryUrn: `ama:node:${await memUrn(teamBase.memoryId)}:register:b.over`,
+      taskUrn: `ama:node:${await memUrn(engineer.memoryId)}:tasks:base-b`,
     })]);
   });
 });

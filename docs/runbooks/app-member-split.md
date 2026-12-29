@@ -102,7 +102,8 @@ there is no keyless fallback. Errors are reduced to a fixed code.
 `STALE_SPLIT_PROOF` identifies proof drift. `SPLIT_TABLES_BUSY` (#9361) means a
 writer holds one of the tables the apply fences (it takes them without waiting):
 nothing was changed, retry when the writers are quiet. `SPLIT_LOCK_UNAVAILABLE`
-identifies any other held lock the apply met after that fence. No code includes
+is what the CLI prints for any other 55P03 (lock not available) the apply raises:
+`splitFailureCode` maps every one, wherever in the apply it happened. No code includes
 database detail or input.
 
 ## Apply and transaction boundary
@@ -203,6 +204,20 @@ caller read another tenant's data.
   surface in a live memory. What changes for a person: a deleted node can no longer be restored into
   their new memory; an operator can still read it on the retired, soft-deleted memory, where it stays (no job
   purges a retired memory's nodes today). The check at the end of the apply (`SPLIT_INCOMPLETE`) counts live nodes only.
+  To clear `ASSET_REFERENCE_DISPOSITION_REQUIRED` for a file used only by deleted nodes: restore the node, or delete the
+  file, then run the preview again (the proof changes, so apply the new one; the old one answers `STALE_SPLIT_PROOF`).
+  Deleting a file only soft-deletes it, so the group stays blocked, now also with `DELETED_ASSET_DISPOSITION_REQUIRED`,
+  until the asset janitor purges the row (24 hours after the deletion); restoring the node clears the block at once
+  (both pinned in `appMemberSplitDeletionErasure9372.test.ts`).
+  A node deleted or restored between the preview and the apply changes the proof: the apply answers `STALE_SPLIT_PROOF`
+  and moves nothing; preview again (pinned in `appMemberSplitDeletionErasure9372.test.ts`).
+  **Erasing the person reaches the retired memory.** Deleting the account erases every memory with the person's `userId`
+  or `ownerUserId`, whether or not it is soft-deleted, and the cascade takes its nodes (soft-deleted ones included),
+  their revisions, edges and comments, and its files; the files' object-store keys are collected first, as for any
+  memory. One exception: another person's personal or private memory stays, with its files, even when it carries this
+  person's `ownerUserId` (`foreignStrictOwner` in `erasePersonMemories.ts`). A retired memory is therefore not a place
+  data outlives its person (pinned in `appMemberSplitDeletionErasure9372.test.ts`; it fails if the erasure skips
+  soft-deleted memories, drops the `ownerUserId` clause, or drops the exception).
 - **Tombstones and retention.** The original shared asset row becomes a non-public
   tombstone, and a soft-deleted source asset blocks the group with
   `DELETED_ASSET_DISPOSITION_REQUIRED` until the asset janitor purges it (24 hours

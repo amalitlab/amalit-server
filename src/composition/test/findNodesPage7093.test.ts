@@ -119,7 +119,7 @@ describe('#7093 a findNodes page loads only the edge lists its selection asks fo
   it('the Task Nodes selection, which names no edge list, reads no edge', async () => {
     const page = await ask(runnable(PORTAL), { limit: 200 });
     expect(page.hits.map((h) => h.node.loc)).toEqual(['tasks:t1', 'tasks:t2', 'tasks:t3', 'tasks:t4', 'tasks:t5']);
-    expect(page.hits[0]!.node.memory).toEqual({ id: MEMORY, urn: 'hrn:mem:org7093:tasks', name: 'tasks' });
+    expect(page.hits[0]!.node.memory).toEqual({ id: MEMORY, urn: 'ama:mem:org7093:tasks', name: 'tasks' });
     expect(onEdges()).toEqual([]);
   }, SLOW_MS);
 
@@ -309,7 +309,7 @@ describe('#7093 a findNodes page says whether more rows exist', () => {
     const literalAll = await search('keyword', '(zebra', 3);
     expect([locs(literalAll), literalAll.degraded, literalAll.hasMore]).toEqual([['tasks:t1', 'tasks:t2', 'tasks:t3'], 'literal_fallback', false]);
     // An identifier names one node.
-    const identifier = await read(`query: "hrn:node:org7093:tasks:tasks:t1", mode: keyword, limit: 1`);
+    const identifier = await read(`query: "ama:node:org7093:tasks:tasks:t1", mode: keyword, limit: 1`);
     expect([locs(identifier), identifier.hasMore]).toEqual([['tasks:t1'], false]);
   }, SLOW_MS);
 

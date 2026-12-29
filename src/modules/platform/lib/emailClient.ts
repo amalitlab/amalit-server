@@ -326,15 +326,24 @@ export async function deleteToolConnection(provider: string, toolConnectionId: s
       headers: token ? { authorization: `Bearer ${token}` } : {},
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
-    if (res.ok) return true;
+    if (res.ok) {
+      void res.body?.cancel().catch(() => {}); // the answer is read from the status; release the socket without reading a body
+      return true;
+    }
     if (res.status === 404) {
       const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-      if (body?.error === TOOL_CONNECTION_NOT_FOUND) return true;
-    }
+      if (body?.error === TOOL_CONNECTION_NOT_FOUND) {
+        console.info(`[emailClient] tool disconnect confirmed for ${provider}/${toolConnectionId}: the tool holds no live connection under the id (404 ${TOOL_CONNECTION_NOT_FOUND})`);
+        return true;
+      }
+    } else void res.body?.cancel().catch(() => {}); // not confirmed: nothing reads this body, so release the socket
     console.error(`[emailClient] tool disconnect not confirmed for ${provider}/${toolConnectionId}: HTTP ${res.status}`);
     return false;
   } catch (err) {
-    console.error(`[emailClient] tool disconnect failed for ${provider}/${toolConnectionId}:`, err);
+    // The error's code or name only (#9351, security read of #9322): a fetch error's message and cause can carry the tool's host and port.
+    const kind = (err as { code?: unknown; cause?: { code?: unknown } } | null);
+    const label = typeof kind?.cause?.code === 'string' ? kind.cause.code : typeof kind?.code === 'string' ? kind.code : err instanceof Error ? err.name : 'unknown';
+    console.error(`[emailClient] tool disconnect failed for ${provider}/${toolConnectionId}: ${label}`);
     return false;
   }
 }

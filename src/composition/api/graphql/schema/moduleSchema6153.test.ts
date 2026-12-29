@@ -77,11 +77,11 @@ describe('the manifest', () => {
 });
 
 describe("auth's own schema", () => {
-  it('stands alone: 21 queries, 28 mutations, 54 types of its own', () => {
-    expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(21);
+  it('stands alone: 22 queries, 28 mutations, 55 types of its own', () => {
+    expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(22);
     expect(Object.keys(own.getMutationType()!.getFields())).toHaveLength(28);
     const builtIn = new Set(['String', 'Int', 'Float', 'Boolean', 'ID', 'Query', 'Mutation']);
-    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(54);
+    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(55);
   });
 
   it('is a part of the whole schema: every type it has, the whole schema has, and every field reads the same', () => {

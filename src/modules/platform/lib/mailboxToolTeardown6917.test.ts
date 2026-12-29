@@ -11,6 +11,7 @@
  * Real database and the real tool client against a stub HTTP tool; only the Sentry capture is replaced.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as Sentry from '@sentry/node';
@@ -21,8 +22,11 @@ import {
   CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS,
   attemptChatToolTeardown,
   chatToolTeardownSweepTick,
+  CHAT_TOOL_TEARDOWN_UNRECORDED_TAG,
   recordMailboxTeardown,
 } from './chatToolTeardown.js';
+import { deleteToolConnection } from './emailClient.js';
+import { backgroundWorkSettled, trackBackgroundWork } from '../../../shared/lib/backgroundWork.js';
 
 vi.mock('@sentry/node', async (original) => ({ ...(await original<typeof import('@sentry/node')>()), captureMessage: vi.fn() }));
 
@@ -168,5 +172,131 @@ describe('#6917 (clause 2): a recorded teardown never removes a connection a liv
     const { id } = await intent('gmail', 'shared-id');
     expect(await attemptChatToolTeardown(db, id, T0)).toBe('confirmed');
     expect(calls).toEqual([{ method: 'DELETE', url: '/connections/shared-id' }]);
+  });
+});
+
+describe('#9351: the record, the sweep and the tool client at their edges', () => {
+  const record = (provider: string, toolConnectionId: string | null) =>
+    db.$transaction((tx) => recordMailboxTeardown(tx, { connectionId: 'row-1', provider, toolConnectionId }));
+
+  it('a second record for an id that already has a PENDING intent records nothing, and a terminal one does not block it', async () => {
+    expect(await record('gmail', 'twice-tool')).toMatchObject({ kind: 'gmail', toolConnectionId: 'twice-tool' });
+    expect(await record('gmail', 'twice-tool')).toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(1);
+    await db.chatToolTeardownIntent.updateMany({ data: { state: 'CONFIRMED' } });
+    expect(await record('gmail', 'twice-tool')).not.toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(2);
+  });
+
+  it('a provider no tool serves records nothing and raises the unrecorded alarm, with the ids and never a token', async () => {
+    expect(await record('fifth-provider', 'orphan-tool')).toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    expect(alarm).toHaveBeenCalledTimes(1);
+    expect(alarm.mock.calls[0]![1]).toMatchObject({
+      level: 'error',
+      tags: { [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG]: 'true' },
+      extra: { provider: 'fifth-provider', toolConnectionId: 'orphan-tool' },
+    });
+  });
+
+  it('an intent of a kind no tool serves is a failed attempt: the tool is asked nothing, and it reaches the cap and its alarm', async () => {
+    const { id } = await intent('no-such-kind', 'odd-tool');
+    expect(await attemptChatToolTeardown(db, id, T0)).toBe('failed');
+    expect(await stateOf(id)).toMatchObject({ state: 'PENDING', attempts: 1 });
+    for (let i = 1; i < CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS; i++) await attemptChatToolTeardown(db, id, hours(i * 7));
+    expect(await stateOf(id)).toMatchObject({ state: 'CAPPED', attempts: CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS });
+    expect(alarm).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+  });
+
+  it('a delete that fails on the network logs the error code, never the tool\'s host and port', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      answer = 'hang-up';
+      expect(await deleteToolConnection('gmail', 'net-tool')).toBe(false);
+      const line = logged.mock.calls.map((c) => inspect(c, { depth: 6 })).join('\n'); // everything logged, an error's cause included
+      expect(line).toContain('tool disconnect failed for gmail/net-tool');
+      expect(line).not.toContain('127.0.0.1');
+      expect(line).not.toContain(String((tool.address() as AddressInfo).port));
+    } finally { logged.mockRestore(); }
+  });
+
+  it('a refused connection logs no address: the cause of a real refusal names 127.0.0.1:<port>, and none of it is logged', async () => {
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const port = String((closed.address() as AddressInfo).port);
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const saved = process.env.GMAIL_TOOL_URL;
+    process.env.GMAIL_TOOL_URL = `http://127.0.0.1:${port}`;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await deleteToolConnection('gmail', 'refused-tool')).toBe(false);
+      const line = logged.mock.calls.map((c) => inspect(c, { depth: 6 })).join('\n');
+      expect(line).toContain('tool disconnect failed for gmail/refused-tool: ECONNREFUSED');
+      expect(line).not.toContain('127.0.0.1');
+      expect(line).not.toContain(port);
+    } finally { logged.mockRestore(); process.env.GMAIL_TOOL_URL = saved; }
+  });
+
+  it('an error with no code is logged by its name, never its message (which can hold the URL)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new TypeError('Failed to parse URL from http://10.9.8.7:4321/connections/x'); }) as typeof fetch;
+    try {
+      expect(await deleteToolConnection('gmail', 'nocode-tool')).toBe(false);
+      const line = logged.mock.calls.map((c) => inspect(c, { depth: 6 })).join('\n');
+      expect(line).toContain('tool disconnect failed for gmail/nocode-tool: TypeError');
+      expect(line).not.toContain('10.9.8.7');
+      expect(line).not.toContain('4321');
+    } finally { globalThis.fetch = real; logged.mockRestore(); }
+  });
+
+  it('the typed not-found is logged at info, a 500 at error, and each non-confirming answer releases its body', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = globalThis.fetch;
+    const cancelled: string[] = [];
+    const answerWith = (status: number, body: string, label: string) => {
+      globalThis.fetch = (async () => {
+        const res = new Response(body, { status, headers: { 'content-type': 'application/json' } });
+        const cancel = res.body!.cancel.bind(res.body);
+        res.body!.cancel = (reason?: unknown) => { cancelled.push(label); return cancel(reason); };
+        return res;
+      }) as typeof fetch;
+    };
+    try {
+      answerWith(404, JSON.stringify({ error: 'connection_not_found' }), 'not-found');
+      expect(await deleteToolConnection('gmail', 'gone')).toBe(true);
+      expect(info.mock.calls.map((c) => String(c[0])).join('\n')).toContain('tool disconnect confirmed for gmail/gone');
+      expect(error).not.toHaveBeenCalled();
+      answerWith(500, 'boom', 'five-hundred');
+      expect(await deleteToolConnection('gmail', 'broken')).toBe(false);
+      expect(cancelled).toEqual(['five-hundred']);
+      answerWith(200, '{"deleted":true}', 'ok');
+      cancelled.length = 0;
+      expect(await deleteToolConnection('gmail', 'fine')).toBe(true);
+      expect(cancelled).toEqual(['ok']);
+      expect(info).toHaveBeenCalledTimes(1);
+    } finally { globalThis.fetch = real; info.mockRestore(); error.mockRestore(); }
+  });
+});
+
+describe('#9351: the background work set (src/shared/lib/backgroundWork.ts)', () => {
+  it('waits for registered work, including work registered while waiting, and returns the same promise', async () => {
+    const order: string[] = [];
+    const later = () => trackBackgroundWork(new Promise<void>((r) => setTimeout(() => { order.push('later'); r(); }, 20)));
+    const first = trackBackgroundWork(new Promise<void>((r) => setTimeout(() => { order.push('first'); later(); r(); }, 10)));
+    expect(first).toBeInstanceOf(Promise);
+    await backgroundWorkSettled();
+    expect(order).toEqual(['first', 'later']);
+  });
+
+  it('never rejects, even when the work does, and leaves nothing registered', async () => {
+    const failing = trackBackgroundWork(Promise.reject(new Error('work failed')));
+    await expect(failing).rejects.toThrow('work failed');
+    await expect(backgroundWorkSettled()).resolves.toBeUndefined();
+    const t0 = Date.now();
+    await backgroundWorkSettled();
+    expect(Date.now() - t0).toBeLessThan(50);
   });
 });

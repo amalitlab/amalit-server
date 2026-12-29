@@ -21,7 +21,7 @@ let dest: { id: string; urn: string };
 let userId: string;
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const auth = (): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
-const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 const pad = (n: number) => Array.from({ length: n }, (_, i) => `absent-${i}`);
 
 // Two tests here seed tens of thousands of rows, and clearing them outlasts the 10 s default hook timeout on a CI

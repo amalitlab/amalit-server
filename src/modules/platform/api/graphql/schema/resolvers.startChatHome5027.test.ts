@@ -113,7 +113,7 @@ describe('#5027 (a) a chat started with memoryRef lives in the named memory', ()
       const chat = await listed(ann, started.chatId);
       expect(chat, 'the chat is listed for its starter').toBeDefined();
       expect({ homeMemoryClass: chat.homeMemoryClass, homeMemoryUrn: chat.homeMemoryUrn, scope: chat.scope })
-        .toEqual({ homeMemoryClass: host.klass, homeMemoryUrn: `hrn:mem:${memory.urn}`, scope: host.label });
+        .toEqual({ homeMemoryClass: host.klass, homeMemoryUrn: `ama:mem:${memory.urn}`, scope: host.label });
     });
   }
 
