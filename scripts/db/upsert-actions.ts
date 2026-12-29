@@ -25,7 +25,11 @@ export async function main(env: NodeJS.ProcessEnv, log: (line: string) => void, 
   } catch (e) {
     if (e instanceof ActionMeaningChangedError) {
       for (const c of e.changes) log(`db.actions_upsert.refused action=${c.action} field=${c.field}`);
-      if (env.ACTIONS_REFUSED_FILE) writeFileSync(env.ACTIONS_REFUSED_FILE, e.changes.map((c) => `${c.action} ${c.field}\n`).join(''), { mode: 0o600 });
+      try {
+        if (env.ACTIONS_REFUSED_FILE) writeFileSync(env.ACTIONS_REFUSED_FILE, e.changes.map((c) => `${c.action} ${c.field}\n`).join(''), { mode: 0o600 });
+      } catch {
+        log('db.actions_upsert.refused_file_failed'); // still a refusal: the lines above name each action and field
+      }
       return 3;
     }
     log('db.actions_upsert_failed');

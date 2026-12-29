@@ -108,8 +108,11 @@ done
 run_setup db.runtime_role.revoke_failed "$migration_url" pnpm tsx scripts/db/revoke-runtime-migrations.ts || exit 1
 # #3668: the platform's actions are written ONLY here, as the owner, never by the running server. Idempotent; never deletes.
 # #9262 (cor:acl:140:02): an action's meaning never changes under its name, so a definition that differs from its stored row is
-# refused: the step writes nothing and boot stops (exit 3), and the action and field are named here, once each. Nothing was
-# written, so the image before this one boots against the same table: roll back to it, or ship the change as a new action name.
+# refused: the step writes nothing (the helper exits 3) and boot stops (exit 1), and the action and field are named here, once
+# each. Recovery: nothing was written, so the image before this one boots against the same table: roll back to it. If the CODE
+# changed a meaning, ship it as a new action name. If the STORED ROW was changed outside a deploy (the code is the source), a
+# recorded decision restores it, as a production write with its own register grant; scripts/db/check-action-drift.ts names the
+# rows and fields read-only first.
 actions_refused_file=$(mktemp "${TMPDIR:-/tmp}/hadron-actions-refused.XXXXXX")
 trap 'rm -f "$startup_log" "$refused_file" "$failed_file" "$actions_refused_file"' EXIT
 ACTIONS_REFUSED_FILE=$actions_refused_file
@@ -120,7 +123,7 @@ if ! run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/ups
     [ -z "$refused_rest" ] || continue
     case $refused_action in ''|*[!A-Za-z0-9._-]*) continue ;; esac
     case $refused_field in source|parameters|tool|enforcement|issuerRule|summaryTemplate|maxUses|lifetimeSeconds) ;; *) continue ;; esac
-    echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image, or ship the change under a new name" >&2
+    echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image; a code change ships under a new name, a stored row changed outside a deploy is restored by a recorded decision (register grant)" >&2
   done <"$actions_refused_file"
   exit 1
 fi
