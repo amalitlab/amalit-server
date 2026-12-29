@@ -686,7 +686,7 @@ describe('#8365 item 1 (QAAH = A, cor:acl:140:07): completion re-judges that the
 describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own nonce', () => {
   /**
    * A request pinned to `tag`, inserted as an image that pins it writes one (a request is never updated: its guard). #9224 split
-   * (Xabat, issuecomment-8165185861): this release accepts v2 and keeps pinning amalit v1; the follow-up flips new requests to v2.
+   * (Xabat, issuecomment-8165185861): #9224 accepted v2 and kept pinning amalit v1; the follow-up flips new requests to v2, so a v1 row is the previous image's.
    */
   async function requestPinned(g: string, tag: string, id: string): Promise<{ id: string }> {
     const { grantTermsFromRow, grantTermsHashForPayload } = await import('../lib/grants/terms.js');
