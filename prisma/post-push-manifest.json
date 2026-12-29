@@ -340,6 +340,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_app_member_holding",
+      "kind": "check-constraint",
+      "file": "app-member-holding-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_app_owner_xor",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -4405,6 +4411,12 @@
       "name": "lead_cadence_episodes_one_open_uniq",
       "kind": "unique-index",
       "file": "lead-cadence-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "memories_app_member_holding_unique",
+      "kind": "unique-index",
+      "file": "app-member-holding-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

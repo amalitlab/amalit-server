@@ -65,3 +65,13 @@ export async function narrowAgentsToCredentialReach<A extends CredentialReachAge
 export async function credentialReachesAgent(db: DbClient, caller: AuthContext, agent: CredentialReachAgent): Promise<boolean> {
   return (await narrowAgentsToCredentialReach(db, caller, [agent])).length === 1;
 }
+
+/**
+ * hadron-internal#213: the organization whose organization-owned scopes the caller may read through a worker session's
+ * credential: `undefined` when the rule does not narrow this caller (the holder's own gate stands), else the organization of
+ * the credential's own App, or `null` when it has none (a person-owned App, or a credential or App that is gone).
+ */
+export async function credentialOrganizationBound(db: DbClient, caller: AuthContext): Promise<string | null | undefined> {
+  if (!credentialIsNarrowed(caller)) return undefined;
+  return memoryAccessRules().sessionCredentialReach.organizationReached({ db, caller });
+}

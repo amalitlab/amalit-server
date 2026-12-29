@@ -95,7 +95,7 @@ describe('#8885 the row: one participant, one row per participant per Channel', 
     await member(c1.id, { workerId: w.id });
     await member(c2.id, { workerId: w.id });
     await db.worker.delete({ where: { id: w.id } });
-    expect((await db.channelMember.findMany()).map((m) => [m.channelId, m.userId])).toEqual([[c1.id, u.id]]);
+    expect((await db.channelMember.findMany({ orderBy: { id: 'asc' } })).map((m) => [m.channelId, m.userId])).toEqual([[c1.id, u.id]]);
     await db.channel.delete({ where: { id: c1.id } });
     expect(await db.channelMember.count()).toBe(0);
   });
@@ -104,6 +104,15 @@ describe('#8885 the row: one participant, one row per participant per Channel', 
     const rows = await db.$queryRaw<Array<{ tgname: string }>>`
       SELECT tgname FROM pg_trigger WHERE tgrelid = 'channel_members'::regclass AND NOT tgisinternal`;
     expect(rows.map((r) => r.tgname)).toContain('worker_reference_fence_1162');
+  });
+
+  it('names the Worker column in the fence\'s argument: a mistyped path would fence nothing (#9179)', async () => {
+    const rows = await db.$queryRaw<Array<{ args: string }>>`
+      SELECT encode(tgargs, 'escape') AS args FROM pg_trigger
+      WHERE tgrelid = 'channel_members'::regclass AND tgname = 'worker_reference_fence_1162' AND NOT tgisinternal`;
+    expect(rows).toHaveLength(1);
+    // tgargs holds each argument followed by a NUL, which `escape` prints as \000.
+    expect(rows[0].args.split('\\000').filter(Boolean)).toEqual(['w:$.worker_id']);
   });
 });
 
@@ -123,7 +132,8 @@ describe('#8885 account erasure removes the person\'s rows (Q15, built as the pl
     await member(c.id, { userId: stays.id }, { lastSeenSeq: 3 });
     await member(c.id, { workerId: w.id });
     await deleteUserAccount(db, { targetUserId: gone.id, actorUserId: gone.id });
-    const left = await db.channelMember.findMany({ orderBy: { createdAt: 'asc' } });
+    // No order is assumed: rows made in one test can share a createdAt, so the pairs are compared as a set sorted by the row's own keys.
+    const left = await db.channelMember.findMany({ orderBy: [{ userId: { sort: 'asc', nulls: 'last' } }, { workerId: { sort: 'asc', nulls: 'last' } }] });
     expect(left.map((m) => [m.userId, m.workerId, m.lastSeenSeq])).toEqual([[stays.id, null, 3], [null, w.id, 0]]);
   });
 });
@@ -133,7 +143,7 @@ describe('#8885 a merge maps the source\'s rows to the target and keeps the furt
     const [c, source, target] = [await channel(), await user('m-src'), await user('m-tgt')];
     const row = await member(c.id, { userId: source.id }, { lastSeenSeq: 9, notify: 'MENTIONS', canPost: false, channelIncarnation: 2 });
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    const after = await db.channelMember.findMany();
+    const after = await db.channelMember.findMany({ orderBy: { id: 'asc' } });
     expect(after).toHaveLength(1);
     expect(after[0]).toMatchObject({ id: row.id, userId: target.id, lastSeenSeq: 9, notify: 'MENTIONS', canPost: false, channelIncarnation: 2 });
   });
@@ -146,7 +156,7 @@ describe('#8885 a merge maps the source\'s rows to the target and keeps the furt
     await member(c.id, { userId: source.id }, { lastSeenSeq: sourceMark, channelIncarnation: sourceMark });
     const kept = await member(c.id, { userId: target.id }, { lastSeenSeq: targetMark, channelIncarnation: targetMark, notify: 'NONE' });
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    const after = await db.channelMember.findMany();
+    const after = await db.channelMember.findMany({ orderBy: { id: 'asc' } });
     expect(after).toHaveLength(1);
     // The target's row survives with its own settings; only the mark (and the incarnation it belongs to) is the further one.
     expect(after[0]).toMatchObject({ id: kept.id, userId: target.id, notify: 'NONE', lastSeenSeq: 9, channelIncarnation: 9 });
@@ -157,7 +167,16 @@ describe('#8885 a merge maps the source\'s rows to the target and keeps the furt
     await member(c.id, { userId: source.id }, { lastSeenSeq: 5 });
     await member(c.id, { userId: target.id }, { lastSeenSeq: 2, removedAt: new Date(), removedBy: target.id });
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    const [only] = await db.channelMember.findMany();
+    const [only] = await db.channelMember.findMany({ orderBy: { id: 'asc' } });
+    expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 5, removedAt: null, removedBy: null });
+  });
+
+  it('revives a target whose own leave named no remover: removed_by NULL is a self-leave too (#9180)', async () => {
+    const [c, source, target] = [await channel(), await user('n-src'), await user('n-tgt')];
+    await member(c.id, { userId: source.id }, { lastSeenSeq: 5 });
+    await member(c.id, { userId: target.id }, { lastSeenSeq: 2, removedAt: new Date(), removedBy: null });
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const [only] = await db.channelMember.findMany({ orderBy: { id: 'asc' } });
     expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 5, removedAt: null, removedBy: null });
   });
 
@@ -167,7 +186,7 @@ describe('#8885 a merge maps the source\'s rows to the target and keeps the furt
     const removedAt = new Date();
     await member(c.id, { userId: target.id }, { lastSeenSeq: 2, removedAt, removedBy: moderator.id });
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    const [only] = await db.channelMember.findMany();
+    const [only] = await db.channelMember.findMany({ orderBy: { id: 'asc' } });
     expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 5, removedBy: moderator.id });
     expect(only.removedAt).not.toBeNull();
   });
@@ -177,7 +196,7 @@ describe('#8885 a merge maps the source\'s rows to the target and keeps the furt
     await member(c.id, { userId: source.id }, { lastSeenSeq: 8, removedAt: new Date(), removedBy: source.id });
     await member(c.id, { userId: target.id }, { lastSeenSeq: 2 });
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    const [only] = await db.channelMember.findMany();
+    const [only] = await db.channelMember.findMany({ orderBy: { id: 'asc' } });
     expect(only).toMatchObject({ userId: target.id, lastSeenSeq: 8, removedAt: null });
   });
 

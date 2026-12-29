@@ -170,6 +170,21 @@ describe('#945 — the memory leg must be tied to this App or this session\'s ag
     expect(new Set(ids)).toEqual(new Set([mem.id, ownAgent.systemMemoryId]));
   });
 
+  it('admits a same-App canonical member holding through another installed, licensed Agent (internal#5)', async () => {
+    await db.appAgent.create({ data: { appId: app.id, agentId: foreignAgent.id } });
+    await createDbAgentOrgGrant(db, org.id, foreignAgent.id);
+    await createDbAgentSubscription(db, user.id, foreignAgent.id);
+    const mem = await provisionedMemory(ownAgent.id, app.id);
+    // A canonical holding is the member's row in the App; the Agent that provisioned it is provenance, not authority.
+    await db.memory.update({ where: { id: mem.id }, data: { appMemberHolding: true } });
+    const session = await db.session.create({
+      data: { id: generateId(), appId: app.id, userId: user.id, agentId: foreignAgent.id, memoryId: mem.id },
+    });
+    expect(await getAccessibleMemoryIds(appKeyCtx(app.id, session.id))).toContain(mem.id);
+    await db.agentSubscription.delete({ where: { userId_agentId: { userId: user.id, agentId: foreignAgent.id } } });
+    expect(await getAccessibleMemoryIds(appKeyCtx(app.id, session.id))).not.toContain(mem.id);
+  });
+
   it('refuses a personal memory another App provisioned for the same (agent, user) (#3401 D2)', async () => {
     // This used to ADMIT the row: startAgentSession reuses a per-user memory
     // keyed on (agent, user), so the reuse was assumed to cross Apps. It cannot

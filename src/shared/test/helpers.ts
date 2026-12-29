@@ -322,6 +322,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.secretRootCheck.deleteMany();
   // #1667 — the public-link audit is FK-free (it outlives the asset), so nothing cascades it away.
   await db.assetPublicLinkAudit.deleteMany();
+  // internal#5 — the member split's run record keeps its own copy of the owner and the App ids, so nothing cascades it away.
+  await db.appMemberSplitRun.deleteMany();
   // #9155 — the remote-images audit is FK-free (it outlives the memory), so nothing cascades it away.
   await db.memoryRemoteImagesAudit.deleteMany();
   // 036-ai-service-config: configs FK every owner level (incl.
