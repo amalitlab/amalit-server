@@ -274,6 +274,17 @@ describe('#4142 S6 chunk B — memory writes', () => {
       { o: generateId() },
     ));
     expect(unknown.code).toBe('ORGANIZATION_NOT_FOUND');
+    // #9378: the cases above use class knowledge, which an omitted orgRef refuses anyway for this caller, so a blank-as-omitted mutant
+    // would still refuse them. A personal memory is one this caller IS allowed to mint with no orgRef (the "mine" case above): only
+    // the blank refusal stands between a blank and a user-owned memory here.
+    for (const [label, o] of [['empty', ''], ['spaces', '   ']] as const) {
+      const blankPersonal = await refusal(ask(
+        readerCtx(),
+        `mutation($o: ID!) { createMemory(name: "blank-personal-${label}", orgRef: $o, memoryClass: personal) { id } }`,
+        { o },
+      ));
+      expect(blankPersonal.code, `a ${label} orgRef refuses even for a caller allowed to mint a user-owned memory`).toBeTruthy();
+    }
     expect(await db.memory.count({ where: { name: { startsWith: 'blank' } } })).toBe(0);
   });
 
@@ -788,8 +799,8 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
 
   it('deleteMemorySubscription: with the org resolving, a hidden memory refuses as the memory miss, the same as a missing one (#4417 item 3)', async () => {
     // The org ref resolves here, so the answer comes from concealUnreadableDenial rather than from the org-error conversion the test
-    // above covers. A padded ref to a hidden memory and one to a missing memory give the same answer. Since #5168 the miss never
-    // quotes the ref, so the padding is no longer observable and a no-trim mutant is equivalent: this pins the concealment, not the trim.
+    // above covers. A hidden memory and a missing one give the same answer (the refs are padded, as above, but since #5168 the miss
+    // never quotes the ref, so the padding is not observable and a no-trim mutant is equivalent): this pins the concealment, not the trim.
     const hidden = await db.memory.create({
       data: {
         id: generateId(), organizationId: subscriberOrg.id, urn: `${subscriberOrg.urn}:s6-hidden-delete`,

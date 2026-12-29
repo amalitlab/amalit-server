@@ -5007,7 +5007,7 @@ export const coreTypeDefs = `#graphql
     """
     Create a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     createMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -5020,7 +5020,7 @@ export const coreTypeDefs = `#graphql
     """
     Update a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     updateMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -5033,7 +5033,7 @@ export const coreTypeDefs = `#graphql
     """
     Delete a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     deleteMemorySubscription(
       "#764 — the memory as an id or URN."

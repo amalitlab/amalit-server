@@ -40,6 +40,12 @@ export interface SplitManifest {
   revisions: Array<{sourceMemoryId: string; revisionId: string; nodeId: string; appId: string; captureMemoryId: string}>;
   assets: Array<{sourceMemoryId: string; assetId: string; appId: string}>;
   assetCopies:Array<{sourceMemoryId:string;sourceAssetId:string;appId:string;destinationAssetId:string;sourceSha256?:string;size?:number}>;
+  /**
+   * One decision per (App, person) for a share of an old memory (QAKP "creating", QANW): the App's new memory keeps the share,
+   * keeps it on narrower terms, or has none (`reason` says why). `droppedAppIds` are the other Apps that take nodes of those old
+   * memories and whose new memory the person does not reach.
+   */
+  shares:Array<{appId:string;granteeId:string;outcome:'kept'|'narrowed'|'dropped';reason?:string;role:string|null;endsAt:string|null;grantorId:string|null;sourceMemoryIds:string[];droppedAppIds:string[]}>;
   /** Soft-deleted nodes (#9350, QAOC = A): left on the retired old memory, not moved, deleted or altered. `appId` is the App each would have gone to (null when no proof names it). */
   deletedNodes:Array<{sourceMemoryId:string;nodeId:string;appId:string|null}>;
 }
@@ -75,7 +81,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       })),
       proofs:normalizedSplitProofs(proofs),
     }),sourceMemoryIds:inventories.map(i=>i.memory.id).sort(),appIds:[],
-    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],deletedNodes:[],
+    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],shares:[],deletedNodes:[],
   };
   const block=(code:string,ids:string[])=>m.blockers.push({code,ids:[...new Set(ids)].sort()});
   if (!inventories.length || ownerIds.length!==1 || !ownerIds[0]) block('SINGLE_OWNER_GROUP_REQUIRED',m.sourceMemoryIds);

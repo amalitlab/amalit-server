@@ -8535,7 +8535,7 @@ const restTypeDefs = `#graphql
     """
     Exchange connections for an org.
 
-    Accepts the entity's ID or URN.
+    Accepts the organization's ID, slug or URN.
     """
     exchangeConnections(orgRef: ID!): [ExchangeConnection!]!
 
@@ -11782,7 +11782,7 @@ const restTypeDefs = `#graphql
     """
     Subscribe an organization to a PUBLIC Agent without creating an App.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     createAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
     "Subscribe an organization and report visible install grant requests (#5525)."
@@ -11791,7 +11791,7 @@ const restTypeDefs = `#graphql
     """
     Revoke an organization's Agent subscription without deleting install state.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     revokeAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
 
@@ -12713,14 +12713,14 @@ const restTypeDefs = `#graphql
     Selected dependencies must also be licensed before any App is created.
     The server enforces this even when a caller bypasses the portal.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; when orgRef is given it also takes the organization's slug.
     """
     createApp(
       """
       Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
       USER-OWNED App owned by the caller — rooted on the caller's bare handle
       (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
-      org's ID or URN.
+      org's ID, slug or URN.
       """
       orgRef: ID
       """
