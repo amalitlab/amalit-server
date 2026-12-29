@@ -203,7 +203,7 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
     const { errors } = await ask(ctx, query, { r: app });
     expect(errors).toEqual([]);
     late?.(ctx);
-    // `seen` starts here, after `late` has run: a call `late` made synchronously is already in `reads` and in flight, and the first turn awaits it.
+    // `seen` starts here, after `late` has run: a call `late` made synchronously is already counted in `calls` and in flight, and the first turn awaits it.
     for (let turn = 0, quiet = 0, seen = calls; quiet < QUIET_TURNS; turn += 1) {
       expect(turn, 'the database never went quiet').toBeLessThan(MAX_TURNS);
       while (inFlight.size > 0) await Promise.all(inFlight);
