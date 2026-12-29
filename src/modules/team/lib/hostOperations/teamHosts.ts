@@ -35,7 +35,7 @@ export const HOST_REMOVED_REASON = 'HOST_REMOVED: The host was removed from the 
 
 /** A row of agent_team_hosts as the doors return it. */
 export type TeamHostRow = {
-  id: string; appId: string; hostId: string; label: string; pollIntervalSeconds: number | null; deliveryEnabled: boolean | null;
+  id: string; appId: string; hostId: string; label: string; pollIntervalSeconds: number | null; deliveryEnabled: boolean | null; resetWorktreeOnStart: boolean | null;
   createdByUserId: string | null; createdAt: Date; updatedAt: Date; removedAt: Date | null; removedByUserId: string | null;
 };
 
@@ -68,9 +68,9 @@ export function joinIdentity(input: { hostId?: string | null; label?: string | n
 }
 
 /** A setting change: omitted keeps, null clears to the default. The label is never cleared. */
-export type TeamHostSettings = { label?: string; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null };
+export type TeamHostSettings = { label?: string; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null; resetWorktreeOnStart?: boolean | null };
 
-export function validateSettings(input: { label?: string | null; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null }): TeamHostSettings {
+export function validateSettings(input: { label?: string | null; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null; resetWorktreeOnStart?: boolean | null }): TeamHostSettings {
   const out: TeamHostSettings = {};
   if (input.label !== undefined) {
     const label = input.label === null ? '' : input.label.trim();
@@ -85,11 +85,12 @@ export function validateSettings(input: { label?: string | null; pollIntervalSec
     out.pollIntervalSeconds = p;
   }
   if (input.deliveryEnabled !== undefined) out.deliveryEnabled = input.deliveryEnabled;
+  if (input.resetWorktreeOnStart !== undefined) out.resetWorktreeOnStart = input.resetWorktreeOnStart;
   return out;
 }
 
 const ROW_SQL = Prisma.sql`id, app_id AS "appId", host_id AS "hostId", label, poll_interval_seconds AS "pollIntervalSeconds",
-  delivery_enabled AS "deliveryEnabled", created_by_user_id AS "createdByUserId", created_at AS "createdAt", updated_at AS "updatedAt",
+  delivery_enabled AS "deliveryEnabled", reset_worktree_on_start AS "resetWorktreeOnStart", created_by_user_id AS "createdByUserId", created_at AS "createdAt", updated_at AS "updatedAt",
   removed_at AS "removedAt", removed_by_user_id AS "removedByUserId"`;
 
 /**

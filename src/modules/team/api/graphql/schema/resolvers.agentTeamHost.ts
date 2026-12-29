@@ -123,7 +123,7 @@ async function asKeyIssuer<T>(
 }
 
 type JoinInput = { appRef: string; hostId?: string | null; label?: string | null; replace?: boolean | null };
-type UpdateInput = { appRef: string; hostId: string; label?: string | null; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null };
+type UpdateInput = { appRef: string; hostId: string; label?: string | null; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null; resetWorktreeOnStart?: boolean | null };
 type RemoveInput = { appRef: string; hostId: string; force?: boolean | null };
 
 export const agentTeamHostMutations = {
@@ -150,7 +150,7 @@ export const agentTeamHostMutations = {
       if (!created && row.removedAt !== null) {
         joined = await tx.agentTeamHost.update({
           where: { id: row.id },
-          data: { label: id.label, pollIntervalSeconds: null, deliveryEnabled: null, createdByUserId: userId, removedAt: null, removedByUserId: null, updatedAt: now },
+          data: { label: id.label, pollIntervalSeconds: null, deliveryEnabled: null, resetWorktreeOnStart: null, createdByUserId: userId, removedAt: null, removedByUserId: null, updatedAt: now },
         });
         // #5735: a re-added host is watched from now, not from the silence it had before it was removed.
         await tx.$executeRaw`
@@ -186,8 +186,14 @@ export const agentTeamHostMutations = {
       const now = new Date();
       const updated = await tx.agentTeamHost.update({ where: { id: row.id }, data: { ...settings, updatedAt: now } });
       await recordInstructedManagerAct(tx, freshApp.id, actor, 'agent-team-host.update');
+      // amalit-server#9345 (Victor 2): the event says which setting changed, with its old and new value, so the change is
+      // audited as a change. Settings only, never the label (an event carries no label, a key or a path).
+      const changes: Record<string, { old: boolean | number | null; new: boolean | number | null }> = {};
+      for (const k of ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart'] as const) {
+        if (settings[k] !== undefined && settings[k] !== row[k]) changes[k] = { old: row[k], new: settings[k]! };
+      }
       await appendTeamHostEvent(tx, {
-        appId: freshApp.id, type: 'host.updated', hostId, actorUserId: ctx.userId ?? null,
+        appId: freshApp.id, type: 'host.updated', hostId, actorUserId: ctx.userId ?? null, changes,
         actorWorkerId: actor.kind === 'worker' ? actor.workerId : null, createdAt: now,
       });
       return updated;
