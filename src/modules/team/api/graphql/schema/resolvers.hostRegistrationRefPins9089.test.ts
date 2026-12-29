@@ -69,8 +69,8 @@ const pairs = (answer: { workers: any[] }) => answer.workers.map((w) => [w.worke
 beforeEach(async () => {
   await cleanDb(db);
   const n = Math.floor(Math.random() * 1_000_000);
-  org = await db.organization.create({ data: { name: 'Ref', urn: `ref9059-${n}.example` }, select: { id: true, urn: true } });
-  manager = await db.user.create({ data: { githubId: 90 * 1_000_000 + n, githubUsername: `r9059-mgr-${n}`, roles: ['READER'] }, select: { id: true } });
+  org = await db.organization.create({ data: { name: 'Ref', urn: `ref9089-${n}.example` }, select: { id: true, urn: true } });
+  manager = await db.user.create({ data: { githubId: 90 * 1_000_000 + n, githubUsername: `r9089-mgr-${n}`, roles: ['READER'] }, select: { id: true } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
   agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, managerCtx());
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
@@ -178,6 +178,8 @@ describe('#9089 item 3: a stored worker the request did not list answers ref: nu
       { input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [entry('Kit')] } },
       withConcurrentWorker(zed),
     );
+    // #9128: the setup, stated: Zed is stored although this request listed only Kit.
+    expect(await db.hostRegistrationWorker.count({ where: { workerId: zed.id } })).toBe(1);
     expect(pairs(a)).toEqual([[kit.id, 'Kit'], [zed.id, null]].sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
   });
 });
