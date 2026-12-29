@@ -751,7 +751,11 @@ describe('only redeemLaunchGrant passes `redeemed` to startSession (#9019 item 1
     expect(stripComments('if (/`/.test(s)) { go(); } // { redeemed }\nconst t = `y`;')).not.toContain('redeemed');
     // A division is not a regex: the `//` after the operand is a comment, and `a / b / c` stays.
     expect(stripComments('const q = a / b / c; // { redeemed }')).toBe('const q = a / b / c; ');
+    // A lone division before a string holding `/`: read as a regex it would run to that quote's slash and hide the comment's start.
+    expect(stripComments('const d = a / b; const s = "/"; // { redeemed }')).not.toContain('redeemed');
     expect(stripComments('return /x\\//.test(s); // { redeemed }')).not.toContain('redeemed');
+    // After a keyword a `/` opens a regex too: the backtick inside it must open no template, or the comment after it is swallowed as text.
+    expect(stripComments('return /`/.test(s); // { redeemed }\nconst t = `x`;')).not.toContain('redeemed');
   });
 
   it('block() is not thrown by a brace inside a string, template or regex literal', () => {
