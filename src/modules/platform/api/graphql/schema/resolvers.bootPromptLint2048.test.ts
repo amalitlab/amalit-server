@@ -350,7 +350,7 @@ describe('#2048 S11b carried source-lint P3s', () => {
     const part = await db.node.create({ data: { memoryId, loc: 'encrypted-part', name: 'part', ...encryptNodeFieldsWithKey({ content: 'private part' }, key) } });
     const prompt = await db.node.create({ data: { memoryId, loc: 'encrypted-source', name: 'source', role: 'boot-prompt', ...encryptNodeFieldsWithKey({ content: '{{> encrypted-part signed}}' }, key) } });
     expect(await lintWarningPageForNodeId(ctx(), prompt.id)).toBeNull();
-    sessionKeyCache.set('lint2048-encrypted', memoryId, key);
+    sessionKeyCache.set('lint2048-encrypted', memoryId, key, { memoryClass: 'private' });
     try {
       const got = await lintWarningPageForNodeId(ctx(), prompt.id);
       expect(got).toMatchObject({ total: 1, items: [{ kind: 'SIGNING_NOT_CHECKED', targetUrn: `hrn:node:${memoryUrn}:encrypted-part` }] });

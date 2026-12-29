@@ -12378,7 +12378,9 @@ const restTypeDefs = `#graphql
     updateChatTitle(chatId: String!, title: String!): Boolean!
     """
     Soft-delete a saved chat and all its messages. Requires current write access
-    to its host memory.
+    to its host memory. A delete that races a turn, or whose scope (the rows, their
+    role or isRunnable) changed under the chat-root lock, fails closed with
+    CHAT_TURN_BUSY (retryable: true) and deletes nothing; delete again.
     """
     deleteChat(chatId: String!): Boolean!
 

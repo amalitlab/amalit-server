@@ -27,12 +27,15 @@ const REVIEWED_PAGED_FIELDS = [
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Channel.members", // #8888: first default 50, cap 200 (memberPage, MAX_PAGE).
   "Chat.servedPrompts",
+  "CommentThread.repliesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
   "Grant.uses", // #6518: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Memory.appLinksPage", // #5276: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Mutation.collectHostOperations",
   "Mutation.planNodeMove", // #3424: limit default100/cap1000; common omitted bound100 matches.
+  "Node.incomingEdgesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Node.lintWarnings",
+  "Node.outgoingEdgesPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Node.signingRequests",
   "Node.signingRequestsPage", // #4123: default20/cap100, bounded SQL take+1 after effective-state filter.
   "NodeApprovalReceipt.lintWarnings",

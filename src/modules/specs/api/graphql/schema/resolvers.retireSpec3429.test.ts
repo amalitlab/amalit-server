@@ -642,7 +642,7 @@ describe('#4686 a spec in an encrypted memory', () => {
   const enciphered = async () => {
     await db.memory.update({ where: { id: mem.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
     const key = generateDataKey();
-    sessionKeyCache.set('retire-encrypted-4686', mem.id, key);
+    sessionKeyCache.set('retire-encrypted-4686', mem.id, key, { memoryClass: 'private' });
     return key;
   };
 

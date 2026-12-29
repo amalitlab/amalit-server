@@ -696,9 +696,10 @@ describe('encryptMemory', () => {
     expect(encrypted.id).toBe(session.memoryId);
   });
 
-  it('rejects an owner encrypting a class=personal memory (#516 grandfather retired)', async () => {
-    // A plaintext USER_ID memory is class='personal'. Pre-#516 an App key could
-    // grandfather-encrypt it; now 'private' is the only encryptable class.
+  it('the owner, signed in as themselves, encrypts a class=personal memory; the App session carrying them does not (#6909)', async () => {
+    // A plaintext USER_ID memory is class='personal'. #516 made 'private' the only encryptable class; #6909 part 1 (QON A)
+    // lets its owner encrypt a personal memory again, acting as themselves (cor:sec:040:02): the App key carrying the
+    // owner's session is the one caller a held personal key is never served to, so it may not set one either.
     const session = await resolvers.Mutation.startAgentSession(
       {},
       { agentRef: agent.id, externalUserId: 'mm-personal' },
@@ -708,13 +709,22 @@ describe('encryptMemory', () => {
     expect(mem?.class).toBe('personal');
 
     const key = generateDataKey().raw.toString('base64');
+    const before = await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! } });
     await expect(
       encryptWithSecret(
         {},
         { memoryRef: session.memoryId!, dataKey: key },
         await sessionOwnerCtx(plaintextApp.id, session.id),
       ),
-    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! } })).toEqual(before);
+    await expect(
+      encryptWithSecret(
+        {},
+        { memoryRef: session.memoryId!, dataKey: key },
+        { workerCredential: null, db, userId: mem!.userId!, roles: [], signInCredential: true } as Context,
+      ),
+    ).resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
   });
 });
 
