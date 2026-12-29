@@ -288,7 +288,7 @@ describe('canonical scope consumers', () => {
   });
   it('keeps the migration invariant text identical and replayable', async () => {
     const guard = readFileSync('prisma/app-member-holding-invariants.sql', 'utf8');
-    const migration = readFileSync('prisma/migrations/20261229010000_app_member_holdings/migration.sql', 'utf8');
+    const migration = readFileSync('prisma/migrations/20261229030000_app_member_holdings/migration.sql', 'utf8');
     expect(migration.slice(migration.indexOf('\n') + 1)).toBe(guard);
     const mem = await holding();
     await db.$transaction(async tx => {
