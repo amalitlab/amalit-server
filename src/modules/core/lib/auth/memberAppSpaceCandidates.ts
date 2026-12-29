@@ -41,6 +41,6 @@ export function adminCandidateWhere(
   scope: Prisma.MemoryWhereInput,
   exclusion: Prisma.MemoryWhereInput,
 ): Prisma.MemoryWhereInput {
-
-  return { ...scope, deletedAt: null, AND: [exclusion] };
+  const own = scope.AND === undefined ? [] : Array.isArray(scope.AND) ? scope.AND : [scope.AND];
+  return { ...scope, deletedAt: null, AND: [...own, exclusion] };
 }
