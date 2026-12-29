@@ -9813,8 +9813,9 @@ enum ChannelNotify {
 /// Relationships: belongs to a Channel and is deleted with it. `userId` is the person (a plain FK: an account's
 /// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
 /// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
-/// `worker_reference_fence_1162`. `addedBy` and `removedBy` are plain User ids (audit stamps; a merge moves them to the
-/// survivor).
+/// `worker_reference_fence_1162`. `addedBy`, `removedBy` and `pausedBy` are plain User ids (audit stamps; a merge moves
+/// them to the survivor, and erasing a person replaces their id on other people's rows with the marker `erased`,
+/// hrn:node:hadronmemory.com:specs:cor:dmo:090:00; #9212 added `pausedBy`).
 ///
 /// Behaviour:
 /// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.

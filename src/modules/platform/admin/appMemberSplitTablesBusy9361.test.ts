@@ -3,14 +3,13 @@
  * refusal SPLIT_TABLES_BUSY when a writer holds one of them, instead of the raw Postgres 55P03. The code is read from the driver error
  * (`code` / `meta.code`), never from message text; only that statement is mapped; the refusal leaves the transaction rolled back.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 
-vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let owner: string, source: string, a: string, b: string, root: string, child: string;
 let proofs: any[];

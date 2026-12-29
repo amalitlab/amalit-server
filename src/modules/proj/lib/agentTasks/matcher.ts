@@ -1212,12 +1212,20 @@ export function skipReasonsOf(
 }
 
 /**
+ * The optional inputs of {@link matchTaskNow} (#9420; they were adjacent optional positionals, so a caller wrote `undefined, id`).
+ * `claim`: #3246, the recovery sweep's claim, or none for the create-time attempt. `answeredWorkerId`: #9339, the worker whose
+ * create call this attempt answers (see `assignment.matched`'s `answeredWorkerId`); only a create path passes one.
+ */
+export type MatchTaskNowOptions = { claim?: Date; answeredWorkerId?: string | null };
+
+/**
  * One reserved task only. Reservation is inserted with create, before commit: automatic event/sweep runs cannot
  * take it between create and this attempt or between a failed attempt and recording the failure. Assignment uses
  * the same worker lock and final gates as the automatic matcher. A manual assignment/cancel racing the attempt
  * wins its guarded write; a failure is recorded only while the task is still reserved, pending and unassigned.
  */
-export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, claim?: Date, answeredWorkerId?: string | null): Promise<SkippedCandidate[] | null> {
+export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, options: MatchTaskNowOptions = {}): Promise<SkippedCandidate[] | null> {
+  const { claim, answeredWorkerId } = options;
   const anchor = anchorNow();
   const task = await db.agentTask.findUniqueOrThrow({ where: { id: taskId } });
   if (!task.matchPending || task.status !== 'pending' || task.assigneeWorkerId || task.assigneeUserId) return null;
@@ -1292,7 +1300,7 @@ export async function recoverInterruptedMatches(db: PrismaClient, now: Date, lim
       const claimed = await db.agentTask.updateMany({ where: { AND: [{ id }, stale] }, data: { matchClaimedAt: now } });
       if (claimed.count !== 1) continue; // another sweep took it
       attempts += 1;
-      await matchTaskNow(db, id, now, now);
+      await matchTaskNow(db, id, now, { claim: now });
     } catch (err) {
       console.error('[task-matcher] recovering an interrupted match failed:', err);
     }
@@ -1415,8 +1423,9 @@ async function chooseMatchNow(
  * tryAssignInTx are same-transaction, same-mode. No commit, failure mark or launch
  * here; caller rolls back its entire batch on a reason. */
 export async function matchTaskNowInTx(
-  tx: Prisma.TransactionClient, taskId: string, now: Date, excluded: ReadonlySet<string>, poolIds: ReadonlySet<string>, answeredWorkerId?: string | null,
+  tx: Prisma.TransactionClient, taskId: string, now: Date, excluded: ReadonlySet<string>, poolIds: ReadonlySet<string>, options: Pick<MatchTaskNowOptions, 'answeredWorkerId'> = {},
 ): Promise<{workerId: string; family: string; live: boolean; needsHostStart: boolean} | {reason: MatchFailureReason}> {
+  const { answeredWorkerId } = options;
   const task = await tx.agentTask.findUniqueOrThrow({ where: { id: taskId } });
   const anchor = anchorNow();
   return chooseMatchNow(tx, task, now, (workerId, family) =>
