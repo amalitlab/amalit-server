@@ -13,6 +13,9 @@ import { resolveGoogleUser } from '../../modules/auth/auth/google.js';
 import { resolveAppleUser } from '../../modules/auth/auth/apple.js';
 import { getRegistryClient, setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
 import { fillFedSlots } from '../../modules/fed/fill.js';
+import { assertMayStartSignIn } from '../../modules/auth/lib/registry/signInGate.js';
+import { fedJobs } from '../../modules/fed/jobs/fedJobs.js';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from '../server.js';
 import { createMemoryOnlyServer } from '../memoryOnly/server.js';
 
@@ -73,6 +76,31 @@ describe('#8921 the registry settings and a server', () => {
     } finally {
       await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${def!.column_default}`);
     }
+  });
+
+  it('amalit-server#8929: the sign-in gate, the push route and the feed jobs make no outbound call on an island', async () => {
+    const app = await createServer();
+    const user = await db.user.create({ data: { email: 'island8929@example.test', handle: 'island8929', registrySuspendedAt: new Date() } });
+    // An island sets no flag; even a stray one blocks nobody and asks nobody.
+    await expect(assertMayStartSignIn(db, user.id)).resolves.toBeUndefined();
+    const http = createHttpServer(app);
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = http.address() as { port: number };
+      const res = await fetch(`http://127.0.0.1:${port}/fed/push`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ changes: ['x'] }),
+      });
+      expect(res.status).toBe(404);
+    } finally {
+      http.closeAllConnections();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+    }
+    // The jobs the server would start outside a test: the three feed jobs are off for want of a registry.
+    vi.stubEnv('NODE_ENV', 'development');
+    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed']) {
+      expect(fedJobs.find((j) => j.name === name)?.disabledReason(), name).toBe('no registry is configured');
+    }
+    expect(outbound).toEqual([]);
   });
 
   it('with the three set, registryMode answers registry and the client signs with the first key', async () => {

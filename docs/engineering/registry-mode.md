@@ -26,11 +26,14 @@ All set or all unset; production refuses to boot otherwise.
 | `REGISTRY_SERVER_ID` | This server's id there: 1 to 32 lower-case letters, digits or hyphens, no hyphen at either end |
 | `REGISTRY_SERVER_KEYRING` | A JSON array of one or two Ed25519 private JWKs with their `kid`; the first signs. A secret |
 
+One more setting is optional: `REGISTRY_SUSPENSION_POLICY` (`block`, the default, or `ignore`), which says what this
+server does with an identity the registry suspended (see "Suspensions" below).
+
 ## Joining
 
 1. `pnpm admin:registry-key new`. Keep the private key as the keyring's one entry: `[<private JWK>]`.
 2. Send Amalit the server id you want, the server's address, the address the registry may push to, and the **public**
-   key.
+   key. The push address is this server's own address plus `/fed/push` (for example `https://api.example.org/fed/push`).
 3. Amalit adds and approves the server by hand. Then set the three variables and restart.
 
 ## Changing the key
@@ -42,6 +45,30 @@ A change retires the old key. Only the registry's operator revokes a key.
 3. `pnpm admin:registry-key add` registers it, signed with the first key.
 4. Move it **first** in the keyring and restart.
 5. `pnpm admin:registry-key retire --kid <old kid>`, then drop the old key from the keyring.
+
+## Suspensions
+
+The registry suspends an identity (S10 is the way a server asks for one). Every joined server learns of it:
+
+- **The push.** The registry posts `{ "changes": [<token>, ...] }` (1 to 100 signed change tokens) to `POST /fed/push`, and
+  retries until it gets a 204. The tokens' signatures are the only authentication: no session, no cookie. The route is
+  limited to 120 calls a minute per client address, answers 404 on an island, and answers the same 204 whether this server
+  holds the identity or not. A push is applied only on a copy of the registry's directory at most 5 minutes old (an older
+  copy is fetched first; if the fetch fails the answer is 503 and nothing is applied). A token that does not verify makes the
+  whole push a 401 and moves no cursor.
+- **The cursor and the pull.** One cursor records the last change applied. A push that skips a number, a boot, and 15
+  minutes without word from the registry each make the server pull the feed from the cursor and apply every change in order.
+  The directory copy is refreshed at boot and every 4 minutes.
+- **What it stores.** One flag on the account (`users.registry_suspended_at`), a flag on a pending link of the same id,
+  and the cursor. Nothing is deleted and no session ends.
+- **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a flagged account cannot start a new sign-in; the person
+  sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's callback, a passkey), never when asking for a
+  link. A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
+  **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
+  lost with that account, so it stays missing even if the server later switches to `block`.
+- **No registry call at sign-in.** A sign-in reads the local flag only. With the registry down it is accepted unless the
+  account is flagged; after 15 minutes without word from the registry one line a minute,
+  `auth.sign_in.suspension_check_skipped`, says the check ran on old word (it names no identity).
 
 ## When the registry cannot serve
 

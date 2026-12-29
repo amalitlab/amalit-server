@@ -4,6 +4,7 @@
  * `src/composition/server.ts` and moved here unchanged; `auth`'s manifest names the mount (`module.ts`,
  * `routes.session`) and the composition calls it where the routes stood.
  */
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import type { Express } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
@@ -41,6 +42,15 @@ export function mountSessionRoutes(app: Express): void {
     const user = await db.user.findUnique({ where: { id: redeemed.userId } });
     if (!user) {
       res.status(400).json({ error: 'Invalid or expired code' });
+      return;
+    }
+
+    // amalit-server#8929: the code is proven; the suspension may have arrived since it was issued. A suspended account may not start a sign-in on a server that blocks.
+    try {
+      await assertMayStartSignIn(db, user.id);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
       return;
     }
 
