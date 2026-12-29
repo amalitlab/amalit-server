@@ -82,6 +82,12 @@ type Requester =
   | { run: string }
   | { agent: string };
 
+/** The SQL expressions for a withdrawn row's `revoked_at` and `withdrawn_at`; `seed` and the #9289 pin both take them from here. */
+const withdrawnInstants = (): readonly [string, string] => {
+  const instant = "(now() AT TIME ZONE 'UTC')";
+  return [instant, instant];
+};
+type SeedState = 'pending' | 'withdrawn' | 'revoked' | 'expired' | 'active' | 'departed' | 'startsLater' | 'expiresLater' | 'expiredJustNow';
 /**
  * Insert `n` grants in this App through the insert guard (or, for a state no create can make, with the guard off for this transaction
  * only). Each names `seeded`, so none is identical to an ask. `state`: pending (default), withdrawn, revoked, expired, active, departed;
@@ -97,12 +103,6 @@ type Requester =
  * `withdrawnInstants()`: ONE statement-constant instant (`now()`), never two `clock_timestamp()` reads (a millisecond boundary between them
  * refused the row, CI run 52432459665). The deterministic pin below calls the same helper, so it fails if the seed's values stop sharing an instant.
  */
-/** The SQL expressions for a withdrawn row's `revoked_at` and `withdrawn_at`; `seed` and the #9289 pin both take them from here. */
-const withdrawnInstants = (): readonly [string, string] => {
-  const instant = "(now() AT TIME ZONE 'UTC')";
-  return [instant, instant];
-};
-type SeedState = 'pending' | 'withdrawn' | 'revoked' | 'expired' | 'active' | 'departed' | 'startsLater' | 'expiresLater' | 'expiredJustNow';
 async function seed(n: number, by: Requester, state: SeedState = 'pending', appId = w.appId, workerHolder = holderWorkerId, agentHolder = w.agentId): Promise<void> {
   const agentHeld = 'run' in by || 'agent' in by;
   const holder = agentHeld ? { agent_id: agentHolder, worker_id: null } : { agent_id: null, worker_id: workerHolder };
