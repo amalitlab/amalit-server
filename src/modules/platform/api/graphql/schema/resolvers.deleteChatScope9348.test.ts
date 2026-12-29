@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -51,21 +52,18 @@ async function mutateWhileDeleteWaits(chatId: string, change: (tx: any, messageI
   const message = await db.node.findFirstOrThrow({ where: { memoryId: root.memoryId, loc: { startsWith: `${messages}:` }, deletedAt: null }, orderBy: { createdAt: 'asc' } });
   let release!: () => void;
   const held = new Promise<void>((r) => { release = r; });
-  let holding!: () => void;
-  const taken = new Promise<void>((r) => { holding = r; });
+  let holding!: (pid: number) => void;
+  const taken = new Promise<number>((r) => { holding = r; });
   const turn = db.$transaction(async (tx) => {
     await lockPathForCreateUnder(tx, root.memoryId, messages, { ownsChannelRoot: root.id });
-    holding();
+    holding(await backendPid(tx));
     await held;
     await change(tx, message.id);
   }, { timeout: 30_000 });
-  await taken;
+  const holderPid = await taken;
   const outcome = M.deleteChat({}, { chatId }, as(ann)).then(() => 'deleted' as const, (e: any) => ({ code: e?.extensions?.code as string, retryable: e?.extensions?.retryable as boolean }));
-  for (let i = 0; i < 200; i += 1) {
-    const rows = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`;
-    if (Number(rows[0].n) > 0) break;
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  // The delete must be parked behind THIS holder; if no waiter ever shows, the poll throws instead of releasing the turn (#9382).
+  await waitForLockWaitersBlockedBy(db, holderPid);
   release();
   await turn;
   return { outcome: await outcome, rootId: root.id, messageId: message.id };
