@@ -150,6 +150,13 @@ describe('#8959 a held tmp- name', () => {
     }
   });
 
+  it('letter case is not the held name: TMP-old.com against a held tmp-old.com is a new claim and is refused (BLIND P2-1)', () => {
+    for (const name of ['TMP-old.com', 'Tmp-old.com', 'tmp-Old.com']) {
+      expect(failureOf(() => validateOrgRoot(name, 'tmp-old.com')), name).toBeInstanceOf(UrnParseError);
+    }
+    expect(() => validateOrgRoot('tmp-old.com', 'TMP-OLD.com')).not.toThrow(); // a held row stored in another case still matches its lower-case form
+  });
+
   it('only the prefix is skipped: a held name that breaks another rule is still refused, and so is a non-tmp name', () => {
     // A dot in a handle (dot-free rule) and an upper-case org root keep their own refusals.
     expect(failureOf(() => normalizeHandle('tmp-a.b', 'tmp-a.b'))).toBeInstanceOf(UrnParseError);

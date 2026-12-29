@@ -22,7 +22,10 @@ export function validateKeepingHeldTmp(validate: (name: string) => void, name: s
   try {
     validate(name);
   } catch (err) {
-    const heldHere = held != null && held.toLowerCase() === name.toLowerCase();
+    // `name` is judged as given: both callers hand in a lower-cased name (a handle is normalized, an organization root must be
+    // lower case), so a name that differs from the held one in letter case, `TMP-old.com` against `tmp-old.com`, is a new
+    // claim, not the held name (and `tmq-` below keeps the case, so the other rules still see the real spelling).
+    const heldHere = held != null && held.toLowerCase() === name;
     if (!(err instanceof UrnParseError) || err.reason !== 'reserved-word-slug' || !isTmpRoot(name) || !heldHere) throw err;
     validate(`tmq-${name.slice(TMP_ROOT_PREFIX.length)}`);
   }

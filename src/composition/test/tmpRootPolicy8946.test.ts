@@ -160,7 +160,7 @@ describe('#8946 a root that already starts with tmp- keeps working', () => {
 describe('#8946 the handle rename door (updateMyProfile)', () => {
   // #8959 (urn-lib-js 0.2.0): the library refuses the prefix before the pool is asked, so a new claim answers
   // BAD_USER_INPUT / `reserved-word-slug` (as `hrn` and `server` do), no longer CONFLICT "already taken": the name is not taken.
-  it('refuses a rename to another tmp- name, in any case, with BAD_USER_INPUT and no change', async () => {
+  it('refuses a rename to another tmp- name, in any case, with the library refusal (UrnParseError) and no change', async () => {
     const user = await holder('tmp-old');
     for (const handle of ['tmp-new', 'TMP-NEW', 'Tmp-new']) {
       const err = await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle }, ctxFor(user.id)));
@@ -197,7 +197,7 @@ describe('#8946 the handle rename door (updateMyProfile)', () => {
 });
 
 describe('#8946 the org doors (createOrganization, updateOrganization)', () => {
-  it('createOrganization refuses tmp-x.com with BAD_USER_INPUT, creates no org, and still takes tmpx.com', async () => {
+  it('createOrganization refuses tmp-x.com with the library refusal (UrnParseError), creates no org, and still takes tmpx.com', async () => {
     const owner = await holder('owner');
     const err = await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'X', urn: 'tmp-x.com' }, ctxFor(owner.id)));
     expectReservedPrefixRefusal(err, 'tmp-x.com');
