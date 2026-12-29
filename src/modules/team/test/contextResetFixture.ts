@@ -91,7 +91,8 @@ export async function setUpResetFixture(): Promise<ResetFixture> {
     db.user.create({ data: { githubId: k * 1_000_000 + n, githubUsername: `cr-${name}-${n}`, roles: ['READER'] }, select: { id: true } });
   const manager = await u(81, 'manager');
   const holder = await u(82, 'holder');
-  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
+  // An OWNER, the owner of the organization's Worker memories: an ADMIN reads none of them (hadron-internal#130).
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'OWNER' } });
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent', resetContextAfterTask: true }, ctx(manager.id));
   const agentId = agent.id as string;
   const app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });

@@ -213,9 +213,9 @@ describe('#2193 — other Node parents: Node.memory still answers as Query.memor
     for (const x of nodes) expect(x.memory?.id ?? null, `${who}: node ${x.id}`).toBe(await oracle(bearer, x.memoryId));
   };
 
-  // Who the fixtures admit. The org owner and admin read every memory of the org;
-  // the others are admitted by the oracle, never assumed.
-  const ADMITTED = ['owner', 'admin'];
+  // Who the fixtures admit. The org owner reads every memory of the org; the org admin every one but a Worker's working memory
+  // (hadron-internal#130); the others are admitted by the oracle, never assumed.
+  const ADMITTED = ['owner'];
 
   it('nodeBatch, for every principal', async () => {
     for (const [who, bearer] of await allBearers()) {
@@ -230,7 +230,8 @@ describe('#2193 — other Node parents: Node.memory still answers as Query.memor
       // org reader reads the ORGANIZATION-visible knowledge node and nothing in
       // the app-owned working memory; the App member reads neither.
       const ids = nodes.map((x) => x.id);
-      if (who === 'reader') expect(ids, 'reader: knowledge node admitted').toContain(node.know);
+      if (who === 'reader' || who === 'admin') expect(ids, `${who}: knowledge node admitted`).toContain(node.know);
+      if (who === 'admin') expect(ids, 'admin: handoff denied').not.toContain(node.handoff);
       if (who === 'reader' || who === 'member' || who === 'stranger') expect(ids, `${who}: handoff denied`).not.toContain(node.handoff);
       if (who === 'stranger') expect(ids, `${who}: knowledge node denied`).not.toContain(node.know);
       await memoryMatchesOracle(who, bearer, nodes);
@@ -251,9 +252,9 @@ describe('#2193 — other Node parents: Node.memory still answers as Query.memor
         expect(e!.source, `${who}: source`).toMatchObject({ id: node.know, memory: { id: mem.know } });
         expect(e!.target, `${who}: target`).toMatchObject({ id: node.handoff, memory: { id: mem.work } });
       }
-      if (who === 'reader') {
+      if (who === 'reader' || who === 'admin') {
         // The target sits in the working memory the reader may not read (nodeBatch pins the same denial), so the edge is absent (hadron-internal#79).
-        expect(e, 'reader: the edge').toBeUndefined();
+        expect(e, `${who}: the edge`).toBeUndefined();
       }
       if (e) await memoryMatchesOracle(who, bearer, [e.source, e.target].filter(Boolean));
     }
