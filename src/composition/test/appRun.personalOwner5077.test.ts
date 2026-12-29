@@ -7,6 +7,7 @@
  * it covers. Red on main: the `owner` argument, the owner columns on `app_runs` and every `isOwnedBy` site do not exist
  * there; a person's App passes main's `null !== null` comparisons and its `where: { organizationId: null }` filters.
  */
+import { inPinScheme } from '../../shared/lib/urnScheme.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../modules/core/integrations/objectstore/index.js', () => ({
@@ -213,7 +214,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
         .catch((e: Error) => e);
       if (pin instanceof Error) return `followed, then: ${pin.message}`;
       const bEntry = await db.node.findFirstOrThrow({ where: { memoryId: b.memory.id, loc: 'entry' }, select: { id: true } });
-      if (pin.absentPartials.some((p) => p.urn === b.entryUrn) && !(bEntry.id in pin.nodes)) {
+      if (pin.absentPartials.some((p) => p.urn === inPinScheme(b.entryUrn)) && !(bEntry.id in pin.nodes)) {
         throw new Error('recorded as absent');
       }
       return pin;

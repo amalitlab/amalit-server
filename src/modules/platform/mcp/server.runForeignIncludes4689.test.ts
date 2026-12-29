@@ -13,6 +13,7 @@
  *    principal. Anything else is the notice, so what runs is what was adopted.
  */
 
+import { inPinScheme } from '../../../shared/lib/urnScheme.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -190,7 +191,7 @@ describe('#4689 an EXECUTED run resolves a foreign include as its run principal,
       for (const slot of SLOTS) {
         const entry = `ama:node:${runMemUrn}:${taskOf(slot)}`;
         const pin = await captureAutomationPin(db, appId, onBehalf ? ownerId : null, entry, { organizationId: orgId }, principal(onBehalf));
-        const absent = pin.absentPartials.some((p) => p.urn === urnOf[slot]);
+        const absent = pin.absentPartials.some((p) => p.urn === inPinScheme(urnOf[slot] ?? ''));
         const shown = segment(await runTask(taskOf(slot), principalCtx(onBehalf)), slot);
         expect(shown === NOTICE, `${slot} onBehalf=${onBehalf}`).toBe(absent);
       }
