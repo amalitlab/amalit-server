@@ -101,7 +101,7 @@ describe('encryptMemory — passphrase path (spec 041)', () => {
     // the classes with an audience stay refused (encryptedPersonal6909.test.ts).
     await db.memory.update({ where: { id: memoryId }, data: { class: 'personal' } });
     await expect(
-      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, ownerCtx()),
+      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, { ...ownerCtx(), signInCredential: true }),
     ).resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
     await db.memory.update({ where: { id: memoryId }, data: { class: 'private' } });
     await expect(

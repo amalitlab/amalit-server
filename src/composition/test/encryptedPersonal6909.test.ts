@@ -47,7 +47,7 @@ let app: { id: string };
 let personal: { id: string; urn: string };
 const clients: Client[] = [];
 
-const ownerCtx = (): Context => ({ workerCredential: null, db, userId: owner.id, roles: ['READER'] }) as Context;
+const ownerCtx = (): Context => ({ workerCredential: null, db, userId: owner.id, roles: ['READER'], signInCredential: true }) as Context;
 const ownerAuth = (): AuthContext => ({ workerCredential: null, userId: owner.id, roles: ['READER'], clientId: `user:${owner.id}`, signInCredential: true });
 const ownerMcp = (sessionId = 'sess-owner-6909') => createTestableMcpServer(ownerAuth(), { sessionId });
 /** #6055: the owner's own App's key reads the owner's personal memories, read-only. Not the owner. */
@@ -128,11 +128,39 @@ describe('#6909 part 1: a personal memory may be encrypted', () => {
   });
 
   it('the owning App completes no personal encryption (its completion path stays private-only)', async () => {
-    const row = await encryptedPersonal('app-completion');
-    await db.memory.update({ where: { id: row.id }, data: { appId: app.id } }).catch(() => undefined);
+    // An App-held personal memory: app_id needs user_memory_of_agent_id on a personal row, so both are set, and the
+    // update must succeed for the App context below to be the owning App's.
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'own agent', urn: `${owner.handle}:agent6909`, ownerUserId: owner.id } });
     const appCtx = { workerCredential: null, db, appId: app.id, appKeyId: generateId(), roles: ['READER'] } as Context;
-    const result = await settle(encryptWithSecret({}, { memoryRef: row.id, dataKey: DATA_KEY }, appCtx));
-    expect('error' in result).toBe(true);
+    const appHeld = async (memoryClass: 'personal' | 'private', slug: string) => {
+      const row = await encryptedPersonal(slug);
+      await db.memory.update({ where: { id: row.id }, data: { class: memoryClass, appId: app.id, userMemoryOfAgentId: agent.id } });
+      return row;
+    };
+    // Control: the same App completes its `private` memory under the existing key.
+    const priv = await appHeld('private', 'app-completion-private');
+    await expect(encryptWithSecret({}, { memoryRef: priv.id, dataKey: DATA_KEY }, appCtx)).resolves.toMatchObject({ isEncrypted: true, class: 'private' });
+    // The same call on the `personal` one is refused, and the row is left as it was.
+    const row = await appHeld('personal', 'app-completion');
+    const before = await memoryRow(row.id);
+    await expect(encryptWithSecret({}, { memoryRef: row.id, dataKey: DATA_KEY }, appCtx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await memoryRow(row.id)).toEqual(before);
+  });
+
+  it('only the owner acting as themselves encrypts a personal memory (the caller its key is served to)', async () => {
+    const refused: Array<[string, Context]> = [
+      ['an App key carrying the owner', { ...ownerCtx(), signInCredential: undefined, appId: app.id, appKeyId: generateId() }],
+      ['a Worker session of the owner', { ...ownerCtx(), sessionId: 'sess-worker-6909-enc' }],
+      ['a run principal', { ...ownerCtx(), clientId: 'run:6909' }],
+      ['no recognised credential', { ...ownerCtx(), signInCredential: undefined }],
+    ];
+    for (const [label, ctx] of refused) {
+      const row = await newMemory('personal', `enc-refused-${refused.findIndex(([l]) => l === label)}`);
+      await expect(encryptWithSecret({}, { memoryRef: row.id, dataKey: DATA_KEY }, ctx), label).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      expect((await memoryRow(row.id)).isEncrypted, label).toBe(false);
+      expect(isCiphertext((await db.node.findFirstOrThrow({ where: { memoryId: row.id, loc: 'probe' } })).content), label).toBe(false);
+    }
+    await expect(encryptWithSecret({}, { memoryRef: personal.id, dataKey: DATA_KEY }, ownerCtx())).resolves.toMatchObject({ isEncrypted: true });
   });
 
   it.each(['knowledge', 'group', 'app', 'system'] as const)('a %s memory is still refused, and nothing is flipped', async (memoryClass) => {
@@ -246,6 +274,31 @@ describe('#6909 part 1: a held key is served only to whom it may be (where the k
     // The owner is still served, and that read does move the clock.
     expect(await asOwner(() => mcp.callToolText('amalit_get_node', { urn: `hrn:node:${row.urn}:probe` }))).toContain(SENTINEL);
     expect(entry()!.lastUsedAt).toBeGreaterThan(before);
+  });
+
+  it('while the owner holds the key, a caller the write gate admits but who is not served the key writes nothing', async () => {
+    const row = await encryptedPersonal('no-key-write');
+    const asOwner = <T>(fn: () => T) => asCaller(ownerAuth(), fn);
+    expect(await asOwner(() => ownerMcp().callToolText('amalit_unlock_memory', { memoryUrn: row.id, dataKey: DATA_KEY }))).toContain('unlocked');
+    const probe = await db.node.findFirstOrThrow({ where: { memoryId: row.id, loc: 'probe' } });
+    const nodesBefore = await db.node.count({ where: { memoryId: row.id } });
+    entryOf(row.id)!.lastUsedAt -= 60_000;
+    const clock = entryOf(row.id)!.lastUsedAt;
+    // The owner's own identity in a Worker session: the write gate admits the owner, the key is not served to a session.
+    const workerAuth: AuthContext = { ...ownerAuth(), sessionId: 'sess-worker-6909-write' };
+    const workerCtx = { ...ownerCtx(), sessionId: 'sess-worker-6909-write' } as Context;
+    const gqlWrite = await asCaller(workerAuth, () => settle(M.updateNode({}, { input: { ref: probe.id, content: 'worker wrote 6909' } }, workerCtx)));
+    expect('error' in gqlWrite).toBe(true);
+    const gqlCreate = await asCaller(workerAuth, () => settle(M.createNode({}, { input: { memoryRef: row.id, loc: 'worker-new', name: 'W', content: 'worker wrote 6909' } }, workerCtx)));
+    expect('error' in gqlCreate).toBe(true);
+    // The owner's App key over MCP.
+    const appAuth = { workerCredential: null, appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}` } as AuthContext;
+    const mcpWrite = await asCaller(appAuth, () => appMcp().callTool('amalit_create_node', { urn: `hrn:node:${row.urn}:app-new`, name: 'A', content: 'app wrote 6909' }));
+    expect((mcpWrite as { isError?: boolean }).isError).toBe(true);
+    // Nothing written, nothing re-keyed, and the idle clock never moved.
+    expect(await db.node.findFirstOrThrow({ where: { id: probe.id } })).toEqual(probe);
+    expect(await db.node.count({ where: { memoryId: row.id } })).toBe(nodesBefore);
+    expect(entryOf(row.id)!.lastUsedAt).toBe(clock);
   });
 });
 

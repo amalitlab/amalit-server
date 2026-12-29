@@ -311,7 +311,8 @@ describe('#1644 encryption authority', () => {
       class: 'personal', isEncrypted: encrypted,
       keyVerifier: encrypted ? makeKeyVerifier(parseDataKey(dataKey)) : null,
     } });
-    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ownerCtx()))
+    // A personal key is served only to its owner acting as themselves, so only a signed-in owner encrypts one (#6909).
+    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { ...ownerCtx(), signInCredential: true }))
       .resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
   });
 
