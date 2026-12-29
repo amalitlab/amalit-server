@@ -3877,7 +3877,7 @@ model TelegramEventReceipt {
   @@map("telegram_event_receipts")
 }
 
-/// A durable request to drop one chat tool's side of a connection (Telegram or Slack) once core has deleted its row
+/// A durable request to drop one tool's side of a connection (Telegram, Slack, or a mail, calendar or Drive tool) once core has deleted its row
 /// (#4847; hrn:node:hadronmemory.com:specs:cor:int:030:03). Recorded in the deleting transaction, attempted after the commit,
 /// retried by a sweep until the tool CONFIRMS, capped after ten attempts with one alarm.
 ///
@@ -3890,9 +3890,9 @@ model TelegramEventReceipt {
 /// A row exists only for a deletion that happened after this table did: older orphans have no intent and are out of scope.
 model ChatToolTeardownIntent {
   id               String    @id @default(cuid())
-  /// 'telegram' | 'slack'.
+  /// The tool kind: 'telegram' | 'slack' | 'ms-exchange' | 'gmail' | 'google-cal' | 'google-drive' (#6917 added the mailbox kinds; no CHECK on it).
   kind             String
-  /// The client's dispatch key ('telegram' | 'slack' today).
+  /// The client's dispatch key: the kind for the chat tools, the `ExchangeConnection.provider` for the mailbox tools.
   provider         String
   toolConnectionId String    @map("tool_connection_id")
   connectionId     String?   @map("connection_id")
