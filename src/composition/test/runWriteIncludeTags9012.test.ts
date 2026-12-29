@@ -70,7 +70,7 @@ describe('#9104 (QAJF = yes; cor:dmo:150:04): a run\'s replace keeps an include 
   type Site = (w: W, loc: string, content: string) => Promise<boolean>;
   const viaTool: Site = async (w, loc, content) => (await upd(w, loc, { content })).updated;
   const viaOutput: Site = (w, loc, content) => output(w, loc, {}, content).then(() => true, (e) => {
-    if (!/RUN_INCLUDE_TAG_REFUSED|can't write include tags/.test(String(e?.extensions?.code ?? '') + String(e?.message))) throw e;
+    if (!/RUN_INCLUDE_TAG_REFUSED|can't add an include tag/.test(String(e?.extensions?.code ?? '') + String(e?.message))) throw e;
     return false;
   });
   describe.each([['amalit_update_node', viaTool], ['headless output (replace)', viaOutput]] as const)('%s', (_name, write) => {
@@ -109,6 +109,7 @@ describe('#9104 (QAJF = yes; cor:dmo:150:04): a run\'s replace keeps an include 
     const w = await world();
     await put(w, 'page', `Hello ${TAG}`);
     const out = await upd(w, 'page', { content: `Hello ${TAG} {{> entry}}` });
+    expect(out.error?.message).toMatch(/^A run can't add an include tag the page did not already hold: /);
     expect(out.error?.message).toMatch(/keep the page's own tags/i);
     expect(out.error?.message).toMatch(/only the ones you added/i);
     expect(amalitUpdateNode.description).toMatch(/keep the page's own include tags/i);
@@ -237,7 +238,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
     it.skipIf(!withUser)('into an existing page: text without a tag is accepted and the page is NOT stamped or retyped; a tag is refused and nothing is written (delta 1)', async () => {
       const w = await mk();
       await put(w, 'out:page', 'was', { data: { keep: 1 } });
-      await expect(output(w, 'out:page', {}, `now ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:page', {}, `now ${TAG}`)).rejects.toThrow(/can't add an include tag/);
       expect(await row(w, 'out:page')).toMatchObject({ content: 'was', nodeType: 'info' });
       const id = await output(w, 'out:page', {}, 'now plain');
       const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
@@ -251,9 +252,9 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       await output(w, 'out:log', { mode: 'append' }, 'one more line');
       expect((await row(w, 'out:log')).content).toBe(`Log ${TAG}\n\n---\n\none more line`);
       expect((await read(w.ctx, 'out:log'))?.content).toContain('B-BODY');
-      await expect(output(w, 'out:log', { mode: 'append' }, 'sneaky {{> hrn:node:plain.test:flow:entry}}')).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:log', { mode: 'append' }, 'sneaky {{> hrn:node:plain.test:flow:entry}}')).rejects.toThrow(/can't add an include tag/);
       await put(w, 'out:fence', 'open\n\n```\ncode');
-      await expect(output(w, 'out:fence', { mode: 'append' }, '```\n\n{{> b}}')).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:fence', { mode: 'append' }, '```\n\n{{> b}}')).rejects.toThrow(/can't add an include tag/);
       expect((await row(w, 'out:fence')).content).toBe('open\n\n```\ncode');
     });
 
@@ -268,14 +269,14 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
     it.skipIf(!withUser)('append: a second copy of a tag the page already holds is a tag the page did not hold, and is refused', async () => {
       const w = await mk();
       await put(w, 'out:twice', `Log ${TAG}`);
-      await expect(output(w, 'out:twice', { mode: 'append' }, `again ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:twice', { mode: 'append' }, `again ${TAG}`)).rejects.toThrow(/can't add an include tag/);
       expect((await row(w, 'out:twice')).content).toBe(`Log ${TAG}`);
     });
 
     it.each(['reference', 'system'])('into an existing %s node: it keeps its type and data and is not stamped; a tag is refused (moved from #9016)', async (nodeType) => {
       const w = await mk();
       await put(w, 'out:typed', 'was', { nodeType, data: { asset: 'a1' } });
-      if (withUser) await expect(output(w, 'out:typed', {}, `now ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      if (withUser) await expect(output(w, 'out:typed', {}, `now ${TAG}`)).rejects.toThrow(/can't add an include tag/);
       const id = await output(w, 'out:typed', {}, 'now plain');
       const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
       expect(r).toMatchObject({ nodeType, content: 'now plain', data: { asset: 'a1' } });

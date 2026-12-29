@@ -24,6 +24,14 @@ describe('assertRunIncludePolicy with a malformed tag (#9105)', () => {
       { nodeType: 'record', content: MALFORMED }, { nodeType: 'info', content: MALFORMED }, false))).toBe(RUN_INCLUDE_TAG_REFUSED);
   });
 
+  it('#9203 item 6: the refusal for a malformed tag says where it starts, with no text of it; a well-formed tag still names itself', () => {
+    const message = (prior: object, next: object) => { try { assertRunIncludePolicy('no-more', prior, next, false); return 'ALLOWED'; } catch (e) { return (e as Error).message; } };
+    expect(message({ nodeType: 'record', content: 'ab' + MALFORMED }, { nodeType: 'info', content: 'ab' + MALFORMED }))
+      .toBe("A run can't change this node's type so that the malformed include tag in its text (from character 5) becomes live.");
+    expect(message({ nodeType: 'record', content: '{{> b}}' }, { nodeType: 'info', content: '{{> b}}' }))
+      .toBe("A run can't change this node's type so that the include tags in its text become live.");
+  });
+
   it('control: a literal node with plain text may still be retyped by a run, and a run may still write a malformed tag into a node that stays literal', () => {
     expect(refused(() => assertRunIncludePolicy('no-more',
       { nodeType: 'record', content: 'plain' }, { nodeType: 'info', content: 'plain' }, false))).toBe('ALLOWED');

@@ -46,6 +46,7 @@ import {
   agentSlugFromUrn,
 } from '../../../../../shared/lib/urn.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
+import { isIncludeLiteralNode } from '../../../../core/lib/includes/spliceIncludes.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { noWorkerVariables } from '../../../lib/bootPrompt/variables.js';
@@ -983,11 +984,15 @@ export const chatMutations = {
             // Load the prompt
             const promptRef = stageData.promptRef as string | undefined;
             let promptContent = '';
+            // #9101 (#9015 applied to the prompt itself): a prompt that is a literal node (record, chat-message, run-written) is placed as stored.
+            let promptIsLiteral = false;
             if (promptRef) {
               const promptNode = await findSystemNode(promptRef);
               promptContent = promptNode?.content ?? '';
+              promptIsLiteral = promptNode ? isIncludeLiteralNode(promptNode) : false;
             } else if (stageNode?.content) {
               promptContent = stageNode.content;
+              promptIsLiteral = isIncludeLiteralNode(stageNode);
             }
 
             let targetMemoryId = target.targetMemoryId;
@@ -1018,7 +1023,7 @@ export const chatMutations = {
             const actualHome = await txCtx.db.memory.findUnique({ where: { id: targetMemoryId }, select: { appId: true } });
             if (!actualHome || actualHome.appId !== chatAppId) throw new AgentNotFoundError(agentRef);
             let systemMessage = promptContent;
-            if (promptContent.includes('{{')) {
+            if (promptContent.includes('{{') && !promptIsLiteral) {
               const access =
                 chatScope === 'shared' && sharedAppId && txCtx.userId
                   ? chatScopeAccessFilter(
@@ -1393,11 +1398,15 @@ export const chatMutations = {
           // Load prompt
           const promptRef = stageData.promptRef as string | undefined;
           let promptContent = '';
+          // #9101 (#9015 applied to the prompt itself): a prompt that is a literal node (record, chat-message, run-written) is placed as stored.
+          let promptIsLiteral = false;
           if (promptRef) {
             const promptNode = await findSystemNode(promptRef);
             promptContent = promptNode?.content ?? '';
+            promptIsLiteral = promptNode ? isIncludeLiteralNode(promptNode) : false;
           } else if (stageNode?.content) {
             promptContent = stageNode.content;
+            promptIsLiteral = isIncludeLiteralNode(stageNode);
           }
 
           // Compile with data.
@@ -1431,7 +1440,7 @@ export const chatMutations = {
           } else {
             access = await memoryAccessFilter(ctx);
           }
-          if (promptContent.includes('{{')) {
+          if (promptContent.includes('{{') && !promptIsLiteral) {
             // #910: the sender's own extracted values, never another participant's
             // (the same identity the user message is attributed to, #914).
             // #40: a served resolved read, so it counts toward the request's aggregate like any other.
