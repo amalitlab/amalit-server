@@ -10,7 +10,6 @@
 import { pathToFileURL } from 'node:url';
 import { generateServerKeyPair, RegistryClientError } from '@amalit/registry-client';
 import { readRegistryConfig } from '../src/shared/lib/registryConfig.js';
-import { buildRegistryClient } from '../src/modules/fed/lib/registryClient.js';
 
 const USAGE = 'Usage: pnpm admin:registry-key new | add | retire --kid <kid>';
 
@@ -49,9 +48,13 @@ export async function runRegistryKeyCommand(argv: readonly string[], deps: Regis
     // The first key signs: retiring it, with one key in the keyring or two, would leave this server nothing to sign with (#9288).
     // Judged before the client exists, so a refusal makes no call.
     if (retireKid && retireKid === config.keys[0].kid) {
-      out('That key is first in REGISTRY_SERVER_KEYRING, so it signs. Move the new key first, restart, then retire.');
+      out(config.keys.length === 1
+        ? 'That key is the only one in REGISTRY_SERVER_KEYRING, and it signs. Add a second key (new, then add), move it first, restart, then retire this one.'
+        : 'That key is first in REGISTRY_SERVER_KEYRING, so it signs. Move the new key first, restart, then retire.');
       return 1;
     }
+    // Loaded here, after the entry has read `.env`: the client and the log module it pulls in may read the environment when they load (#9316).
+    const { buildRegistryClient } = await import('../src/modules/fed/lib/registryClient.js');
     const client = buildRegistryClient(config, deps.fetch);
     if (retireKid) {
       await client.retireKey(retireKid);
