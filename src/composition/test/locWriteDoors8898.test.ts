@@ -14,8 +14,9 @@
  * its `where` holds `input.loc` as a predicate, so a loc that differs from the stored one finds no row.
  * Part 3: a stored loc that a move or a copy carries is kept (ruling A on the gate); an authored one still refuses.
  * Part 4: `splitNodeUrnTolerant` still decomposes a URN whose loc holds white space, and its retry on the text before a
- * `#` still recovers `foo #bar`. The library bump (#8836) must change that retry in the same PR, because the library now
- * refuses a trailing white space character (urn-lib-js#80).
+ * `#` still recovers `foo #bar`. The library bump (#8836, urn-lib-js 0.2.0) changed that retry in the same PR, because the
+ * library now refuses a trailing white space character (urn-lib-js#80): the retry splits the text without the trailing
+ * white space and gives it back to the loc. Both expectations below held before and after the bump.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { buildASTSchema, parse, getNamedType, isInputObjectType, type GraphQLInputType } from 'graphql';
@@ -436,9 +437,9 @@ describe('#8898 part 4: the tolerant URN split keeps decomposing a stored loc wi
   it('a stored loc with a space inside and a registered #data fragment', () => {
     expect(splitNodeUrnTolerant('hrn:node:acme.example:mem:foo bar#data')).toMatchObject({ loc: 'foo bar', fragment: 'data', literalLoc: 'foo bar#data' });
   });
-  // The retry splits the text BEFORE the `#`, which here ends in white space. The library now refuses a trailing white
-  // space character (urn-lib-js#80, merged; the pin bump is #8836), so when #8836 lands this retry must change in the
-  // same PR and these two expectations with it.
+  // The retry splits the text BEFORE the `#`, which here ends in white space. The library refuses a trailing white space
+  // character (urn-lib-js#80, pinned by #8836), so the retry splits it without that run and puts the run back on the loc.
+  // These expectations are unchanged by the bump (the full table is in urnLibBump8959.test.ts).
   it('the retry on the text before a "#" recovers `foo #bar` as one loc (and a tab before the "#" likewise)', () => {
     expect(splitNodeUrnTolerant('hrn:node:acme.example:mem:foo #bar')).toEqual({ memoryUrn: 'acme.example:mem', loc: 'foo #bar', corruptFragment: true });
     expect(splitNodeUrnTolerant('hrn:node:acme.example:mem:foo\t#x')).toEqual({ memoryUrn: 'acme.example:mem', loc: 'foo\t#x', corruptFragment: true });

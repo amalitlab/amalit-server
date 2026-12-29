@@ -162,16 +162,11 @@ export const orgMutations = {
       // and validate (#325). `undefined` leaves it unchanged; an illegal handle
       // throws. spec 047: handle is NOT NULL, so it can no longer be cleared —
       // an explicit null/empty is a BAD_USER_INPUT rather than a silent null.
-      let handleData: { handle?: string } = {};
-      if (handle !== undefined) {
-        if (!handle || handle.trim() === '') {
-          throw new GraphQLError('handle is required and cannot be cleared.', {
-            extensions: { code: 'BAD_USER_INPUT' },
-          });
-        }
-        handleData = { handle: normalizeHandle(handle) };
+      if (handle !== undefined && (!handle || handle.trim() === '')) {
+        throw new GraphQLError('handle is required and cannot be cleared.', {
+          extensions: { code: 'BAD_USER_INPUT' },
+        });
       }
-      const newHandle = handleData.handle;
       // spec 047: a handle change re-namespaces every user-owned entity URN
       // (`@<old>:…` → `@<new>:…`). Do the User update + the URN propagation in
       // ONE transaction so a handle can never diverge from the URNs that embed
@@ -188,6 +183,11 @@ export const orgMutations = {
           `;
           if (locked.length === 0) throw unauthenticatedError();
           const current = locked[0];
+          // #8959: the handle is judged HERE, against the row read under the lock, so "unchanged" is decided on the stored
+          // handle and not on an earlier read: a holder of a `tmp-` handle who sends it back keeps it (cor:urn:010:01), and
+          // only the prefix refusal is skipped for it. Every other refusal comes before any write, as before.
+          const handleData: { handle?: string } = handle !== undefined ? { handle: normalizeHandle(handle, current.handle) } : {};
+          const newHandle = handleData.handle;
           // Identity addresses require proof of control. Profile edits cannot
           // establish or replace one; an unchanged form field is a no-op.
           if (email !== undefined && (email?.trim().toLowerCase() || null) !== (current.email?.trim().toLowerCase() || null)) {
@@ -542,7 +542,9 @@ export const orgMutations = {
       // `String` GraphQL arg permits) so malformed input is rejected loudly
       // rather than silently dropped by the `if (!urn)` no-change fast-path;
       // only an omitted / explicit-null urn skips validation.
-      if (urn != null) validateOrgRoot(urn);
+      // #8959: a root the organization holds is judged against the row read under its lock (below), so an update that
+      // leaves a `tmp-` root unchanged is not refused for its prefix. An empty string never reaches that read: refuse it now.
+      if (urn === '') validateOrgRoot(urn);
 
       const data = {
         ...(name ? { name } : {}),
@@ -576,6 +578,8 @@ export const orgMutations = {
             SELECT urn, principal_id FROM organizations WHERE id = ${resolvedId} FOR UPDATE
           `;
           const oldUrn = locked?.urn;
+          // The root is judged under the lock, with the held root passed in; refused before any write of this transaction.
+          validateOrgRoot(urn, oldUrn);
           const renaming = !!oldUrn && oldUrn !== urn;
           // #692: on a rename, mint the NEW root's principal first (fail-safe —
           // a taken name rolls back before we touch the old), then tombstone the
