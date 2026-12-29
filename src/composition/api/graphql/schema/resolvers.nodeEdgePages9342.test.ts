@@ -234,6 +234,8 @@ describe('#9342 edge pages: the states the old field judges', () => {
     const two = await agent('two');
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'ep app', urn: 'ep9342:ep-app' } });
     for (const x of [one, two]) await db.appAgent.create({ data: { appId: app.id, agentId: x.id } });
+    // hadron-internal#129: the lens shows the Agents' definitions to App participants, so the reader is an App member.
+    await db.appMember.create({ data: { appId: app.id, userId: member, role: 'member' } });
     const n1 = (await createDbNode(db, { loc: 'n1', memoryId: one.mem })).id;
     const n2 = (await createDbNode(db, { loc: 'n2', memoryId: two.mem })).id;
     const nb = (await createDbNode(db, { loc: 'nb', memoryId: base.mem })).id;

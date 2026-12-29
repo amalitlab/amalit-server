@@ -146,6 +146,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   channels: ['created_by', 'updated_by', 'deleted_by'],
   // #8885: who added a Channel member and who removed one; the member rows themselves move in platform's `usersMerged` handler.
   channel_members: ['added_by', 'removed_by'],
+  // #6332: who saved and last changed a chatbot value (the turn's person); the value's own person (`user_id`) is Slice B.
+  chatbot_values: ['created_by', 'updated_by'],
   dashboard_widgets: ['created_by', 'updated_by'],
   organizations: ['created_by', 'updated_by', 'deleted_by'],
   register_entries: ['created_by', 'updated_by', 'deleted_by'],

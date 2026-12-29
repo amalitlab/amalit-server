@@ -70,6 +70,7 @@ const EXACT: Readonly<Record<string, string>> = {
   'asset_public_link_audits.asset_id': 'assets',
   'memory_remote_images_audits.memory_id': 'memories',
   'chat_message_mention_keys.channel_id': 'channels',
+  'chatbot_values.source_channel_id': 'channels', // #6332: the chat a value came from, provenance only (no foreign key)
 };
 
 /** First match wins, on the column name alone. */
@@ -125,6 +126,7 @@ const CLEARED_IS_SAFE: Readonly<Record<string, string>> = {
   'tickers.channel_ids': 'empty is the channels the worker watches already; not a grant',
   'apps.main_agent_id': 'empty is an App with no main Agent (#8827); no gate reads it',
   'workers.via_import_of_agent_id': 'empty reads the Worker as installed directly (#8827); not a grant',
+  'chatbot_values.source_channel_id': 'provenance only (#6332); no read gate uses it, the value\'s own place decides its readers',
 };
 /** Who did something. */
 const ACTOR = /(_by|^actor|^reporter)_agent_id$/;
