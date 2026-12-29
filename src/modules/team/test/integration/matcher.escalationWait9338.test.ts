@@ -13,6 +13,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { anchorNow, lockStopFence } from '../../lib/stopSignals/state.js';
+import { setStopSignal } from '../../lib/stopSignals/lifecycle.js';
 import { matchQueuedTasks, matchTaskNow } from '../../../proj/lib/agentTasks/matcher.js';
 
 const M = resolvers.Mutation as any;
@@ -148,6 +150,39 @@ describe('#9338 the wait in the queue pass', () => {
   it('a mid worker marked unavailable is not waited for', async () => {
     await cast();
     await db.workerAvailability.create({ data: { workerId: liam.id, state: 'unavailable', reason: 'other', setAt: at('09:30'), setBy: 'app-manager', setByUserId: mia.id } });
+    await wait(10);
+    const t = await queued({ role: 'reviewer', minTier: 'mid' });
+    expect(await pass('10:01')).toEqual([{ taskId: t.id, workerId: baloo.id, family: 'claude' }]);
+  });
+
+  it('a busy mid worker a stop signal covers is not waited for', async () => {
+    await cast();
+    await wait(10);
+    const now = at('10:01');
+    await db.$transaction(async (tx) => {
+      await lockStopFence(tx, app.id, 'exclusive');
+      await setStopSignal(tx, { appId: app.id, level: 'pause', scope: 'team', targetWorkerId: liam.id, targetHostRegistrationId: null, until: new Date(now.getTime() + 60_000), by: { userId: mia.id, actor: { userId: mia.id, workerId: null, agentId: null } } }, now);
+    });
+    const t = await queued({ role: 'reviewer', minTier: 'mid' });
+    expect(await pass('10:01')).toEqual([{ taskId: t.id, workerId: baloo.id, family: 'claude' }]);
+  });
+
+  it('a busy mid worker whose family is unavailable is not waited for', async () => {
+    await bind(baloo, 'claude', OPUS, at('09:00'));
+    await bind(liam, 'glm', SONNET, at('09:00'));
+    await busy(liam);
+    await db.modelFamilyAvailability.create({ data: { appId: app.id, family: 'glm', state: 'unavailable', reason: 'stalled', setAt: at('09:30'), setByUserId: mia.id } });
+    await wait(10);
+    const t = await queued({ role: 'reviewer', minTier: 'mid' });
+    expect(await pass('10:01')).toEqual([{ taskId: t.id, workerId: baloo.id, family: 'claude' }]);
+  });
+
+  it('a busy mid worker waiting on its session to end is not waited for', async () => {
+    const held = await cast();
+    const session = await db.session.findFirstOrThrow({ where: { workerId: liam.id }, select: { id: true } });
+    await db.taskSessionEndRequest.create({
+      data: { id: generateId(), appId: app.id, taskId: held.id, workerId: liam.id, sessionId: session.id, eventId: generateId(), requestedAt: at('09:50'), dueAt: at('10:50') },
+    });
     await wait(10);
     const t = await queued({ role: 'reviewer', minTier: 'mid' });
     expect(await pass('10:01')).toEqual([{ taskId: t.id, workerId: baloo.id, family: 'claude' }]);
