@@ -374,7 +374,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
     try {
       for (const cached of [false, true]) {
         sessionKeyCache.clear();
-        if (cached) sessionKeyCache.set('approval-test', enc.id, parseDataKey(dataKey));
+        if (cached) sessionKeyCache.set('approval-test', enc.id, parseDataKey(dataKey), { memoryClass: 'private' });
         expect(await codeOf(approve(n.id))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await codeOf(resolvers.Mutation.approveMemoryNodes(null, {memoryRef: enc.id}, as()))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await codeOf(verify(n.id))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
@@ -402,7 +402,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
     try {
       for (const cached of [false,true]) {
         sessionKeyCache.clear();
-        if(cached) sessionKeyCache.set('history-key',memory.id,parseDataKey(dataKey));
+        if(cached) sessionKeyCache.set('history-key',memory.id,parseDataKey(dataKey), { memoryClass: 'private' });
         const ctx: Context = {...as(),roles:['READER']};
         const list = await resolvers.Query.nodeRevisions(null,{nodeRef:n.id},ctx);
         const single = await resolvers.Query.nodeRevision(null,{nodeRevRef:retained.id},ctx);
@@ -486,7 +486,7 @@ describe('approve authorizes before checking the session key (@copilot, PR #1592
     sessionKeyCache.clear();
     try {
       expect(await codeOf(approve(n.id, { userId: reader.id }))).toBe('FORBIDDEN');
-      sessionKeyCache.set('approval-gate-test', memory.id, parseDataKey(dataKey));
+      sessionKeyCache.set('approval-gate-test', memory.id, parseDataKey(dataKey), { memoryClass: 'private' });
       expect(await codeOf(approve(n.id, { userId: reader.id }))).toBe('FORBIDDEN');
     } finally {
       sessionKeyCache.clear();

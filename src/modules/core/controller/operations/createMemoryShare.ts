@@ -44,6 +44,26 @@ export class InvalidMemoryClassForShareError extends Error {
   }
 }
 
+/**
+ * #6909 part 1 (QAMG, confirmed 2026-12-28; cor:sec:040:02, cor:dmo:060:08): an encrypted memory is not shared until the
+ * first kind of encrypted share is built. Judged inside the write, after the caller's FOR SHARE on the memory row (the
+ * lock `encryptMemory`'s FOR UPDATE flip waits on) and after the principal gate, so only the memory's principal learns
+ * that it is encrypted. `updateMemoryShareRole` refuses the same way, so a share row left on an encrypted memory is never
+ * renewed.
+ */
+export class EncryptedMemoryNotShareableError extends Error {
+  constructor(memoryId: string) {
+    super(`Cannot share memory ${memoryId}: it is encrypted, and an encrypted memory is not shared yet.`);
+    this.name = 'EncryptedMemoryNotShareableError';
+  }
+}
+
+/** #6909: refuse a share write on an encrypted memory; read in the caller's transaction, after its row lock. */
+export async function refuseShareOnEncryptedMemory(db: DbClient, memoryId: string): Promise<void> {
+  const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
+  if (memory?.isEncrypted) throw new EncryptedMemoryNotShareableError(memoryId);
+}
+
 export class MemoryNotFoundForShareError extends Error {
   constructor(memoryId: string) {
     super(`Memory ${memoryId} does not exist or has been deleted.`);
@@ -102,6 +122,7 @@ export async function createMemoryShare(
       organizationId: true,
       userMemoryOfAgentId: true,
       deletedAt: true,
+      isEncrypted: true,
     },
   });
   if (!memory || memory.deletedAt) {
@@ -110,6 +131,7 @@ export async function createMemoryShare(
   if (memory.class !== 'personal') {
     throw new InvalidMemoryClassForShareError(args.memoryId, memory.class);
   }
+  if (memory.isEncrypted) throw new EncryptedMemoryNotShareableError(args.memoryId);
   if (!memory.userId) {
     // chk_personal_visibility_user should guarantee userId is set for
     // personal-class rows. Defensive fail-closed if a stale row slips

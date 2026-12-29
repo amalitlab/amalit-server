@@ -305,15 +305,15 @@ describe('#1644 encryption authority', () => {
     }
   });
 
-  it.each([false, true])('legacy personal rows retain the existing class refusal (encrypted=%s)', async encrypted => {
+  it.each([false, true])('a personal row now encrypts, or completes, for its strict owner (#6909, encrypted=%s)', async encrypted => {
+    // #6909 part 1: QON A supersedes D-2026-07-06-B; the old "legacy personal rows are refused" rule is gone.
     await db.memory.update({ where: { id: memoryId }, data: {
       class: 'personal', isEncrypted: encrypted,
       keyVerifier: encrypted ? makeKeyVerifier(parseDataKey(dataKey)) : null,
     } });
-    const before = await snapshot();
-    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ownerCtx()))
-      .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
-    expect(await snapshot()).toEqual(before);
+    // A personal key is served only to its owner acting as themselves, so only a signed-in owner encrypts one (#6909).
+    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { ...ownerCtx(), signInCredential: true }))
+      .resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
   });
 
   it.each([undefined, null, ''])('a missing or empty user identity never owns an ownerless memory (%s)', async userId => {

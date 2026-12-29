@@ -87,8 +87,8 @@ describe('endAgentSession typed not-found #4537', () => {
     const memB = `mem-${generateId()}`;
     const deleted = await openSession(appA.id, { deletedAt: new Date() });
     const foreign = await openSession(appB.id);
-    sessionKeyCache.set(deleted.id, memA, generateDataKey());
-    sessionKeyCache.set(foreign.id, memB, generateDataKey());
+    sessionKeyCache.set(deleted.id, memA, generateDataKey(), { memoryClass: 'private' });
+    sessionKeyCache.set(foreign.id, memB, generateDataKey(), { memoryClass: 'private' });
     try {
       expect((await wireRefusal(deleted.id, appA.id)).wire.extensions?.code).toBe('SESSION_NOT_FOUND');
       expect(sessionKeyCache.hasForSession(memA, deleted.id)).toBe(false);
