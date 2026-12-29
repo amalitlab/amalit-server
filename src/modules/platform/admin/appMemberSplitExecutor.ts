@@ -12,6 +12,7 @@ import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
 import { resyncDerivedIncludesForNodes } from '../../core/lib/includes/writeIncludes.js';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { buildMemberSplitManifest, splitProofHash, splitRowSetHash, normalizedSplitProofs, type SplitInventory, type SplitProof, type SplitManifest } from './appMemberSplitManifest.js';
+import { copyMemoryShareOnto } from '../../core/lib/memoryShareCopy.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { memberHoldingTenant } from '../lib/appMemberHolding.js';
 import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
@@ -66,6 +67,9 @@ export interface SplitApplyInput extends SplitGroupInput {
   onStage?:(stage:'locked'|'destinations'|'moved'|'promoted',tx:Prisma.TransactionClient)=>void|Promise<void>;
 }
 const fail=(code:string):never=>{throw new Error(code);};
+function sameShareTerms(a:{role:string;endsAt:Date|null;grantorId:string},b:{role:string;endsAt:Date|null;grantorId:string}):boolean{
+  return a.role===b.role && a.grantorId===b.grantorId && (a.endsAt?.getTime()??null)===(b.endsAt?.getTime()??null);
+}
 function memoryKey(input:SplitGroupInput,m:{id:string;isEncrypted:boolean;keyVerifier:string|null}):EncryptionKey|undefined {
   if(!m.isEncrypted)return undefined;
   const key=input.keys?.get(m.id);
@@ -142,9 +146,11 @@ async function collect(tx:Tx,input:SplitGroupInput){
     readableForeign.add(memory.id);
   }
   const opaqueReferences=opaqueCandidates.filter(n=>!readableForeign.has(n.memoryId));
-  const [shares,configs]=await Promise.all([
-    tx.memoryShare.findMany({where:{memoryId:{in:sourceIds}}}),
+  const holdingIds=memories.filter(m=>m.appMemberHolding).map(m=>m.id);
+  const [shares,configs,destShares]=await Promise.all([
+    tx.memoryShare.findMany({where:{memoryId:{in:sourceIds}},orderBy:[{memoryId:'asc'},{granteeId:'asc'}]}),
     tx.memoryConfig.findMany({where:{memoryId:{in:sourceIds}}}),
+    tx.memoryShare.findMany({where:{memoryId:{in:holdingIds}},orderBy:[{memoryId:'asc'},{granteeId:'asc'}]}),
   ]);
   const comments=await tx.commentMeta.findMany({where:{OR:[{targetNodeId:{in:nodeIds}},{nodeId:{in:nodeIds}}]}});
   const channelIds=channels.map(c=>c.id);
@@ -212,7 +218,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
   }
   // Canonical rows participate in the proof even though they are not legacy
   // sources. Existing contents, destinations and dependents cannot drift unseen.
-  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
+  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,destShares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
   const participation=await participantAppWhere(tx,{userId:input.ownerUserId},{includeMemberships:true});
   const eligibleApps=participation?await tx.app.findMany({where:{AND:[participation],id:{in:manifest.appIds},deletedAt:null,uninstalledAt:null},select:{id:true}}):[];
@@ -231,7 +237,26 @@ async function collect(tx:Tx,input:SplitGroupInput){
   for(const asset of sourceAssets)if(asset.deletedAt)block('DELETED_ASSET_DISPOSITION_REQUIRED',[asset.id]);
   if(externalReferences.length || decryptedForeignReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',[...new Set([...externalReferences,...decryptedForeignReferences].map(n=>n.id))]);
   if(opaqueReferences.length)block('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED',sourceAssets.map(a=>a.id));
-  if(shares.length)block('SOURCE_SHARE_DISPOSITION_REQUIRED',sourceIds);
+  // QAKP "creating" (cor:cht:010:02): a share of an old memory stays only on the memory of the App that created it.
+  // The creating App is the proof's own disposition; every other App's new memory starts unshared.
+  const landed=new Map<string,{share:typeof shares[number];sourceIds:string[]}>();
+  for(const s of shares){
+    const creating=input.proofs.find(p=>p.sourceMemoryId===s.memoryId)?.provenance.creatingApp;
+    const keptOnAppId=creating?.appId && creating.evidenceRef?creating.appId:undefined;
+    if(!keptOnAppId)continue; // CREATING_APP_DISPOSITION_REQUIRED already blocks this group
+    manifest.shares.push({sourceMemoryId:s.memoryId,granteeId:s.granteeId,role:s.role,endsAt:s.endsAt?s.endsAt.toISOString():null,keptOnAppId,droppedAppIds:manifest.appIds.filter(x=>x!==keptOnAppId).sort()});
+    const key=`${keptOnAppId}:${s.granteeId}`,seen=landed.get(key);
+    if(seen){
+      if(!sameShareTerms(seen.share,s))block('SOURCE_SHARE_CONFLICT',[...seen.sourceIds,s.memoryId]);
+      else seen.sourceIds.push(s.memoryId);
+      continue;
+    }
+    landed.set(key,{share:s,sourceIds:[s.memoryId]});
+    const holding=memories.find(m=>m.appMemberHolding && m.appId===keptOnAppId);
+    const there=holding?destShares.find(d=>d.memoryId===holding.id && d.granteeId===s.granteeId):undefined;
+    if(holding && there && !sameShareTerms(there,s))block('SOURCE_SHARE_CONFLICT',[s.memoryId,holding.id]);
+  }
+  manifest.shares.sort((a,b)=>a.sourceMemoryId.localeCompare(b.sourceMemoryId) || a.granteeId.localeCompare(b.granteeId));
   if(configs.length)block('SOURCE_CONFIG_DISPOSITION_REQUIRED',sourceIds);
   for(const s of sources){
     if(s.source || s.schema || s.requiresLicense || s.listedOnMarketplace)block('SOURCE_POLICY_DISPOSITION_REQUIRED',[s.id]);
@@ -262,7 +287,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if((n.nodeType==='chat' || data?.scope==='private') && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
   }
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
-  return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments};
+  return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments,shares,destShares};
 }
 
 /** Offline metadata-only output. Read-only preview decrypts only with explicitly supplied verified keys. */
@@ -343,6 +368,14 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       destinations.set(appId,target);
     }
     await input.onStage?.('destinations',tx);
+    // The share half of QAKP "creating": the creating App's memory takes each share on the old terms (grantor, role, end
+    // time, who created it); another App's memory takes none. One row per (memory, grantee); a row already there on the
+    // same terms stays, and different terms were refused in the plan.
+    for(const s of m.shares){
+      const target=destinations.get(s.keptOnAppId)!;
+      if(state.destShares.some(d=>d.memoryId===target.id && d.granteeId===s.granteeId))continue;
+      await copyMemoryShareOnto(tx,state.shares.find(x=>x.memoryId===s.sourceMemoryId && x.granteeId===s.granteeId)!,target.id);
+    }
     // R203: exactly the reviewed cross-App set, in the same rollback boundary.
     const removed=await tx.edge.deleteMany({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}});
     if(removed.count!==m.removedEdges.length)return fail('SPLIT_EDGE_REMOVAL_DRIFT');

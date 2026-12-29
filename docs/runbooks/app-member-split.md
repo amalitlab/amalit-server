@@ -113,7 +113,7 @@ An in-flight writer causes a fail-fast refusal rather than queued migration.
 Ordinary MVCC reads continue to see the pre-commit state. Pair and loc locks use
 the shared resolved-key ordering before mover re-entry.
 
-Fresh targets are unmarked and have no inherited shares, grants or integrations.
+Fresh targets are unmarked and inherit no grants or integrations; their only shares are those a creating App keeps (see below).
 The shared mover retains ids, schema/role checks, revision snapshots, aliases,
 source-owned edges and indexing behavior. Its offline capability validates the
 exact node set, owner and destination App; generic public chat/encryption move
@@ -173,7 +173,7 @@ copy merely because a process exited.
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
 Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
-pending edges, source shares/configuration, incompatible comment destinations, deleted
+pending edges, source configuration, two shares of one person that would meet on one memory with different terms, incompatible comment destinations, deleted
 node dispositions and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
 identity remains a separate unchanged remainder.
@@ -202,10 +202,20 @@ caller read another tenant's data.
 - **Chat Agent attribution.** A migrated chat is stamped with its source memory's
   Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
   review the preview's chat rows when one user used several Agents.
-- **Shares of a retired source memory lapse.** A new destination holding inherits no
-  shares, subscriptions, integrations or licence grants; the source memory's `memory_shares`
-  and `memory_configs` are read by the census but not carried. Tell the owner to re-share
-  and to re-set any configuration they relied on after the split.
+- **A share stays only on the memory of the App that created the old memory.** The proof's
+  `creatingApp` for each source memory decides it. That App's new memory gets the share on
+  the old terms (the grantor, the role, the end time, who created it); every other App's new
+  memory starts unshared, so the person it was shared with no longer reaches those chats. A
+  share whose end time has passed is copied with that time and stays ended. The preview's
+  `shares` lists each share, the App that keeps it and the Apps whose memory the person no
+  longer reaches: read it with the owner before you apply, because those chats vanish for
+  the grantee. The old memory's own share rows stay on the retired memory. A new holding
+  inherits no subscriptions, integrations or licence grants. `SOURCE_SHARE_CONFLICT` means
+  two old memories shared with one person would land on one new memory with different roles,
+  grantors or end times (or a share already there differs): settle the terms on one of them
+  and preview again. Memory configuration rows (`memory_configs`) are still refused with
+  `SOURCE_CONFIG_DISPOSITION_REQUIRED`; the operator removes the configuration, or records
+  it elsewhere to set again on the new memory, then previews again.
 - **Boot takes table locks.** The first migration adds a `CHECK` constraint and a
   non-concurrent unique index on `memories`, so the boot that applies it holds those locks
   for a scan and an index build. Apply it in a quiet period on a large table.
