@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -70,16 +71,6 @@ const footprint = async () => ({
   counters: await db.chatRootCounter.count(),
 });
 
-/** Resolves once a backend other than this one is waiting for an advisory lock (the delete, parked on the chat-root lock). */
-async function waitForLockWaiter(): Promise<void> {
-  for (let i = 0; i < 200; i += 1) {
-    const rows = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`;
-    if (Number(rows[0].n) > 0) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error('no backend ever waited for the chat-root lock');
-}
-
 describe('#9308 item 1: deleteChat reads its scope again under the chat-root lock', () => {
   /**
    * A turn in flight holds the chat-root lock. `deleteChat` reads its scope, then parks on that lock; the turn commits one more
@@ -90,12 +81,12 @@ describe('#9308 item 1: deleteChat reads its scope again under the chat-root loc
     const messages = `${chatId}:messages`;
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let holding!: () => void;
-    const taken = new Promise<void>((r) => { holding = r; });
+    let holding!: (pid: number) => void;
+    const taken = new Promise<number>((r) => { holding = r; });
     let late = '';
     const turn = db.$transaction(async (tx) => {
       await lockPathForCreateUnder(tx, root.memoryId, messages, { ownsChannelRoot: root.id });
-      holding();
+      holding(await backendPid(tx));
       await held;
       const node = await tx.node.create({ data: {
         id: generateId(), memoryId: root.memoryId, loc: `${messages}:999-late`, name: '999-late', nodeType: 'record', content: 'late', seq: 999,
@@ -107,9 +98,9 @@ describe('#9308 item 1: deleteChat reads its scope again under the chat-root loc
         await tx.node.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
       }
     }, { timeout: 30_000 });
-    await taken;
+    const holderPid = await taken;
     const outcome = M.deleteChat({}, { chatId }, caller).then(() => 'deleted' as const, (e: any) => ({ code: e?.extensions?.code as string }));
-    await waitForLockWaiter();
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await turn;
     return { outcome: await outcome, rootId: root.id, lateId: late };
