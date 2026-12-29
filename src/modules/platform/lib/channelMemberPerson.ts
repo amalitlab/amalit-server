@@ -21,14 +21,22 @@ import { Prisma } from '../../../generated/prisma/index.js';
 export const CHANNEL_MEMBER_ERASED_MARKER = 'erased';
 
 /**
+ * Every column of a Channel member row that names a person who acted on it, each erased to the marker. #9212 adds
+ * `pausedBy` (who paused the member): an erased moderator's pause still reads as someone else's, because the marker equals
+ * no person's id. Pinned to the merge's stamp list (`AUDIT_USER_COLUMNS.channel_members`), which is pinned to the schema.
+ */
+export const CHANNEL_MEMBER_PERSON_STAMPS = ['addedBy', 'removedBy', 'pausedBy'] as const;
+
+/**
  * Erasure: the person's memberships go with the account (a person who is gone keeps no standing in a Channel), and every
- * other row's `added_by` / `removed_by` that names them takes the marker (#9182). Both columns are plain text with no foreign
+ * other row's `added_by` / `removed_by` / `paused_by` that names them takes the marker (#9182, #9212). The columns are plain text with no foreign
  * key, so the marker needs no migration. Running it again changes nothing.
  */
 export async function eraseChannelMembersOfUser(tx: Prisma.TransactionClient, userId: string): Promise<void> {
   await tx.channelMember.deleteMany({ where: { userId } });
-  await tx.channelMember.updateMany({ where: { addedBy: userId }, data: { addedBy: CHANNEL_MEMBER_ERASED_MARKER } });
-  await tx.channelMember.updateMany({ where: { removedBy: userId }, data: { removedBy: CHANNEL_MEMBER_ERASED_MARKER } });
+  for (const stamp of CHANNEL_MEMBER_PERSON_STAMPS) {
+    await tx.channelMember.updateMany({ where: { [stamp]: userId }, data: { [stamp]: CHANNEL_MEMBER_ERASED_MARKER } });
+  }
 }
 
 /**

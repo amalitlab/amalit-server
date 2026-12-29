@@ -114,6 +114,16 @@ describe('#9212 a rule\'s return keeps a pause, and a mark-only row is not a pau
     expect(await memberOf(kit.id, other.id)).toMatchObject({ removedAt: null, active: false, pausedBy: manager.id });
   });
 
+  it('a rule-made Worker a writer muted, set to notify NONE and paused keeps the pause through a rule\'s return (the record tells it from a mark-only row)', async () => {
+    const first = await rule({ appId: app.id, attendeeWorkerId: kit.id, role: 'POST' });
+    const row = await memberOf(kit.id, other.id);
+    expect(row).toMatchObject({ addedBy: null, notify: 'NONE' });
+    await db.channelMember.update({ where: { id: row!.id }, data: { canPost: false, active: false, pausedBy: manager.id } });
+    await db.registerEntry.delete({ where: { id: first.id } });
+    await rule({ appId: app.id, attendeeWorkerId: kit.id, role: 'POST' });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ removedAt: null, active: false, pausedBy: manager.id });
+  });
+
   it('a person adding a Worker over a mark-only row makes an active member, not a paused one', async () => {
     await advanceReadState(db, { workerId: kit.id }, team.id, 1);
     expect(await M.addChannelMember({}, { channelRef: team.id, workerRef: kit.id }, ctx(manager.id))).toMatchObject({
