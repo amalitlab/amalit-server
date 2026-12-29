@@ -13,6 +13,7 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
+import { SCHEME_WORDS } from '../../../../shared/lib/urnScheme.js';
 import { authNeeds } from '../../needs.js';
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
@@ -36,11 +37,12 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * amalit-server#8928 (QAHP, cor:urn:010:01): the five roots that are URN grammar. They are refused in the pool in BOTH modes,
+ * amalit-server#8928 (QAHP, cor:urn:010:01): the five roots that are URN grammar, the three scheme words (from
+ * `urnScheme.ts`, the one place that spells them, #4534) and `platform` and `server`. They are refused in the pool in BOTH modes,
  * whatever a registry's list says: an operator's list only adds to them. `@amalit/urn-lib-js` refuses them too
  * (`validateOrgSlug`, `validateUserHandle`); this is the pool's own backstop behind those.
  */
-export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>(['ama', 'hrn', 'urn', 'platform', 'server']);
+export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_WORDS, 'platform', 'server']);
 
 /**
  * amalit-server#8928 (D-2026-12-25-011, D-2026-12-25-002): is `name` (lower-cased) a word this server refuses by its own list?

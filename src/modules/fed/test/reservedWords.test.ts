@@ -75,6 +75,10 @@ describe('#8928 on an island the server\'s own list rules', () => {
     expect(fake.calls()).toEqual([]);
   });
 
+  it('the fixed roots are exactly the five of QAHP', () => {
+    expect([...FIXED_ROOT_NAMES].sort()).toEqual(['ama', 'hrn', 'platform', 'server', 'urn']);
+  });
+
   it('every local word is reserved', () => {
     for (const w of [...RESERVED_ROOT_NAMES, ...FIXED_ROOT_NAMES]) expect(isLocallyReservedRoot(w), w).toBe(true);
   });
