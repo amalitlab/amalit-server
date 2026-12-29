@@ -15798,7 +15798,7 @@ const restTypeDefs = `#graphql
 
     Other events: availability.changed; assignment.queued, assignment.matched (the platform's assignment,
     hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live
-    key; never the label or a key); host.operation.succeeded, host.operation.failed
+    key, and for host.updated "changes": each setting that changed with its old and new value (#9345); never the label or a key); host.operation.succeeded, host.operation.failed
     (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer
     taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes
     the task's assignee).
@@ -16169,6 +16169,8 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Whether the host delivers wakes to its workers. Null: the default, on."
     deliveryEnabled: Boolean
+    "amalit-server#9345 — whether the host brings a worker's existing worktree back to a clean base when it starts the worker (hrn:node:hadronmemory.com:specs:cor:agt:070:06). Null and false both mean off. Set by whoever manages the App, never by a host key; it never lifts that rule's refusals."
+    resetWorktreeOnStart: Boolean
     createdAt: DateTime!
     updatedAt: DateTime!
   }
@@ -16198,6 +16200,8 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Null for the default."
     deliveryEnabled: Boolean
+    "Null for the default, off. Whoever manages the App sets it; a host key is refused."
+    resetWorktreeOnStart: Boolean
   }
 
   "amalit-server#8997 — redeemRelaunchGrant's input: the grant, the host that relaunches, and the session it is bound to."
