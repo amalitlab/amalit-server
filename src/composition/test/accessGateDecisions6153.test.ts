@@ -144,7 +144,7 @@ except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o
   ['p:free:o1:reader-share']);
 except('A selection focuses MCP DISCOVERY only: without an explicit reference canReadMemoryRow evaluates a strict owner\'s ' +
   'memory against the selected App (#1503, strictOwnerCallAppId), so a row of another App is refused (mRx admits it, ' +
-  'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:01)',
+  'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:03)',
   'gql-read=mcp-read', ['o1-contrib+app1'], ['p:in-app-gone']);
 except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/private row with userId = the caller ' +
   '(ownAndHoldings), and for a run principal filters only PRIVATE rows through MCP\'s gate; MCP refuses a run the owner\'s ' +

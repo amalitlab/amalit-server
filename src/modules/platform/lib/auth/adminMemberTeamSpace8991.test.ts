@@ -16,6 +16,8 @@ import { computeEffectiveAccess } from './effectiveAccess.js';
 import { memberAppSpaceWhere } from '../../../core/lib/auth/memberAppSpaceCandidates.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { upsertPlatformActions } from '../grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../test/grantFixtures3668.js';
 
 const Q = resolvers.Query as any;
 const ctx = (userId: string, roles: string[], extra: Partial<Context> = {}): Context => ({ db, userId, roles, ...extra }) as Context;
@@ -187,6 +189,24 @@ describe.each([['READER', ['READER']], ['ADMIN', ['ADMIN']], ['no role', []]] as
   });
   it.each(KINDS)('%s, the App itself in focus', async (kind) => {
     expect((await answers(kind, app.id, roles, teamSpace.id)).mcpPoint).toBe(true);
+  });
+});
+
+describe('a read grant held by the App of a run (ruling 0079)', () => {
+  it('a run with no person behind it still reads the memory its App\'s grant names', async () => {
+    await upsertPlatformActions(db);
+    const other = await otherApp();
+    const run: AuthContext = { workerCredential: null, appId: other.id, roles: [], clientId: 'run:r287' } as AuthContext;
+    const org = await db.organization.create({ data: { name: 'G', urn: `org${generateId().toLowerCase()}.example` } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
+    const granted = await db.memory.create({ data: { id: generateId(), class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, name: 'g', urn: `${org.urn}:g` } });
+    expect(await canReadMemory(db, run, granted.id)).toBe(false);
+    await insertGrantUnguarded({ appId: other.id, userId: owner.id } as World, {
+      user_id: null, grantee_app_id: other.id, issuer_user_id: owner.id, action: 'memory.read', action_values: { memory: granted.id },
+      activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: owner.id,
+    } as never);
+    expect(await canReadMemory(db, run, granted.id)).toBe(true);
+    expect((await gqlIds({ db, ...run } as unknown as Context, granted.id)).includes(granted.id)).toBe(true);
   });
 });
 

@@ -10,6 +10,7 @@
  * `appOwnMemory.ts` and `systemMemoryGrantBatch.ts` and none of `platform`'s other modules, and a test's `vi.mock` of a
  * module another body uses still applies when the body is loaded.
  */
+import { credentialAppId } from '../../../auth/lib/auth/runPrincipal.js';
 import type { MemoryAccessRules, SystemRecordMemo } from '../../../core/needs.js';
 import { mayBeOwnAppMemory } from '../appOwnMemory.js';
 import { createSystemMemoryGrantBatch, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
@@ -70,7 +71,11 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
     reach: async ({ db, caller }) => (await appIdFold()).getPrincipalAppMemoryAccess(db, caller),
-    participatingAppIds: async ({ db, caller }) => (await participation()).participantAppIds(db, caller, { includeMemberships: true }),
+    participatingAppIds: async ({ db, caller }) => {
+      const ids = await (await participation()).participantAppIds(db, caller, { includeMemberships: true });
+      const scopedTo = credentialAppId(caller); // hadron-internal#287
+      return scopedTo ? ids.filter((id) => id === scopedTo) : ids;
+    },
     keyListing: async ({ db, appId, include }) => (await keyListing()).appKeyListing(db, appId, include),
   },
   workingMemoryReach: {
