@@ -180,8 +180,9 @@ import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
-import { assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
-import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertRunCreateIncludePolicy, assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
+import { isUserlessRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges, writtenRowOptions } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -439,7 +440,9 @@ async function writeNodeCoreRaw(
      * #9012 (QAJA = refuse): set by the RUN write paths only (`core` knows no runs). A write into an existing node is then
      * judged on the locked row by `assertRunIncludePolicy`: no live include tag a run adds to a page that is not literal,
      * no making a page literal, no turning a literal node non-literal while its text holds a live tag. Absent for every
-     * other writer. Read on an update; a create makes a new node, which a run stamps literal.
+     * other writer. On a create (#9109) the written row is judged: a run stamps its node literal, and one that is not
+     * literal takes no live tag (`assertRunCreateIncludePolicy`). Set, it also names the grant destination with
+     * `includesJudged`, so a run under a `memory.write` grant reaches these rules instead of a blanket refusal.
      */
     includeTagPolicy?: IncludeTagPolicy;
     /**
@@ -568,9 +571,18 @@ async function writeNodeCoreRaw(
       // edges) reaches beyond it. Content with an include tag is the same thing by another road: the write derives an
       // INCLUDE edge to every node the tag names (#2040), wherever it lives. Without a destination the grant arm
       // never answers.
+      //
+      // #9109 (cor:dmo:150:04): a run door's write (`includeTagPolicy`) is the exception. Its tags are judged here, after the gate,
+      // by the run's own rules on the locked row (#9104), a literal node takes them as text (#9105), and a run with no
+      // on-behalf-of user creates no INCLUDE edge (`noNewIncludeEdges`). So it names its destination with `includesJudged`,
+      // whatever its text holds: the grant judges the place first, and only then is the stored row read.
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
+      const includesJudged = opts?.includeTagPolicy !== undefined;
       const grantDestination: WriteDestination | undefined =
-        input.edges === undefined && !carriesIncludeTag && !opts?.taskIndex ? { loc: input.loc, verb: mode } : undefined;
+        input.edges === undefined && (!carriesIncludeTag || includesJudged) && !opts?.taskIndex
+          ? { loc: input.loc, verb: mode, ...(includesJudged ? { includesJudged: true as const } : {}) }
+          : undefined;
+      const noNewIncludeEdges = isUserlessRunPrincipal(ctx);
       const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
         if (!conceal) {
@@ -1260,17 +1272,23 @@ async function writeNodeCoreRaw(
       // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
+      // `created`: this write made the node (a fresh insert or a revive), so a run door's tags are judged on the written row (#9109).
       async function finalizeNodeWrite<T extends { id: string; loc: string; memoryId: string }>(
         tx: Prisma.TransactionClient,
         writtenNode: T,
         storedPlaintext: string | null,
+        created = false,
       ): Promise<T> {
         writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
-          const stored = { storedPlaintext, rowIsWritten: true as const };
+          // #9109: before the writer's own checks, so a refused tag gets the run's refusal, which never looks at its target.
+          if (opts?.includeTagPolicy && created) {
+            assertRunCreateIncludePolicy(await storedRowIsLiteral(tx, writtenNode.id), input.content);
+          }
+          const stored = writtenRowOptions(storedPlaintext);
           const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
-          await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, stored);
+          await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, { ...stored, noNewEdges: noNewIncludeEdges });
           includeWarningContentSaved = true;
           includeWarningStoredContent = storedPlaintext;
           return result;
@@ -2100,7 +2118,7 @@ async function writeNodeCoreRaw(
             // took (cause TARGET), never ones an admin deleted.
             if (reviving) await restoreThreadsOfTargets(tx, [upserted.id]);
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: see the update arm
-            return finalizeNodeWrite(tx, upserted, storedForIncludes);
+            return finalizeNodeWrite(tx, upserted, storedForIncludes, !authoritative || reviving);
           });
         }
       } catch (e) {
@@ -4044,7 +4062,7 @@ export const nodeMutations = {
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(txCtx) : null;
-            const stored = { storedPlaintext: p.storedContent, rowIsWritten: true as const };
+            const stored = writtenRowOptions(p.storedContent);
             const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
@@ -5374,7 +5392,7 @@ export const nodeMutations = {
             // The target's text before the fold: tgtPt, revalidated against the
             // locked row above (revisionStateMatches), so only the source's tags
             // and any the fold changes count as added (#2041 S2b).
-            const stored = { storedPlaintext: tgtPt.content ?? null, rowIsWritten: true as const };
+            const stored = writtenRowOptions(tgtPt.content ?? null);
             const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
             await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
@@ -5929,7 +5947,7 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null, rowIsWritten: true as const };
+          const stored = writtenRowOptions((logicalCurrent.content as string | null) ?? null);
           const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
           await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }

@@ -9,6 +9,7 @@ import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../aut
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { automationGrantAdmission, finalAutomationGrantAdmission, lockAutomationGrantActor, refuseAutomationGrantPrincipal } from '../../../../platform/api/graphql/schema/automationGrantInstruction.js';
@@ -44,6 +45,16 @@ async function manager(ctx: ContextBase, observed: App) {
   const app = await ctx.db.app.findFirst({ where: { id: observed.id, deletedAt: null, uninstalledAt: null }, select: APP_SELECT });
   if (!app || app.organizationId !== observed.organizationId || app.ownerUserId !== observed.ownerUserId || !await managesApp(ctx, app, 'content')) throw denied();
 }
+/**
+ * hadron-internal#283: the manager judged once on the pooled connection, before the App's authority anchors are taken. Reads
+ * only: no lock, no advisory key. It calls the same `manager` the transaction calls, which judges again there and decides.
+ */
+async function judgeManagerBeforeAnchoring(ctx: ContextBase, app: App, refuse: () => Error = denied) {
+  try { await manager(withoutRequestCaches(ctx), app); } catch (error) {
+    if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') throw refuse();
+    throw error;
+  }
+}
 async function triggerLive(ctx: ContextBase, appId: string, kind: string, id: string) {
   const where = { id, appId, deletedAt: null };
   const trigger = kind === 'SCHEDULE' ? await ctx.db.agentSchedule.findFirst({ where, select: { id: true } })
@@ -55,6 +66,7 @@ export const runTeamSnapshotMutations = {
   setAutomationTeamSnapshotGrant: async (_: unknown, input: { appRef: string; triggerKind: string; triggerId: string }, ctx: Context) => {
     const actorUserId = await givingPerson(ctx);
     const app = await appOf(ctx, input.appRef);
+    await judgeManagerBeforeAnchoring(ctx, app);
     return withAuthorizedTx(ctx, anchors(app), async c => {
       await givingPerson(c);
       await manager(c, app);
@@ -126,6 +138,7 @@ export const runTeamSnapshotQueries = {
     await person(ctx);
     const row = await ctx.db.appAutomationTeamSnapshotGrant.findUnique({ where: { id }, include: { app: { select: APP_SELECT } } });
     if (!row) throw missing();
+    await judgeManagerBeforeAnchoring(ctx, row.app, missing);
     try {
       return await withAuthorizedTx(ctx, anchors(row.app), async c => {
         await person(c);

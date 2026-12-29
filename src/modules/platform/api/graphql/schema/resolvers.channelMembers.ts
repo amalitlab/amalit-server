@@ -101,6 +101,16 @@ async function personCanPost(ctx: Context, userId: string, channelId: string): P
   }
 }
 
+/**
+ * #8890 (security P2-1): a chatbot chat's seated Worker decides which Agent answers it (`resolveChatHomeAgent` reads the seat
+ * first), so the seat belongs to the chat surface (`startChat`, adoption), never to the membership doors. People's
+ * membership on a chat's Channel stays on the host memory's gate (QAGQ = A); a Worker row on one is not changed here.
+ */
+async function requireSeatUntouched(ctx: Context, channelId: string): Promise<void> {
+  const channel = await ctx.db.channel.findUnique({ where: { id: channelId }, select: { kind: true } });
+  if (channel?.kind === 'AGENT_CHAT') throw forbiddenError();
+}
+
 /** The gate for a door that names a Channel: read gate (concealing), then the host memory must be open. */
 async function gateChannel(ctx: Context, channelRef: string, opts: { readOnly?: boolean } = {}) {
   const gate = await resolveMembershipChannel(ctx, channelRef, opts);
@@ -241,6 +251,7 @@ export const channelMemberMutations = {
           where: { channelId: gate.channelId, removedAt: null, ...(me.userId ? { userId: me.userId } : { workerId: me.workerId }) },
         })
       : null;
+    if (row?.workerId) await requireSeatUntouched(ctx, gate.channelId);
     if (!row || !(await endChannelMember(ctx.db, row.id, userId))) {
       throw memberCode('NOT_CHANNEL_MEMBER', 'You are not a member of this Channel.');
     }
@@ -261,6 +272,7 @@ export const channelMemberMutations = {
     if (!gate.canPost) throw forbiddenError();
     const notify = args.notify ?? undefined;
     if (args.workerRef) {
+      await requireSeatUntouched(ctx, gate.channelId);
       const { worker } = await resolveReadableWorkerRef(ctx, args.workerRef);
       const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true } });
       // Plan 4.4: a Worker the licence filter hides is one the caller cannot name.
@@ -329,6 +341,7 @@ export const channelMemberMutations = {
     const userId = requireWritingCaller(ctx);
     const { row, gate } = await gateMember(ctx, memberId);
     if (!(await isOwnRow(ctx, row)) && !gate.canPost) throw forbiddenError();
+    if (row.workerId) await requireSeatUntouched(ctx, row.channelId);
     if (!(await endChannelMember(ctx.db, row.id, userId))) throw memberNotFound();
     return true;
   },
@@ -347,6 +360,12 @@ export const channelMemberFieldResolvers = {
   },
   ChannelMember: {
     channel: (m: MemberParent, _: unknown, ctx: Context) => ctx.db.channel.findUniqueOrThrow({ where: { id: m.channelId } }),
+    // #9213 (QALV, hrn:node:hadronmemory.com:specs:cor:dmo:090:00): a member's read position and notify setting are visible
+    // only on their own membership. One place for every door that returns a row (Channel.members, myChannelMembership,
+    // myChannels, join, add, update): the row is the caller's own, or the field is null. A writer may still SET another
+    // member's notify; the answer just does not show it. canPost and active stay visible.
+    notify: async (m: MemberParent, _: unknown, ctx: Context) => ((await isOwnRow(ctx, m)) ? m.notify : null),
+    lastSeenSeq: async (m: MemberParent, _: unknown, ctx: Context) => ((await isOwnRow(ctx, m)) ? m.lastSeenSeq : null),
     user: async (m: MemberParent, _: unknown, ctx: Context) => {
       // #9214: batched per request; #552: another tenant's person shows by handle and display name only.
       return m.userId ? memberUser(ctx, m.userId) : null;

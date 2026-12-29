@@ -78,7 +78,7 @@ import {
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
+import { initializeCastChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
 import {
   newestHandoff,
   handoffsParentLocIn,
@@ -1270,7 +1270,7 @@ export const workerMutations = {
             // App-level write.
             await adoptAppPointer(tx, appId, agent.id, [castRow.id]);
             const castWorkerRow = { ...castRow, name: castRow.name };
-            await initializeCastChannelHeads(tx, castWorkerRow.id);
+            await initializeCastChannelHeads(tx, castWorkerRow.id, ctx.userId ?? null);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
             await appendWorkerCastEvent(tx, {
               appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: castWorkerRow.id, agentId: agent.id, role: castRole,
@@ -1934,6 +1934,8 @@ export const workerMutations = {
         const fromNameId = before.name == null ? null : await nameRowId(before.name);
         const slug = await workerSlugFor(tx, app.id, worker.id, name);
         const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, slug, updatedBy: ctx.userId ?? null } });
+        // #8887 (plan B7): the first naming of a nameless Worker joins it to the App's default Channel, mark at the head.
+        if (before.name == null) await initializeCastChannelHeads(tx, worker.id, ctx.userId ?? null);
         await appendWorkerRenamedEvent(tx, {
           appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameRowId(name),
           actor: admission.kind === 'instructed-worker' ? { userId: admission.userId, workerId: admission.workerId, agentId: admission.agentId } : eventActor(ctx.userId),
@@ -2039,15 +2041,15 @@ export const workerMutations = {
       const tickerRefusals = await platformNeeds.use('generatedTickers')();
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
-        const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
         await tx.worker.update({
           where: { id: worker.id },
           data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null, bootPromptSource: null },
         });
         // #8881 (QAHI = A): its own pointer named the old pair's install memory and is cleared; it takes the new pair's current one.
         await adoptAppPointer(tx, app.id, agent.id, [worker.id]);
-        // #6398: other readers use the new agent immediately, even while an old session remains pinned.
-        await initializeChangedAgentChannelHeads(tx, worker.id, new Set(beforeRegister?.rows.map(row => row.channelId) ?? []));
+        // #8887, #6398: a moved Worker becomes a member of the Channels the rules give its new Agent (a new row at the head, an old one
+        // keeping its mark) and leaves those only its old Agent's rules gave it, so other readers use the new agent immediately.
+        await tx.$executeRaw`SELECT channel_member_resync_worker(${worker.id}, ${before.agentId}, ${ctx.userId ?? null})`;
         await instantiateAgentTickerTemplates(tx, {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });

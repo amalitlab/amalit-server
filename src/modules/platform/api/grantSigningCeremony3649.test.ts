@@ -172,6 +172,11 @@ async function waitPastExpiry(grantId: string): Promise<void> {
   }
   throw new Error('the grant never expired');
 }
+/**
+ * The own budget of a test that waits out a 4 s DB-clock expiry (#9229): the 4 s is the setup margin the wait note above
+ * protects, so it stays, and the 5 s default would leave the work either side of the wait only about 1 s.
+ */
+const EXPIRY_WAIT_BUDGET_MS = 15_000;
 const unconsumedGrantSign = (userId: string) => db.$queryRawUnsafe<Array<{ n: bigint }>>(
   `SELECT count(*) AS n FROM passkey_ceremonies WHERE purpose = 'GRANT_SIGN' AND user_id = $1 AND consumed_at IS NULL`, userId).then((r) => Number(r[0].n));
 
@@ -533,12 +538,16 @@ describe('#4855: signing a worker.session.restart grant', () => {
 });
 
 describe('refusals at completion are judged before any write', () => {
-  async function expectNothingWritten(g: string, reqId: string, userId: string, counterBefore: number) {
+  /**
+   * #8365 item 2 (QAAP = B): a typed refusal judged the ceremony, so it is spent after the rollback (`spent`); the uniform refusal
+   * (`forbidden`) came before that judgement or is not an answer about the attempt, and leaves it live.
+   */
+  async function expectNothingWritten(g: string, reqId: string, userId: string, counterBefore: number, ceremony: 'spent' | 'live') {
     expect((await grantRow(g)).activated_at).toBeNull();
     expect(await records(g)).toBe(0);
     expect(await activateEvents(g)).toBe(0);
     expect(await counterOf(userId)).toBe(counterBefore);
-    expect(await unconsumedGrantSign(userId)).toBe(1);
+    expect(await unconsumedGrantSign(userId)).toBe(ceremony === 'live' ? 1 : 0);
     void reqId;
   }
 
@@ -551,7 +560,7 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'SIGNING_REQUEST_ENDED', state: 'STALE' });
-    await expectNothingWritten(g, req.id, admin.id, counter);
+    await expectNothingWritten(g, req.id, admin.id, counter, 'spent');
   });
 
   it('C4: a signer demoted after the proof may no longer issue it: SIGNER_NOT_ELIGIBLE', async () => {
@@ -563,7 +572,7 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.json()).toEqual({ error: 'SIGNER_NOT_ELIGIBLE' });
-    await expectNothingWritten(g, req.id, admin.id, counter);
+    await expectNothingWritten(g, req.id, admin.id, counter, 'spent');
     expect(await requestState(req.id)).toBe('open');
   });
 
@@ -576,11 +585,11 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.json()).toEqual({ error: 'forbidden' });
-    await expectNothingWritten(g, req.id, admin.id, counter);
+    await expectNothingWritten(g, req.id, admin.id, counter, 'live');
     expect(await requestState(req.id)).toBe('open');
   });
 
-  it('C6 (ruling 0257): a first passkey in its cooling-off window is refused with nothing recorded; once the window ends it signs', async () => {
+  it('C6 (ruling 0257): a first passkey in its cooling-off window is refused with nothing recorded; once the window ends it signs after a fresh proof (#8365)', async () => {
     const g = await insertGrant();
     const req = await openRequest(g);
     const p = await prove(req.id, fresh);
@@ -589,9 +598,12 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, fresh), p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'PASSKEY_COOLING_OFF' });
-    await expectNothingWritten(g, req.id, fresh.id, counter);
+    await expectNothingWritten(g, req.id, fresh.id, counter, 'spent');
     await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = $1`, fresh.passkeyId);
-    const ok = await post(req.id, 'complete', signingBody(p, fresh, 3), p.cookie);
+    // #8365: the refused ceremony stays spent; the signer proves again and signs a new attempt on the same open request.
+    expect((await post(req.id, 'complete', signingBody(p, fresh, 3), p.cookie)).status).toBe(403);
+    const again = await prove(req.id, fresh, { counter: 4 });
+    const ok = await post(req.id, 'complete', signingBody(again, fresh, 5), again.cookie);
     expect(ok.status).toBe(200);
     expect((await grantRow(g)).verified_by).toBe(fresh.id);
   });
@@ -626,7 +638,7 @@ describe('refusals at completion are judged before any write', () => {
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'SIGNING_REQUEST_ENDED', state: 'EXPIRED' });
     expect((await grantRow(id)).activated_at).toBeNull();
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('Anne P2 (#3805): a grant that expires while the completion waits on the credential lock is EXPIRED, judged after the last lock', async () => {
     const id = generateId();
@@ -653,7 +665,7 @@ describe('refusals at completion are judged before any write', () => {
     expect(row.activated_at).toBeNull();
     const [{ n }] = await db.$queryRawUnsafe<Array<{ n: bigint }>>('SELECT count(*) AS n FROM grant_signatures WHERE grant_id = $1', id);
     expect(Number(n)).toBe(0);
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('the completion judges the grant itself, not only its request: a revoked grant whose request stayed open is STALE', async () => {
     const g = await insertGrant();
@@ -950,7 +962,8 @@ describe('completion: the credential, App and context arms; the proof\'s grant c
     expect(await records(g)).toBe(0);
     expect(await activateEvents(g)).toBe(0);
     expect(await counterOf(admin.id)).toBe(counter);
-    expect(await unconsumedGrantSign(admin.id)).toBe(1);
+    // #8365 item 2: a typed refusal judged the ceremony and spent it; the uniform refusal leaves it live.
+    expect(await unconsumedGrantSign(admin.id)).toBe(expected.body === '{"error":"forbidden"}' ? 1 : 0);
     expect(await requestState(reqId)).toBe('open');
   }
   const NOT_VERIFIED = { status: 403, body: '{"error":"SIGNATURE_NOT_VERIFIED"}' };

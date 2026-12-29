@@ -41,8 +41,9 @@ export const FOLDERS = ['shared', 'auth', 'core', 'specs', 'platform', 'proj', '
 
 /**
  * What each folder may import besides itself (#6153, "Target shape"). `composition` mounts the modules, so it may
- * import all of them and nothing may import it. ASSUMED, not ruled: the rows of `analytics`, `fed`, `billing` and
- * `tools/gh`.
+ * import all of them and nothing may import it. ASSUMED, not ruled: the rows of `analytics`, `billing` and
+ * `tools/gh`. `fed`'s row is Bo's ruling on amalit-server#8921 (2026-12-28): it may import `auth` and `shared`, only
+ * `composition` imports it, and `auth` asks it through slots.
  */
 export const ALLOWED = {
   shared: [],
@@ -59,7 +60,7 @@ export const ALLOWED = {
   'tools/gh': ['core', 'auth', 'shared'],
   composition: FOLDERS.filter((f) => f !== 'composition'),
 };
-export const ASSUMED_ROWS = ['analytics', 'fed', 'billing', 'tools/gh'];
+export const ASSUMED_ROWS = ['analytics', 'billing', 'tools/gh'];
 
 const FWD = (p) => p.split(sep).join('/');
 const IGNORED_DIRS = new Set(['generated', 'node_modules']);

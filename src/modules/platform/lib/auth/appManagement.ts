@@ -196,6 +196,15 @@ export async function managesOnlyByPlatformRole(ctx: AppManagerCaller, app: Mana
 }
 
 /**
+ * hadron-internal#162, #192 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): the signing rule of `bootprompt.compile.approve`
+ * (`APP_MANAGER_OWN_RIGHT`) for one App: the caller manages it ({@link managesApp}, act `grant-give`) and not by a platform role
+ * alone. The one predicate the issuer gate (issuers.ts) and the grant's use-time recheck (bootPromptGrant.ts) both ask.
+ */
+export async function managesAppInOwnRight(ctx: AppManagerCaller, app: ManagedApp): Promise<boolean> {
+  return (await managesApp(ctx, app, 'grant-give')) && !(await managesOnlyByPlatformRole(ctx, app));
+}
+
+/**
  * The decision a caller's identity and the App's ownership class settle without
  * a query: a boolean, or the lookups still needed (`orgId` is the org whose
  * ADMIN/OWNER arm to ask, null when the App has none; the owner-role arm is
