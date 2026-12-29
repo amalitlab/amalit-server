@@ -30,3 +30,17 @@ export function memberAppSpaceWhere(
     app: { is: { deletedAt: null, uninstalledAt: null, ownerUserId: { not: null }, members: { some: { userId: caller.userId } } } },
   };
 }
+
+/**
+ * #9307 (follow-up to #9051): the `where` of the GraphQL platform admin's candidate query, `scope` first, then the member arm
+ * and the foreign-identity exclusion as members of ONE `AND` that also carries every clause `scope` already has there. The
+ * clauses go into the list, never over it, so an `AND` or an `OR` that `scope` may one day carry is narrowed by this arm and
+ * never overwritten by it. `scope` is `{ id }` or `{}` today, so the rows do not change.
+ */
+export function adminCandidateWhere(
+  scope: Prisma.MemoryWhereInput,
+  exclusion: Prisma.MemoryWhereInput,
+): Prisma.MemoryWhereInput {
+
+  return { ...scope, deletedAt: null, AND: [exclusion] };
+}
