@@ -156,6 +156,8 @@ export interface MergeMemoryArgs {
 
 export interface MergeMemoryResult {
   relocatedCount: number;
+  /** #9191 (#8892): the source's Channels moved whole to the target (their nodes are in `relocatedCount` too). */
+  channelsMovedCount: number;
   foldedCount: number;
   edgesMovedCount: number;
   edgesDroppedCount: number;
@@ -202,6 +204,8 @@ export function mergeTargetLocTombstonedError(targetMemoryId: string, locs: stri
 export interface PartialMergeReport {
   applied: true;
   relocated: number;
+  /** #9191: the Channels moved whole so far (their nodes are in `relocated`). */
+  channelsMoved: number;
   folded: number;
   edgesMoved: number;
   edgesDropped: number;
@@ -269,7 +273,7 @@ export async function mergeMemoryGraph(
   db: PrismaClient,
   args: MergeMemoryArgs,
 ): Promise<MergeMemoryResult> {
-  const progress: MergeMemoryResult = { relocatedCount: 0, foldedCount: 0, edgesMovedCount: 0, edgesDroppedCount: 0 };
+  const progress: MergeMemoryResult = { relocatedCount: 0, channelsMovedCount: 0, foldedCount: 0, edgesMovedCount: 0, edgesDroppedCount: 0 };
   try {
     return await runMerge(db, args, progress);
   } catch (rawError) {
@@ -288,6 +292,7 @@ export async function mergeMemoryGraph(
     throw withPartialMerge(error, {
       applied: true,
       relocated: progress.relocatedCount,
+      channelsMoved: progress.channelsMovedCount,
       folded: progress.foldedCount,
       edgesMoved: progress.edgesMovedCount,
       edgesDropped: progress.edgesDroppedCount,
@@ -1048,10 +1053,15 @@ async function runMerge(
   for (const listed of await channelsOfMemory.live(db, sourceMemoryId)) {
     const moved = await db.$transaction(async (tx) => {
       await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
+      // #9191 (item 6): both memory rows FOR SHARE, in id order, BEFORE the target is read below. A transfer (or any writer of the
+      // row's class or owner) then either committed before this point, and the read sees it, or waits behind this transaction until
+      // the Channel has landed; it cannot commit between the read and the move. The order is the one every merge batch keeps:
+      // structure key, memory rows, then the address (path) locks `relocateInTx` takes; the re-lock there is reentrant.
+      await lockMergeMemoryRows(tx);
       const ch = (await channelsOfMemory.live(tx, sourceMemoryId)).find((c) => c.id === listed.id);
       if (!ch) return 0;
-      // The target as it is now, under the structure keys: its class or owner may have changed since the preflight
-      // (a transfer into the private class), and the members rule follows the target as it is when the Channel lands.
+      // The target as it is now, under the structure keys and its row's share lock: its class or owner may have changed since the
+      // preflight (a transfer into the private class), and the members rule follows the target as it is when the Channel lands.
       const ends: MergeEnds = {
         sourceMemoryId,
         target: await tx.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { id: true, class: true, userId: true } }),
@@ -1074,6 +1084,8 @@ async function runMerge(
       return count;
     }, BATCH_TX_OPTS);
     progress.relocatedCount += moved;
+    // A Channel that moved has at least its chat root in `moved`; 0 means it was gone from the source (nothing moved).
+    if (moved > 0) progress.channelsMovedCount += 1;
   }
 
   // Derived INCLUDE edges (#2040) are not relocated (their loc is id-derived and
