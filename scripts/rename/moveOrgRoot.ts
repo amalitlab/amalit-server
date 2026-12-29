@@ -246,9 +246,10 @@ const REWRITTEN_COLUMNS = new Set([
 
 /**
  * Read-only: everything the apply would write, and every collision. Writes nothing. `pageSize` caps the bind parameters
- * of one statement (`MAX_BIND`; a test lowers it).
+ * of one statement (`MAX_BIND`; a test lowers it). `residue` adds the whole-schema sweep (one scan per text column), which
+ * only the dry run's report needs: the apply leaves it out, so its plan stays as cheap as the write set.
  */
-export async function planMove(db: Db, { pageSize = MAX_BIND }: { pageSize?: number } = {}): Promise<Plan> {
+export async function planMove(db: Db, { pageSize = MAX_BIND, residue = false }: { pageSize?: number; residue?: boolean } = {}): Promise<Plan> {
   const plan: Plan = {
     phase: 'resume', moves: [], columns: [], nodes: [], edges: [], skippedEncrypted: [], signed: [], pins: [], gitSynced: [],
     preRenameScheme: [], residueColumns: [], collisions: [],
@@ -418,6 +419,7 @@ export async function planMove(db: Db, { pageSize = MAX_BIND }: { pageSize?: num
 
   // Residue (#8290 item 13): every other text, text[] or JSON column of the schema that holds a former root. Read-only,
   // one scan per column; history and logs are among them, left as written by design, so the operator sees each.
+  if (!residue) return plan;
   const textColumns = await db.$queryRaw<{ table: string; column: string; type: string }[]>`
     SELECT c.table_name AS table, c.column_name AS column, c.data_type AS type FROM information_schema.columns c
     JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'

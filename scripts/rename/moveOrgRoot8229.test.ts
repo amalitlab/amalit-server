@@ -118,7 +118,8 @@ const snapshot = async () => ({
   aliases: await db.urnAlias.count(),
 });
 
-describe('#8229 move-org-root', () => {
+// Each test plans and applies on a seeded database, several times over: CI's shared runners need more than the 5 s default.
+describe('#8229 move-org-root', { timeout: 60_000 }, () => {
   it('the dry run lists the move and writes nothing', async () => {
     const before = await snapshot();
     const plan = await planMove(db);
@@ -329,7 +330,8 @@ describe('#8229 move-org-root', () => {
   // #8290 item 13: every other text or JSON column that still holds the former root is listed.
   it('the dry run lists residue outside the rewritten columns', async () => {
     await db.$executeRaw`UPDATE agents SET description = ${`Was ${OLD}`} WHERE id = ${ids.agent}`;
-    const plan = await planMove(db);
+    expect((await planMove(db)).residueColumns).toEqual([]); // the apply's plan skips the sweep
+    const plan = await planMove(db, { residue: true });
     expect(plan.residueColumns).toContainEqual({ table: 'agents', column: 'description', rows: 1 });
     expect(plan.residueColumns.some((c) => c.table === 'nodes' && c.column === 'content')).toBe(false);
   });

@@ -69,7 +69,7 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
   if (mode === null) {
-    const plan = await planMove(db);
+    const plan = await planMove(db, { residue: true });
     await print(JSON.stringify(report(plan), null, 2));
     return plan.collisions.length > 0 ? 2 : 0;
   }
