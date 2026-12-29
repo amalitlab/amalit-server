@@ -1,5 +1,5 @@
 /**
- * amalit-server#6332: the one codec of a LOG value (`chatbot_values.shape = 'LOG'`), shared by A2's append and Slice B's
+ * amalit-server#6332: the one codec of a chatbot value of shape LOG, shared by A2's append and Slice B's
  * account merge, so the format lives in one place (Byron, issuecomment-8197347606; hrn:node:hadronmemory.com:specs:cor:cht:010:02,
  * "Shapes": a log numbers its entries, a gap stays, a number is never reused, `.last` is the newest by number).
  *
