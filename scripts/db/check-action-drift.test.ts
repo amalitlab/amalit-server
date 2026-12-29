@@ -59,6 +59,30 @@ describe('#9262 the read-only drift check', () => {
     await upsertPlatformActions(db); // put act.described back (with the drift left in place the deploy would refuse)
   });
 
+  it('a failed check logs a class from a closed set, never the error: an unreachable database is `connect`, the URL is not printed', async () => {
+    const url = 'postgresql://nobody:secret-pw@127.0.0.1:1/nowhere?connect_timeout=2';
+    const { code, lines } = await run({ DATABASE_URL: url });
+    expect(code).toBe(1);
+    expect(lines).toEqual(['db.actions_drift_failed class=connect']);
+    expect(lines.join('\n')).not.toMatch(/secret-pw|127\.0\.0\.1|postgres/);
+  }, 60_000);
+
+  it('the class is one of three words and reads the error\'s kind, not its text', async () => {
+    const { errorClass } = await import('./check-action-drift.js');
+    const named = (name: string) => Object.assign(new Error('postgresql://u:p@h/db leaked'), { name });
+    expect(errorClass(named('PrismaClientInitializationError'))).toBe('connect');
+    expect(errorClass(named('PrismaClientKnownRequestError'))).toBe('query');
+    expect(errorClass(named('Error'))).toBe('other');
+    expect(errorClass('a string')).toBe('other');
+  });
+
+  it('the name comparator is a total order: 0 for equal names', async () => {
+    const { compareNames } = await import('./check-action-drift.js');
+    expect(compareNames('a', 'a')).toBe(0);
+    expect(compareNames('a', 'b')).toBe(-1);
+    expect(compareNames('b', 'a')).toBe(1);
+  });
+
   it('with no database URL it exits 2 and reads nothing', async () => {
     expect(await run({})).toEqual({ code: 2, lines: ['db.actions_drift.database_url_missing'] });
   });

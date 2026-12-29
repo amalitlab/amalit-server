@@ -55,9 +55,9 @@ async function restore(): Promise<void> {
   await upsertPlatformActions(db);
 }
 
-function boot() {
+function boot(databaseUrl = URL_UNDER_TEST) {
   rmSync(serverLog, { force: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, DATABASE_URL: URL_UNDER_TEST, TMPDIR: dir, SERVER_ALLOCATOR: 'system' };
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, DATABASE_URL: databaseUrl, TMPDIR: dir, SERVER_ALLOCATOR: 'system' };
   delete env.MIGRATE_DATABASE_URL;
   delete env.NODE_ENV;
   const run = spawnSync('sh', [ENTRYPOINT], { encoding: 'utf8', env, cwd: ROOT, timeout: 120_000 });
@@ -88,5 +88,25 @@ describe('#9262 a changed meaning stops the boot', () => {
     expect(run.stderr).not.toContain(URL_UNDER_TEST);
     expect(`${run.stdout}${run.stderr}`).not.toMatch(/postgres(ql)?:\/\//);
     expect(await rows()).toEqual(before); // the drifted row keeps its tuple; app.members is NOT re-inserted
+  }, 180_000);
+
+  it('an upsert that fails with no refusal to name (an unreachable database): the boot stops and says what to do, once, with no connection string (#9392)', () => {
+    const url = 'postgresql://nobody:secret-pw@127.0.0.1:1/nowhere?connect_timeout=2';
+    const run = boot(url);
+    expect(run.status).not.toBe(0);
+    expect(run.served).toBe(false);
+    const lines = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.no_refusal_named'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('nothing was written');
+    expect(lines[0]).toContain('check-action-drift.ts');
+    expect(run.stderr).not.toMatch(/secret-pw|postgres(ql)?:\/\//);
+    expect(run.stderr).not.toContain('db.actions_upsert.refused action=');
+  }, 180_000);
+
+  it('a refusal that names its action does not also print the generic line', async () => {
+    await db.$executeRawUnsafe(`UPDATE actions SET summary_template = 'earlier wording' WHERE name = 'workers.staff'`);
+    const run = boot();
+    expect(run.stderr).toContain('db.actions_upsert.refused action=workers.staff');
+    expect(run.stderr).not.toContain('no_refusal_named');
   }, 180_000);
 });
