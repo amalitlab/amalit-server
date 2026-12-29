@@ -75,4 +75,14 @@ describe('#6909: session start on a user memory its owner made an encrypted pers
     expect(sessionKeyCache.refCount(memoryId)).toBe(0);
     expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
   });
+  it('an anonymous start with a key (no externalUserId) gets a plaintext scratch memory and holds no key', async () => {
+    // The guard "a key is held only for an encrypted memory" (startAgentSession's `parsedKey && memoryIsEncrypted`):
+    // since main's member holding refuses a key on a plaintext holding first, this is the start that still reaches it.
+    const anon = await withTestOperationKey(generateDataKey().raw.toString('base64'), secretAppId, () =>
+      resolvers.Mutation.startAgentSession({}, { agentRef: agentId }, ctx()));
+    const memoryId = anon.memoryId!;
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).isEncrypted).toBe(false);
+    expect(sessionKeyCache.refCount(memoryId)).toBe(0);
+    expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
+  });
 });
