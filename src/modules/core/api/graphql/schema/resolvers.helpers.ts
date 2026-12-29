@@ -1850,7 +1850,7 @@ async function accessibleMemoryIdsBeforeSession(
   // selected an App lost their ORG memories from `findNodes`, while
   // `amalit_get_node` on a node in one still succeeded (MCP's `getMemoryAccess`
   // unions the App fold with `getOrgReadableMemoryIds`). A selection FOCUSES a
-  // request; it never narrows what its driver may read (`cor:acl:020:01`).
+  // request; it never narrows what its driver may read (`cor:acl:020:03`).
   if (ctx.appId && (!ctx.userId || ctx.impersonation)) {
     // #1003: `callerUserId` gates only the App team-space fold — a user-owned
     // App's team space is owner-only, so a co-member must not receive it. A pure

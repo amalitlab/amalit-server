@@ -1,4 +1,5 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
+import { credentialAppId } from '../../../auth/lib/auth/runPrincipal.js';
 
 /**
  * #8991 (cor:acl:010:01): the candidate rows a platform ADMIN/OWNER's readable list adds for an App the caller is a MEMBER of.
@@ -18,10 +19,12 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
  * Every surface that builds an admin's list ORs this in: MCP and GraphQL `getAccessibleMemoryIds` (global search reads them).
  */
 export function memberAppSpaceWhere(
-  caller: { userId?: string | null; impersonation?: unknown },
+  caller: { userId?: string | null; impersonation?: unknown; appId?: string | null; appKeyId?: string | null; clientId?: string | null },
 ): Prisma.MemoryWhereInput | undefined {
   if (!caller.userId || caller.impersonation) return undefined;
+  const scopedTo = credentialAppId(caller); // hadron-internal#287
   return {
+    ...(scopedTo ? { appId: scopedTo } : {}),
     ownerUserId: { not: caller.userId },
     OR: [
       { class: 'app', userMemoryOfAgentId: null },

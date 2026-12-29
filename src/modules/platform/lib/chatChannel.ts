@@ -35,8 +35,10 @@ export function channelKindMismatchError(surface: 'team' | 'chat'): GraphQLError
 
 /**
  * #8890: a team-channel door that resolved a chatbot chat's Channel. Only the chat's own person (a live member) learns
- * which kind it is (`CHANNEL_KIND_MISMATCH`); anyone else gets the door's own no match, because a chat can be private
- * to its starter inside a memory others read (`chatLocFilter`), and the kind would tell them a chat lives at that ref.
+ * which kind it is (`CHANNEL_KIND_MISMATCH`); anyone else gets the door's own no match, because the host memory's gate decides who
+ * may see a chat (cor:acl:030:01: a chat has no access of its own, so there is no chat private to its starter inside a memory
+ * others read; `chatLocFilter` only narrows the candidates of a lookup), and the kind would tell a reader who is not the chat's
+ * person that a chat lives at that ref.
  */
 export async function chatChannelRefusal(
   db: Pick<Tx, 'channelMember'>,

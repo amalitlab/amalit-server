@@ -14,7 +14,7 @@ import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { independentUserItemAccess } from '../../../core/lib/auth/independentUserItemAccess.js';
 import { cappedLinkLevel, type LinkCapMemory } from './agentMemoryLinkCap.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
-import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { credentialAppId, isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { grantReadReachFor } from '../grants/readGrant.js';
 import { ownAppMemoryIds } from '../appOwnMemory.js';
@@ -542,7 +542,7 @@ export async function getPrincipalAppMemoryAccess(
 
   // #1196 — the participation arms neither branch above can see. Additive, and
   // run for BOTH shapes: an App SELECTION focuses a request and never narrows
-  // what its driver may read (`cor:acl:020:01`), so a user who selected App B
+  // what its driver may read (`cor:acl:020:03`), so a user who selected App B
   // keeps the team space of App A they contribute to.
   folds.push(
     ...(await participantTeamSpaceFolds(
@@ -597,7 +597,8 @@ export async function getPrincipalAppMemoryAccess(
 
 /**
  * #1196 — the App-PARTICIPATION arms an `AppMember` row cannot express: an org
- * `CONTRIBUTOR`+ on the App's org, and the owner of a user-owned App.
+ * `CONTRIBUTOR`+ on the App's org, and the owner of a user-owned App. Since hadron-internal#287 it also folds member
+ * Apps the branches above left out (a selection folds one App).
  *
  * [`cor:acl:010:01`](hrn:node:hadronmemory.com:specs:cor:acl:010:01) states the
  * team space's audience as PARTICIPATION — *"an App member at any role, an org
@@ -639,9 +640,11 @@ export async function getPrincipalAppMemoryAccess(
  */
 async function participantTeamSpaceFolds(
   db: DbClient,
-  principal: { userId?: string | null; impersonation?: { orgId: string } | null },
+  principal: { userId?: string | null; impersonation?: { orgId: string } | null; appId?: string | null; appKeyId?: string | null; clientId?: string | null },
   alreadyFolded: string[],
 ): Promise<Array<{ appId: string; map: Map<string, string> }>> {
+  // hadron-internal#287: an App key or a run takes part through its own App only, which the branch above folds.
+  if (credentialAppId(principal)) return [];
   const userId = principal.userId;
   // No user identity: a pure App-key (or anonymous) principal has no
   // participation to derive. This is also what keeps the session-isolated
@@ -651,7 +654,9 @@ async function participantTeamSpaceFolds(
   // The shared SET form of the audience (`participantAppIds`), so this fold and
   // `chatLocFilter` cannot drift into two spellings of one rule — which is the
   // defect class #1196 exists to remove, not to add a third instance of.
-  const ids = (await participantAppIds(db, principal))
+  // hadron-internal#287: member rows too. With an App selected, the branch above folds that App alone, so this is where a
+  // person's other member Apps come from. A support session stays on the two arms it had.
+  const ids = (await participantAppIds(db, principal, { includeMemberships: !principal.impersonation }))
     // An App already folded by a branch above keeps that branch's (possibly
     // wider) map; re-folding it team-space-only could not add anything and
     // would only make the max-merge below do redundant work.

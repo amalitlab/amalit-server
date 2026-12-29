@@ -155,9 +155,13 @@ describe('the read gate (#2520 criterion 1, matrix)', () => {
     await say(otherChannel, 'other app');
     for (const userId of [manager.id, member.id]) {
       const c = toolCtx(await mintRun({ userId }));
-      // The principal itself CAN read these through the plain Channel read; only the run's App bound refuses.
+      // The principal itself reads the personal Channel through the plain Channel read; only the run's App bound refuses it in
+      // the tool. The other App's Channel the plain read refuses a run too (hadron-internal#287), though the person reads it.
       if (userId === manager.id) expect(await code(Q.channelMessages({}, { channelRef: personalChannel.id }, c.principal))).toBeUndefined();
-      if (userId === manager.id) expect(await code(Q.channelMessages({}, { channelRef: otherChannel.id }, c.principal))).toBeUndefined();
+      if (userId === manager.id) {
+        expect(await code(Q.channelMessages({}, { channelRef: otherChannel.id }, c.principal))).toBe('CHANNEL_NOT_FOUND');
+        expect(await code(Q.channelMessages({}, { channelRef: otherChannel.id }, { db, userId, roles: [] } as never))).toBeUndefined();
+      }
       for (const ref of [personalChannel.id, otherChannel.id]) {
         if (userId === member.id && ref === personalChannel.id) continue;
         expect(await code(teamChatRead.execute(c, { channelRef: ref }))).toBe('CHANNEL_NOT_FOUND');
@@ -181,8 +185,9 @@ describe('the read gate (#2520 criterion 1, matrix)', () => {
     await say(channel, 'own');
     await say(otherChannel, 'other');
     const c = toolCtx(await mintRun({ userId: manager.id }));
-    // Positive control: the underlying read gate permits this user to read the other Channel.
-    const direct = await Q.channelMessages({}, { channelRef: otherChannel.id }, c.principal);
+    // Positive control: the person reads the other Channel; their run does not (hadron-internal#287).
+    expect(await code(Q.channelMessages({}, { channelRef: otherChannel.id }, c.principal))).toBe('CHANNEL_NOT_FOUND');
+    const direct = await Q.channelMessages({}, { channelRef: otherChannel.id }, { db, userId: manager.id, roles: [] } as never);
     expect(direct.items.map((m: { body: string }) => m.body)).toEqual(['other']);
     // Forged args must neither redirect the own-Channel bound nor admit a foreign Channel.
     expect((await run_(c, { channelRef: channel.id, appId: otherApp.id })).messages.map((m) => m.body)).toEqual(['own']);
