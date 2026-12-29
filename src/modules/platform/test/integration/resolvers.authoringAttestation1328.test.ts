@@ -83,7 +83,7 @@ describe('#1328 create and update', () => {
   });
 
   it('accepts the task by its canonical URN as well as its id', async () => {
-    await create('a', { authoredWith: { task: 'hrn:node:attest-org:mem:author-task', revision: 1 } });
+    await create('a', { authoredWith: { task: 'ama:node:attest-org:mem:author-task', revision: 1 } });
     expect(await stored('a')).toMatchObject({ authorshipKind: 'TASK', authoredByTask: taskId });
   });
 
@@ -292,7 +292,7 @@ describe('#1328 runner tools', () => {
     await create('a', { authoredWith: claim() });
     const org = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
     const run = { principal: portal(), db, run: { id: 'run', organizationId: org.organizationId } } as never;
-    const args = { urn: 'hrn:node:attest-org:mem:a', content: 'by run' };
+    const args = { urn: 'ama:node:attest-org:mem:a', content: 'by run' };
     await expectRefused(amalitUpdateNode.execute(run, args), 'AUTHORING_ATTESTATION_MISSING');
     await amalitUpdateNode.execute(run, { ...args, authoredWith: claim() });
     expect(await stored('a')).toMatchObject({ content: 'by run', authoredByTask: taskId });
@@ -302,7 +302,7 @@ describe('#1328 runner tools', () => {
 describe('#1328 carrying paths', () => {
   it('cloneNode carries the stamp into a memory whose rule the clone did not attest', async () => {
     const first = await create('a', { authoredWith: claim() });
-    await M.cloneNode({}, { sourceRef: first.id, targetUrn: 'hrn:node:attest-org:mem:b' }, ctx());
+    await M.cloneNode({}, { sourceRef: first.id, targetUrn: 'ama:node:attest-org:mem:b' }, ctx());
     expect(await stored('b')).toMatchObject({ authoredByTask: taskId, authoredByRevision: 1 });
   });
 

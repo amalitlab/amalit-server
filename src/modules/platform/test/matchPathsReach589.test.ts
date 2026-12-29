@@ -49,7 +49,7 @@ describe('a `branch` grant (#5412: a branch opens point read, listing and search
     }
     const { urn } = await db.memory.findUniqueOrThrow({ where: { id: m.id } });
     const call = (memoryUrn: string) => createTestableMcpServer(keyAuth()).callToolText('amalit_match_paths', { memoryUrn, paths: ['a.dart'] });
-    expect(await call(`hrn:mem:${urn}`)).toBe(await call(`hrn:mem:${urn}-gone`));
+    expect(await call(`ama:mem:${urn}`)).toBe(await call(`ama:mem:${urn}-gone`));
   });
 
   it('control: a whole-memory grant reaches the same memory', async () => {
@@ -85,8 +85,8 @@ describe('an Agent system memory with a base (cor:dmo:050:14)', () => {
 
     const r = (await run({ userId, roles: [] }, childMem.id)).data!.matchPaths;
     expect(r.matches.map((x) => [x.loc, x.urn, x.inheritedFrom?.agentId ?? null])).toEqual([
-      ['only-base', 'hrn:node:mp-org:base-sys:only-base', base.id],
-      ['shared', 'hrn:node:mp-org:child-sys:shared', null],
+      ['only-base', 'ama:node:mp-org:base-sys:only-base', base.id],
+      ['shared', 'ama:node:mp-org:child-sys:shared', null],
     ]);
   });
 
@@ -106,7 +106,7 @@ describe('an Agent system memory with a base (cor:dmo:050:14)', () => {
     expect(boot.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
     expect(boot).toEqual(none);
     // The inherited node's own URN names the base memory, not the one searched: refused, as the description says.
-    const byUrn = await run({ userId, roles: [] }, childMem.id, 'hrn:node:mp-org:base-sys:only-base');
+    const byUrn = await run({ userId, roles: [] }, childMem.id, 'ama:node:mp-org:base-sys:only-base');
     expect(byUrn.errors?.[0]?.extensions?.code).toMatch(/^(BAD_USER_INPUT|MEMORY_NOT_FOUND)$/);
   });
 });

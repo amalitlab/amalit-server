@@ -113,7 +113,7 @@ const update = (who: Who, loc: string, extra: Record<string, unknown>) => gql(wh
 const stored = (loc: string) => db.node.findUnique({ where: { loc_memoryId: { loc, memoryId: notesId } } });
 const codeOf = (r: any): string | undefined => r.errors?.[0]?.extensions?.code;
 const warningCodes = (r: any): string[] => (r.extensions?.warnings ?? []).map((w: { code: string }) => w.code);
-const listedUrn = () => `hrn:node:${ORG}:eng-system:tasks:build`;
+const listedUrn = () => `ama:node:${ORG}:eng-system:tasks:build`;
 
 describe('#6360 a claim is checked even where no rule governs', () => {
   it.each<[string, () => unknown, string]>([
@@ -502,7 +502,7 @@ describe('#6360 MCP node writes', () => {
     const r = await mcp().callTool(name, { ...args, session: sessionId }) as { content: Array<{ text: string }>; isError?: boolean };
     return { isError: r.isError === true, text: r.content.map((c) => c.text).join('\n') };
   };
-  const urn = (loc: string) => `hrn:node:${ORG}:notes:${loc}`;
+  const urn = (loc: string) => `ama:node:${ORG}:notes:${loc}`;
 
   interface Tool { name: string; setup: () => Promise<{ args: Record<string, unknown>; target: () => Promise<{ updatedUsing: string | null } | null> }> }
   const made = async (name: string, args: Record<string, unknown>) => {
@@ -598,7 +598,7 @@ describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
     const g = await gql(who, UPDATE, { input: { memoryRef: notesId, loc, content: 'by graphql', authoredWith: claim(task) } });
     if (g.errors) expect(codeOf(g)).toBe('TASK_USED_NOT_IN_LIST');
     const m = await mcp.callTool('amalit_update_node', {
-      urn: `hrn:node:${ORG}:notes:${loc}`, content: 'by mcp', authoredWith: claim(task),
+      urn: `ama:node:${ORG}:notes:${loc}`, content: 'by mcp', authoredWith: claim(task),
     }) as { isError?: boolean; content: Array<{ text: string }> };
     if (m.isError) expect(m.content.map((c) => c.text).join()).toContain('[task_used_not_in_list]');
     return { graphql: !g.errors, mcp: m.isError !== true };
@@ -649,7 +649,7 @@ describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)'
     expect(await db.nodeRevision.findMany({ where: { nodeId: idA, content: 'old' } })).toMatchObject([{ updatedUsing: listedId }]);
 
     const idB = await gone('gb');
-    const t = await mcp().callTool('amalit_create_node', { urn: `hrn:node:${ORG}:notes:gb`, name: 'gb', content: 'new', authoredWith: claim(listedId), session: sessionId }) as { isError?: boolean };
+    const t = await mcp().callTool('amalit_create_node', { urn: `ama:node:${ORG}:notes:gb`, name: 'gb', content: 'new', authoredWith: claim(listedId), session: sessionId }) as { isError?: boolean };
     expect(t.isError).not.toBe(true);
     expect(await db.nodeRevision.findMany({ where: { nodeId: idB, content: 'old' } })).toMatchObject([{ updatedUsing: listedId }]);
   });
@@ -659,7 +659,7 @@ describe('#6360 amalit_move_node is outside the slice (Jamir P2)', () => {
   const move = async (from: string, to: string, extra: Record<string, unknown>) => {
     const mcp = createTestableMcpServer({ workerCredential: null, userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
     const r = await mcp.callTool('amalit_move_node', {
-      urn: `hrn:node:${ORG}:notes:${from}`, targetUrn: `hrn:node:${ORG}:notes:${to}`, session: sessionId, ...extra,
+      urn: `ama:node:${ORG}:notes:${from}`, targetUrn: `ama:node:${ORG}:notes:${to}`, session: sessionId, ...extra,
     }) as { isError?: boolean; content: Array<{ text: string }> };
     return { isError: r.isError === true, text: r.content.map((c) => c.text).join() };
   };
@@ -687,7 +687,7 @@ describe('#6360 amalit_move_node is outside the slice (Jamir P2)', () => {
     await seeded('mv');
     const mcp = createTestableMcpServer({ workerCredential: null, userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
     const r = await mcp.callTool('amalit_move_node', {
-      urn: `hrn:node:${ORG}:notes:mv`, targetUrn: `hrn:node:${ORG}:notes:mv2`, authoredWith: { task: listedId, revision: 1 }, session: sessionId,
+      urn: `ama:node:${ORG}:notes:mv`, targetUrn: `ama:node:${ORG}:notes:mv2`, authoredWith: { task: listedId, revision: 1 }, session: sessionId,
     }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(r.isError, r.content.map((c) => c.text).join()).not.toBe(true);
     expect((await stored('mv2'))!.updatedUsing).toBeNull();

@@ -88,7 +88,7 @@ beforeEach(async () => {
 describe('Query.edge(ref) — the uniform single-edge read', () => {
   it('resolves by PK and by canonical hrn:edge URN', async () => {
     expect((await Q.edge(null, { ref: edgeA.id }, ctx(member.id)))?.id).toBe(edgeA.id);
-    const urn = `hrn:edge:${memA.urn.replace(':', '::')}::${edgeA.loc}`;
+    const urn = `ama:edge:${memA.urn.replace(':', '::')}::${edgeA.loc}`;
     expect((await Q.edge(null, { ref: urn }, ctx(member.id)))?.id).toBe(edgeA.id);
   });
 
@@ -240,13 +240,13 @@ describe('Query.user(ref) — the uniform single-user read', () => {
     await db.orgMember.create({
       data: { id: generateId(), organizationId: orgA.id, userId: coMember.id, role: 'READER' },
     });
-    expect((await Q.user(null, { ref: 'hrn:user:uni-co' }, ctx(member.id)))?.id).toBe(coMember.id);
+    expect((await Q.user(null, { ref: 'ama:user:uni-co' }, ctx(member.id)))?.id).toBe(coMember.id);
     expect((await Q.user(null, { ref: stranger.id }, ctx(admin.id, ['ADMIN'])))?.id).toBe(stranger.id);
   });
 
   it('a stranger gets null — denied and missing are indistinguishable (#384)', async () => {
     expect(await Q.user(null, { ref: member.id }, ctx(stranger.id))).toBeNull();
-    expect(await Q.user(null, { ref: 'hrn:user:no-such-handle' }, ctx(member.id))).toBeNull();
+    expect(await Q.user(null, { ref: 'ama:user:no-such-handle' }, ctx(member.id))).toBeNull();
   });
 });
 
@@ -294,14 +294,14 @@ describe('Query.memories — scope slices and the envelope contract', () => {
 
 describe('Query.node(ref) — URN dispatch', () => {
   it('resolves an explicit canonical hrn:node URN and a bare full URN', async () => {
-    const canonical = `hrn:node:${memA.urn.replace(':', '::')}::${nodeA1.loc}`;
+    const canonical = `ama:node:${memA.urn.replace(':', '::')}::${nodeA1.loc}`;
     expect((await Q.node(null, { ref: canonical }, ctx(member.id)))?.id).toBe(nodeA1.id);
     const bare = `${memA.urn.replace(':', '::')}::${nodeA1.loc}`;
     expect((await Q.node(null, { ref: bare }, ctx(member.id)))?.id).toBe(nodeA1.id);
   });
 
   it('URN-resolved reads still respect the access gate (denied ≡ null)', async () => {
-    const canonical = `hrn:node:${memA.urn.replace(':', '::')}::${nodeA1.loc}`;
+    const canonical = `ama:node:${memA.urn.replace(':', '::')}::${nodeA1.loc}`;
     expect(await Q.node(null, { ref: canonical }, ctx(stranger.id))).toBeNull();
   });
 });
@@ -452,7 +452,7 @@ describe('Node.urn / Edge.urn (#481)', () => {
   it('composes the canonical node URN from a legacy-stored memory urn', async () => {
     // memA.urn is stored legacy (`<org>:mem-a`); composition canonicalizes.
     const urn = await T.Node.urn({ loc: nodeA1.loc, memoryId: memA.id }, {}, ctx(member.id));
-    expect(urn).toBe(`hrn:node:${orgA.urn}:mem-a:${nodeA1.loc}`);
+    expect(urn).toBe(`ama:node:${orgA.urn}:mem-a:${nodeA1.loc}`);
   });
 
   it('uses a preloaded memory relation without a DB round trip, but not a partial select missing urn', async () => {
@@ -462,7 +462,7 @@ describe('Node.urn / Edge.urn (#481)', () => {
       {},
       c,
     );
-    expect(preloaded).toBe(`hrn:node:${orgA.urn}:mem-a:${nodeA1.loc}`);
+    expect(preloaded).toBe(`ama:node:${orgA.urn}:mem-a:${nodeA1.loc}`);
     // A partial select without urn must fall through to the loader, not
     // compose "undefined" (findings:node-memory-partial-select-truncates).
     const partial = await T.Node.urn(
@@ -470,7 +470,7 @@ describe('Node.urn / Edge.urn (#481)', () => {
       {},
       c,
     );
-    expect(partial).toBe(`hrn:node:${orgA.urn}:mem-a:${nodeA1.loc}`);
+    expect(partial).toBe(`ama:node:${orgA.urn}:mem-a:${nodeA1.loc}`);
   });
 
   it('memoizes the memory-urn lookup per request (shared cache with Edge.urn)', async () => {
@@ -483,7 +483,7 @@ describe('Node.urn / Edge.urn (#481)', () => {
 
   it('composes the canonical edge URN (source-side memory)', async () => {
     const urn = await T.Edge.urn({ loc: edgeA.loc, memoryId: memA.id }, {}, ctx(member.id));
-    expect(urn).toBe(`hrn:edge:${orgA.urn}:mem-a:${edgeA.loc}`);
+    expect(urn).toBe(`ama:edge:${orgA.urn}:mem-a:${edgeA.loc}`);
   });
 
   it('flows through the query surfaces: node(ref) and findNodes hits carry urn', async () => {
@@ -492,12 +492,12 @@ describe('Node.urn / Edge.urn (#481)', () => {
     const found = await Q.findNodes(null, { filter: { memoryRefs: [memA.id] } }, ctx(member.id));
     expect(found.hits.length).toBeGreaterThan(0);
     const viaList = await T.Node.urn(found.hits[0].node, {}, ctx(member.id));
-    expect(viaList.startsWith('hrn:node:')).toBe(true);
+    expect(viaList.startsWith('ama:node:')).toBe(true);
   });
 
   it('never nulls the non-null field: missing memory row falls back loudly-shaped', async () => {
     const urn = await T.Node.urn({ loc: 'x', memoryId: generateId() }, {}, ctx(member.id));
-    expect(urn).toBe('hrn:node:unknown:x');
+    expect(urn).toBe('ama:node:unknown:x');
   });
 });
 
@@ -519,7 +519,7 @@ describe('Node.urn / Edge.urn — legacy role-marker memory URNs (#481 Codex rev
     const nodeUrn = await T.Node.urn({ loc: n.loc, memoryId: mlMem.id }, {}, ctx(member.id));
     // v2 emission is flat, single-colon throughout:
     // hrn:node:<org>:agent-x:app-user:42:<loc>.
-    expect(nodeUrn).toBe(`hrn:node:${orgA.urn}:agent-x:app-user:42:ml:leaf`);
+    expect(nodeUrn).toBe(`ama:node:${orgA.urn}:agent-x:app-user:42:ml:leaf`);
     const src = await db.node.create({
       data: { id: generateId(), memoryId: mlMem.id, loc: 'ml:src', name: 's' },
     });
@@ -527,7 +527,7 @@ describe('Node.urn / Edge.urn — legacy role-marker memory URNs (#481 Codex rev
       data: { id: generateId(), memoryId: mlMem.id, sourceId: src.id, targetId: n.id, loc: 'ml:src:next' },
     });
     const edgeUrn = await T.Edge.urn({ loc: e.loc, memoryId: mlMem.id }, {}, ctx(member.id));
-    expect(edgeUrn).toBe(`hrn:edge:${orgA.urn}:agent-x:app-user:42:ml:src:next`);
+    expect(edgeUrn).toBe(`ama:edge:${orgA.urn}:agent-x:app-user:42:ml:src:next`);
   });
 });
 
