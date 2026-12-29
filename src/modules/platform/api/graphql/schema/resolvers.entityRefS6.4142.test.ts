@@ -15,7 +15,9 @@
  *    renamed args accept both the PK and the URN on every renamed field.
  * 3. `cor:api:140:03` parity: a gate refusal is byte-identical whether the
  *    caller passed the PK or the URN — the refusal surface must not vary with
- *    the input form (one pin per gate-helper family).
+ *    the input form (one pin per gate-helper family, on the four families it
+ *    names). The org and App gates refuse before the user ref is resolved, so
+ *    a user-ref form is varied there but never looked up (#4417 item 9).
  * 4. Chunk F blank refs: `''` / whitespace refuse BAD_USER_INPUT naming only
  *    the ref, BEFORE any gate fires.
  * 5. Resource-before-counterparty resolve order (unchanged by the rename):
@@ -678,6 +680,7 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
   let subscriberOrg: { id: string; urn: string };
   let publicMemory: { id: string; urn: string };
   let targetUser: string;
+  let targetUserUrn: string;
   let agent: { id: string; urn: string };
 
   beforeEach(async () => {
@@ -691,9 +694,11 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
         class: 'knowledge', visibility: 'PUBLIC',
       },
     });
-    targetUser = (await db.user.create({
-      data: { id: generateId(), githubId: 41423, githubUsername: 's6-target', roles: ['READER'] },
-    })).id;
+    const target = await db.user.create({
+      data: { id: generateId(), githubId: 41423, githubUsername: 's6-target', handle: 's6-target', roles: ['READER'] },
+    });
+    targetUser = target.id;
+    targetUserUrn = `hrn:user:${target.handle}`;
     agent = await db.agent.create({
       data: {
         id: generateId(), organizationId: org.id, urn: `${org.urn}:s6-f-agent`, name: 's6-f-agent',
@@ -928,12 +933,12 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
     ['createMemorySubscription (org gate)', `mutation($m: ID!, $o: ID!) { createMemorySubscription(memoryRef: $m, orgRef: $o, role: READER) { role } }`,
       () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { m: publicMemory.id, o: subscriberOrg.id }, urn: { m: publicMemory.urn, o: subscriberOrg.urn } })],
     // App-member family: an unrelated caller removing someone else (self-removal
-    // is legitimately allowed, so the caller must differ from the target).
+    // is legitimately allowed, so the caller must differ from the target). Both refs vary: App by id / URN, user by id / URN (#4417 item 10).
     ['removeAppMember (app gate)', `mutation($a: ID!, $u: ID!) { removeAppMember(appRef: $a, userRef: $u) }`,
-      () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { a: app.id, u: targetUser }, urn: { a: app.urn, u: targetUser } })],
+      () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { a: app.id, u: targetUser }, urn: { a: app.urn, u: targetUserUrn } })],
     // Org-member family: a non-admin caller.
     ['addOrgMember (org gate)', `mutation($o: ID!, $u: ID!) { addOrgMember(orgRef: $o, userRef: $u, role: CONTRIBUTOR) { id } }`,
-      () => ({ ctx: readerCtx(), pk: { o: org.id, u: targetUser }, urn: { o: org.urn, u: targetUser } })],
+      () => ({ ctx: readerCtx(), pk: { o: org.id, u: targetUser }, urn: { o: org.urn, u: targetUserUrn } })],
   ])('%s: refused by PK and refused by URN are byte-identical (cor:api:140:03)', async (_label, query, make) => {
     const { ctx, pk, urn } = make();
     const byPk = await refusal(ask(ctx, query, pk));

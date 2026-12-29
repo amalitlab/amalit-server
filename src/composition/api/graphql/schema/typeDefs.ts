@@ -13461,7 +13461,7 @@ const restTypeDefs = `#graphql
     FR-015 — re-attaches automatically if the user later rejoins the same
     App.
 
-    Accepts the entity's ID or URN.
+    appRef and userRef accept what their argument descriptions list.
     """
     removeAppMember(
       "#764 — the App as an id / URN."
