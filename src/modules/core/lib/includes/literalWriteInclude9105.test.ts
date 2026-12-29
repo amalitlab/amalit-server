@@ -71,14 +71,14 @@ describe('storedRowIsLiteral and dropIncludeEdgesIfLiteral, the branches around 
       data: { id: generateId(), class: 'system', name: 'sealed2', urn: `w9105-${n}.example:sealed2`, organizationId: orgId, isEncrypted: true },
     })).id;
     try {
-      sessionKeyCache.set(generateId(), sealed, generateDataKey());
+      sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
       const enc = encryptNodeFields({ content: 'x', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
       await put('stamped', { content: enc.content, data: enc.data }, sealed);
       // Control: with the key it was sealed with, the stamp opens and the row is literal.
       expect(await check('stamped', { rowIsWritten: true }, sealed)).toEqual({ tags: [], code: null });
       // A key is present but it is not the one that sealed the row: the open fails, and the answer is "not literal".
       sessionKeyCache.clear();
-      sessionKeyCache.set(generateId(), sealed, generateDataKey());
+      sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
       expect((await check('stamped', { rowIsWritten: true }, sealed)).code).toBe('INCLUDE_TARGET_UNAVAILABLE');
     } finally { sessionKeyCache.clear(); }
   });
