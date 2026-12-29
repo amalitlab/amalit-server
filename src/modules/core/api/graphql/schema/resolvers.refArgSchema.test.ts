@@ -346,6 +346,7 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'RegisterContextResetRecoveryInput.sessionId': 'Session: excluded, no ref resolver',
   'EndAgentlessSessionInput.sessionId': 'Session: excluded, no ref resolver',
   'RedeemRelaunchGrantInput.sessionId': 'Session: excluded, no ref resolver (#8997: the session the grant is bound to)',
+  'ReportHostSessionModelInput.sessionId': 'Session: excluded, no ref resolver',
   'PiiAccessEntryInput.sessionId': 'Session: excluded, no ref resolver',
   'SessionInput.customerId': 'an external label',
   'GrantCreditsInput.sourceId': 'provenance: the id of the thing that sourced the credit, not an Amalit entity ref',
