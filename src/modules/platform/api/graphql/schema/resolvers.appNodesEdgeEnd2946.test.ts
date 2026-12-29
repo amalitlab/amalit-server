@@ -24,7 +24,7 @@ async function run(source: string, ctx: Context) {
 }
 const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
-let orgId: string, otherOrgId: string, participant: string, orgReader: string, removed: string;
+let orgId: string, otherOrgId: string, participant: string, orgReader: string, appReader: string, removed: string;
 let app1: string, app2: string;
 let memA: string, memB: string, memTeam: string, memOther: string, memBase: string;
 let nodeA: string, nodeB: string, nodeOther: string, nodeBase: string, nodeGone: string;
@@ -45,6 +45,10 @@ beforeEach(async () => {
   orgReader = await user('e2946-orgreader');
   removed = await user('e2946-removed');
   await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: orgReader, role: 'READER' } });
+  // hadron-internal#129: an org READER who is also an App 1 member, the caller the system-memory pins below need. An org
+  // READER outside the App no longer gets an installed Agent's definition from the lens at all.
+  appReader = await user('e2946-appreader');
+  await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: appReader, role: 'READER' } });
   app1 = (await db.app.create({ data: { id: generateId(), name: 'App1', urn: 'e2946:app1', organizationId: orgId } })).id;
   app2 = (await db.app.create({ data: { id: generateId(), name: 'App2', urn: 'e2946:app2', organizationId: orgId } })).id;
   // App 1's scope admits its two app memories (a participant's audience); App 2's admits only its own.
@@ -55,6 +59,7 @@ beforeEach(async () => {
   memBase = await mk('base', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
   await db.appMember.create({ data: { appId: app1, userId: participant, role: 'member' } });
   await db.appMember.create({ data: { appId: app2, userId: participant, role: 'member' } });
+  await db.appMember.create({ data: { appId: app1, userId: appReader, role: 'member' } });
   nodeA = await node(memA, 'a');
   nodeB = await node(memB, 'b');
   nodeOther = await node(memOther, 'other');
@@ -144,7 +149,7 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s', (field) => {
   });
 });
 
-describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader and two installed Agents\' system memories', (field) => {
+describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader who is an App 1 member and two installed Agents\' system memories', (field) => {
   let sys1: string, sys2: string, sysApp2: string, n1: string, n2: string, n3: string;
   beforeEach(async () => {
     const install = async (key: string, appId: string) => {
@@ -164,17 +169,19 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader an
   });
 
   it('pin 1/3: the far end in an admitted system memory resolves on App 1\'s rows only; App 2 and the plain reads do not gain it', async () => {
-    const ctx = asUser(orgReader);
+    const ctx = asUser(appReader);
     const a1 = await rows(field, app1, ctx);
     expect(outOf(a1, n1)['s1-s2']).toBe(n2);
-    const plain = await run(`{ node(ref: "${n1}") { outgoingEdges { name target { id } } } }`, ctx);
-    expect(JSON.stringify(plain.data ?? null)).not.toContain(n2);
+    // The plain read answers exactly what it answers in a context that never read the App. (hadron-internal#129: an App
+    // member reads both definitions in their own right, so the App read must add nothing, not hide the far end.)
+    const PLAIN = `{ node(ref: "${n1}") { outgoingEdges { name target { id } } } }`;
+    expect((await run(PLAIN, ctx)).data ?? null).toEqual((await run(PLAIN, asUser(appReader))).data ?? null);
     const a2 = await rows(field, app2, ctx);
     expect(JSON.stringify(a2)).not.toContain(n2);
   });
 
   it('pin 4: an edge to another App\'s system memory resolves nothing on App 1\'s rows', async () => {
-    const a1 = await rows(field, app1, asUser(orgReader));
+    const a1 = await rows(field, app1, asUser(appReader));
     expect(JSON.stringify(a1)).not.toContain(n3);
   });
 
@@ -183,24 +190,28 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader an
     const nOut = await node(outside, 'out');
     const outEdge = await edge('out-s2', outside, nOut, n2);
     const inEdge = await db.edge.findFirstOrThrow({ where: { name: 's1-s2' } });
-    const ctx = asUser(orgReader);
+    const ctx = asUser(appReader);
     expect(outOf(await rows(field, app1, ctx), n1)['s1-s2']).toBe(n2);
-    const after = await run(`{ node(ref: "${nOut}") { id outgoingEdges { name target { id } } } edges(filter: { memoryRef: "${outside}" }, limit: 50) { items { name target { id } } } }`, ctx);
+    // After the App read, in the same context, each plain read answers what a context that never read the App answers.
+    // (hadron-internal#129: an App member reads both definitions in their own right, so that answer may list the edge.)
+    const AFTER = `{ node(ref: "${nOut}") { id outgoingEdges { name target { id } } } edges(filter: { memoryRef: "${outside}" }, limit: 50) { items { name target { id } } } }`;
+    const after = await run(AFTER, ctx);
     expect(after.errors).toBeUndefined();
     expect((after.data as any).node.id).toBe(nOut);
-    expect(JSON.stringify(after.data)).not.toContain(n2);
-    // `edge(ref:)` names no App: neither edge into the admitted memory is read, after the App read in the same context.
+    expect(after.data).toEqual((await run(AFTER, asUser(appReader))).data);
+    // `edge(ref:)` names no App: it answers as a fresh context does, after the App read in the same context.
     for (const id of [outEdge.id, inEdge.id]) {
-      const one = await run(`{ edge(ref: "${id}") { name target { id } } }`, ctx);
+      const EDGE = `{ edge(ref: "${id}") { name target { id } } }`;
+      const one = await run(EDGE, ctx);
       expect(one.errors).toBeUndefined();
-      expect(JSON.stringify(one.data)).not.toContain(n2);
+      expect(one.data).toEqual((await run(EDGE, asUser(appReader))).data);
     }
   });
 
   it('pin 7: the far node\'s own edge lists and memory gain nothing', async () => {
     const extra = await node(sysApp2, 's3b');
     await edge('s2-s3b', sys2, n2, extra);
-    const ctx = asUser(orgReader);
+    const ctx = asUser(appReader);
     const sel = 'id outgoingEdges { name target { id memory { id } outgoingEdges { name target { id } } } }';
     const q = field === 'appNodes'
       ? `{ appNodes(appRef: "${app1}", limit: 50) { ${sel} } }`
@@ -239,7 +250,7 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader an
     const nChild = await node(childSys.id, 'child-node');
     const nBase = await node(baseSys.id, 'base-node', { content: 'BASE_SECRET_CONTENT' });
     await edge('child-base', childSys.id, nChild, nBase);
-    const all = await rows(field, app1, asUser(orgReader));
+    const all = await rows(field, app1, asUser(appReader));
     const mine = all.find((n) => n.id === nChild);
     expect(mine).toBeDefined();
     expect(mine.outgoingEdges.map((e: any) => e.name)).not.toContain('child-base');

@@ -133,6 +133,9 @@ export const RULES: Readonly<Record<string, Rule>> = {
   }),
   // #8885: a member is a person or a Worker of a kept Channel; a row whose person or Worker is gone goes with it.
   channel_members: need({ channel_id: 'channels', 'user_id?': 'full_users', 'worker_id?': 'workers' }),
+  // #6332: a chatbot's saved value stays with its App, its chat and kept memory; a value about a person stays only with that
+  // person's own data (a stub keeps nothing personal).
+  chatbot_values: need({ app_id: 'apps', 'channel_id?': 'channels', 'memory_id?': 'memories', 'user_id?': 'full_users' }),
 
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),

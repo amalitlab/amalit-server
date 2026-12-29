@@ -27,6 +27,7 @@ import { PENDING_EDGE_STABLE_TARGET_PREFIX, PendingEdgeCountRepairs } from '../.
 import { QUESTION_FAMILY_WHERE } from '../questions/index.js';
 import { deleteAgentTombstone } from '../agentTombstone.js';
 import { writeAgentPurgeAudit, type AgentPurgeAuditEntry } from './audit.js';
+import { countChatbotValuesRemovedWith } from '../chatbotValues/store.js';
 
 /** The most Agents one call may name. */
 export const AGENT_PURGE_MAX_REFS = 50;
@@ -154,6 +155,8 @@ export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswe
   'memory_log.memory_id': 'MEMORY_LOG_ENTRY',
   'memory_licenses.memory_id': 'MEMORY_LICENSE',
   'channels.memory_id': 'CHANNEL',
+  // #6332 A1: a saved value kept with the memory, or narrowed to a removed channel, goes with it.
+  'chatbot_values.memory_id': 'CHATBOT_VALUE',
   'memory_configs.memory_id': 'MEMORY_CONFIG',
   'memory_config_default_skips.memory_id': 'MEMORY_CONFIG_DEFAULT_SKIP',
   'memory_node_totals.memory_id': 'MEMORY_NODE_TOTAL',
@@ -191,6 +194,7 @@ export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswe
   // One level further: a removed signing request, channel, memory config or scope.
   'node_signatures.signing_request_id': 'NODE_SIGNATURE',
   'register_entries.channel_id': 'REGISTER_ENTRY',
+  'chatbot_values.channel_id': 'CHATBOT_VALUE',
   'channel_read_states.channel_id': 'CHANNEL_READ_STATE',
   'channel_members.channel_id': 'CHANNEL_MEMBER',
   'node_role_rules.config_id': 'NODE_ROLE_RULE',
@@ -518,6 +522,9 @@ async function removesOf(
       { kind: 'MEMORY_LOG_ENTRY', count: await tx.memoryLogEntry.count({ where: { memoryId } }) },
       { kind: 'MEMORY_LICENSE', count: await tx.memoryLicense.count({ where: { memoryId } }) },
       { kind: 'CHANNEL', count: await tx.channel.count({ where: removedChannelsWhere! }) },
+      // #6332 A1: a saved value of the chatbot goes with the memory it is kept with, and with a removed channel it is
+      // narrowed to; counted through the values' only door.
+      { kind: 'CHATBOT_VALUE', count: await countChatbotValuesRemovedWith(tx, { memoryId, removedChannels: removedChannelsWhere!, purgedMemoryIds }) },
       { kind: 'MEMORY_CONFIG', count: await tx.memoryConfig.count({ where: { memoryId } }) },
       { kind: 'MEMORY_CONFIG_DEFAULT_SKIP', count: await tx.memoryConfigDefaultSkip.count({ where: { memoryId } }) },
       { kind: 'MEMORY_NODE_TOTAL', count: await tx.memoryNodeTotal.count({ where: { memoryId } }) },
