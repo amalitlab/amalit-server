@@ -177,7 +177,7 @@ for (const home of ['personal', 'knowledge'] as const) {
       await foreignHome();
       const started = await start();
       const root = await chatNodeByLocOrThrow(db, started.chatId);
-      if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, visibility: 'ORGANIZATION' } });
+      if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, visibility: 'ORGANIZATION' } });
       await loseLicence(loss);
       await refusedStart();
     });
@@ -207,7 +207,7 @@ for (const kind of ['READER', 'CONTRIBUTOR', 'PUBLIC'] as const) {
 it('retained no-App non-manager refuses before definition reads', async () => {
   const started = await start();
   const root = await chatNodeByLocOrThrow(db, started.chatId);
-  await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
   await db.orgMember.updateMany({ where: { userId }, data: { role: 'READER' } });
   await unidentifiedStartRefused();
   await startsBesideRetainedAppLessHome(root.memoryId);
@@ -280,7 +280,7 @@ for (const route of ['app', 'manager'] as const) {
 it('a retained App-less home is never picked, even for the user-owned Agent owner: refused with or without an App named', async () => {
   const first = await start();
   const root = await chatNodeByLocOrThrow(db, first.chatId);
-  await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
   await db.agent.update({ where: { id: agentId }, data: { organizationId: null, ownerUserId: userId } });
   await db.memory.update({ where: { id: systemId }, data: { organizationId: null, ownerUserId: userId } });
   await unidentifiedStartRefused();
@@ -292,7 +292,7 @@ it('a retained App-less home is never picked, even for the user-owned Agent owne
 it('a retained App-less home is never picked for a platform admin, live or stale: no App named is refused, naming the App starts beside it', async () => {
   const first = await start();
   const root = await chatNodeByLocOrThrow(db, first.chatId);
-  await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
   await db.orgMember.updateMany({ where: { userId }, data: { role: 'READER' } });
   const platformCtx = { ...ctx(), roles: ['ADMIN'] } as Context;
   await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow' }, platformCtx)).rejects.toMatchObject({ code: 'CHAT_APP_NOT_IDENTIFIED' });
@@ -373,7 +373,7 @@ it('a bound App-key session starts only in its licensed home', async () => {
   const session = await db.session.create({ data: { id: generateId(), appId, agentId, userId, memoryId: root.memoryId, tool: 'vitest' } });
   const keyCtx: Context = { workerCredential: null, db, appId, sessionId: session.id, roles: [] };
   expect((await M.startChat({}, { agentRef: agentId, conversationName: 'flow' }, keyCtx)).systemMessage).toContain('LICENSED STAGE');
-  await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
   const before = await state();
   const seen = await observeDefinitionReads(async () => {
     try { await M.startChat({}, { agentRef: agentId, conversationName: 'flow' }, keyCtx); return null; }
@@ -403,7 +403,7 @@ it('shared admission stays on the selected App if the located home moves before 
   const spy = vi.spyOn(db.memory, 'findUnique').mockImplementation((async (args: any) => {
     if (!changed && args.where?.id === root.memoryId && args.select?.appId === true) {
       changed = true;
-      await db.memory.update({ where: { id: root.memoryId }, data: { appId: other.id } });
+      await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: other.id } });
       await db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
       expectedState = await state();
     }

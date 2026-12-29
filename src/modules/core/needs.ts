@@ -272,6 +272,7 @@
  * |---|---|---|---|---|
  * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`); and (`definitions`, #6715) where the platform role's shortcut skips an Agent's instructions: the row read gate (`canReadMemoryRow`, point and batch), MCP `canWriteToMemory` and both branches of `requireMemoryWriteAccess` |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
+ * | `memberHolding` | an App member holding (`app_member_holding`) | read, write | replaces | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`), for a holding reached under the App it is held in (internal#5) |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
  * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
  * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
@@ -1020,7 +1021,7 @@ export type AccessEffect = 'widens' | 'narrows' | 'replaces';
  * The rows a rule is about, by `core`'s columns: a `system` row, a personal or private row (a strict owner's), an
  * installed row (`class = 'system'` and `is_install_memory`, `isInstallMemoryRow`), an `app` row, or any row.
  */
-export type AccessKind = 'system-row' | 'strict-owner-row' | 'installed-row' | 'app-row' | 'any-row';
+export type AccessKind = 'system-row' | 'strict-owner-row' | 'member-holding-row' | 'installed-row' | 'app-row' | 'any-row';
 /** What the gate decides when it asks: read a memory's content, open its record, write it, delete it, list its record. */
 export type AccessOperation = 'read' | 'record' | 'write' | 'delete' | 'list';
 
@@ -1192,6 +1193,18 @@ export interface MemoryAccessRules {
     ownerHolds(ask: AccessAsk & { userId: string; userMemoryOfAgentId: string }): Promise<boolean>;
     /** The two answers above, loaded once for a batch of rows read by a caller with an `app_id` and a user. */
     batch(ask: AccessAsk & { appId: string; userId: string; rows: readonly StrictOwnerHoldRow[] }): Promise<StrictOwnerHoldBatch>;
+  };
+  /**
+   * An App member's canonical holding (internal#5), reached by its owner under the `app_id` it is held in. NARROWS: a no
+   * refuses at that place; a yes lets the gate's next check run. The holding names no Agent whose authority it rests on
+   * (its `user_memory_of_agent_id` is provenance), so the answer is the App's current one: see `licensed`.
+   */
+  memberHolding: AccessRuleKey<'member-holding-row', readonly ['read', 'write'], 'replaces'> & {
+    /**
+     * Does the owner still hold the App's licence? True when at least one Agent the owner actively subscribes to is
+     * installed in the App with a live licence. A record that cannot tell answers no (the narrower answer).
+     */
+    licensed(ask: AccessAsk & { appId: string; userId: string }): Promise<boolean>;
   };
   /**
    * What a caller may do with an installed row. REPLACES: for a row `isInstallMemoryRow` selects, the answer is the

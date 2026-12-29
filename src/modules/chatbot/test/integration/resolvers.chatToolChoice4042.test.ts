@@ -181,7 +181,7 @@ describe('(c) chatEffectiveToolChoice(chatId)', () => {
     const { chatId } = await start({ scope: 'private' }, ctx(admin));
     await db.appAgent.delete({ where: { appId_agentId: { appId: app.id, agentId: agent.id } } }); // no installed App
     const node = await chatNodeByLocOrThrow(db, chatId);
-    await db.memory.update({ where: { id: node.memoryId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: node.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     expect(await code(start({ scope: 'private' }, ctx(admin))), 'the retired no-App route').toBe('AgentNotFoundError');
     expect((await db.memory.findUniqueOrThrow({ where: { id: node.memoryId } })).appId).toBeNull();
     expect(await effective(chatId, ctx(admin))).toBe('AUTO');

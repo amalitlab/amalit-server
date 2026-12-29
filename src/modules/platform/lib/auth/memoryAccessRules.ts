@@ -16,6 +16,7 @@ import { createSystemMemoryGrantBatch, type SystemMemoryGrantBatch } from './sys
 
 const definitions = () => import('./managedSystemMemory.js');
 const strictOwner = () => import('./strictOwnerHold.js');
+const memberHolding = () => import('./memberHoldingLicensed.js');
 const installAudience = () => import('./installMemory.js');
 // The one body outside `lib/`: the fenced audience and the write-authority locks live beside the install memory's write
 // door in `api/graphql/schema/installMemory.ts`, because most of them take the GraphQL request context and they are
@@ -55,6 +56,13 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     legacyRowHeld: async ({ db, callAppId, userMemoryOfAgentId }) => (await strictOwner()).legacyRowHeld(db, callAppId, userMemoryOfAgentId),
     ownerHolds: async ({ db, userId, userMemoryOfAgentId }) => (await strictOwner()).ownerHolds(db, userId, userMemoryOfAgentId),
     batch: async ({ db, appId, userId, rows }) => (await strictOwner()).strictOwnerHoldBatch(db, appId, userId, rows),
+  },
+  memberHolding: {
+    kind: 'member-holding-row',
+    operation: ['read', 'write'],
+    // The licence stands in for the per-Agent hold: a yes admits the holding's owner, a no refuses (cor:acl:020).
+    effect: 'replaces',
+    licensed: async ({ db, appId, userId }) => (await memberHolding()).memberHoldingLicensed(db, appId, userId),
   },
   installedRow: {
     kind: 'installed-row',
