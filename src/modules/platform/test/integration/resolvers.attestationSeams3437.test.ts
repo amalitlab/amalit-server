@@ -330,7 +330,7 @@ describe('#3437 item 7: an encrypted no-op, on real ciphertext', () => {
       await db.node.create({ data: { id: generateId(), memoryId: privateId, loc, name: loc, content: 'cat', role, ...stamp } });
     }
     await encryptWithSecret(null, { memoryRef: privateId, dataKey }, ctx());
-    sessionKeyCache.set('seams-3437', privateId, key);
+    sessionKeyCache.set('seams-3437', privateId, key, { memoryClass: 'private' });
   });
 
   const row = (loc: string) => stored(loc, privateId);

@@ -27,7 +27,7 @@ Worker.updateMany {"data":{"heldAt":null,"heldByUserId":null},"where":{"heldByUs
 Session.deleteMany {"where":{"userId":"<ANA>"}}
 AuthCode.deleteMany {"where":{"userId":"<ANA>"}}
 AuthHandoffCode.deleteMany {"where":{"userId":"<ANA>"}}
-ExchangeConnection.findMany {"select":{"provider":true,"toolConnectionId":true},"where":{"toolConnectionId":{"not":null},"userId":"<ANA>"}}
+ExchangeConnection.findMany {"select":{"id":true,"provider":true,"toolConnectionId":true},"where":{"toolConnectionId":{"not":null},"userId":"<ANA>"}}
 ExchangeConnection.deleteMany {"where":{"userId":"<ANA>"}}
 ConnectionGrant.deleteMany {"where":{"grantedByUserId":"<ANA>"}}
 PrincipalGrant.deleteMany {"where":{"principalId":"<ANA>"}}

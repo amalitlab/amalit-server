@@ -889,7 +889,7 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
     return { kb, key, stored };
   }
-  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key);
+  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key, { memoryClass: 'private' });
   afterEach(() => { sessionKeyCache.evict('s-7385'); });
 
   it('N1: a key cached after the search, before the refusal check, does not let a still-encrypted hit through', async () => {

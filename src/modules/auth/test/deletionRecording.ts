@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { isTestDatabaseName, quoteDbIdent } from '../../../shared/test/dbWorkers.js';
+import { backgroundWorkSettled } from '../../../shared/lib/backgroundWork.js';
 
 /** Fixed ids, so the order of every sorted id list is the same in every run. */
 const id = (n: number): string => `6153${String(n).padStart(28, '0')}`;
@@ -196,11 +197,13 @@ export async function withScans<T>(kind: 'sequential' | 'index', fn: () => Promi
   const off = kind === 'sequential' ? ['enable_indexscan', 'enable_indexonlyscan', 'enable_bitmapscan'] : ['enable_seqscan'];
   try {
     for (const setting of off) await db.$executeRawUnsafe(scanSettingSql(name, 'off', setting));
+    await backgroundWorkSettled(); // #6917: never disconnect the client under work an earlier deletion started after its commit
     await db.$disconnect();
     const [{ value }] = await db.$queryRawUnsafe<Array<{ value: string }>>(`SELECT current_setting('${off[0]}') AS value`);
     if (value !== 'off') throw new Error(`the planner setting ${off[0]} did not take`);
     return await fn();
   } finally {
+    await backgroundWorkSettled(); // #6917: the deletion's teardown attempt runs on this client after the commit
     for (const setting of off) await db.$executeRawUnsafe(scanSettingSql(name, 'reset', setting));
     await db.$disconnect();
   }

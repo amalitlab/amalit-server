@@ -103,7 +103,7 @@ describe('#1273 encrypted node Git mirror', () => {
   });
 
   it('defers a keyless request even when another session has warmed the memory cache', async () => {
-    sessionKeyCache.set('another-session', memoryId, key);
+    sessionKeyCache.set('another-session', memoryId, key, { memoryClass: 'private' });
     expect(sessionKeyCache.hasMemory(memoryId)).toBe(true);
     const before = await db.node.findUniqueOrThrow({ where: { id: targetId } });
     await mergeTags();
@@ -119,7 +119,7 @@ describe('#1273 encrypted node Git mirror', () => {
   it('decrypts a session-cache-only merge response but defers its encrypted mirror', async () => {
     // MCP unlock / agent-session keys permit response decryption, but are not
     // request-carried export authority (Eden cycle-1 ruling, cor:sec:040:05).
-    sessionKeyCache.set('requesting-session', memoryId, key);
+    sessionKeyCache.set('requesting-session', memoryId, key, { memoryClass: 'private' });
     expect(requestKeyStorage.getStore()).toBeUndefined();
     const result = await mergeTags();
     await Promise.all(jobs);
@@ -175,7 +175,7 @@ describe('#1273 encrypted node Git mirror', () => {
     const queued = requestKeyStorage.run(new Map([[memoryId, key]]), () =>
       payload().then(p => mirror.writeNodeToGit({ ...p, content: 'queued plaintext snapshot' }, '', null, memoryId)));
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
-    sessionKeyCache.set('later-unlock', memoryId, key);
+    sessionKeyCache.set('later-unlock', memoryId, key, { memoryClass: 'private' });
     release();
     await Promise.all([occupying, queued]);
     expect(readFileSync(join(localPath, 'target.md'))).toEqual(originalFile);

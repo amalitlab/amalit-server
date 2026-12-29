@@ -857,16 +857,17 @@ export const coreTypeResolvers = {
     // individual user via MemoryShare only when class = 'personal' (spec 023
     // FR-018); this lets the CLI/portal gate the share action up front instead
     // of surfacing InvalidMemoryClassForShareError at execution time.
-    shareable: async (g: { id: string; class?: string }, _: unknown, ctx: Context) => {
+    // #6909 part 1: and not encrypted (an encrypted memory is not shared yet; createMemoryShare refuses it).
+    shareable: async (g: { id: string; class?: string; isEncrypted?: boolean }, _: unknown, ctx: Context) => {
       // Partial-select-safe: some query paths select Memory without `class`
       // (mirrors the `shares` resolver). Fetch it rather than defaulting to
       // false for a real personal memory.
-      if (g.class !== undefined) return g.class === 'personal';
+      if (g.class !== undefined && g.isEncrypted !== undefined) return g.class === 'personal' && !g.isEncrypted;
       const m = await ctx.db.memory.findUnique({
         where: { id: g.id },
-        select: { class: true },
+        select: { class: true, isEncrypted: true },
       });
-      return m?.class === 'personal';
+      return m?.class === 'personal' && !m.isEncrypted;
     },
     // 023-app-shape US3: cross-user grants on this Memory. Empty for
     // non-personal-class memories. Visible to (a) the principal

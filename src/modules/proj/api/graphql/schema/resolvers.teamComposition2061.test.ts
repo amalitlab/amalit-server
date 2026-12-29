@@ -120,7 +120,7 @@ describe('#2061 teamComposition', () => {
 
   it('resolves an App URN and takes one roster load inside one RepeatableRead transaction', async () => {
     const app = await db.app.findUniqueOrThrow({ where: { id: appId }, select: { urn: true } });
-    const load = vi.spyOn(rosterLoader, 'loadTeamRoster');
+    const load = vi.spyOn(rosterLoader, 'loadTeamRosterWithCapacity');
     const transaction = vi.spyOn(db, '$transaction');
     try {
       const result = await query(composition, memberId, `ama:app:${app.urn}`);

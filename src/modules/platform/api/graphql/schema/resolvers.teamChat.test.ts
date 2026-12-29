@@ -1549,7 +1549,7 @@ describe('#1874 — the reply fold on an ENCRYPTED team chat (cor:agt:020:04 has
       where: { loc: TEAM_CHAT_LOC, memory: { appId: app.id, class: 'app' } },
     });
     const key = generateDataKey();
-    sessionKeyCache.set('tc-1874', root!.memoryId, key);
+    sessionKeyCache.set('tc-1874', root!.memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: root!.memoryId }, data: { isEncrypted: true } });
     const messages = await db.node.findMany({
       where: { memoryId: root!.memoryId, nodeType: 'chat-message' },

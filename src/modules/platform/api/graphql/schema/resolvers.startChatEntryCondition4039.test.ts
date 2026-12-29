@@ -256,7 +256,7 @@ describe('#4039 refusals judged before any write', () => {
     const key = generateDataKey();
     // The cache is keyed by MEMORY id: the first argument only names which session holds the key (its lifetime), so a start by any
     // user reads it by memory (sessionKeyCache.getByMemoryId). That is the contract this pin relies on, not a cross-session leak.
-    sessionKeyCache.set(generateId(), memory.id, key);
+    sessionKeyCache.set(generateId(), memory.id, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
     const facts = { users: { [alice.id]: { name: 'Ann-4087-secret' } } };
     const ciphertext = encryptNodeFields({ data: facts }, info).data as never;

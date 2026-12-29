@@ -121,7 +121,7 @@ describe('#4036 completion by explicit goal_reached', () => {
     const { root } = await state(chat.chatId);
     const key = generateDataKey();
     await db.$transaction(tx => encryptChatEngineStateWithKey(tx, root.id, key));
-    sessionKeyCache.set(generateId(), root.memoryId, key);
+    sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
     const rows = await resolvers.Query.myChats({}, { agentRef: agentId }, ctx());
     expect(rows.find(r => r.loc === chat.chatId)).toMatchObject({ completedConversations: [] });

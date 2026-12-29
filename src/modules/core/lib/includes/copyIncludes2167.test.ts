@@ -60,7 +60,7 @@ beforeEach(async () => {
     data: { name: 'sealed', urn: 'cp.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
   });
   sealedUrn = sealed.urn;
-  sessionKeyCache.set('cp-seed', sealed.id, generateDataKey());
+  sessionKeyCache.set('cp-seed', sealed.id, generateDataKey(), { memoryClass: 'private' });
   await seed('vault', encryptNodeFields({ content: 'SEALED' }, { id: sealed.id, isEncrypted: true }).content!, sealed.id);
   sessionKeyCache.clear();
 });

@@ -473,7 +473,7 @@ describe('#6899 PR 5: the host\'s eight answers', () => {
   it('sessionBinding: none (no session is the caller\'s); holdKeyOnNamedSession: false', async () => {
     const host = memoryOnlyMcpHost(server, auth);
     expect(await host.sessionBinding('a-session')).toBeNull();
-    expect(await host.holdKeyOnNamedSession(db, 'a-session', 'a-memory', {} as never)).toBe(false);
+    expect(await host.holdKeyOnNamedSession(db, 'a-session', 'a-memory', {} as never, { memoryClass: 'private' })).toBe(false);
   });
 
   it('keyHolderOf: the refusal, never a holder, for either tool', () => {
