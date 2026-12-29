@@ -12,7 +12,7 @@ import { generateId } from '../../src/shared/lib/id.js';
 import { upsertPlatformActions } from '../../src/modules/platform/lib/grants/actions.js';
 import { newSigningRequestId } from '../../src/modules/core/lib/signing/requests.js';
 import {
-  endOpenPreV2GrantSigningRequests, OldImageStillCreatesV1Error, PRE_V2_GRANT_SIGNATURE_PAYLOAD_VERSIONS,
+  endOpenPreV2GrantSigningRequests, FlipTimeInFutureError, OldImageStillCreatesV1Error, PRE_V2_GRANT_SIGNATURE_PAYLOAD_VERSIONS,
 } from '../../src/modules/platform/lib/signing/endPreV2GrantRequests.js';
 import { main } from './end-pre-v2-grant-signing-requests-8365.js';
 
@@ -39,7 +39,10 @@ async function request(tag: string, lifetime = '1 hour'): Promise<string> {
   return id;
 }
 const state = async (id: string) => (await db.grantSigningRequest.findUniqueOrThrow({ where: { id } })).state;
-const afterEveryRow = () => new Date(Date.now() + 60 * 60 * 1000); // a flip time after every row this test makes: none "since" it
+/** A flip time after every row beforeEach makes and not after the database's now: no v1 request was created "since" it. */
+let flipAfterRows: Date;
+const afterEveryRow = () => flipAfterRows;
+const inTheFuture = () => new Date(Date.now() + 60 * 60 * 1000);
 
 let hadronV1: string; let amalitV1: string; let v2: string; let lapsedV1: string; let withdrawnV1: string;
 
@@ -56,6 +59,8 @@ beforeEach(async () => {
   withdrawnV1 = await request('amalit-grant-signature-v1');
   await db.$executeRaw`UPDATE grant_signing_requests SET state = 'withdrawn' WHERE id = ${withdrawnV1}`;
   await new Promise((r) => setTimeout(r, 20));
+  flipAfterRows = new Date();
+  await new Promise((r) => setTimeout(r, 5));
 });
 
 describe('endOpenPreV2GrantSigningRequests', () => {
@@ -88,6 +93,13 @@ describe('endOpenPreV2GrantSigningRequests', () => {
       .toEqual({ applied: true, candidates: 0, stale: 0, expired: 0 });
   });
 
+  it('#9282 BLIND P2-1: a flip time after the database\'s now refuses the run, dry or applied, and nothing is written', async () => {
+    const before = await db.grantSigningRequest.findMany({ orderBy: { id: 'asc' } });
+    await expect(endOpenPreV2GrantSigningRequests(db, { apply: true, flipDeployedAt: inTheFuture() })).rejects.toBeInstanceOf(FlipTimeInFutureError);
+    await expect(endOpenPreV2GrantSigningRequests(db, { apply: false, flipDeployedAt: inTheFuture() })).rejects.toBeInstanceOf(FlipTimeInFutureError);
+    expect(await db.grantSigningRequest.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+  });
+
   it('a v1 request created at or after the flip\'s deploy time refuses the run, dry or applied, and nothing is written', async () => {
     const flip = new Date(Date.now() - 60 * 60 * 1000); // every v1 request above was created after it
     const before = await db.grantSigningRequest.findMany({ orderBy: { id: 'asc' } });
@@ -115,6 +127,12 @@ describe('the script', () => {
   it('refuses when an old image still creates v1 (exit 1, nothing written)', async () => {
     expect(await main(['--flip-deployed-at', new Date(Date.now() - 60 * 60 * 1000).toISOString(), '--apply'], io())).toBe(1);
     expect(lines[0]).toMatch(/^db\.grant_signing_v1_end\.refused: /);
+    expect(await state(amalitV1)).toBe('open');
+  });
+
+  it('#9282 BLIND P2-1: refuses a future --flip-deployed-at (exit 1, nothing written)', async () => {
+    expect(await main(['--flip-deployed-at', inTheFuture().toISOString(), '--apply'], io())).toBe(1);
+    expect(lines[0]).toMatch(/^db\.grant_signing_v1_end\.refused: flip_deployed_at_in_future; /);
     expect(await state(amalitV1)).toBe('open');
   });
 
