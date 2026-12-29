@@ -23,6 +23,7 @@ import { stampEmbeddingObligation } from '../../../services/embedding/obligation
  */
 import { enqueueNodeEmbedding } from '../../../services/embedding/enqueue.js';
 import { GraphQLError } from 'graphql';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context, ContextBase } from './resolvers.helpers.js';
 import {
@@ -1170,6 +1171,35 @@ async function actorOfKey(ctx: Context, key: string | null): Promise<CommentActo
 }
 
 export const commentFieldResolvers = {
+  CommentThread: {
+    /**
+     * #9342 (cor:api:120:04) — a page of a thread's replies: the live replies under the root, oldest first then by node id (the order
+     * `commentThreads` reads its first 200 in), read for itself and not from `thread.replies`. `total` is the count `replyCount`
+     * holds. The thread is only ever produced for a target the caller may read; this re-asks the question the read asked
+     * (`resolveReadableNode`), so a thread value that reaches the field some other way answers an empty page with total 0.
+     */
+    repliesPage: async (thread: { root: CommentView }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const { take, skip } = pageArgs(args ?? {});
+      try {
+        await resolveReadableNode(ctx, thread.root.target.id, targetMissing);
+      } catch (error) {
+        if (error instanceof GraphQLError && error.extensions.code === 'COMMENT_TARGET_NOT_FOUND') return pageEnvelope([], 0, 0);
+        throw error;
+      }
+      const where: Prisma.CommentMetaWhereInput = { threadRootId: thread.root.id, node: { deletedAt: null } };
+      const [total, rows] = await Promise.all([
+        ctx.db.commentMeta.count({ where }),
+        take === 0 ? Promise.resolve([] as Array<{ nodeId: string }>)
+          : ctx.db.commentMeta.findMany({ where, orderBy: [{ createdAt: 'asc' }, { nodeId: 'asc' }], skip, take, select: { nodeId: true } }),
+      ]);
+      if (rows.length === 0) return pageEnvelope([], total, skip);
+      const key = await keyForMemory(ctx.db, thread.root.target.memoryId);
+      const views = await loadCommentViews(ctx.db, rows.map((r) => r.nodeId), key);
+      const viewOfId = new Map(views.map((v) => [v.id, v]));
+      const items = rows.map((r) => viewOfId.get(r.nodeId)).filter((v): v is CommentView => v != null);
+      return pageEnvelope(items, total, skip);
+    },
+  },
   Comment: {
     urn: (c: CommentView, _: unknown, ctx: Context) => resolveNodeUrnField(c, ctx),
     portalUrl: async (c: CommentView, _: unknown, ctx: Context) => portalUrlForUrn(await resolveNodeUrnField(c, ctx)),

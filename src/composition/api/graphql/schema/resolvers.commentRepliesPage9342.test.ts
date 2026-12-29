@@ -4,11 +4,11 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from './resolvers.js';
+import { typeDefs } from './typeDefs.js';
 
 const schema = buildSchema(typeDefs);
 async function run(source: string, ctx: Context) {
@@ -56,8 +56,11 @@ async function addReplies(rootId: string, n: number) {
   }
 }
 
-const pageQuery = (limit: number | null, offset: number | null) =>
-  `{ commentThreads(targetRef: "${targetId}") { items { replyCount replies { id } repliesPage(${limit === null ? '' : `limit: ${limit}`} ${offset === null ? '' : `offset: ${offset}`}) { items { id body } total hasMore } } total } }`;
+const pageQuery = (limit: number | null, offset: number | null) => {
+  const parts = [limit === null ? '' : `limit: ${limit}`, offset === null ? '' : `offset: ${offset}`].filter(Boolean);
+  const args = parts.length ? `(${parts.join(', ')})` : '';
+  return `{ commentThreads(targetRef: "${targetId}") { items { replyCount replies { id } repliesPage${args} { items { id body } total hasMore } } total } }`;
+};
 
 describe('#9342 CommentThread.repliesPage', () => {
   it('a thread with 250 replies reads to the last one; total equals replyCount; the first 200 equal the old field', async () => {
