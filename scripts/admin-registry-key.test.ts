@@ -57,9 +57,12 @@ describe('#8921 admin:registry-key', () => {
     expect(out.join(' ')).toContain('first');
   });
 
-  it('retire of the last active key prints LAST_ACTIVE_KEY', async () => {
-    const { fake, first, envWith } = await joined();
-    expect(await run(['retire', '--kid', first.kid], envWith([first]), fake.fetch)).toEqual({ code: 1, out: ['LAST_ACTIVE_KEY'] });
+  it('retire of the last active key (the signing one, a one-key keyring) is refused here, before the registry can say LAST_ACTIVE_KEY (#9288)', async () => {
+    const { first, envWith } = await joined();
+    const { code, out } = await run(['retire', '--kid', first.kid], envWith([first]), noCall);
+    expect(code).toBe(1);
+    expect(out.join(' ')).toContain('first');
+    expect(out).not.toContain('LAST_ACTIVE_KEY');
   });
 
   it('add with one key, an island, and a malformed keyring each say so and call nothing', async () => {

@@ -7,7 +7,7 @@
  * registry epic (amalitlab/amalit-registry#1, Part C) replace those answers.
  */
 import { authNeeds } from '../auth/needs.js';
-import { activeRegistryConfig } from './lib/registryConfig.js';
+import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
 
 export function fillFedSlots(): void {
   authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
