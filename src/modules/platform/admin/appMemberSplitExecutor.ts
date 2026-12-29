@@ -32,6 +32,8 @@ export interface SplitGroupInput {
   /** Internal object-store capability, never accepted from public requests. */
   objects?:SplitObjectStore;
 }
+/** The tables the apply locks exclusively, without waiting (it refuses rather than queues behind a writer). A test waits on this list. */
+export const SPLIT_LOCKED_TABLES:readonly string[]=['app_member_split_runs', 'apps', 'app_agents', 'app_members', 'agent_subscriptions', 'agent_org_grants', 'agents', 'organizations', 'org_members', 'assets', 'channel_read_states', 'channels', 'comment_meta', 'edges', 'memories', 'memory_shares', 'memory_configs', 'node_revisions', 'nodes', 'pending_edges', 'register_entries', 'sessions', 'users'];
 /**
  * The apply is one transaction per person: a failed split changes nothing and nobody reads a half-split home. The application is
  * stopped during a run (the runbook), so a long transaction blocks nobody extra. Measured on the maps (#9266): see the runbook.
@@ -285,7 +287,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     // Global table fencing is deliberate for this OFFLINE operator operation,
     // not used on runtime provisioning. Fail rather than queue behind writers.
     // This also fences inserts into dependencies that row locks cannot cover.
-    await tx.$executeRawUnsafe('LOCK TABLE app_member_split_runs, apps, app_agents, app_members, agent_subscriptions, agent_org_grants, agents, organizations, org_members, assets, channel_read_states, channels, comment_meta, edges, memories, memory_shares, memory_configs, node_revisions, nodes, pending_edges, register_entries, sessions, users IN EXCLUSIVE MODE NOWAIT');
+    await tx.$executeRawUnsafe(`LOCK TABLE ${SPLIT_LOCKED_TABLES.join(', ')} IN EXCLUSIVE MODE NOWAIT`);
     const completed=await tx.appMemberSplitRun.findUnique({where:{proofHash:input.expectedProofHash}});
     if(completed){
       if(completed.ownerUserId!==input.ownerUserId)return fail('STALE_SPLIT_PROOF');

@@ -14,7 +14,10 @@ and nobody reads a half-split home. The transaction's limit is 10 minutes
 (`SPLIT_APPLY_TIMEOUT_MS`). Measured on a disposable stack with a chat of N
 messages in one legacy home (lookups by map since #9266; before, the apply grew
 with the cube of N and 1,500 nodes ran past 60 s): 1,500 nodes in about 20 s and
-3,003 nodes in about 46 s, including the test's own setup and checks.
+3,003 nodes in about 46 s, including the test's own setup and checks. On a disposable stack with
+the real script (QA, 2026-12-29): 63 nodes 4 s, 1,503 nodes 52 s, 3,003 nodes 101 s; the preview's
+estimate (76 s and 151 s for the last two) ran about 1.5 times above those. Plan a window from the
+stack numbers, not the test ones.
 
 The preview prints `sizing`: the person's node count, an estimate of the apply
 (50 ms a node, deliberately above the measured cost), the limit, and

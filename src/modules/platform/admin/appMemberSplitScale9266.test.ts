@@ -5,8 +5,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { applyMemberSplitGroup, previewMemberSplitGroup, SPLIT_APPLY_TIMEOUT_MS, splitApplyTimeoutMs, splitRoots, splitSizing } from './appMemberSplitExecutor.js';
+import { applyMemberSplitGroup, previewMemberSplitGroup, SPLIT_APPLY_TIMEOUT_MS, SPLIT_LOCKED_TABLES, splitApplyTimeoutMs, splitRoots, splitSizing } from './appMemberSplitExecutor.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
@@ -15,6 +16,7 @@ let proofs: any[];
 /** One legacy home: a chat root with `chatNodes` messages below it (App b) and one ordinary note (App a). */
 async function seedHome(chatNodes: number) {
   await cleanDb(db);
+  await waitUntilTablesUnlocked(db, SPLIT_LOCKED_TABLES);
   const user = await db.user.create({ data: { githubId: Math.floor(Math.random() * 10000000), githubUsername: generateId(), handle: `u-${generateId()}` } });
   owner = user.id;
   const org = await db.organization.create({ data: { name: 'Split', urn: `s-${generateId()}.example` } });
@@ -34,6 +36,8 @@ async function seedHome(chatNodes: number) {
   proofs = [{ sourceMemoryId: source, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source' }, chats: [{ rootNodeId: root, appId: b, evidenceRef: 'reviewed-chat' }] } }];
 }
 beforeEach(() => { vi.clearAllMocks(); });
+/** The apply refuses rather than queues behind a write an earlier step left in flight: wait for the tables first. */
+const settled = () => waitUntilTablesUnlocked(db, SPLIT_LOCKED_TABLES);
 
 describe('#9266 the apply on a large legacy home', () => {
   for (const chatNodes of [1_500, 3_003]) {
@@ -43,6 +47,7 @@ describe('#9266 the apply on a large legacy home', () => {
       expect(preview.manifest.blockers).toEqual([]);
       expect(preview.sizing.nodes).toBe(chatNodes + 2);
       const started = Date.now();
+      await settled();
       const result = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash });
       expect(Date.now() - started).toBeLessThan(SPLIT_APPLY_TIMEOUT_MS);
       const holdingB = result.destinations.find((d) => d.appId === b)!.memoryId;
@@ -64,12 +69,14 @@ describe('#9266 the apply on a large legacy home', () => {
   it('a transaction that runs out of time changes nothing, prints SPLIT_TRANSACTION_TIMEOUT, and the same proof then succeeds', async () => {
     await seedHome(50);
     const preview = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    await settled();
     const err = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash, timeoutMs: 1 }).then(() => null, (e) => e);
     expect(err).not.toBeNull();
     expect((err as {code?:string}).code).toBe('P2028'); // scripts/db/split-app-member-holdings.test.ts: P2028 prints SPLIT_TRANSACTION_TIMEOUT
     expect(await db.node.count({ where: { memoryId: source } })).toBe(52);
     expect(await db.memory.count({ where: { appMemberHolding: true, userId: owner } })).toBe(0);
     expect(await db.appMemberSplitRun.count({ where: { proofHash: preview.manifest.proofHash } })).toBe(0);
+    await settled();
     await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash });
     expect(await db.memory.count({ where: { appMemberHolding: true, userId: owner } })).toBe(2);
   });
@@ -114,6 +121,7 @@ describe('#9266 the pieces the apply is built from', () => {
   it('a transaction that runs out of time AFTER the nodes moved rolls everything back', async () => {
     await seedHome(30);
     const preview = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    await settled();
     const err = await applyMemberSplitGroup(db, {
       ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash, timeoutMs: 3_000,
       onStage: async (stage) => { if (stage === 'moved') await new Promise((r) => setTimeout(r, 3_500)); },

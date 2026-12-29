@@ -8,8 +8,9 @@ import { makeKeyVerifier } from '../../core/lib/memoryUnlock.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup } from './appMemberSplitExecutor.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
@@ -17,6 +18,7 @@ let owner: string, source: string, a: string, b: string, root: string, child: st
 let proofs: any[];
 beforeEach(async()=>{
  await cleanDb(db);
+ await waitUntilTablesUnlocked(db,SPLIT_LOCKED_TABLES);
  const user=await db.user.create({data:{githubId:Math.floor(Math.random()*10000000),githubUsername:generateId(),handle:`u-${generateId()}`}});owner=user.id;
  const org=await db.organization.create({data:{name:'Split',urn:`s-${generateId()}.example`}});
  const agent=await db.agent.create({data:{name:'Agent',urn:`${org.urn}:agent`,organizationId:org.id,createdBy:owner}});
@@ -32,14 +34,6 @@ beforeEach(async()=>{
  await db.node.create({data:{memoryId:source,loc:'note',name:'ordinary A',content:'A note',createdBy:owner}});
  proofs=[{sourceMemoryId:source,provenance:{creatingApp:{appId:a,evidenceRef:'reviewed-source'},chats:[{rootNodeId:root,appId:b,evidenceRef:'reviewed-chat'}]}}];
 });
-/** Resolves once `nodes` can be locked exclusively without waiting: no background write is left on it. */
-async function waitForNodesUnlocked():Promise<void>{
- for(let i=0;i<100;i++){
-  try{await db.$transaction(async tx=>{await tx.$executeRawUnsafe('LOCK TABLE nodes IN EXCLUSIVE MODE NOWAIT');});return;}
-  catch(e){if((e as {meta?:{code?:string}}|null)?.meta?.code!=='55P03')throw e;await new Promise(r=>setTimeout(r,100));}
- }
- throw new Error('nodes stayed locked by a background write');
-}
 describe('offline App/member split executor',()=>{
  it('owns a user-owned App member holding exactly as the runtime does: the Agent organization, not the App owner (blind1 F1)',async()=>{
   const appOwner=await db.user.create({data:{handle:`ao-${generateId()}`}});
@@ -288,7 +282,7 @@ it('carries a comment thread and its captured history with the target App',async
  const comment=await (resolvers.Mutation as any).createComment(null,{targetRef:child,body:'target-dependent feedback'},{db,userId:owner,roles:[]});
  // createComment enqueues the node's embedding after it returns (a fire-and-forget write on nodes); the executor's table
  // lock refuses rather than queues, so wait until that write has finished (the same retry an operator would make).
- await waitForNodesUnlocked();
+ await waitUntilTablesUnlocked(db,SPLIT_LOCKED_TABLES);
  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});expect(p.manifest.blockers).toEqual([]);
  expect(p.manifest.nodes.find(n=>n.nodeId===comment.id)?.appId).toBe(b);
  const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
