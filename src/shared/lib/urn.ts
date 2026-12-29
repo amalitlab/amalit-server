@@ -125,9 +125,12 @@ export const WRITES_NO_SCHEME: ReadonlySet<string> = new Set([
   'isValidSlug',
 ]);
 
-/** A URN read under any scheme, under the scheme the library compares with. Never for output. */
+/**
+ * A URN read under the pre-rename scheme, under the scheme the library compares with. Never for output. The server now
+ * writes the library's scheme (#7852), so the one scheme this must turn is the one stored data and older clients still hold.
+ */
 const inLibraryScheme = (input: string): string =>
-  input.startsWith(`${EMITTED_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(EMITTED_SCHEME.length)}` : input;
+  input.startsWith(`${lib.PRE_RENAME_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(lib.PRE_RENAME_SCHEME.length)}` : input;
 
 // Composers: the URN they return.
 export const composeUrnV2 = wrapped(lib.composeUrnV2, inEmittedScheme);
