@@ -50,7 +50,7 @@ function server(clientKey: string | null = null, restoredScopeId?: string) {
 describe('the ambient ladder on amalit_find_nodes', () => {
   it('with no memory selector the active App is the scope, and the result says so', async () => {
     const out = await server().callToolText('amalit_find_nodes', { query: '*' });
-    expect(out).toContain(`scope: app hrn:app:${app.urn}`);
+    expect(out).toContain(`scope: app ama:app:${app.urn}`);
     expect(out).toContain('(via active-app)');
     expect(out).toContain(`ama:node:${attached.urn}:alpha`);
     expect(out).not.toContain(`ama:node:${other.urn}:alpha`);
@@ -64,7 +64,7 @@ describe('the ambient ladder on amalit_find_nodes', () => {
 
   it('`global` is the organization view; a named scope intersects with an explicit memory', async () => {
     const global = await server().callToolText('amalit_find_nodes', { query: '*', scope: 'global' });
-    expect(global).toContain(`scope: global — organization hrn:org:${org.urn}`);
+    expect(global).toContain(`scope: global — organization ama:org:${org.urn}`);
     expect(global).toContain(`ama:node:${other.urn}:alpha`);
     const both = await server().callToolText('amalit_find_nodes', { query: '*', scope: 'app', memoryUrn: `ama:mem:${other.urn}` });
     expect(both).toContain('Found 0 node(s) — the memories you named are outside this scope');
@@ -101,21 +101,21 @@ describe('amalit_set_active_scope — rung 2, persisted, re-authorized', () => {
 
   it('the disclosure is on EVERY scoped return — a vector diagnostic included (Codex/Copilot on #1161)', async () => {
     const out = await server().callToolText('amalit_find_nodes', { query: 'alpha', mode: 'vector' });
-    expect(out).toContain(`scope: app hrn:app:${app.urn}`);
+    expect(out).toContain(`scope: app ama:app:${app.urn}`);
     expect(out).toMatch(/\[(no_vector_index|embedding_unavailable)\]/);
   });
 
   it("a pure App key's `global` is its credential's organization, and reads no org knowledge (Codex/Copilot on #1161, #1376)", async () => {
     const srv = createTestableMcpServer({ workerCredential: null, appId: app.id, roles: [] } as AuthContext, { sessionId: `sl-${generateId()}` });
     const out = await srv.callToolText('amalit_find_nodes', { query: '*', scope: 'global' });
-    expect(out).toContain(`scope: global — organization hrn:org:${org.urn}`);
+    expect(out).toContain(`scope: global — organization ama:org:${org.urn}`);
     // #1376: a bare key reaches no org-owned ORGANIZATION knowledge, even through its Agent's item.
     expect(out).not.toContain(`ama:node:${attached.urn}:alpha`);
   });
 
   it('amalit_search carries the same scope line', async () => {
     const out = await server().callToolText('amalit_search', { query: 'alpha', entityTypes: ['node'] });
-    expect(out).toContain(`scope: app hrn:app:${app.urn}`);
+    expect(out).toContain(`scope: app ama:app:${app.urn}`);
     expect(out).toContain(attached.urn);
     expect(out).not.toContain(other.urn);
   });

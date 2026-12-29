@@ -140,7 +140,7 @@ describe('#2045 gate (R23): the manager as themselves, never a worker session', 
     const set = await write(ctxOf(f.admin.id), f.targets[field], node.id);
     expect(set).toMatchObject({ nodeId: node.id, deleted: false });
     expect(await stored(f, field)).toEqual({ bootPromptNodeId: node.id, bootPromptUrn: set!.urn });
-    expect(set!.urn).toMatch(/^hrn:node:/);
+    expect(set!.urn).toMatch(/^ama:node:/);
     expect(await write(ctxOf(f.admin.id), f.targets[field], null)).toBeNull();
     expect(await stored(f, field)).toEqual({ bootPromptNodeId: null, bootPromptUrn: null });
   });

@@ -44,7 +44,7 @@ describe('#46 slice 1: the accessors reach the connection state', () => {
     const srv = unscoped();
     expect(await srv.callToolText('amalit_server_info')).not.toContain('(via selection)');
     expect(await srv.callToolText('amalit_set_active_org', { org: orgB.urn })).toContain('Active organization set to');
-    expect(await srv.callToolText('amalit_server_info')).toContain(`active organization: hrn:org:${orgB.urn} (via selection)`);
+    expect(await srv.callToolText('amalit_server_info')).toContain(`active organization: ama:org:${orgB.urn} (via selection)`);
     expect(await srv.callToolText('amalit_set_active_org', { clear: true })).toContain('selection cleared');
     expect(await srv.callToolText('amalit_server_info')).not.toContain('(via selection)');
   });
@@ -81,7 +81,7 @@ describe('#46 slice 1: the accessors reach the connection state', () => {
     const srv = unscoped();
     expect(await srv.callToolText('amalit_whoami')).toContain('active memory: none');
     expect(await srv.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${mem.urn}` })).toContain('Active memory set to');
-    expect(await srv.callToolText('amalit_whoami')).toContain(`active memory: hrn:mem:${mem.urn}`);
+    expect(await srv.callToolText('amalit_whoami')).toContain(`active memory: ama:mem:${mem.urn}`);
   });
 
   it('listing the Apps marks the connection engaged: an unresolved multi-App call then asks for a selection, not a legacy fallback', async () => {

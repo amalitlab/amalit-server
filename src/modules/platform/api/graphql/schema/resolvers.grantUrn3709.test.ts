@@ -84,7 +84,7 @@ beforeEach(async () => {
 });
 
 describe('#3709 — grant(ref:) accepts the computed URN under the id read gate', () => {
-  it('resolves a grant the reader holds by hrn:grant, exactly as by bare id', async () => {
+  it('resolves a grant the reader holds by ama:grant, exactly as by bare id', async () => {
     const g = await heldGrant();
     const byUrn = await asWorker(ONE, { r: g.urn });
     expect(byUrn.errors, JSON.stringify(byUrn.errors)).toBeUndefined();
@@ -99,10 +99,10 @@ describe('#3709 — grant(ref:) accepts the computed URN under the id read gate'
     const page = await asWorker('query{grants(limit:50){items{id urn}}}', {});
     expect(page.errors, JSON.stringify(page.errors)).toBeUndefined();
     const mine = (page.data.grants.items as Array<{ id: string; urn: string | null }>).find((i) => i.id === g.id);
-    // The corpus fixture form: hrn:grant:<root>:<app-slug>:<grant-id> — single colons,
+    // The corpus fixture form: ama:grant:<root>:<app-slug>:<grant-id> — single colons,
     // lower-case atoms, the App slug as the container, the grant id as the leaf.
     expect(mine?.urn).toBe(g.urn);
-    expect(mine?.urn).toMatch(/^hrn:grant:[a-z0-9.-]+:app:[0-9a-f]{32}$/); // the shape, a second witness beside the exact value above
+    expect(mine?.urn).toMatch(/^ama:grant:[a-z0-9.-]+:app:[0-9a-f]{32}$/); // the shape, a second witness beside the exact value above
   });
 
   it('resolveUrn answers kind "grant" for a readable grant, null for an unreadable one', async () => {

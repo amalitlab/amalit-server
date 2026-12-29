@@ -116,7 +116,7 @@ describe('#3307 instructed acts',()=>{
   });
   it(`${door}: same-App team message URN succeeds`,async()=>{
    const msg=await M.createTeamChatMessage({}, {appRef:f.app.id,body:'fixture instruction'},ctx());
-   expect(msg.urn).toMatch(/^hrn:node:/);await call({kind:'TEAM_CHAT_MESSAGE',ref:msg.urn});expect(await instructionEvents()).toHaveLength(1);
+   expect(msg.urn).toMatch(/^ama:node:/);await call({kind:'TEAM_CHAT_MESSAGE',ref:msg.urn});expect(await instructionEvents()).toHaveLength(1);
   });
  }
  it('a claimed worker actor without a persisted session stays headless',async()=>{

@@ -45,7 +45,7 @@ describe('#2515 — amalit_whoami active memory report', () => {
     const s = createTestableMcpServer(auth(user.id));
     await s.callToolText('amalit_set_active_memory', { memoryUrn: memA.urn });
     const out = await s.callToolText('amalit_whoami', {});
-    expect(out).toContain(`active memory: hrn:mem:${memA.urn} (Alpha Memory)`);
+    expect(out).toContain(`active memory: ama:mem:${memA.urn} (Alpha Memory)`);
   });
 
   it('reports it with sessions listed and when a filter matches nothing', async () => {
@@ -53,10 +53,10 @@ describe('#2515 — amalit_whoami active memory report', () => {
     await s.callToolText('amalit_set_active_memory', { memoryUrn: memA.urn });
     const sess = await db.session.create({ data: { id: generateId(), userId: user.id, type: 'DEVELOPER' }, select: { id: true } });
     const listed = await s.callToolText('amalit_whoami', {});
-    expect(listed).toContain('active memory: hrn:mem:');
+    expect(listed).toContain('active memory: ama:mem:');
     expect(listed).toContain(sess.id);
     const none = await s.callToolText('amalit_whoami', { workerRef: 'nobody-by-that-name' });
-    expect(none).toContain('active memory: hrn:mem:');
+    expect(none).toContain('active memory: ama:mem:');
     expect(none).toContain('No matching session.');
   });
 

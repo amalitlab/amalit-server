@@ -82,7 +82,7 @@ describe('amalit_get_node through the child', () => {
     const out = await call('amalit_get_node', { urn: childUrn('processes:release') });
     expect(out).toContain('EngRelease body');
     expect(out).toContain(baseUrn('processes:release'));
-    expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
+    expect(out).toContain(`Inherited from: ama:agent:${engineer.urn}`);
     // The stage edge leads to engineer's overridden tasks:open-pr: never shown;
     // it resolves through the child to the child's own node (#1893).
     expect(out).toContain(`Related:\n  - ${childUrn('tasks:open-pr')}`);
@@ -106,7 +106,7 @@ describe('amalit_get_nodes matches the single read', () => {
       refs: [childUrn('processes:release'), childUrn('tasks:open-pr'), childUrn('prompts:boot'), baseUrn('tasks:open-pr')],
     });
     expect(out).toContain('EngRelease body');
-    expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
+    expect(out).toContain(`Inherited from: ama:agent:${engineer.urn}`);
     expect(out).toContain('BackOpenPr body');
     expect(out).not.toContain('EngOpenPr body');
     expect(out).not.toContain('EngBoot body');
@@ -124,7 +124,7 @@ describe('amalit_get_nodes matches the single read', () => {
 describe('amalit_list_nodes and amalit_find_nodes over the child', () => {
   it('lists the effective tree, inherited rows under their own URN and marked', async () => {
     const out = await call('amalit_list_nodes', { memoryUrn: `ama:mem:${backend.memUrn}`, depth: 3 });
-    expect(out).toContain(`${baseUrn('processes:release')} — EngRelease [info] (inherited from hrn:agent:${engineer.urn})`);
+    expect(out).toContain(`${baseUrn('processes:release')} — EngRelease [info] (inherited from ama:agent:${engineer.urn})`);
     expect(out).toContain(`${baseUrn('tasks:ship')} — EngShip [info] (inherited`);
     expect(out).toContain(`${childUrn('tasks:open-pr')} — BackOpenPr`);
     expect(out).not.toContain('EngOpenPr');
@@ -135,7 +135,7 @@ describe('amalit_list_nodes and amalit_find_nodes over the child', () => {
     const out = await call('amalit_find_nodes', { query: '*', memoryUrn: `ama:mem:${backend.memUrn}`, isRunnable: true });
     expect(out).toContain('BackOpenPr');
     expect(out).toContain('EngShip');
-    expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
+    expect(out).toContain(`Inherited from: ama:agent:${engineer.urn}`);
     expect(out).not.toContain('EngOpenPr');
   });
 });

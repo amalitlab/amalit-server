@@ -50,7 +50,7 @@ describe('parseUrnInput', () => {
     });
   });
 
-  it('parses hrn:user: / urn:user: prefix (spec cor:urn:010:01)', () => {
+  it('parses ama:user: / urn:user: prefix (spec cor:urn:010:01)', () => {
     expect(parseUrnInput('ama:user:holger')).toEqual({ type: 'user', value: 'holger' });
     expect(parseUrnInput('urn:user:holger')).toEqual({ type: 'user', value: 'holger' });
   });
@@ -289,7 +289,7 @@ describe('validateUrnType', () => {
   it('rejects mismatched type', () => {
     const result = validateUrnType({ type: 'agent', value: 'x' }, 'memory');
     expect(result).toContain('Expected memory URN');
-    expect(result).toContain('got hrn:agent');
+    expect(result).toContain('got ama:agent');
   });
 
   it('rejects loc where memory is expected', () => {
@@ -367,13 +367,13 @@ describe('parseUrn — golden-set parity', () => {
 // Issue #239 — `ama:` is canonical; legacy `urn:` accepted forever.
 // =====================================================================
 describe('parseUrn — scheme prefix (issue #239)', () => {
-  it('emits canonical hrn: scheme for an hrn: input (no rewrite)', () => {
+  it('emits canonical ama: scheme for an ama: input (no rewrite)', () => {
     const r = parseUrn('ama:agent:hadronmemory.com::coding-agent');
     expect(r.parserCanonical).toBe('ama:agent:hadronmemory.com::coding-agent');
     expect(r.parserRewrites).toEqual([]);
   });
 
-  it('rewrites a legacy urn: input to canonical hrn: and flags legacy-urn-scheme', () => {
+  it('rewrites a legacy urn: input to canonical ama: and flags legacy-urn-scheme', () => {
     const r = parseUrn('urn:agent:hadronmemory.com::coding-agent');
     expect(r.parserCanonical).toBe('ama:agent:hadronmemory.com::coding-agent');
     expect(r.parserRewrites).toContain('legacy-urn-scheme');
@@ -391,7 +391,7 @@ describe('parseUrn — scheme prefix (issue #239)', () => {
     );
   });
 
-  it('canonical hrn: output is idempotent (re-parse fires no rewrites)', () => {
+  it('canonical ama: output is idempotent (re-parse fires no rewrites)', () => {
     const once = parseUrn('urn:agent:hadronmemory.com::coding-agent').parserCanonical;
     const twice = parseUrn(once);
     expect(twice.parserCanonical).toBe(once);
@@ -413,7 +413,7 @@ describe('parseUrn — scheme prefix (issue #239)', () => {
     expect(() => formatCanonicalUrn('memory', 'urn:memory:acme.com::dev')).toThrow(UrnParseError);
   });
 
-  it('composeInstalledAgentUrn accepts legacy-scheme inputs and emits hrn:', () => {
+  it('composeInstalledAgentUrn accepts legacy-scheme inputs and emits ama:', () => {
     expect(
       composeInstalledAgentUrn(
         'urn:app:micromentor.org::coding-app',
@@ -492,7 +492,7 @@ describe('toParserCanonical / isParserCanonical', () => {
   });
 
   it('isParserCanonical returns true for already-canonical inputs', () => {
-    // Canonical form carries the hrn: scheme (issue #239); a legacy urn:
+    // Canonical form carries the ama: scheme (issue #239); a legacy urn:
     // input is non-canonical because it needs the scheme rewrite.
     expect(isParserCanonical('ama:agent:hadronmemory.com::coding-agent')).toBe(true);
   });
@@ -1064,7 +1064,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:agent:micromentor.org::coding-app',
         'urn:agent:hadronmemory.com::coding-agent',
       ),
-    ).toThrow(/hrn:app/);
+    ).toThrow(/ama:app/);
   });
 
   it('throws on a wrong-type prefix on agentUrn', () => {
@@ -1073,7 +1073,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
         'urn:app:micromentor.org::coding-app',
         'urn:memory:hadronmemory.com::coding-agent',
       ),
-    ).toThrow(/hrn:agent/);
+    ).toThrow(/ama:agent/);
   });
 
   it('throws when appUrn has only an org segment (no app slug)', () => {

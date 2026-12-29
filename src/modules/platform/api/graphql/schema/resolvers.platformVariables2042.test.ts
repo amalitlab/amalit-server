@@ -116,7 +116,7 @@ describe('composeWorkerPrompt — filled at each bind', () => {
     await db.worker.update({ where: { id: w.id }, data: { reportsToWorkerId: boss.id } });
     const row = await db.worker.findUniqueOrThrow({ where: { id: w.id } });
     const url = await (resolvers as any).Worker.portalUrl(row, {}, ctx(userId));
-    expect(url).toMatch(/^https:\/\/portal\.test\/app\/u\/hrn:worker:/);
+    expect(url).toMatch(/^https:\/\/portal\.test\/app\/u\/ama:worker:/);
     // The same link the worker read prints, not a rebuilt one.
     expect(await prompt(w.id, { llmModel: 'claude-x' })).toBe(`Ada|coordinator|PV Agent|Bo|[— [Ada, coordinator](${url}) · claude-x]|[Worker: Ada (coordinator) <${url}>]|${url}|claude-x`);
   });

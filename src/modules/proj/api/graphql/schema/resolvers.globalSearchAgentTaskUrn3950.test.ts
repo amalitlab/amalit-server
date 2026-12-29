@@ -57,7 +57,7 @@ const ids = (r: { hits: Array<{ id: string }> }) => r.hits.map((h) => h.id);
 const served = async (t: Task, ctx: Context): Promise<string> => {
   const row = await db.agentTask.findUniqueOrThrow({ where: { id: t.id } });
   const urn = await T.urn(row, {}, ctx);
-  expect(urn).toMatch(/^hrn:agenttask:/);
+  expect(urn).toMatch(/^ama:agenttask:/);
   return urn as string;
 };
 

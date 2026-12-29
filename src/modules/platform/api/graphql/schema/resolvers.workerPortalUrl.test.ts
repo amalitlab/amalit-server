@@ -177,7 +177,7 @@ describe('Worker.portalUrl — the App lookup it shares with Worker.urn (#1026)'
     // This is the whole reason the memo is query-scoped: a request-scoped cache
     // over writable data is stale by construction.
     expect(await resolvers.Worker.portalUrl(worker as never, {}, c, MUTATION_INFO as never)).toBe(
-      `${PORTAL}/app/u/hrn:worker:${org.urn}:renamed:dara`,
+      `${PORTAL}/app/u/ama:worker:${org.urn}:renamed:dara`,
     );
   });
 

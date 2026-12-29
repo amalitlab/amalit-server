@@ -93,7 +93,7 @@ it('keeps unfiltered GraphQL and MCP lists byte-identical when phrase is absent'
   expect(before.map((entry:any)=>[entry.node.loc,entry.trigger])).toEqual(locs.map(loc=>[loc,null]));
   const srv = createTestableMcpServer({ ...ctx, clientId: `user:${ctx.userId}` });
   expect(await srv.callToolText('amalit_agent_tasks', { agentRef: child.id, limit: 1 })).toBe(await srv.callToolText('amalit_agent_tasks', { agentRef: child.id }));
-  const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — hrn:node:phrase2421.example:child:${loc}`)].join('\n');
+  const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — ama:node:phrase2421.example:child:${loc}`)].join('\n');
   expect(await srv.callToolText('amalit_agent_tasks',{agentRef:child.id})).toBe(legacyText);
 });
 it('keeps the missing-system-memory refusal rather than an empty ranked list', async () => {

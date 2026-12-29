@@ -1085,7 +1085,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     expect(await W.urn(hidden, {}, ctx(outsider.id))).toContain('visible-identity');
     expect(await W.heldByUserId(hidden, {}, ctx(outsider.id))).toBeNull();
     // #1149: appUrn is a PROFILE field, readable by any signed-in user.
-    expect(await W.appUrn(hidden, {}, ctx(outsider.id))).toMatch(/^hrn:app:/);
+    expect(await W.appUrn(hidden, {}, ctx(outsider.id))).toMatch(/^ama:app:/);
     expect(await Q.heldWorkers({}, { userRef: 'visible-target' }, ctx(outsider.id))).toEqual({
       items: [],
       total: 0,

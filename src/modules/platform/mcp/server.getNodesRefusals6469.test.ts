@@ -60,10 +60,10 @@ describe('#6469: amalit_get_nodes refusals are tool errors', () => {
     await refused({ memoryUrn, locPrefix: 'docs' }, `matches more than the ${BATCH_READ_MAX_NODES}-node cap`);
   });
 
-  it('a wrong-type ref is named hrn:mem:, not hrn:memory:', async () => {
+  it('a wrong-type ref is named ama:mem:, not ama:memory:', async () => {
     const result = await call({ refs: ['ama:mem:a:b'] });
     expect(result.content[0]).toMatchObject({
-      text: 'amalit_get_nodes: Expected node URN (hrn:node:...), got hrn:mem:... (the ref at index 0)',
+      text: 'amalit_get_nodes: Expected node URN (ama:node:...), got ama:mem:... (the ref at index 0)',
     });
     expect(result.isError).toBe(true);
   });

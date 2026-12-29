@@ -1,10 +1,10 @@
 /**
  * #3857 — the AI service config URN.
  *
- *   hrn:aiconf:<org>:org:<name>
- *   hrn:aiconf:<root>:app:<app-slug>:<name>
- *   hrn:aiconf:<author-root>:agent:<agent-slug>:<name>
- *   hrn:aiconf:server:<name>            (HadronServer owner, reserved root)
+ *   ama:aiconf:<org>:org:<name>
+ *   ama:aiconf:<root>:app:<app-slug>:<name>
+ *   ama:aiconf:<author-root>:agent:<agent-slug>:<name>
+ *   ama:aiconf:server:<name>            (HadronServer owner, reserved root)
  *
  * Spec: cor:urn:010:01 (the aiconf clause, V60-V63 as amended by Holger R3),
  * cor:api:120:01. The contract lines under test:
@@ -115,13 +115,13 @@ describe('#3857 — resolveUrn and aiServiceConfig(ref:) accept the URN behind t
     it(`${k}-owned: an authorized caller round-trips on both entry points`, async () => {
       const who = ctx(orgAdmin.id);
       const urn = (await urnOf(cfg[k], who))!;
-      expect(urn).toMatch(/^hrn:aiconf:/);
+      expect(urn).toMatch(/^ama:aiconf:/);
       expect(await Q.resolveUrn(null, { urn }, who)).toMatchObject({ kind: 'aiconf', id: cfg[k].id });
       expect(await Q.aiServiceConfig(null, { ref: urn }, who)).toMatchObject({ id: cfg[k].id, name: 'default' });
     });
   }
 
-  it('server-owned: round-trips for a platform admin as hrn:aiconf:server:default', async () => {
+  it('server-owned: round-trips for a platform admin as ama:aiconf:server:default', async () => {
     const who = ctx(platformAdmin.id, ['ADMIN']);
     expect(await Q.resolveUrn(null, { urn: 'ama:aiconf:server:default' }, who)).toMatchObject({ kind: 'aiconf', id: cfg.server.id });
     expect(await Q.aiServiceConfig(null, { ref: 'ama:aiconf:server:default' }, who)).toMatchObject({ id: cfg.server.id });

@@ -119,7 +119,7 @@ describe('amalit_get_node — URL line', () => {
     // The `::` spelling the issue describes: accepted on input, but NOT what
     // the portal route resolves — so it must not survive into the link.
     const text = await getNode(`ama:node:${ORG}::${MEM}::legacy-in`);
-    expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:legacy-in`);
+    expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:legacy-in`);
     expect(urlLine(text)).not.toContain('::');
   });
 
@@ -127,7 +127,7 @@ describe('amalit_get_node — URL line', () => {
     await addNode('scoped', { content: 'Body.', abstract: 'Summary.' });
     for (const contentScope of ['content', 'abstract', 'all'] as const) {
       const text = await getNode(`${ORG}::${MEM}::scoped`, { contentScope });
-      expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:scoped`);
+      expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:scoped`);
     }
   });
 
@@ -200,7 +200,7 @@ describe('amalit_get_node — corrupt stored loc', () => {
     expect(text).toContain('Body.');
     // The healthy subject keeps its own URN and link…
     expect(urnLine(text)).toBe(`ama:node:${ORG}:${MEM}:subject`);
-    expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:subject`);
+    expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:subject`);
     // …and the corrupt neighbour still appears, best-effort.
     expect(text).toContain('broken-neighbour');
   });
@@ -261,7 +261,7 @@ describe('amalit_get_nodes — per-node parity (cor:api:040:01)', () => {
     });
 
     for (const loc of ['batch:a', 'batch:b']) {
-      expect(batch).toContain(`URL: ${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:${loc}`);
+      expect(batch).toContain(`URL: ${PORTAL}/app/u/ama:node:${ORG}:${MEM}:${loc}`);
     }
     expect(batch.match(/^URL: /gm)?.length).toBe(2);
   });
@@ -349,7 +349,7 @@ describe('amalit_get_next_node — URL line', () => {
       parent: `${ORG}::${MEM}::chapters`,
     });
     expect(urlLine(text)).toBe(`${PORTAL}/app/u/${urnLine(text)}`);
-    expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:chapters:one`);
+    expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:chapters:one`);
   });
 });
 
@@ -375,7 +375,7 @@ describe('amalit_find_nodes — URL per hit', () => {
 
   it('emits an indented URL under each hit in the default view', async () => {
     const text = await find({});
-    expect(text).toContain(`  URL: ${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:srv:acy:090`);
+    expect(text).toContain(`  URL: ${PORTAL}/app/u/ama:node:${ORG}:${MEM}:srv:acy:090`);
   });
 
   it('does NOT emit it in brief mode (brief stays terse)', async () => {

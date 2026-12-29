@@ -83,7 +83,7 @@ describe('#2061 teamComposition', () => {
     }
     const retired = data.lanes.find((l: any) => l.coordinator?.id === ids.Charlie);
     expect(retired.coordinatorRetired).toBe(true);
-    expect(retired.coordinator).toMatchObject({ kind: 'WORKER', id: ids.Charlie, name: 'Charlie', urn: expect.stringMatching(/^hrn:worker:/) });
+    expect(retired.coordinator).toMatchObject({ kind: 'WORKER', id: ids.Charlie, name: 'Charlie', urn: expect.stringMatching(/^ama:worker:/) });
     expect(data.lanes.filter((l: any) => !l.coordinator)).toHaveLength(1);
     const beta = data.lanes.find((l: any) => l.coordinator?.id === ids.beta);
     expect(beta.countsByRole).toEqual([{ role: 'saas-pm', count: 1 }, { role: null, count: 1 }]);

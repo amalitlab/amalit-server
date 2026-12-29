@@ -126,8 +126,8 @@ const canReadById = async (who: string, id: string) => {
 };
 
 describe('#3917 — the URN leg', () => {
-  it('finds each readable config by its full hrn:aiconf URN and carries the URN on the hit', async () => {
-    expect(cfg.org!.urn).toMatch(/^hrn:aiconf:/);
+  it('finds each readable config by its full ama:aiconf URN and carries the URN on the hit', async () => {
+    expect(cfg.org!.urn).toMatch(/^ama:aiconf:/);
     const r = await search('orgAdmin', cfg.org!.urn!);
     expect(idsOf(r)).toEqual(new Set([cfg.org!.id]));
     expect(r.hits[0]).toMatchObject({ matchedField: 'urn', urn: cfg.org!.urn });
@@ -150,7 +150,7 @@ describe('#3917 — the URN leg', () => {
 describe('#3917 — personal-owner URNs are real and gated', () => {
   it('a user-owned App and Agent config carry a URN, found by their owner and nobody else', async () => {
     for (const [k, owner, other] of [['userApp', 'appOwner', 'agentOwner'], ['userAgent', 'agentOwner', 'appOwner']] as const) {
-      expect(cfg[k]!.urn, k).toMatch(/^hrn:aiconf:/);
+      expect(cfg[k]!.urn, k).toMatch(/^ama:aiconf:/);
       expect(idsOf(await search(owner, cfg[k]!.urn!, { fields: ['urn'] }))).toEqual(new Set([cfg[k]!.id]));
       for (const who of [other, 'padmin', 'orgAdmin', 'outsider']) {
         expect((await search(who, cfg[k]!.urn!, { fields: ['urn'] })).hits, `${who} / ${k}`).toEqual([]);

@@ -356,7 +356,7 @@ describe('050:15 S3 / 050:16 S4 — MCP returns the same lists', () => {
   function parse(text: string) {
     const out: Array<[string, string | null, string | null, string | null]> = [];
     for (const line of text.split('\n')) {
-      const head = /^- .* — (hrn:node:\S+)$/.exec(line);
+      const head = /^- .* — (ama:node:\S+)$/.exec(line);
       if (head) { out.push([head[1]!, null, null, null]); continue; }
       const last = out[out.length - 1];
       if (!last) continue;

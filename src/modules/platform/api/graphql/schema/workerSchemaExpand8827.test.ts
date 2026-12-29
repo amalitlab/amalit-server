@@ -111,7 +111,7 @@ describe('#8827 surfaces that meet a nameless Worker', () => {
   it('signs with its URN: {{worker.name}} in its signature renders the URN', async () => {
     const w = await namelessWorker();
     const row = await db.worker.update({ where: { id: w.id }, data: { signature: 'by {{worker.name}}' } });
-    expect(await W.renderedSignature(row, {}, ctx(admin.id))).toBe(`by hrn:worker:${org.urn}:w1-team:${w.slug}`);
+    expect(await W.renderedSignature(row, {}, ctx(admin.id))).toBe(`by ama:worker:${org.urn}:w1-team:${w.slug}`);
   });
 
   it('team-chat mention filtering: a nameless staff member is found by id with no token, and does not hide a named one', async () => {

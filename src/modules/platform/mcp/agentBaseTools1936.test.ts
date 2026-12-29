@@ -124,7 +124,7 @@ describe('amalit_agent_set_base — set, change, clear (cor:dmo:050:14)', () => 
     expect(set.isError).toBe(false);
     expect(await baseOf(backend.id)).toBe(engineer.id);
     expect(set.text).toContain(`ama:agent:${backend.urn}`);
-    expect(set.text).toContain(`Base: hrn:agent:${engineer.urn}`);
+    expect(set.text).toContain(`Base: ama:agent:${engineer.urn}`);
 
     const changed = await call(adminA, 'amalit_agent_set_base', { agentRef: `ama:agent:${backend.urn}`, baseRef: `ama:agent:${other.urn}` });
     expect(changed.isError).toBe(false);

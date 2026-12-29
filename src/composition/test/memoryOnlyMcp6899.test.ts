@@ -259,7 +259,7 @@ describe('#6899 PR 5: the work, through /mcp', () => {
   async function work(base: string, label: string): Promise<Record<string, string>> {
     const created = await toolAnswer(base, tokens.key, 'amalit_create_memory', { name: `${label} Memory`, memoryClass: 'private' });
     expect(created, JSON.stringify(created)).toMatchObject({ isError: false });
-    const memoryUrn = (created as { text: string }).text.match(/hrn:mem:[^\s"`)\],]+/)?.[0];
+    const memoryUrn = (created as { text: string }).text.match(/ama:mem:[^\s"`)\],]+/)?.[0];
     expect(memoryUrn, (created as { text: string }).text).toBeTruthy();
     const nodeUrn = `${memoryUrn!.replace('ama:mem:', 'ama:node:')}:first`;
     const node = await toolAnswer(base, tokens.key, 'amalit_create_node', { urn: nodeUrn, name: 'Quokka field notes', content: 'The quokka smiles at the mcp test.' });
@@ -447,7 +447,7 @@ describe('#6899 PR 5: a refused request has the full server\'s answer', () => {
 
   it('a node the caller may not read answers as one that does not exist, on both servers', async () => {
     const memory = await db.memory.findFirst({ where: { name: 'Mcp Mo Memory' } });
-    const bare = memory!.urn!.replace(/^hrn:mem:/, '');
+    const bare = memory!.urn!.replace(/^ama:mem:/, '');
     const urn = `ama:node:${bare}:first`;
     const foreign = await toolAnswer(on.url, tokens.other, 'amalit_get_node', { urn });
     const foreignOnFull = await toolAnswer(fullUrl, tokens.other, 'amalit_get_node', { urn });
@@ -527,7 +527,7 @@ describe('#6899 PR 5: what the run left', () => {
     // Only this server's calls run here: the work through /mcp, the refusals, a session named, a read of every kind of list.
     const made = await toolAnswer(on.url, tokens.key, 'amalit_create_memory', { name: 'Mcp Tables Memory', memoryClass: 'private' });
     expect(made).toMatchObject({ isError: false });
-    const urn = (made as { text: string }).text.match(/hrn:mem:[^\s"`)\],]+/)![0];
+    const urn = (made as { text: string }).text.match(/ama:mem:[^\s"`)\],]+/)![0];
     await toolAnswer(on.url, tokens.key, 'amalit_create_node', { urn: `${urn.replace('ama:mem:', 'ama:node:')}:t`, name: 'T', content: 'tables' });
     await toolAnswer(on.url, tokens.key, 'amalit_find_nodes', { query: 'tables', memoryUrn: urn });
     await toolAnswer(on.url, tokens.key, 'amalit_list_scopes');

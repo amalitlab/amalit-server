@@ -82,7 +82,7 @@ describe('comment tools: a thread through MCP', () => {
 
     const created = await asWriter.callToolText('amalit_create_comment', { targetRef: targetUrn(), body: 'Is this right?', quote: 'The rule' });
     expect(created).toContain('Commented.');
-    expect(created).toContain(`user hrn:user:cmt-writer (you)`);
+    expect(created).toContain(`user ama:user:cmt-writer (you)`);
     expect(created).toContain('OPEN · anchored at r1 (current)');
     expect(created).toContain('  > The rule');
     expect(created).toContain('Next write to it: expectedRevision 1.');
@@ -100,7 +100,7 @@ describe('comment tools: a thread through MCP', () => {
 
     const replied = await asOther.callToolText('amalit_reply_to_comment', { commentRef: rootId, body: 'Yes, see the spec.' });
     expect(replied).toContain(`reply in thread ${rootId}`);
-    expect(replied).toContain('user hrn:user:cmt-other (you)');
+    expect(replied).toContain('user ama:user:cmt-other (you)');
 
     const edited = await asWriter.callToolText('amalit_edit_comment', { commentRef: rootId, body: 'Is this still right?', expectedRevision: 1 });
     expect(edited).toContain('Is this still right?');
@@ -108,7 +108,7 @@ describe('comment tools: a thread through MCP', () => {
 
     // Any writer may resolve, not only the author.
     const resolved = await asOther.callToolText('amalit_resolve_comment_thread', { commentRef: rootId, expectedRevision: 2 });
-    expect(resolved).toContain('RESOLVED by user hrn:user:cmt-other');
+    expect(resolved).toContain('RESOLVED by user ama:user:cmt-other');
 
     const listed = await asWriter.callToolText('amalit_list_comments', { targetRef: targetUrn() });
     expect(listed).toContain(`Feedback on ${targetUrn()} (The rule, now r1): threads 1–1 of 1.`);
@@ -379,7 +379,7 @@ describe('comment tools over HTTP: a worker session the CLI started (GraphQL), p
     };
 
     const created = await call('amalit_create_comment', { targetRef: `ama:node:cmtmcp.example:team-shared:plan`, body: 'From Iris' });
-    expect(created).toContain('worker Iris (hrn:worker:cmtmcp.example:team:iris) (you)');
+    expect(created).toContain('worker Iris (ama:worker:cmtmcp.example:team:iris) (you)');
 
     const meta = await db.commentMeta.findFirstOrThrow({ where: { targetNodeId: appTarget.id }, include: { node: { select: { createdBy: true, createdByWorkerId: true } } } });
     expect(meta.authorKey).toBe(`w:${iris.id}`);

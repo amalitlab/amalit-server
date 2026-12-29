@@ -145,7 +145,7 @@ describe('resolveRegister', () => {
     const prompt = await W.prompt(w, {}, ctx(admin.id));
     expect(prompt).toContain('You are Iris, the engineer.');
     expect(prompt).toContain('## Channels (register)');
-    expect(prompt).toContain(`- team — hrn:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
+    expect(prompt).toContain(`- team — ama:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
     expect(renderDerivedBlocks(null)).toBe('');
     await db.registerEntry.updateMany({ where: { appId: app.id }, data: { deletedAt: new Date() } });
     // #1620: the briefing always ends with the worker's own working-memory line; the register block adds nothing for no rows.
@@ -196,7 +196,7 @@ describe('resolveRegister', () => {
   it('#5236 a plain row is byte-for-byte what it was: the exact block', async () => {
     await db.registerEntry.updateMany({ where: { appId: app.id }, data: { description: 'watch the team channel' } });
     const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) }));
-    expect(block).toBe(`## Channels (register)\n- team \u2014 hrn:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet\n  watch the team channel`);
+    expect(block).toBe(`## Channels (register)\n- team \u2014 ama:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet\n  watch the team channel`);
   });
 
   it('#5236 collapsing adds no cut: a long name and description render whole, and a plain row is unchanged', async () => {

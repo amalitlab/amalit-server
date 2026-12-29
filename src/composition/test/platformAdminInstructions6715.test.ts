@@ -215,7 +215,7 @@ describe('#6715 acceptance 3: Pat reads no node of N\'s or R\'s instructions, an
       // The manager's default-scope call: the same scope rule, and it finds nothing either (see above).
       const mgr = text(await mcp(authOf(agent === agentN ? ana : acmeAdmin)).callTool('amalit_find_nodes', { query: SECRET }));
       expect(mgr, kind).toBe(agent === agentN ? DEFAULT_SCOPE_EMPTY
-        : `scope: global — organization hrn:org:${(await db.organization.findUniqueOrThrow({ where: { id: acme.id }, select: { urn: true } })).urn} (via active-org). Pass scope: "global" for your whole organization, or a scope id / name.\n\nNo nodes found matching "${SECRET}".`);
+        : `scope: global — organization ama:org:${(await db.organization.findUniqueOrThrow({ where: { id: acme.id }, select: { urn: true } })).urn} (via active-org). Pass scope: "global" for your whole organization, or a scope id / name.\n\nNo nodes found matching "${SECRET}".`);
       for (const [who, caller] of platformCallers()) {
         // The exact refusal, as for a parent that is not there: it names neither the child's loc nor its name.
         expect(await listChildren(authOf(caller)), `${kind}, ${who}`).toBe(NODE_HIDDEN);

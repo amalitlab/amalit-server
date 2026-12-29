@@ -90,9 +90,9 @@ describe('#7902 item 7: scopeNoteLine', () => {
     ({ kind: 'scope', source: 'call', label: 'Team', ownerUrn: null, memoryIds: [], droppedCount: 0, ...over }) as SearchScopeResolution;
   it.each([
     [r({}), 'scope: scope "Team" (via call).'],
-    [r({ ownerUrn: 'ama:app:acme.example:app' }), 'scope: scope "Team" (owned by hrn:app:acme.example:app) (via call).'],
-    [r({ kind: 'app', source: 'active-app', label: 'acme.example:app' }), 'scope: app hrn:app:acme.example:app — its attached memories (via active-app).'],
-    [r({ kind: 'global', source: 'active-org', label: 'acme.example' }), 'scope: global — organization hrn:org:acme.example (via active-org).'],
+    [r({ ownerUrn: 'ama:app:acme.example:app' }), 'scope: scope "Team" (owned by ama:app:acme.example:app) (via call).'],
+    [r({ kind: 'app', source: 'active-app', label: 'acme.example:app' }), 'scope: app ama:app:acme.example:app — its attached memories (via active-app).'],
+    [r({ kind: 'global', source: 'active-org', label: 'acme.example' }), 'scope: global — organization ama:org:acme.example (via active-org).'],
     [r({ kind: 'user-owned', source: 'session', label: '' }), 'scope: your user-owned memories (no organization) (via session).'],
   ])('%o', (resolution, start) => {
     const line = scopeNoteLine(resolution);

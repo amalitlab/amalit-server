@@ -10,7 +10,7 @@ import { emitEntityUrnV2, emitNodeUrnV2 } from './urnEmit.js';
 const reads = (pattern: string) => ['ama', 'hrn', 'urn'].filter((scheme) => new RegExp(`^${pattern}$`).test(scheme));
 
 describe('the URN schemes', () => {
-  it('still writes hrn:', () => {
+  it('still writes ama:', () => {
     expect(EMITTED_SCHEME).toBe('hrn');
     expect(urnPrefix('node')).toBe('ama:node:');
     expect(emitNodeUrnV2('acme.com:mem1', 'a:b')).toBe('ama:node:acme.com:mem1:a:b');

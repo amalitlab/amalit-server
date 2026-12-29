@@ -54,7 +54,7 @@ async function seedEdges(order: 'sorted' | 'reversed') {
   await db.edge.createMany({ data: order === 'sorted' ? byLoc : byLoc.reverse() });
 }
 
-const lines = (text: string) => text.split('\n').filter((l) => l.startsWith('  - hrn:node:'));
+const lines = (text: string) => text.split('\n').filter((l) => l.startsWith('  - ama:node:'));
 const endpointOrder = (text: string, side: 'out' | 'in') =>
   lines(text).filter((l) => l.includes(side === 'out' ? ':ord:t:' : ':ord:i:')).map((l) => l.match(/:ord:[ti]:(\w)/)![1]);
 const referencedOrder = (text: string) => [...text.matchAll(/CONTENT-ord:t:(\w)/g)].map((m) => m[1]);

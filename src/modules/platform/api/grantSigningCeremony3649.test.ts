@@ -472,7 +472,7 @@ describe('#3998: signing a secret.reveal grant creates its read client', () => {
       const req = await openRequest(id);
       const p = await prove(req.id, admin);
       expect(p.json.canSign).toBe(true);
-      expect(p.json.view.summary).toMatch(new RegExp(`^Read the value of the secret hrn:secret:\\S+ of ${appUrn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, and ${words}$`));
+      expect(p.json.view.summary).toMatch(new RegExp(`^Read the value of the secret ama:secret:\\S+ of ${appUrn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, and ${words}$`));
     }
   });
 });
@@ -514,7 +514,7 @@ describe('#4855: signing a worker.session.restart grant', () => {
     const req = await openRequest(id);
     const p = await prove(req.id, admin);
     expect(p.json.canSign).toBe(true);
-    const urn = (slug: string) => `ama:worker:${appUrn.replace(/^hrn:app:/, '')}:${slug}`;
+    const urn = (slug: string) => `ama:worker:${appUrn.replace(/^ama:app:/, '')}:${slug}`;
     expect(p.json.view.summary).toBe(`End a dark open session of any worker among ${urn('gs-kit')}, ${urn('gs-worker')} in ${appUrn} and start that worker again`);
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
@@ -529,7 +529,7 @@ describe('#4855: signing a worker.session.restart grant', () => {
   });
 
   it('a named worker of another App is unsignable: summary null, canSign false', async () => {
-    const otherApp = await db.app.create({ data: { organizationId: orgId, name: 'gs-app2', urn: `${appUrn.replace(/^hrn:app:/, '').split(':')[0]}:gs-app2` } });
+    const otherApp = await db.app.create({ data: { organizationId: orgId, name: 'gs-app2', urn: `${appUrn.replace(/^ama:app:/, '').split(':')[0]}:gs-app2` } });
     const id = await restartGrant(await otherWorker(otherApp.id, 'gs-foreign'));
     const p = await prove((await openRequest(id)).id, admin);
     expect(p.json.view.summary).toBeNull();

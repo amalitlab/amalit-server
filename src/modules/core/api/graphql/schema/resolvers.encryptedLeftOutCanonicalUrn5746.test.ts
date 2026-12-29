@@ -60,7 +60,7 @@ beforeEach(async () => {
 });
 
 describe('#5746 findNodes names left-out memories by the canonical emitted URN', () => {
-  it('a data where: short, v1 and handle-rooted stored forms are named as hrn:mem:…, equal to memory(ref:){urn}', async () => {
+  it('a data where: short, v1 and handle-rooted stored forms are named as ama:mem:…, equal to memory(ref:){urn}', async () => {
     const r = await Q().findNodes({}, { filter: { memoryRefs: [short.id, v1.id, personal.id], where: dataWhere } }, ctx());
     expect((r.degraded ?? '').split(',')).toContain('encrypted_data_left_out');
     expect(sorted(r.encryptedLeftOut)).toEqual(sorted([`ama:mem:${org.urn}:short`, `ama:mem:${org.urn}:legacy`, `ama:mem:${handle}:notes`]));
@@ -89,7 +89,7 @@ describe('#5746 findNodes names left-out memories by the canonical emitted URN',
     const r = await Q().findNodes({}, { filter: { memoryRefs: [short.id, broken.id], where: dataWhere } }, ctx());
     const canonicalShort = await memoryUrnFieldOf(short.id);
     const fallback = r.encryptedLeftOut.find((urn: string) => urn !== canonicalShort);
-    expect(fallback).not.toMatch(/^hrn:mem:/);
+    expect(fallback).not.toMatch(/^ama:mem:/);
     expect(fallback).toBe(broken.urn);
     expect(fallback).toBe(await memoryUrnFieldOf(broken.id));
     expect(sorted(r.encryptedLeftOut)).toEqual(sorted([canonicalShort, broken.urn]));
@@ -118,7 +118,7 @@ describe('#5746 findObjects names the memory by the canonical emitted URN', () =
 
   it('an uncomposable stored identifier is still named, as stored', async () => {
     const r = await Q().findObjects(null, { memoryRef: broken.id, type: 'rec', where: dataWhere }, ctx());
-    expect(r.encryptedLeftOut[0]).not.toMatch(/^hrn:mem:/);
+    expect(r.encryptedLeftOut[0]).not.toMatch(/^ama:mem:/);
     expect(r.encryptedLeftOut).toEqual([broken.urn]);
     expect(r.encryptedLeftOut[0]).toBe(await memoryUrnFieldOf(broken.id));
   });
@@ -132,15 +132,15 @@ describe('#5746 findObjects names the memory by the canonical emitted URN', () =
 });
 
 describe('#5746 MCP projections carry the canonical form', () => {
-  it('amalit_find_objects output names the v1-stored memory as hrn:mem:…', async () => {
+  it('amalit_find_objects output names the v1-stored memory as ama:mem:…', async () => {
     const out = JSON.parse(await createTestableMcpServer(auth()).callToolText('amalit_find_objects', { memoryUrn: `ama:mem:${org.urn}:legacy`, type: 'rec', where: dataWhere }));
     expect(out.encryptedLeftOut).toEqual([`ama:mem:${org.urn}:legacy`]);
   });
 
-  it('amalit_find_nodes note names the memory as hrn:mem:…, not the stored identifier', async () => {
+  it('amalit_find_nodes note names the memory as ama:mem:…, not the stored identifier', async () => {
     const text = await createTestableMcpServer(auth()).callToolText('amalit_find_nodes', { memoryUrn: `ama:mem:${org.urn}:legacy`, query: '*', where: dataWhere });
     expect(text).toContain('[degraded:encrypted_data_left_out]');
-    expect(text).toContain(`so hrn:mem:${org.urn}:legacy was left out of this search`);
+    expect(text).toContain(`so ama:mem:${org.urn}:legacy was left out of this search`);
     expect(text).not.toContain(`${org.urn}::legacy`);
   });
 });

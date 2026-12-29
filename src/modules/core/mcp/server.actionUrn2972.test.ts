@@ -105,9 +105,9 @@ describe('#2972 — Action URN line, batch (amalit_get_nodes)', () => {
       emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`),
       emitNodeUrnV2(teamMemoryUrn, 'register:a:b'),
     ]);
-    expect(text).toContain(`Event code URN: hrn:eventcode:${teamAgent.urn}:${CODE}`);
+    expect(text).toContain(`Event code URN: ama:eventcode:${teamAgent.urn}:${CODE}`);
     // the nested loc gets no line of its own while its node line is present
-    expect(text).not.toContain(`Event code URN: hrn:eventcode:${teamAgent.urn}:a:b`);
+    expect(text).not.toContain(`Event code URN: ama:eventcode:${teamAgent.urn}:a:b`);
     expect(text).toContain(`ama:node:${teamMemoryUrn}:register:a:b`);
     // Scoped to THIS memory (async leak from earlier tests is not ours).
     const ours = warn.mock.calls.filter((c) => String(c[0]).includes(teamMemoryId));

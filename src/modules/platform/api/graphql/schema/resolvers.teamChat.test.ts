@@ -1463,7 +1463,7 @@ describe('teamChatMessages beforeSeq (#1116)', () => {
 describe('#1209 — TeamChatMessage.urn', () => {
   it('the post result and the read page carry the SAME urn, and it resolves to that very node', async () => {
     const posted = await post(ctx(appMember.id), { body: 'address me' });
-    expect(posted.urn).toMatch(/^hrn:node:/);
+    expect(posted.urn).toMatch(/^ama:node:/);
 
     const page = await read(ctx(appMember.id));
     const readBack = page.items.find((m: { nodeId: string }) => m.nodeId === posted.nodeId);

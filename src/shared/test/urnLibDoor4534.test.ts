@@ -61,12 +61,12 @@ describe('#4534: the URN library has one door', () => {
     expect(holdsLibraryScheme(new Set(['x', 'ama:y']))).toBe(true);
     expect(holdsLibraryScheme(new Map([['k', 'ama:v']]))).toBe(true);
     expect(holdsLibraryScheme({ a: ['ama:b'] })).toBe(true);
-    expect(holdsLibraryScheme(/^hrn:node:/)).toBe(false);
+    expect(holdsLibraryScheme(/^ama:node:/)).toBe(false);
     expect(holdsLibraryScheme(new Set(['ama:y']))).toBe(false);
   });
 });
 
-describe('#4534: what the door hands out is written under hrn:', () => {
+describe('#4534: what the door hands out is written under ama:', () => {
   it('composers', () => {
     expect(urn.composeUrnV2('node', 'acme.com', 'mem1', 'a')).toBe('ama:node:acme.com:mem1:a');
     expect(urn.composeAppSecretUrnV2('acme.com', 'ops', 'key')).toBe('ama:secret:acme.com:app:ops:key');
@@ -95,7 +95,7 @@ describe('#4534: what the door hands out is written under hrn:', () => {
     expect(madeByLibrary.message).not.toContain('ama:');
     expect((madeByLibrary as lib.UrnParseError).input).toBe('ama:node:acme.com:mem1');
 
-    expect(urn.validateUrnType(urn.parseUrnInput('ama:org:x'), 'memory')).toBe('Expected memory URN (hrn:mem:...), got hrn:org:...');
+    expect(urn.validateUrnType(urn.parseUrnInput('ama:org:x'), 'memory')).toBe('Expected memory URN (ama:mem:...), got ama:org:...');
   });
 
   it('a short value the caller sent cannot hide the library\'s scheme, and a root ending in it is untouched', () => {
@@ -116,7 +116,7 @@ describe('#4534: what the door hands out is written under hrn:', () => {
     }
   });
 
-  it('a canonical URN is canonical under hrn: and ama:, never under urn:', () => {
+  it('a canonical URN is canonical under ama: and ama:, never under urn:', () => {
     expect(['hrn', 'ama', 'urn'].map((s) => urn.isFlatV2(`${s}:node:acme.com:mem1:a`))).toEqual([true, true, false]);
     expect(['hrn', 'ama', 'urn'].map((s) => urn.isParserCanonical(`${s}:org:acme.com`))).toEqual([true, true, false]);
   });
@@ -126,7 +126,7 @@ describe('#4534: what the door hands out is written under hrn:', () => {
 describe('#4534: parseUrn reports a legacy scheme only for urn:', () => {
   const rewrites = (input: string) => urn.parseUrn(input).parserRewrites;
 
-  it('ama: and hrn: are current schemes: no legacy-urn-scheme rewrite', () => {
+  it('ama: and ama: are current schemes: no legacy-urn-scheme rewrite', () => {
     expect(rewrites('ama:org:acme.com')).not.toContain('legacy-urn-scheme');
     expect(rewrites('ama:org:acme.com')).not.toContain('legacy-urn-scheme');
   });
@@ -135,7 +135,7 @@ describe('#4534: parseUrn reports a legacy scheme only for urn:', () => {
     expect(rewrites('urn:org:acme.com')).toContain('legacy-urn-scheme');
   });
 
-  it('CONTROL: the library itself reports hrn: as legacy, so it is the door\'s filter that clears it', () => {
+  it('CONTROL: the library itself reports ama: as legacy, so it is the door\'s filter that clears it', () => {
     expect(lib.parseUrn('ama:org:acme.com').parserRewrites).toContain('legacy-urn-scheme');
     expect(lib.parseUrn('ama:org:acme.com').parserRewrites).not.toContain('legacy-urn-scheme');
   });

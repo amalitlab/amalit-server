@@ -50,7 +50,7 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
       data: { id: generateId(), memoryId: memory.id, loc: 'name-only', name: 'Name only' },
     });
     const result = await server().callToolText('amalit_validate', { memoryUrn });
-    expect(result).toContain(`[sparse] hrn:node:${orgUrn}:${memoryName}:name-only`);
+    expect(result).toContain(`[sparse] ama:node:${orgUrn}:${memoryName}:name-only`);
     expect(result).toContain('no description, content, or abstract');
   });
 
@@ -80,6 +80,6 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
     await createMemory();
     expect(await db.node.findUniqueOrThrow({ where: { id: root.id } })).toEqual(root);
     const result = await server().callToolText('amalit_validate', { memoryUrn: `ama:mem:${orgUrn}:legacy` });
-    expect(result).toContain(`[sparse] hrn:node:${orgUrn}:legacy:legacy`);
+    expect(result).toContain(`[sparse] ama:node:${orgUrn}:legacy:legacy`);
   });
 });

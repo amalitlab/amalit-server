@@ -85,7 +85,7 @@ async function memberOf(appId: string) {
   await createDbAppMember(db, appId, user.id, 'member');
   return user.id;
 }
-const nodeUrn = (target: string) => `ama:node:${mem[target]!.urn.replace(/^hrn:mem:/, '')}:payroll`;
+const nodeUrn = (target: string) => `ama:node:${mem[target]!.urn.replace(/^ama:mem:/, '')}:payroll`;
 
 async function mcpReads(appId: string, target: string, userId?: string) {
   const text = await mcpFor(appId, userId).callToolText('amalit_get_node', { urn: nodeUrn(target) });

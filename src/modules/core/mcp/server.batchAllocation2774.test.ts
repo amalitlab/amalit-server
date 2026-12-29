@@ -274,7 +274,7 @@ it.each(['pk', 'prefix'] as const)('#2774 preserves first-oversized progress and
   expect(output).toContain('**Large0**');
   expect(output).not.toContain('**Large1**');
   expect(output).not.toContain('**Large2**');
-  expect(output).toMatch(/hrn:node:batch-org:batchmem:oversize:1[\s\S]*hrn:node:batch-org:batchmem:oversize:2/);
+  expect(output).toMatch(/ama:node:batch-org:batchmem:oversize:1[\s\S]*ama:node:batch-org:batchmem:oversize:2/);
 });
 
 

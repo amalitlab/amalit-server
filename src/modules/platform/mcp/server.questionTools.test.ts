@@ -41,7 +41,7 @@ const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userI
 /** The holder's worker session, as the MCP request handler publishes it from a validated binding. */
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId: WORKER, agentId: null, userId: holder.id }, fn);
 const code = (text: string) => /^\[([a-z_]+)\]/.exec(text)?.[1] ?? 'NO_ERROR';
-const urnOf = (text: string) => /(hrn:node:\S+:questions:Q\w+)/.exec(text)?.[1];
+const urnOf = (text: string) => /(ama:node:\S+:questions:Q\w+)/.exec(text)?.[1];
 const revOf = (text: string) => Number(/revision (\d+)/.exec(text)?.[1]);
 const ASK = {
   title: 'Ship the codec now?',
@@ -132,8 +132,8 @@ describe('#4430 the read carries every decision field (Baloo P2)', () => {
     expect(got).toContain('Authorizes: yes');
     expect(got).toContain(`Needed by: ${neededBy}`);
     expect(got).toContain('If no answer in time: We wait a week');
-    expect(got).toContain('Deciders: user hrn:user:q-holder');
-    expect(got).toContain('Blocks: hrn:node:qmcp.example:team-shared:plan');
+    expect(got).toContain('Deciders: user ama:user:q-holder');
+    expect(got).toContain('Blocks: ama:node:qmcp.example:team-shared:plan');
     expect(got).toContain('Sources: https://example.test/thread');
     expect(got).toContain('Specs touched: cor:dmo:140:09');
     expect(got).toContain('Specs that must change: cor:dmo:140:05');
@@ -236,7 +236,7 @@ describe('#4430 the asker\'s pull and withdraw', () => {
     expect(none).toMatch(/^0 of 0/);
   });
 
-  it('#5280: assigneeId still filters (mapped to the GraphQL assigneeRef), by user id or hrn:user URN', async () => {
+  it('#5280: assigneeId still filters (mapped to the GraphQL assigneeRef), by user id or ama:user URN', async () => {
     const { urn } = await workerAsks({ ...ASK, assignee: holder.id });
     const list = (assigneeId: string) => mcp(holder.id).callToolText('amalit_list_questions', { logRef: logId, assigneeId });
     const byId = await list(holder.id);

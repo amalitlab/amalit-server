@@ -174,7 +174,7 @@ describe('GraphQL reads resolve public identity only (#1610)', () => {
       id: worker.id, name: 'Dara', urn: 'ama:worker:attr.example:team:dara',
     });
     expect(await resolvers.Node.createdByAgent(row, {}, ctx)).toMatchObject({
-      id: agent.id, name: 'server-engineer', urn: expect.stringMatching(/^hrn:agent:attr\.example:server-engineer$/),
+      id: agent.id, name: 'server-engineer', urn: expect.stringMatching(/^ama:agent:attr\.example:server-engineer$/),
     });
     expect(await resolvers.Node.updatedByWorker(row, {}, ctx)).toBeNull();
     // A slim parent reads the column from the live row in its own memory only.
@@ -202,8 +202,8 @@ describe('revision and MCP reads (#1610)', () => {
     const n = await runAsActor(W(), () => makeNode('m:1'));
     await runAsActor(A(), () => db.node.update({ where: { id: n.id }, data: { content: 'agent edit' } }));
     expect(await lines('m:1')).toEqual([
-      'Created by: worker Dara (hrn:worker:attr.example:team:dara)',
-      expect.stringMatching(/^Last edited by: agent server-engineer \(hrn:agent:attr\.example:server-engineer\)$/),
+      'Created by: worker Dara (ama:worker:attr.example:team:dara)',
+      expect.stringMatching(/^Last edited by: agent server-engineer \(ama:agent:attr\.example:server-engineer\)$/),
     ]);
     await makeNode('m:2');
     expect(await lines('m:2')).toEqual([]);

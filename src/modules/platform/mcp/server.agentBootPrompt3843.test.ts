@@ -207,7 +207,7 @@ describe('1, 8, 11: served text, parity, no derived blocks, the model', () => {
     expect(bodyOf(t)).toBe(g.data!.agentServedBootPrompt!.text);
     const [l1, l2, l3, blank] = textOf(t).split('\n');
     expect(l1).toBe(`Served boot prompt for Agent ${agentId}: AGENT pointer, revision 1.`);
-    expect(l2).toBe(`Compiled node: hrn:node:bp3843.test:system:${(await db.node.findUniqueOrThrow({ where: { id: agentCompiledId } })).loc}`);
+    expect(l2).toBe(`Compiled node: ama:node:bp3843.test:system:${(await db.node.findUniqueOrThrow({ where: { id: agentCompiledId } })).loc}`);
     expect(l3).toBe('Rendered as a chat or run would be given it: no worker, no derived blocks; session.llmModel = .');
     expect(blank).toBe('');
     // Gabriel BLIND F6: the two decision fields the main selection leaves out.

@@ -643,7 +643,7 @@ describe('shaping and rendering', () => {
       { warning: { code: 'task.create.no-source', text: 'T1' } },
       { warning: { code: 'task.finish.open-children', text: 'T2', register: { state: 'mapped', taskLoc: 'l', taskUrn: 'ama:node:x:l' } } },
     ]);
-    expect(text).toBe('\n\nWarning [task.create.no-source]: T1\nWarning [task.finish.open-children]: T2 → hrn:node:x:l');
+    expect(text).toBe('\n\nWarning [task.create.no-source]: T1\nWarning [task.finish.open-children]: T2 → ama:node:x:l');
     expect(renderTaskWarnings(undefined)).toBe('');
   });
 });

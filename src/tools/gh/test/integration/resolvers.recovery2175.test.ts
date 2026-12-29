@@ -522,7 +522,7 @@ describe('single-node restore', () => {
   it('requires the parent to be restored first', async () => {
     const parent = await node('a'), child = await node('a:b'), leaf = await node('a:b:c');
     await expect(M.restoreNode({}, { nodeRef: child.id }, ctx())).rejects.toMatchObject({
-      message: 'Restore the deleted ancestor hrn:node:recovery2175.example:corpus:a first.',
+      message: 'Restore the deleted ancestor ama:node:recovery2175.example:corpus:a first.',
       extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'ama:node:recovery2175.example:corpus:a' },
     });
     await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a' } });

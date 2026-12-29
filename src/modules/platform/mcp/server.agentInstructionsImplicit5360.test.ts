@@ -100,7 +100,7 @@ describe('#5360 B4: amalit_get_instructions with no agentRef, over the real tran
     expect(text).toContain('Inherited from:');
     // The proof of the implicit path: the Read-through address is in the CHILD's memory, and only the
     // agentId resolved from the session binding (never a named ref) can name it.
-    expect(text).toContain(`Read through: hrn:node:${coderMemoryUrn}:tasks:deploy`);
+    expect(text).toContain(`Read through: ama:node:${coderMemoryUrn}:tasks:deploy`);
   });
 
   it('the same connection with no session presented and no agentRef is refused as GraphQL refuses it', async () => {

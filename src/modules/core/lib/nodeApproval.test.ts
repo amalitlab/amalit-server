@@ -469,7 +469,7 @@ describe('amalit_get_node Approval line (#1591)', () => {
     const n = await node('a:1');
     expect(await getNode('a:1')).toBe('Approval: not approved (r1)');
     const { approval } = await approve(n.id);
-    const record = `r1 by hrn:user:approve-admin at ${approval.approvedAt.toISOString()}`;
+    const record = `r1 by ama:user:approve-admin at ${approval.approvedAt.toISOString()}`;
     expect(await getNode('a:1')).toBe(`Approval: approved ${record}`);
     await edit(n.id, 'changed');
     expect(await getNode('a:1')).toBe(`Approval: not approved (r2; last approved ${record})`);

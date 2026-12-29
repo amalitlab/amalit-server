@@ -95,8 +95,8 @@ function workerUrns(text: string): string[] {
     // design; they are not identifiers, like the `URL:` lines. #3140: only that link span is dropped, so a worker URN
     // printed ELSEWHERE on the same line still counts as an identifier.
     .filter((line) => !/^\s*URL:/.test(line))
-    .map((line) => line.replace(/\]\([^\s)]*\/app\/u\/hrn:worker:[^\s)]+\)/g, ']()'))
-    .flatMap((line) => [...line.matchAll(/hrn:worker:[^\s)]+/g)].map((m) => m[0]));
+    .map((line) => line.replace(/\]\([^\s)]*\/app\/u\/ama:worker:[^\s)]+\)/g, ']()'))
+    .flatMap((line) => [...line.matchAll(/ama:worker:[^\s)]+/g)].map((m) => m[0]));
 }
 
 /**
@@ -118,10 +118,10 @@ describe('#3140 — the workerUrns oracle drops only the link span', () => {
     expect(workerUrns(`— ${link('ama:worker:o:t:anna')} · model`)).toEqual([]);
   });
   it('a bare URN on the same line as a link span is still counted, alone', () => {
-    expect(workerUrns(`— ${link('ama:worker:o:t:anna')} see hrn:worker:o:t:berta`)).toEqual(['ama:worker:o:t:berta']);
+    expect(workerUrns(`— ${link('ama:worker:o:t:anna')} see ama:worker:o:t:berta`)).toEqual(['ama:worker:o:t:berta']);
   });
   it('a URL: line is still excluded and a bare URN line is still counted', () => {
-    expect(workerUrns(`URL: ${PORTAL}/app/u/hrn:worker:o:t:anna\nhrn:worker:o:t:berta`)).toEqual(['ama:worker:o:t:berta']);
+    expect(workerUrns(`URL: ${PORTAL}/app/u/ama:worker:o:t:anna\nhrn:worker:o:t:berta`)).toEqual(['ama:worker:o:t:berta']);
   });
 });
 

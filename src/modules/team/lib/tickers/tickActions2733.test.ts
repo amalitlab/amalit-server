@@ -156,7 +156,7 @@ it.each([['UNKNOWN', { code: 'tick.shared', state: 'UNKNOWN' as const }], ['none
 
 it('the MAPPED, UNMAPPED and UNRESOLVED texts are unchanged (#4999)', () => {
   const t = (action: object) => renderTickText({ reasons: [{ kind: 'TICK' as const, tickerId: 'a', k: 1, action }], channels: [], unread: 0, unreadMentions: 0, exempt: false } as never, new Map([['a', { name: 'Shared' }]]));
-  expect(t({ code: 'tick.shared', state: 'MAPPED', taskUrn: 'ama:node:example.org:role:tasks:on-tick' })).toBe('tick Shared: run hrn:node:example.org:role:tasks:on-tick');
+  expect(t({ code: 'tick.shared', state: 'MAPPED', taskUrn: 'ama:node:example.org:role:tasks:on-tick' })).toBe('tick Shared: run ama:node:example.org:role:tasks:on-tick');
   expect(t({ code: 'tick.shared', state: 'UNMAPPED' })).toBe('tick Shared: no task is mapped for tick.shared');
   expect(t({ code: 'tick.shared', state: 'UNRESOLVED', taskLoc: 'tasks:x' })).toBe('tick Shared: no task found at tasks:x for tick.shared');
 });

@@ -82,7 +82,7 @@ describe('#2458 changeWorkerAgent: the change', () => {
   it('moves agent and role, keeps name/slug/URN, and the old URN still resolves', async () => {
     const before = await row();
     const urn = await W.urn(worker, {}, ctx());
-    expect(urn).toMatch(/^hrn:worker:/);
+    expect(urn).toMatch(/^ama:worker:/);
     await change();
     const after = await row();
     expect(after).toMatchObject({ agentId: newAgent.id, role: 'specs-engineer', name: before.name, slug: before.slug, appId: before.appId });

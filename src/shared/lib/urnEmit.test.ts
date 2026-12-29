@@ -56,7 +56,7 @@ describe('urnEmit (v2 emission)', () => {
   });
 
   describe('bestEffortFlatNodeUrn (catch-path fallback)', () => {
-    it('produces a single-colon hrn:node: URN for a simple stored memory urn', () => {
+    it('produces a single-colon ama:node: URN for a simple stored memory urn', () => {
       expect(bestEffortFlatNodeUrn('node', 'acme.com:mmdata', 'review:sort')).toBe(
         'ama:node:acme.com:mmdata:review:sort',
       );
@@ -94,11 +94,11 @@ describe('urnEmit (v2 emission)', () => {
     // On a render path that composes a URN per edge neighbour, one such row used
     // to fail the whole response with an error that blamed the CALLER's URN.
     it.each([['trailing', 'review:'], ['leading', ':review'], ['doubled', 'review::orphan']])(
-      'does not throw on a %s-colon stored loc, and still returns an hrn:node: URN',
+      'does not throw on a %s-colon stored loc, and still returns an ama:node: URN',
       (_label, loc) => {
         vi.spyOn(console, 'warn').mockImplementation(() => {});
         expect(() => emitNodeUrnV2('acme.com:mmdata', loc)).toThrow(); // strict still rejects
-        expect(safeNodeUrnV2('acme.com:mmdata', loc)).toMatch(/^hrn:node:acme\.com:mmdata:/);
+        expect(safeNodeUrnV2('acme.com:mmdata', loc)).toMatch(/^ama:node:acme\.com:mmdata:/);
       },
     );
 

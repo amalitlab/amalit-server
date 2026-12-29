@@ -93,7 +93,7 @@ describe('#3878 AgentTask.urn: computed, all lower case', () => {
     expect(block).toMatch(/\n {4}urn: String\n/);
   });
 
-  it('emits hrn:agenttask:<root>:<app-slug>:<handle> with the handle in lower case, for AT0 and a nested handle', async () => {
+  it('emits ama:agenttask:<root>:<app-slug>:<handle> with the handle in lower case, for AT0 and a nested handle', async () => {
     const { at0, nested, loose } = await seed();
     expect(await urnOf(at0)).toBe(`ama:agenttask:${org.urn}:x:at0`);
     expect(await urnOf(nested)).toBe(`ama:agenttask:${org.urn}:x:at1.1`);
@@ -275,7 +275,7 @@ describe('#3878 a legacy App urn, and the hint texts\' placeholder spelling', ()
     try { await Q.agentTask({}, { ref: 'AT0.1' }, as(alice)); } catch (err) { e = err as GraphQLError; }
     expect(e?.extensions?.code).toBe('TASK_HANDLE_QUALIFY');
     expect(e?.message).toContain('ama:agenttask:<app-urn>:at<number>');
-    expect(typeDefs).not.toMatch(/hrn:agenttask:<app-urn>:AT/);
+    expect(typeDefs).not.toMatch(/ama:agenttask:<app-urn>:AT/);
   });
 });
 
@@ -283,7 +283,7 @@ describe('#3878 MCP task read carries the URN', () => {
   it('renderTask prints a urn line with the emitted URN', async () => {
     const { nested } = await seed();
     const text = await renderTask(nested, as(alice));
-    expect(text).toContain(`  urn: hrn:agenttask:${org.urn}:x:at1.1`);
+    expect(text).toContain(`  urn: ama:agenttask:${org.urn}:x:at1.1`);
   });
 
   it('omits the urn line when the App urn cannot compose the fixed-arity URN, and the read still renders', async () => {

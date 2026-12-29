@@ -233,11 +233,11 @@ describe('#2223 constant query count', () => {
 });
 
 describe('#2223 MCP rendering', () => {
-  it('renders the holder as @handle (hrn:user:handle), with the name only when present', async () => {
+  it('renders the holder as @handle (ama:user:handle), with the name only when present', async () => {
     const withName = renderRosterEntry({ ...(await entry('Anne', coMember.id)), heldBy: { id: hal.id, handle: hal.handle, name: 'Hal Holder' } }, new Date());
-    expect(withName).toContain(`held by @${hal.handle} (hrn:user:${hal.handle}) Hal Holder`);
+    expect(withName).toContain(`held by @${hal.handle} (ama:user:${hal.handle}) Hal Holder`);
     const noName = renderRosterEntry({ ...(await entry('Anne', mia.id)), heldBy: { id: hal.id, handle: hal.handle, name: null } }, new Date());
-    expect(noName).toContain(`held by @${hal.handle} (hrn:user:${hal.handle})`);
+    expect(noName).toContain(`held by @${hal.handle} (ama:user:${hal.handle})`);
     expect(noName).not.toContain('Hal Holder');
     expect(renderRosterEntry(await entry('Kit'), new Date())).not.toContain('held by');
   });

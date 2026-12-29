@@ -30,7 +30,7 @@ const move = (n: { id: string }, to: string, _memory: { urn: string } = mem, cro
   resolvers.Mutation.moveNode(null, { sourceRef: n.id, targetUrn: nodeUrn(crossTo ?? mem, to) }, ctx());
 const edgeNow = (id: string) => db.edge.findUniqueOrThrow({ where: { id } });
 const aliases = (id: string) => db.urnAlias.findMany({ where: { entityType: 'EDGE' as never, entityId: id }, orderBy: { urn: 'asc' } });
-const bare = (urn: string) => urn.replace(/^hrn:edge:/, '');
+const bare = (urn: string) => urn.replace(/^ama:edge:/, '');
 
 beforeEach(async () => {
   await cleanDb(db);

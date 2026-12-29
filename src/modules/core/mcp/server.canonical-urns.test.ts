@@ -165,7 +165,7 @@ describe('spec 027: MCP surface URN canonical-form audit', () => {
       it('does not flag a bare "::" that is not part of a URN literal', () => {
         // e.g. prose saying "legacy :: forms still resolve", and the internal
         // `${memId}::${loc}` dedup key — neither teaches a URN shape.
-        expect(findV1UrnLiterals('Legacy hrn:memory: and :: forms still resolve.')).toHaveLength(0);
+        expect(findV1UrnLiterals('Legacy ama:memory: and :: forms still resolve.')).toHaveLength(0);
         expect(findV1UrnLiterals('const k = `${memId}::${loc}`;')).toHaveLength(0);
       });
 
@@ -179,7 +179,7 @@ describe('spec 027: MCP surface URN canonical-form audit', () => {
 
     it('shape templates do not teach the v1 "::" form', () => {
       // The placeholder templates in tool description text (e.g.
-      // "fully qualified (hrn:node:<root>:<memory>:<loc>)") are what a caller
+      // "fully qualified (ama:node:<root>:<memory>:<loc>)") are what a caller
       // copies, so they must teach v2. `org::memory::loc` was the v1 template.
       expect(nonCommentSource).not.toMatch(/\borg::memory(::loc)?\b/);
       expect(nonCommentSource).not.toMatch(/<org>::<memory>/);

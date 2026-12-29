@@ -214,7 +214,7 @@ describe('#6153 an organization with zero Apps uses memory', () => {
     await mcp(O, { jsonrpc: '2.0', method: 'notifications/initialized' }, session);
 
     const whoami = await tool(O, session, 'amalit_whoami', {});
-    expect(whoami).toContain('signed in as: @mo-owner — orgs: hrn:org:memonly.example (Memory Only Co)');
+    expect(whoami).toContain('signed in as: @mo-owner — orgs: ama:org:memonly.example (Memory Only Co)');
     expect(whoami).toContain('You have no open sessions.');
     const memories = await tool(O, session, 'amalit_list_memories', {});
     for (const urn of ['ama:mem:memonly.example:docs', 'ama:mem:memonly.example:notes', 'ama:mem:mo-owner:mine']) expect(memories).toContain(urn);

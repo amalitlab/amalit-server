@@ -96,7 +96,7 @@ describe('#3659 k. the read line, the same on both tools', () => {
       { sessionId: `vt-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
     );
     expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'ama:node:vtm-org:scratch:doc' })))
-      .toBe('Validation tasks: hrn:node:vtm-org:pub:pub-validate @ revision 1');
+      .toBe('Validation tasks: ama:node:vtm-org:pub:pub-validate @ revision 1');
   });
 
   it('an inherited read prints no line, for a caller who could read the base too', async () => {

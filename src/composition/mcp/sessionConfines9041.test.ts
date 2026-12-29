@@ -61,7 +61,7 @@ async function appAMemory(memoryClass: 'personal' | 'private') {
   let commentUrn: string | null = null;
   if (memoryClass === 'personal') {
     const text = await none.callToolText('amalit_create_comment', { targetRef: urn, body: 'comment-sentinel' });
-    commentUrn = /(hrn:node:\S+)/.exec(text)?.[1] ?? null;
+    commentUrn = /(ama:node:\S+)/.exec(text)?.[1] ?? null;
     expect(commentUrn, text).not.toBeNull();
   }
   await none.callToolText('amalit_create_scope', { name: 'lens-9041', memoryUrns: [memUrn], organizationRef: org.id });
