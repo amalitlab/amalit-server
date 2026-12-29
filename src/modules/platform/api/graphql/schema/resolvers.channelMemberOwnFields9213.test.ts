@@ -69,7 +69,7 @@ beforeEach(async () => {
 
 describe('#9213 Channel.members: a member read position and notify are the member\'s own', () => {
   beforeEach(async () => {
-    // #9247 (#9244): a person who can only read the host memory cannot join; a writer adds them (canPost false).
+    // A person who can only read the host memory cannot join; a writer adds them (canPost false).
     await M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(owner.id));
     await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
     await db.channelMember.updateMany({ where: { userId: reader.id }, data: { lastSeenSeq: 4, notify: 'MENTIONS' } });
@@ -152,7 +152,7 @@ describe('#9213 every mutation answer that returns a membership', () => {
     expect(await view(row, ctx(writer.id))).toEqual({ notify: 'NONE', lastSeenSeq: 9 });
   });
 
-  // #9247 (#9244): joining needs write access, so the joiner in these cases is the writer.
+  // Joining needs write access, so the joiner in these cases is the writer.
   it('joinChannel: the joiner sees both on their own row', async () => {
     const row = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
     expect(await view(row, ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
