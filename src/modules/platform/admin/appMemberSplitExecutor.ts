@@ -32,8 +32,17 @@ export interface SplitGroupInput {
   /** Internal object-store capability, never accepted from public requests. */
   objects?:SplitObjectStore;
 }
+/**
+ * The apply is one transaction per person: a failed split changes nothing and nobody reads a half-split home. The application is
+ * stopped during a run (the runbook), so a long transaction blocks nobody extra. Measured on the maps (#9266): see the runbook.
+ */
+export const SPLIT_APPLY_TIMEOUT_MS=600_000;
+/** The preview's estimate of the apply's cost per node: above the measured 10 to 15 ms with the lookups as maps (#9266), so it errs high. */
+const SPLIT_APPLY_MS_PER_NODE=50;
 export interface SplitApplyInput extends SplitGroupInput {
   expectedProofHash:string;
+  /** The transaction's time limit; a test lowers it. Default SPLIT_APPLY_TIMEOUT_MS. */
+  timeoutMs?:number;
   /** Fault-injection/observation hook for the offline operator; never a public request input. */
   onStage?:(stage:'locked'|'destinations'|'moved'|'promoted',tx:Prisma.TransactionClient)=>void|Promise<void>;
 }
@@ -239,7 +248,12 @@ async function collect(tx:Tx,input:SplitGroupInput){
 
 /** Offline metadata-only output. Read-only preview decrypts only with explicitly supplied verified keys. */
 export async function previewMemberSplitGroup(db:PrismaClient,input:SplitGroupInput){
-  return db.$transaction(async tx=>({manifest:(await collect(tx,input)).manifest}),{isolationLevel:'RepeatableRead',timeout:30_000});
+  return db.$transaction(async tx=>{
+    const {manifest}=await collect(tx,input);
+    // The apply's cost grows with the node count and the preview does not run it: say how large it is and whether it is likely to hit the limit.
+    const nodes=manifest.nodes.length,estimatedApplySeconds=Math.ceil(nodes*SPLIT_APPLY_MS_PER_NODE/1000),applyTimeoutSeconds=SPLIT_APPLY_TIMEOUT_MS/1000;
+    return {manifest,sizing:{nodes,estimatedApplySeconds,applyTimeoutSeconds,mayExceedTimeout:estimatedApplySeconds>applyTimeoutSeconds}};
+  },{isolationLevel:'RepeatableRead',timeout:30_000});
 }
 
 /**
@@ -481,7 +495,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         await tx.nodeRevision.update({where:{id:revision.id},data:{content:fields.content}});
       }
     }
-    for(const s of state.sessions)if(sourceById.has(s.memoryId))await tx.session.update({where:{id:s.id},data:{memoryId:destinations.get(s.appId!)!.id}});
+    for(const s of state.sessions)if(s.memoryId!==null && sourceById.has(s.memoryId))await tx.session.update({where:{id:s.id},data:{memoryId:destinations.get(s.appId!)!.id}});
     const destinationKeys=new Map<string,EncryptionKey>();
     for(const [appId,t] of destinations)if(t.isEncrypted)destinationKeys.set(t.id,(input.keys?.get(t.id)??input.keys?.get(`app:${appId}`))!);
     await resyncDerivedIncludesForNodes(tx,m.nodes.map(n=>n.nodeId),destinationKeys);
@@ -515,7 +529,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const snapshot=await resultSnapshot(tx,resultIds);
     await tx.appMemberSplitRun.create({data:{id:generateId(),ownerUserId:input.ownerUserId,proofHash:m.proofHash,manifest:{...m,...result,resultIds,historyCapture,inputProofHash:splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)})} as unknown as Prisma.InputJsonValue,resultHash:splitRowSetHash(snapshot)}});
     return result;
-  },{isolationLevel:'ReadCommitted',timeout:60_000,maxWait:1000});
+  },{isolationLevel:'ReadCommitted',timeout:input.timeoutMs??SPLIT_APPLY_TIMEOUT_MS,maxWait:1000});
 }
 async function resultSnapshot(tx:Tx,ids:string[]){
   const memories=await tx.memory.findMany({where:{id:{in:ids}}});
