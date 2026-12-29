@@ -55,7 +55,10 @@ describe('#8928 a merge keeps the target\'s identity', () => {
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: signedUp.id });
 
     expect(await stateOf(signedUp.id)).toEqual(target);
+    // The merge ran: the source's handle is gone (a merged-… placeholder) and its principal is released.
     const after = await stateOf(source.id);
+    expect(after.handle).toMatch(/^merged-/);
+    expect((await db.principal.findUniqueOrThrow({ where: { id: after.principalId! } })).status).toBe('released');
     expect(after.identityId).toBeNull();
     expect(after.receipt).toBeNull();
     expect(fake.nameState(target.handle!)).toBe('active');

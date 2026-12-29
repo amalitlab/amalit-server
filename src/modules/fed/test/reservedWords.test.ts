@@ -16,7 +16,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { authNeeds } from '../../auth/needs.js';
 import {
   checkRootAvailable, FIXED_ROOT_NAMES, isLocallyReservedRoot, mintPrincipal, mintTemporaryPrincipal, RESERVED_ROOT_NAMES,
-  RootNameTakenError,
+  RootNameInvalidError, RootNameTakenError,
 } from '../../auth/lib/principal/mintPrincipal.js';
 import { reserveRootClaim, withClaimedRoot } from '../../auth/lib/registry/claimedRoot.js';
 import { setRegistryClientForTests } from '../lib/registryClient.js';
@@ -26,7 +26,10 @@ const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
 
 /** The fake has no "free a word" operation; an operator freeing a word removes its row, which is what this does. */
-const freeAtRegistry = (word: string) => (fake as unknown as { names: Map<string, unknown> }).names.delete(word);
+const freeAtRegistry = (word: string) => {
+  // Fails loudly if the fake's internals change: a delete that finds no row frees nothing.
+  expect((fake as unknown as { names: Map<string, unknown> }).names.delete(word), `the fake held ${word}`).toBe(true);
+};
 
 async function enterRegistryMode(): Promise<void> {
   const { privateJwk, kid } = await fake.addServer({ id: 'eu' });
@@ -107,14 +110,18 @@ describe('#8928 in registry mode the registry\'s list decides', () => {
     expect(await db.principal.count({ where: { name: 'hadron', kind: 'org' } })).toBe(1);
   });
 
-  it('with `server` freed at the fake registry, minting it is still refused', async () => {
+  it('with `server` freed at the fake registry, minting it is still refused, by the pool and by the claim', async () => {
     // The operator's row goes. (The fake, like `@amalit/urn-lib-js`, still answers the five fixed roots as reserved, so the
     // refusal asserted here is the pool's own, with no registry call.)
     freeAtRegistry('server');
+    // The pool's own refusal: these never ask the registry.
     expect(await checkRootAvailable(db, 'server')).toBe('taken');
     await expect(mintPrincipal(db, { kind: 'org', name: 'server' })).rejects.toBeInstanceOf(RootNameTakenError);
-    expect(await db.principal.count({ where: { name: 'server' } })).toBe(0);
     expect(fake.calls()).toEqual([]);
+    // And the whole claim: refused, nothing minted, nothing left active at the registry.
+    await expect(claimOrgRoot('server')).rejects.toSatisfy((e) => e instanceof RootNameTakenError || e instanceof RootNameInvalidError);
+    expect(await db.principal.count({ where: { name: 'server' } })).toBe(0);
+    expect(fake.nameState('server')).not.toBe('active');
   });
 });
 
@@ -151,6 +158,10 @@ describe.each(MODES)('#8928 in both modes: $mode', ({ mode, enter }) => {
   it('a `tmp-` root is refused as a claim; the server\'s own temporary handle still mints', async () => {
     expect(await checkRootAvailable(db, 'tmp-pick')).toBe('taken');
     await expect(mintPrincipal(db, { kind: 'user', name: 'tmp-pick' })).rejects.toBeInstanceOf(RootNameTakenError);
+    // A claim, the issue's case: refused in both modes (by the registry or by the pool), with nothing minted.
+    await expect(claimOrgRoot('tmp-pick')).rejects.toSatisfy((e) => e instanceof RootNameTakenError || e instanceof RootNameInvalidError);
+    expect(await db.principal.count({ where: { name: 'tmp-pick' } })).toBe(0);
+    if (mode === 'registry') expect(fake.nameState('tmp-pick')).not.toBe('active');
     await expect(mintTemporaryPrincipal(db, { kind: 'user', name: 'tmp-own-8928' })).resolves.toMatchObject({ id: expect.any(String) });
   });
 });

@@ -45,8 +45,13 @@ const MODES = [
   },
 ] as const;
 
+// `@amalit/urn-lib-js` refuses the word as reserved, before any write or registry call.
+const EXPECTED_REFUSAL = { name: 'UrnParseError', code: null, reservedWord: true };
 const ctxFor = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const failureOf = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { return e as Error; } return null; };
+const failureOf = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { return e as Error & { extensions?: Record<string, unknown> }; } return null; };
+/** What a refusal is, so that only the validation refusal passes, not some other error on the way. */
+const kindOf = (err: (Error & { extensions?: Record<string, unknown> }) | null) =>
+  err && { name: err.constructor.name, code: err.extensions?.code ?? null, reservedWord: /reserved/i.test(err.message) };
 
 describe.each(MODES)('#8928 `ama` at the doors: $mode', ({ mode, enter }) => {
   beforeEach(async () => {
@@ -56,7 +61,11 @@ describe.each(MODES)('#8928 `ama` at the doors: $mode', ({ mode, enter }) => {
 
   it('createOrganization with the slug `ama` is refused, creates nothing, and calls no registry', async () => {
     const owner = await db.user.create({ data: { id: generateId(), handle: 'owner8928', roles: ['READER'] } });
-    expect(await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'Ama', urn: 'ama' }, ctxFor(owner.id)))).not.toBeNull();
+    // The control: the same caller and context create an ordinary org.
+    await resolvers.Mutation.createOrganization({}, { name: 'Fine', urn: 'fine8928.test' }, ctxFor(owner.id));
+    expect(await db.organization.count({ where: { urn: 'fine8928.test' } })).toBe(1);
+    expect(kindOf(await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'Ama', urn: 'ama' }, ctxFor(owner.id)))))
+      .toEqual(EXPECTED_REFUSAL);
     expect(await db.organization.count({ where: { urn: 'ama' } })).toBe(0);
     expect(await db.principal.count({ where: { name: 'ama' } })).toBe(0);
     expect(fake.calls()).toEqual([]);
@@ -64,8 +73,11 @@ describe.each(MODES)('#8928 `ama` at the doors: $mode', ({ mode, enter }) => {
 
   it('a handle change to `ama` is refused, keeps the handle, and calls no registry', async () => {
     const user = await db.user.create({ data: { id: generateId(), handle: 'holder8928', roles: ['READER'] } });
-    expect(await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle: 'ama' }, ctxFor(user.id)))).not.toBeNull();
+    expect(kindOf(await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle: 'ama' }, ctxFor(user.id))))).toEqual(EXPECTED_REFUSAL);
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('holder8928');
+    // The control: the same caller and context change the handle to an ordinary one.
+    await resolvers.Mutation.updateMyProfile({}, { handle: 'fine8928' }, ctxFor(user.id));
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('fine8928');
     expect(await db.principal.count({ where: { name: 'ama' } })).toBe(0);
     expect(fake.calls()).toEqual([]);
   });
