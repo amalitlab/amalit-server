@@ -281,7 +281,8 @@ describe('#8888: joining needs write access to the host memory', () => {
       let planted: { id: string } | null = null;
       const answer = await joinWith(racedDb({
         beforeCreate: async () => {
-          planted = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, active: false, removedAt: new Date(), removedBy: owner.id } });
+          // A removal ends a row and leaves `active` as it was (#9212: `active = false` on a returning row is a pause, kept).
+          planted = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, removedAt: new Date(), removedBy: owner.id } });
         },
       }));
       expect(answer).toMatchObject({ id: planted!.id, removedAt: null, active: true, canPost: true });
@@ -292,7 +293,8 @@ describe('#8888: joining needs write access to the host memory', () => {
       let planted: { id: string } | null = null;
       const client = racedDb({
         beforeCreate: async () => {
-          planted = await db.channelMember.create({ data: { channelId: pc.id, workerId: workerA.id, active: false, removedAt: new Date(), removedBy: owner.id } });
+          // The row a read mark makes (#8887): ended with no remover, cannot post, notify NONE, no pause record. Not a pause (#9212).
+          planted = await db.channelMember.create({ data: { channelId: pc.id, workerId: workerA.id, active: false, canPost: false, notify: 'NONE', removedAt: new Date() } });
         },
       });
       const answer = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id, { db: client }));
