@@ -142,4 +142,30 @@ describe('#8921 registry settings', () => {
       expect(activeRegistryConfig(env)).not.toBeNull();
     });
   });
+
+  // #9316: one shared object holds the private keys; a caller that changed it would change every later answer.
+  describe('#9316 activeRegistryConfig answers a frozen object', () => {
+    it('the settings, the keyring, each key and its private JWK are frozen, and a caller that changes one changes nothing', () => {
+      const a = activeRegistryConfig(full())!;
+      expect(Object.isFrozen(a)).toBe(true);
+      expect(Object.isFrozen(a.keys)).toBe(true);
+      expect(Object.isFrozen(a.keys[0])).toBe(true);
+      expect(Object.isFrozen(a.keys[0].privateJwk)).toBe(true);
+      const d = a.keys[0].privateJwk.d;
+      expect(() => { (a as { url: string }).url = 'https://evil.example'; }).toThrow(TypeError);
+      expect(() => { (a.keys[0].privateJwk as { d: string }).d = 'x'; }).toThrow(TypeError);
+      expect(() => { (a.keys as unknown[]).push({}); }).toThrow(TypeError);
+      const next = activeRegistryConfig(full())!;
+      expect(next).toBe(a);
+      expect(next.url).toBe('https://registry.example');
+      expect(next.keys[0].privateJwk.d).toBe(d);
+      expect(next.keys).toHaveLength(1);
+    });
+
+    it('readRegistryConfig still answers a fresh object each time, so the script and the tests may change their own', () => {
+      const a = readRegistryConfig(full())!;
+      expect(readRegistryConfig(full())).not.toBe(a);
+      expect(Object.isFrozen(a)).toBe(false);
+    });
+  });
 });

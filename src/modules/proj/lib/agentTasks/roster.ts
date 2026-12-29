@@ -38,7 +38,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { teamPlacement } from '../../../platform/lib/workerTeamChoice.js';
 import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
 import type { AvailabilityRecord, WorkerAvailabilityView } from './availability.js';
-import { loadWorkerWorkStates, type WorkerWorkState } from './matcher.js';
+import { loadWorkerWorkStates, workerTier, type WorkerWorkState } from './matcher.js';
 import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { WAKE_BUDGET_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
@@ -168,13 +168,46 @@ function ownUnavailable(w: WorkerWorkState): { reason: string | null; until: Dat
 
 /** The roster of one App's workers that are not retired, by name, at `now`. */
 export async function loadTeamRoster(db: Db, appId: string, now: Date): Promise<RosterEntry[]> {
+  return (await loadTeamRosterWithCapacity(db, appId, now)).entries;
+}
+
+/** The roster and its free-by-tier count, from the same read (#9337): the count adds no statement. */
+export async function loadTeamRosterWithCapacity(db: Db, appId: string, now: Date): Promise<{ entries: RosterEntry[]; freeByTier: FreeByTierRow[] }> {
   // #4271: inside the roster's read transaction every liveness read shares one App-wide fold at `now`.
   return withSharedWorkerActivity(db as Prisma.TransactionClient, appId, now, () => readTeamRoster(db, appId, now));
 }
 
-async function readTeamRoster(db: Db, appId: string, now: Date): Promise<RosterEntry[]> {
+/** One row of {@link countFreeByTier}: the tier (null: no model reported, or one the platform cannot place), workers free now, workers in all. */
+export type FreeByTierRow = { tier: ModelTier | null; free: number; total: number };
+
+/** The rows in the order they are returned: low, mid, high, then the null tier. */
+const FREE_BY_TIER_ORDER: ReadonlyArray<ModelTier | null> = ['low', 'mid', 'high', null];
+
+/**
+ * #9337 (slice C of #2252; hrn:node:hadronmemory.com:specs:cor:agt:060:04, Proposed) — workers free now and in all, per
+ * model tier, a pure function over the matcher's work states.
+ *
+ * The tier is the matcher's own `workerTier` (a bound worker's binding model; an unbound one's last-used model, or its host
+ * assignment's while the record is empty, via `unboundRunView`), so a worker with no bound session can count under a tier
+ * its own roster row does not show. It is counted from the states, not from the finished {@link RosterEntry} rows, which no
+ * longer carry the models. A worker no live host can launch has no assigned model, so it counts under null and is never
+ * free (`free` is the state's own). A task's own run settings (`launchTier`) are not passed: the count is of the workers,
+ * not of a launch. Every row is returned, zero or not.
+ */
+export function countFreeByTier(states: ReadonlyArray<Pick<WorkerWorkState, 'bound' | 'bindingModel' | 'assignedModels' | 'free'>>): FreeByTierRow[] {
+  const rows = new Map(FREE_BY_TIER_ORDER.map((tier) => [tier, { tier, free: 0, total: 0 }]));
+  for (const s of states) {
+    const row = rows.get(workerTier({ bound: s.bound, bindingModel: s.bindingModel, assignedModels: s.assignedModels }))!;
+    row.total += 1;
+    if (s.free) row.free += 1;
+  }
+  return FREE_BY_TIER_ORDER.map((tier) => rows.get(tier)!);
+}
+
+async function readTeamRoster(db: Db, appId: string, now: Date): Promise<{ entries: RosterEntry[]; freeByTier: FreeByTierRow[] }> {
   const states = await loadWorkerWorkStates(db, appId, now);
-  if (states.length === 0) return [];
+  const freeByTier = countFreeByTier(states);
+  if (states.length === 0) return { entries: [], freeByTier };
   const [inputs, woken, structure] = await Promise.all([
     // A parent assigned to a PERSON still has worker-owned children whose end is
     // that worker's move (#1831), so person-assigned parents are read too.
@@ -212,7 +245,7 @@ async function readTeamRoster(db: Db, appId: string, now: Date): Promise<RosterE
     if (id) byWorker.set(id, [...(byWorker.get(id) ?? []), i]);
   }
 
-  return states
+  const entries = states
     .map((w): RosterEntry => {
       const mine = byWorker.get(w.id) ?? [];
       const startedIds = mine.filter((i) => i.task.status === 'started').map((i) => i.task.id);
@@ -269,4 +302,5 @@ async function readTeamRoster(db: Db, appId: string, now: Date): Promise<RosterE
       const nb = b.name.toLowerCase();
       return na < nb ? -1 : na > nb ? 1 : a.workerId < b.workerId ? -1 : 1;
     });
+  return { entries, freeByTier };
 }
