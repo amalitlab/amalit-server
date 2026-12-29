@@ -12,6 +12,7 @@ import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
+import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 let owner: string, source: string, a: string, b: string, root: string, child: string;
@@ -276,6 +277,29 @@ it.each([false,true])('copies R203 shared files into independent per-App rows an
  const final=decryptStorageKey(copied.storageKey,encrypted?(mapping.appId===a?aKey:bKey):null);
  bytes.set(final,Buffer.from('drift'));
  await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_COMPLETED_OBJECT_DRIFT');
+});
+
+// #7852: a reference stored before the server wrote `ama:` is `hrn:`; the apply rewrites it to the copy's URN as it does an `ama:` one.
+it.each(['ama','hrn'])('rewrites a %s: file reference in the moved node to the copy\'s URN on apply',async(scheme)=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'rewrite.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const oldUrn=`${scheme}:asset:${origin.urn}:assets:${asset.id}`;
+ for(const n of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:n.id},data:{data:{asset:{id:asset.id}},content:`File ${oldUrn}`}});
+ const bytes=new Map<string,Buffer>([[asset.storageKey,Buffer.from('data')]]);
+ const objects={
+  digest:async(key:string)=>{const body=bytes.get(key);return body?{sha256:createHash('sha256').update(body).digest('hex'),size:body.length}:null;},
+  copy:async(from:string,to:string)=>{bytes.set(to,Buffer.from(bytes.get(from)!));},
+  remove:async(key:string)=>{bytes.delete(key);},
+ };
+ const input={ownerUserId:owner,proofs,objects};
+ const p=await previewMemberSplitGroup(db,input);
+ expect(p.manifest.blockers).toEqual([]);
+ const result=await applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash});
+ const node=await db.node.findUniqueOrThrow({where:{id:child}});
+ const copy=await db.asset.findFirstOrThrow({where:{memoryId:node.memoryId,id:{in:result.assetCopies.map(c=>c.destinationAssetId)}}});
+ const target=await db.memory.findUniqueOrThrow({where:{id:node.memoryId}});
+ expect(node.content).toBe(`File ${emitAssetUrnV2(target.urn,copy.id)}`);
+ expect(node.content).not.toContain(asset.id);
 });
 
 it('carries a comment thread and its captured history with the target App',async()=>{
