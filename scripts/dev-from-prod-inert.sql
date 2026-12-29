@@ -73,8 +73,9 @@ BEGIN
     ELSIF r.a = 'random' THEN
       EXECUTE format('UPDATE public.%I SET %I = replace(gen_random_uuid()::text || gen_random_uuid()::text, ''-'', '''') WHERE %I IS NOT NULL', r.t, r.c, r.c);
     ELSIF r.a = 'strip-url' THEN
-      -- An address keeps its scheme, host and path: the user-info part (up to the last @ of the authority), the query and the fragment go.
-      EXECUTE format('UPDATE public.%I SET %I = regexp_replace(regexp_replace(%I, ''^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@'', ''\1''), ''[?#].*$'', '''') WHERE %I IS NOT NULL', r.t, r.c, r.c, r.c);
+      -- An address keeps its scheme, host and path: the user-info part (before the @ of the authority, which a /, ? or # ends), the query and
+      -- the fragment go. A key carried IN THE PATH stays (documented as still unsafe).
+      EXECUTE format('UPDATE public.%I SET %I = regexp_replace(regexp_replace(%I, ''^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@'', ''\1''), ''[?#].*$'', '''') WHERE %I IS NOT NULL', r.t, r.c, r.c, r.c);
     ELSIF r.a = 'empty-array' THEN
       EXECUTE format('UPDATE public.%I SET %I = ''{}'' WHERE %I IS NOT NULL', r.t, r.c, r.c);
     ELSE

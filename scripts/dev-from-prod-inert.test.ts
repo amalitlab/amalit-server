@@ -114,7 +114,7 @@ const clean = async () => {
   await cleanDb(db);
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-    for (const t of [...LEFT_OUT, 'agent_webhooks', 'email_verification_tokens', 'stamp_signing_keys', 'home_assistant_instances', 'pending_setups', 'resend_senders', 'passkey_registration_notices', 'exchange_connections', 'mcp_servers', 'ai_service_configs', 'secrets', 'memories', 'user_invitations', 'pending_login_states', 'memory_licenses', 'mcp_servers', 'webfetch_poll_bindings', 'hadron_server', 'home_assistant_instances']) {
+    for (const t of [...LEFT_OUT, 'agent_webhooks', 'email_verification_tokens', 'stamp_signing_keys', 'home_assistant_instances', 'pending_setups', 'resend_senders', 'passkey_registration_notices', 'exchange_connections', 'mcp_servers', 'ai_service_configs', 'secrets', 'memories', 'user_invitations', 'pending_login_states', 'memory_licenses', 'webfetch_poll_bindings', 'hadron_server']) {
       await tx.$executeRawUnsafe(`DELETE FROM ${t}`);
     }
   });
@@ -205,8 +205,10 @@ describe('the inert step', () => {
     const bad = runInert(listFile('ai_service_configs\tapi_key_encrypted\tscramble\twhy'));
     expect(bad.status).not.toBe(0);
     expect(bad.stderr).toContain('unknown action or no reason');
-    const noReason = runInert(listFile('ai_service_configs\tapi_key_encrypted\tnull\t '));
+    const ownList = readFileSync('scripts/dev-from-prod-credential-columns.tsv', 'utf8').trimEnd().split('\n');
+    const noReason = runInert(listFile(...ownList.map((l) => (l.startsWith('ai_service_configs\tapi_key_encrypted\t') ? 'ai_service_configs\tapi_key_encrypted\tnull\t ' : l))));
     expect(noReason.status).not.toBe(0);
+    expect(noReason.stderr).toContain('unknown action or no reason');
     expect(await one('ai_service_configs', 'api_key_encrypted')).toBe(PROD_VALUE);
     // A list that names a column the copy lacks (a copy older than this checkout) is skipped, and the rest still runs.
     const own = readFileSync('scripts/dev-from-prod-credential-columns.tsv', 'utf8');
@@ -232,8 +234,12 @@ describe('the inert step', () => {
 
   it('strips a user-info part that holds odd characters, and a query or fragment on a bare host', async () => {
     const odd: Array<[string, string]> = [
-      ['https://u:p#x@host.test/p', 'https://host.test/p'],
+      ['https://u:p#x@host.test/p', 'https://u:p'], // a # ends the authority: the host is "u"; the rest is a fragment
       ['http://tok@host.test:8080/a@b?k=v', 'http://host.test:8080/a@b'],
+      ['https://host.test?e=a@b.test', 'https://host.test'],
+      ['https://host.test#a@b', 'https://host.test'],
+      ['user:pw@host.test/x', 'host.test/x'],
+      ['//user:pw@host.test/x', '//host.test/x'],
       ['https://host.test?key=SECRET', 'https://host.test'],
       ['https://host.test#frag', 'https://host.test'],
       ['host.test/path?key=SECRET', 'host.test/path'],
@@ -248,6 +254,23 @@ describe('the inert step', () => {
     await seed('secrets', { owner_type: 'app', value_encrypted: null });
     expect(runInert().status).toBe(0);
     expect(await one('secrets', 'value_encrypted')).toBeNull();
+  });
+
+  it('stops on a token column that only looks like a count (the count exclusion is anchored)', async () => {
+    await db.$executeRawUnsafe('ALTER TABLE ai_service_configs ADD COLUMN access_tokens text');
+    try {
+      const r = runInert();
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain('ai_service_configs.access_tokens');
+    } finally { await db.$executeRawUnsafe('ALTER TABLE ai_service_configs DROP COLUMN access_tokens'); }
+  });
+
+  it('leaves a NULL address and a NULL licence array alone', async () => {
+    await seed('mcp_servers', { url: 'https://plain.test/a' });
+    await seed('memory_licenses', { license_keys: null });
+    expect(runInert().status).toBe(0);
+    expect(await one('mcp_servers', 'url')).toBe('https://plain.test/a');
+    expect(await one('memory_licenses', 'license_keys')).toBeNull();
   });
 
   it('stops on a credential-like column on neither list, and changes nothing', async () => {

@@ -260,7 +260,8 @@ its name rule reach.
 - **Left-out tables.** `secret_app_keys`, `secret_versions`, `secret_change_requests` and `secret_root_check` must come back empty, or the run stops.
 - **When the copy is dropped.** Any exit between the restore and the end of the inert step drops it. A hard kill (`SIGKILL`) skips the
   trap: drop `$TARGET_DB` by hand. The triggers of the listed tables fire during the step, as they do for any update.
-- **Still unsafe.** The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
+- **Still unsafe.** A key carried in the PATH of an address (a hook address, a bot token, a hosted tool's secret segment) stays: `strip-url`
+  keeps scheme, host and path. Free-form Json stays too. The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
   mail or call web addresses with the developer's own settings. Treat it as production-classified.
 - **Manual check of the drop** (the shell path has no automated test): point `PROD_DATABASE_URL` at a scratch database with the schema, add
   a column such as `ALTER TABLE ai_service_configs ADD COLUMN extra_token text` to it, and run the script; it must stop on that column,
