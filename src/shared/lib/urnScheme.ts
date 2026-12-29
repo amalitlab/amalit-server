@@ -72,6 +72,17 @@ export const inPinScheme = (urn: string): string => {
   return other === undefined ? urn : `${PIN_SCHEME}${urn.slice(other.length)}`;
 };
 
+/**
+ * `urn` under every current scheme, the one the server writes first (`ama:asset:x` → `ama:asset:x`, `hrn:asset:x`). For code
+ * that looks for a URN it knows in text a person or an older server stored: a stored URN keeps the scheme it was written
+ * under (#7852), so a search by the emitted spelling alone misses every reference stored before the switch.
+ */
+export const inEachCurrentScheme = (urn: string): string[] => {
+  const colon = urn.indexOf(':');
+  const emitted = inEmittedScheme(urn);
+  return [emitted, ...CURRENT_SCHEMES.filter((scheme) => scheme !== EMITTED_SCHEME).map((scheme) => `${scheme}${emitted.slice(colon)}`)];
+};
+
 /** What a URN of `type` that the server writes starts with, both colons included. */
 export const urnPrefix = (type: string): string => `${EMITTED_SCHEME}:${type}:`;
 

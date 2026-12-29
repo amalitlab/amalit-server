@@ -482,6 +482,21 @@ it('includes content-only file references in R203 copying and foreign-reference 
  expect(JSON.stringify(blocked)).not.toContain('Foreign content sentinel');
 });
 
+// #7852: the server writes `ama:` now, while a reference stored before is `hrn:`; the census and the rewrite find both spellings.
+it.each(['ama','hrn'])('finds a foreign file reference spelled %s: in the census',async(scheme)=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:`scheme-${scheme}.bin`,mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const urn=`${scheme}:asset:${origin.urn}:assets:${asset.id}`;
+ const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
+ await db.node.updateMany({where:{id:{in:[child,note.id]}},data:{content:`File ${urn}`}});
+ const objects={digest:async()=>({sha256:'a'.repeat(64),size:4}),copy:async()=>{},remove:async()=>{}};
+ const other=await db.user.create({data:{handle:`outside-${generateId()}`}});
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:private`,class:'private',userId:other.id,ownerUserId:other.id}});
+ const ref=await db.node.create({data:{memoryId:foreign.id,loc:'reference',name:'reference',content:`Foreign ${urn}`}});
+ const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects});
+ expect(blocked.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[ref.id]});
+});
+
 it('refuses a destination App where the owner is no longer a participant even though the Agent stays licensed',async()=>{
  await db.appMember.deleteMany({where:{appId:b,userId:owner}});
  expect(await db.appAgent.count({where:{appId:b}})).toBe(1);
