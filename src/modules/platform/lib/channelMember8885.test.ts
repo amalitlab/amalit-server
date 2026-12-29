@@ -112,7 +112,8 @@ describe('#8885 the row: one participant, one row per participant per Channel', 
       WHERE tgrelid = 'channel_members'::regclass AND tgname = 'worker_reference_fence_1162' AND NOT tgisinternal`;
     expect(rows).toHaveLength(1);
     // tgargs holds each argument followed by a NUL, which `escape` prints as \000.
-    expect(rows[0].args.split('\\000').filter(Boolean)).toEqual(['w:$.worker_id']);
+    // #9212 adds paused_by_worker_id (channel-member-pause-invariants.sql re-creates the fence with both).
+    expect(rows[0].args.split('\\000').filter(Boolean)).toEqual(['w:$.worker_id', 'w:$.paused_by_worker_id']);
   });
 });
 
