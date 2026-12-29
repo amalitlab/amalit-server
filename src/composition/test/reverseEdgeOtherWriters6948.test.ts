@@ -31,7 +31,7 @@ const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
   return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
-const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
+const short = (urn: string) => urn.replace(/^(?:ama|hrn):mem:/, '');
 const edgeUrnOf = (loc: string, mem = memoryUrn) => `ama:edge:${short(mem)}:${loc}`;
 const nodeUrnOf = (loc: string, mem = memoryUrn) => `ama:node:${short(mem)}:${loc}`;
 const node = async (loc: string, mem = memoryId) => (await M.createNode({}, { input: { memoryRef: mem, loc, name: loc } }, await ownerCtx())).id as string;

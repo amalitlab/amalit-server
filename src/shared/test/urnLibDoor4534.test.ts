@@ -102,6 +102,13 @@ describe('#4534: what the door hands out is written under ama:', () => {
     expect(urn.validateUrnType(urn.parseUrnInput('hrn:org:x'), 'memory')).toBe('Expected memory URN (ama:mem:...), got ama:org:...');
   });
 
+  it('an hrn: value the caller sent keeps its own spelling where the message echoes it (#7852)', () => {
+    const echoed = thrown(() => urn.assertFullyQualifiedUrn('hrn:mem:x', 'memory'));
+    expect(echoed).toBeInstanceOf(lib.UrnNotQualifiedError);
+    expect(echoed.message).toContain('"hrn:mem:x"');
+    expect(echoed.message.replaceAll('"hrn:mem:x"', '')).not.toContain('hrn:');
+  });
+
   it('a short value the caller sent cannot hide the library\'s scheme, and a root ending in it is untouched', () => {
     for (const atom of ['a', 'm', 'ma', 'am', 'ama', ':', '"', 'ama:']) {
       const notQualified = thrown(() => urn.assertFullyQualifiedUrn(atom, 'memory'));

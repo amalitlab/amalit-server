@@ -8,7 +8,7 @@ const M = resolvers.Mutation as any;
 let memory: { id: string; urn: string };
 let userId: string;
 const context = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
-const urn = (loc: string) => `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const urn = (loc: string) => `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 beforeEach(async () => {
   await cleanDb(db);
   userId = (await db.user.create({ data: { githubId: 3580, githubUsername: 'plan3580', roles: ['ADMIN'] } })).id;

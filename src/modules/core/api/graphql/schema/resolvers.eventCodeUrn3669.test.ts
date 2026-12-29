@@ -1,11 +1,11 @@
 /**
- * hadron-server#3669 — `ama:action` becomes `ama:eventcode` (ruling 0240 point 12; old links name nothing,
+ * hadron-server#3669 — `hrn:action` becomes `hrn:eventcode` (ruling 0240 point 12; old links name nothing,
  * ruling 0251; hrn:node:hadronmemory.com:specs:cor:urn:010:01, hrn:node:hadronmemory.com:specs:cor:agt:110).
  *
  * The CHECKED gate (Xanthos, 2026-11-26) decided the names: `resolveUrn` answers `kind: "eventcode"`;
  * `eventCodeUrn` is added on `Node` and on `ActionRegisterIndexEntry`, and `actionUrn` stays on both as a
  * `@deprecated` alias returning the same `ama:eventcode` value, so an installed CLI or portal that still selects
- * it keeps working. Its added acceptance, pinned here red first: `resolveUrn` on an old `ama:action:…` of a real
+ * it keeps working. Its added acceptance, pinned here red first: `resolveUrn` on an old `hrn:action:…` of a real
  * entry returns null (never an error naming the type), and `actionUrn` equals `eventCodeUrn` on both types.
  *
  * The URNs below are spelled by hand on purpose: these pins state the contract, so they must not go through the
@@ -39,7 +39,7 @@ let team: { id: string; urn: string; memoryId: string };
 let entry: { id: string };
 
 const eventCodeUrn = () => `ama:eventcode:${team.urn}:${CODE}`;
-const oldActionUrn = () => `ama:action:${team.urn}:${CODE}`;
+const oldActionUrn = () => `hrn:action:${team.urn}:${CODE}`;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -70,6 +70,12 @@ describe('#3669 resolveUrn: the eventcode arm, and old action links name nothing
 
   it('an old hrn:action link of the same real entry returns null, not the entry and not an error (ruling 0251)', async () => {
     const res = await gql('query($u: String!) { resolveUrn(urn: $u) { kind id } }', ctx(admin.id), { u: oldActionUrn() });
+    expect(res.errors).toBeUndefined();
+    expect(res.data).toEqual({ resolveUrn: null });
+  });
+
+  it('the same old link under ama: (#7852) names nothing either', async () => {
+    const res = await gql('query($u: String!) { resolveUrn(urn: $u) { kind id } }', ctx(admin.id), { u: oldActionUrn().replace(/^hrn:/, 'ama:') });
     expect(res.errors).toBeUndefined();
     expect(res.data).toEqual({ resolveUrn: null });
   });

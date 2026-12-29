@@ -13,8 +13,7 @@
 // too (`EMITTED_SCHEME`), so a wrapper no longer changes what the library writes; it still turns a `hrn:` the library
 // reports into the server's scheme and reads `hrn:` input (`inLibraryScheme`). Every export that writes a scheme stays
 // wrapped here: a URN it returns, a URN field of what it returns and the text of an error it throws come back under
-// the scheme the server writes. A wrapped error
-// keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
+// the scheme the server writes. A wrapped error keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
 // library exports is either wrapped or listed in `WRITES_NO_SCHEME`; the door test fails on one that is neither.
 import * as lib from '@amalit/urn-lib-js';
 import { EMITTED_SCHEME, hasCurrentScheme, inEmittedScheme } from './urnScheme.js';

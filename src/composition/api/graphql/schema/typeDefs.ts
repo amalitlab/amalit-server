@@ -603,7 +603,7 @@ const restTypeDefs = `#graphql
   type GlobalSearchHit {
     entityType: SearchEntityType!
     id: ID!
-    "#3950: for an agentTask, the URN AgentTask.urn serves (hrn:agenttask:<root>:<app-slug>:<handle>, handle in lower case), null only when its App's urn cannot compose one; matched as a case-insensitive, separator-agnostic substring (hrn:node:hadronmemory.com:specs:cor:api:050:01)."
+    "#3950: for an agentTask, the URN AgentTask.urn serves (ama:agenttask:<root>:<app-slug>:<handle>, handle in lower case), null only when its App's urn cannot compose one; matched as a case-insensitive, separator-agnostic substring (hrn:node:hadronmemory.com:specs:cor:api:050:01)."
     urn: String
     name: String
     description: String
@@ -15321,13 +15321,13 @@ const restTypeDefs = `#graphql
     number within each parent down to it (hrn:node:hadronmemory.com:specs:cor:agt:050:01). "AT0" is the reserved
     project "No project": a task made with no project is AT0.<n>. An alias for the id, which stays canonical; every
     task operation that takes a task id also takes the handle. Immutable: parentage is fixed at creation. A person who
-    belongs to several Apps qualifies it with the task's urn, hrn:agenttask:<app-urn>:at3.405, where the App URN is the
+    belongs to several Apps qualifies it with the task's urn, ama:agenttask:<app-urn>:at3.405, where the App URN is the
     App's urn (as written; only the handle is read in either case). The handle is not the number of any GitHub issue the task's source names.
     """
     handle: String!
     """
-    #3878: this task's URN, hrn:agenttask:<root>:<app-slug>:<handle>, for example
-    hrn:agenttask:hadronmemory.com:hadron-dev-team:at3.405 (hrn:node:hadronmemory.com:specs:cor:urn:010:01). Computed
+    #3878: this task's URN, ama:agenttask:<root>:<app-slug>:<handle>, for example
+    ama:agenttask:hadronmemory.com:hadron-dev-team:at3.405 (hrn:node:hadronmemory.com:specs:cor:urn:010:01). Computed
     when read from the App's current urn and the handle, never stored; emitted with the handle in lower case, while
     the handle field and every display keep AT3.405. Query.resolveUrn reads the handle in either case (the App part is matched as written, by reference), behind this task's
     own read gate, and an old App spelling still resolves after the App is renamed. Null only when the App's urn
@@ -15471,7 +15471,7 @@ const restTypeDefs = `#graphql
     PULL_REQUEST
     "A node URN (hrn:node:...)."
     NODE
-    "An agent-task URN (hrn:agenttask:<root>:<app-slug>:<task id or handle>), never a bare handle."
+    "An agent-task URN (ama:agenttask:<root>:<app-slug>:<task id or handle>), never a bare handle."
     TASK
     "An absolute http or https URL."
     URL

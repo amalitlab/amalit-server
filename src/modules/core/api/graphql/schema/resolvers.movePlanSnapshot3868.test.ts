@@ -8,7 +8,7 @@ const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };
 let userId: string;
-const nodeUrn = (memUrn: string, loc: string) => `ama:node:${memUrn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memUrn: string, loc: string) => `ama:node:${memUrn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 
 /** A db whose first $transaction renames both memories right AFTER it commits: the window between the plan snapshot and the response. */
 function renamingDb(): Context['db'] {

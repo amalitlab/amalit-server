@@ -19,17 +19,17 @@ beforeEach(async () => {
   memory = (await createDbOrgAndGraph(db, { orgName: 'plan3424', graphName: 'plan', visibility: 'PUBLIC' })).graph;
 });
 afterEach(() => vi.restoreAllMocks());
-const targetUrn = (loc: string) => `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const targetUrn = (loc: string) => `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 describe('planNodeMove #3424', () => {
   it('lists stable IDs and rebased URNs in loc order without changing rows or revisions', async () => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     const child = await createDbNode(db, { memoryId: memory.id, loc: 'a:b' });
     const before = await db.node.findMany({ where: { memoryId: memory.id }, orderBy: { id: 'asc' } });
     const revisions = await db.nodeRevision.count();
-    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:z` }, context());
+    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z` }, context());
     expect(plan.nodes).toEqual([
-      { id: root.id, currentUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:a`, newUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:z` },
-      { id: child.id, currentUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:a:b`, newUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:z:b` },
+      { id: root.id, currentUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:a`, newUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z` },
+      { id: child.id, currentUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:a:b`, newUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z:b` },
     ]);
     expect(plan.totalCount).toBe(2);
     expect(plan.truncated).toBe(false);
@@ -42,7 +42,7 @@ describe('planNodeMove #3424', () => {
   it('discloses a bounded result with the full count', async () => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     await createDbNode(db, { memoryId: memory.id, loc: 'a:b' });
-    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:z`, limit: 1 }, context());
+    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z`, limit: 1 }, context());
     expect(plan.nodes).toHaveLength(1);
     expect(plan.totalCount).toBe(2);
     expect(plan.truncated).toBe(true);
@@ -50,7 +50,7 @@ describe('planNodeMove #3424', () => {
   it.each(['a:b', 'taken'])('raises the real move refusal for %s without revisions', async target => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     await createDbNode(db, { memoryId: memory.id, loc: 'taken' });
-    const args = { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^hrn:mem:/, '')}:${target}` };
+    const args = { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${target}` };
     const revisions = await db.nodeRevision.count();
     const moveError = await M.moveNode(null, args, context()).catch((e: unknown) => e);
     expect(moveError.extensions.code).toBe(target === 'a:b' ? 'BAD_USER_INPUT' : 'NODE_ALREADY_EXISTS');

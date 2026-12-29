@@ -450,8 +450,8 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
     // 'hadronmemory.com::dev'). Only what ships in an error template counts.
     const serverTs = stripComments(readServerSources());
     expect(serverTs).toContain("'hadronmemory.com:dev'");
-    // The error template's example is prose and still spells the pre-rename scheme; both are read (#7852 changes what is written).
-    expect(serverTs).toMatch(/'(?:ama|hrn):mem:hadronmemory\.com:dev'/);
+    expect(serverTs).toContain("'ama:mem:hadronmemory.com:dev'");
+    expect(serverTs).not.toContain("'hrn:mem:hadronmemory.com:dev'");
     // Negative: the v1 `::` form must not come back in an error template.
     // (v1 stays accepted on INPUT forever — this is about what we tell the
     // caller to write, not what we parse.)

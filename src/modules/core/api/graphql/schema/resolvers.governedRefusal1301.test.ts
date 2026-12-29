@@ -192,7 +192,7 @@ describe('callers whose refused operation no node-write route performs (@codex, 
     const t = await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:src', name: 's', content: 'x', isRunnable: true } }, ctx());
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
 
-    const r = await refusal(M.cloneNode({}, { sourceRef: t.id, targetUrn: `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:copy` }, ctx()));
+    const r = await refusal(M.cloneNode({}, { sourceRef: t.id, targetUrn: `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:tasks:copy` }, ctx()));
 
     expect(r.code).toBe('ROLE_GOVERNED');
     expect(r.ext.mcpDoor).toBeNull();
@@ -202,7 +202,7 @@ describe('callers whose refused operation no node-write route performs (@codex, 
   it('MCP amalit_create_node on a LIVE governed loc offers no create door: it would hit NODE_LOC_CONFLICT', async () => {
     const t = await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:live', name: 'l', content: 'x', isRunnable: true } }, ctx());
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    const urn = `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:live`;
+    const urn = `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:tasks:live`;
     // Platform ADMIN, as the #1201 MCP tests drive it: the MCP write gate is
     // not what this case is about, only the refusal's route guidance.
     const text = await createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never).callToolText(
@@ -220,7 +220,7 @@ describe('MCP advertises a door only when it could replay the refused call (@cod
   const adminMcp = () => createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never);
   const taskUrn = async (loc: string) => {
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    return `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+    return `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
   };
 
   it('every field the check calls replayable is a parameter of every door tool', () => {
@@ -297,7 +297,7 @@ describe('kind signals are door-specific (@copilot + @codex, PR #1305 round 5)',
   it('MCP: editing a live task while setting a role names no door; the control (content only) still does', async () => {
     await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:sig', name: 's', content: 'x', isRunnable: true } }, ctx());
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    const urn = `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:sig`;
+    const urn = `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:tasks:sig`;
     const mcp = createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never);
 
     const withRole = await mcp.callToolText('amalit_update_node', { urn, role: 'note' });
@@ -316,7 +316,7 @@ describe('MCP create over a TOMBSTONE offers no door (@codex, PR #1305 round 6)'
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     const text = await createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never).callToolText(
       'amalit_create_node',
-      { urn: `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:res`, name: 'again', isRunnable: true },
+      { urn: `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:tasks:res`, name: 'again', isRunnable: true },
     );
     expect(text).toMatch(/role_governed/);
     expect(text).not.toContain('amalit_create_task');
@@ -326,7 +326,7 @@ describe('MCP create over a TOMBSTONE offers no door (@codex, PR #1305 round 6)'
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     const text = await createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never).callToolText(
       'amalit_create_node',
-      { urn: `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:fresh`, name: 'n', content: 'x', isRunnable: true },
+      { urn: `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:tasks:fresh`, name: 'n', content: 'x', isRunnable: true },
     );
     expect(text).toContain('Over MCP, use amalit_create_task');
   });
@@ -344,7 +344,7 @@ describe('an MCP data merge DELEGATED to GraphQL keeps its MCP origin (@codex, P
   const mcp = () => createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never);
   const urnOf = async (loc: string) => {
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    return `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+    return `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
   };
 
   it('a task: names the MCP door, which takes the whole data object', async () => {
@@ -367,7 +367,7 @@ describe('an MCP door tool delegating to GraphQL keeps its MCP origin (@codex, P
   const reviewUrn = async () => {
     await M.createReviewNode({}, { input: { memoryRef: memoryId, loc: 'checks:r', name: 'r', content: 'x', role: 'review' } }, ctx());
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    return `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:checks:r`;
+    return `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:checks:r`;
   };
 
   it('amalit_update_task on a REVIEW names amalit_update_review, the door that can take the call', async () => {
