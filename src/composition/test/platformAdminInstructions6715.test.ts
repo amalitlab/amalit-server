@@ -545,7 +545,7 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     expect([...large.out].filter((id) => special.includes(id))).toEqual([patOwned.id]);
     expect(many.every((id) => large.out.has(id))).toBe(true);
     // The listing takes its labels from it: R read-only, every ordinary row read-write.
-    const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', {}));
+    const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', { limit: 200 }));
     const lineOf = async (memoryId: string) => { const urn = await memUrnOf(memoryId); return listed.split('\n').find((l) => l.includes(`**${urn}**`)); };
     for (const id of many) expect(await lineOf(id), id).toMatch(/\(read-write\)$/);
     expect(await lineOf(agentR.systemMemoryId)).toMatch(/\(read-only\)$/);

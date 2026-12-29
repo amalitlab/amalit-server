@@ -176,7 +176,8 @@ export async function resolveUserAppsWithMeta(
       userId,
       app: { is: { deletedAt: null, uninstalledAt: null } },
     },
-    orderBy: { createdAt: 'asc' },
+    // #9340: the App id breaks a tie of the membership date, so a paged walk is stable.
+    orderBy: [{ createdAt: 'asc' }, { appId: 'asc' }],
     select: {
       role: true,
       app: {
