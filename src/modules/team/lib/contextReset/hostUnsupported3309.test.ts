@@ -116,7 +116,7 @@ describe('settled operation sweep uses the same phase boundary', () => {
     } });
     expect(await sweepContextResets(db)).toBe(1);
     const expected = phase === 'requested' ? 'HOST_UNSUPPORTED'
-      : phase === 'stop-granted' || phase === 'agent-stopped' ? 'RELAUNCH_UNVERIFIED' : 'REPORT_TIMEOUT';
+      : phase === 'stop-granted' || phase === 'agent-stopped' ? 'RELAUNCH_UNVERIFIED' : phase === 'cleared' ? 'CLEAR_UNVERIFIED' : 'REPORT_TIMEOUT';
     expect(await reset(s)).toMatchObject({ phase: 'failed', reason: expected });
     expect(await db.agentTeamEvent.count({ where: { taskId: s.taskId, type: CONTEXT_RESET_FAILED_EVENT } })).toBe(1);
   });
