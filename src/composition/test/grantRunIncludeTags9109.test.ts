@@ -20,6 +20,9 @@ import { appRunMutations } from '../../modules/platform/api/graphql/schema/resol
 import { mintAppRun } from '../../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunDeps.js';
 import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
+import { userlessRunHoldsMemoryWriteGrant } from '../../modules/platform/lib/grants/writeGrant.js';
+import { writeNodeCore } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { runAuthoring } from '../../modules/platform/lib/runner/runAuthoring.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -248,6 +251,55 @@ describe('#9109: a userless run under a write grant', () => {
     expect((await run).ok).toBe(false);
     expect((await row(w, 'out:p')).content).toBe('Mine, no tag');
     expect(await edgesOf(page.id)).toEqual([]);
+  });
+});
+
+// Jimmy (8170235502, F1): the relaxation is for a run door only. A write that does not judge its own tags (no
+// `includeTagPolicy`, so no `includesJudged`) still meets condition 4: no content write by the grant to a page holding an
+// INCLUDE edge, whatever the new text holds.
+describe('#9109: the grant relaxes condition 4 only for a door that judges the tags', () => {
+  it('the grant check: a page with an INCLUDE edge is refused without includesJudged and covered with it', async () => {
+    const w = await world();
+    const page = await put(w, 'out:p', `Mine ${TAG}`);
+    await holdEdge(w, page.id, w.b.id);
+    await put(w, 'out:q', 'plain');
+    const auth = runContext(db, w.run);
+    expect(await userlessRunHoldsMemoryWriteGrant(db, auth, w.memory.id, { loc: 'out:p', verb: 'update' })).toBe(false);
+    expect(await userlessRunHoldsMemoryWriteGrant(db, auth, w.memory.id, { loc: 'out:p', verb: 'update', includesJudged: true })).toBe(true);
+    // Control: the same check on a page with no INCLUDE edge passes without it, so the edge is what refused above.
+    expect(await userlessRunHoldsMemoryWriteGrant(db, auth, w.memory.id, { loc: 'out:q', verb: 'update' })).toBe(true);
+  });
+
+  const coreUpdate = (w: W, loc: string, content: string) => {
+    const principal = runContext(db, w.run);
+    return settle(writeNodeCore(
+      { memoryId: w.memory.id, loc, content, reason: 'test: a door without includeTagPolicy' } as never,
+      principal,
+      'update',
+      { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runAuthoring(principal, w.run) },
+    ));
+  };
+
+  it.each([
+    ['keeps the held tag', `Rewritten ${TAG}`],
+    ['holds no tag', 'Rewritten, no tag'],
+  ])('a write without includeTagPolicy to a page with an INCLUDE edge is refused when the new text %s', async (_c, content) => {
+    const w = await world();
+    const page = await put(w, 'out:p', `Mine ${TAG}`);
+    await holdEdge(w, page.id, w.b.id);
+    const r = await coreUpdate(w, 'out:p', content);
+    expect(r).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    const after = await row(w, 'out:p');
+    expect(after.content).toBe(`Mine ${TAG}`);
+    expect(after.revSeq).toBe(page.revSeq);
+    expect(await edgesOf(page.id)).toEqual([w.b.id]);
+  });
+
+  it('control: the same write to a page with no INCLUDE edge is accepted', async () => {
+    const w = await world();
+    await put(w, 'out:q', 'plain');
+    expect(await coreUpdate(w, 'out:q', 'Rewritten, no tag')).toMatchObject({ ok: true });
+    expect((await row(w, 'out:q')).content).toBe('Rewritten, no tag');
   });
 });
 
