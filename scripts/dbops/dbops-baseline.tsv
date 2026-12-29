@@ -33,6 +33,8 @@
 #   user anchors take one resolution query. A kind with one anchor sends what it sent before, so no other row moves.
 # #7318 removed what was a repeat: the last-usage-event probe where the session row alone proves the session live
 # (isSessionLiveNow), and ownBatchSession's second read of the session row on its unlocked pass.
+# amalit-server#8887 (#6382 C3b): the register view reads member rows, then the live rules that name them (one read for the members, one for
+# the rules, where one read of the rules was): +1 to +2 on the rows that read the register (chat read, wake poll, delivery batches, acknowledgement).
 request	caller	step	ops	per_worker
 node get (small)	platform-admin	ResolveUrn	10	-
 node get (small)	platform-admin	LiveRevisions (urn)	37	-
@@ -72,16 +74,16 @@ chat read	platform-admin	TeamChatReadPage	20	-
 chat read	member	TeamChatReadHead	35	-
 chat read	member	TeamChatReadPage	35	-
 chat read	member-session	TeamChatReadHead	48	-
-chat read	member-session	TeamChatReadPage	116	-
+chat read	member-session	TeamChatReadPage	117	-
 event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
 event read	member-session	AgentTeamEventsPage	13	-
 team roster	platform-admin	TeamRoster	61	-
 team roster	member	TeamRoster	63	-
 team roster	member-session	TeamRoster	66	-
-wake poll	host-key	DueWakes	193	0.1
-wake poll	member-session	DueWakes	121	0.1
-delivery-batch read	host-key	DeliveryBatches	114	-
-delivery-batch read	member-session	DeliveryBatches	103	-
-acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-
-acknowledgement	member-session	AcknowledgeDeliveryBatches	98	-
+wake poll	host-key	DueWakes	195	0.1
+wake poll	member-session	DueWakes	123	0.1
+delivery-batch read	host-key	DeliveryBatches	116	-
+delivery-batch read	member-session	DeliveryBatches	105	-
+acknowledgement	host-key	AcknowledgeDeliveryBatches	48	-
+acknowledgement	member-session	AcknowledgeDeliveryBatches	100	-

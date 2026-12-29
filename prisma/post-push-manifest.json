@@ -1390,6 +1390,24 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "channel_member_add",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_after_rule_change",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_from_rules",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "channel_member_mark_from_read_state",
       "kind": "function",
       "file": "channel-member-marks-invariants.sql",
@@ -1399,6 +1417,30 @@
       "name": "channel_member_mark_trigger_8886",
       "kind": "function",
       "file": "channel-member-marks-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_org_of_app",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_register_trigger_8887",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_resync_worker",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_rule_workers",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3727,6 +3769,12 @@
       "name": "post_limit_episodes.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "post-limit-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "register_entries.channel_member_register_8887",
+      "kind": "trigger",
+      "file": "channel-member-register-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
