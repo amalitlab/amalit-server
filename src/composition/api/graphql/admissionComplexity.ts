@@ -114,7 +114,7 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'PublicOrganization.publicAgentsPage',
   // #5061 (#2212 A4b): pageArgs on the AppKey host-use page (pinned in resolvers.hostUsesPage5061.test.ts).
   'AppKey.hostUsesPage',
-  // #9342 (#2213 S6): pageArgs on a node's edge pages and a comment thread's reply page (pinned in resolvers.nodeEdgePages9342.test.ts).
+  // #9342 (#2213 S6): pageArgs on a node's edge pages and a comment thread's reply page (listed in the inventory pin of admissionComplexity.test.ts).
   'Node.outgoingEdgesPage',
   'Node.incomingEdgesPage',
   'CommentThread.repliesPage',
