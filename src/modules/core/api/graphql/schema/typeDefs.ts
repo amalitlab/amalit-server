@@ -4644,7 +4644,7 @@ export const coreTypeDefs = `#graphql
 
     # Memory management (org ADMIN)
     """
-    Create a free-standing memory. orgRef accepts an organization's ID or URN.
+    Create a free-standing memory. orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     With orgRef, the default is knowledge-class with ORGANIZATION visibility;
     knowledge/group creation requires the org's memory.create grant. Omitting
     orgRef (or passing null) creates a user-owned memory in the authenticated

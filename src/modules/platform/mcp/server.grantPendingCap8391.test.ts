@@ -92,12 +92,16 @@ type Requester =
  * EXCLUSIVE lock on `grants` until the transaction ends. That is safe only because each test file runs in its own cloned database and
  * its tests run one after another (no `test.concurrent`, no second connection writing grants while a seed runs). The boundary pins below
  * use a second connection but seed first and never seed while it is open.
- */
-/**
+ *
  * #9289: `chk_grants_shape` needs `withdrawn_at = revoked_at`, and both are millisecond columns, so the two values of a withdrawn row come from
- * ONE statement-constant instant (`now()`), never from two `clock_timestamp()` reads (a millisecond boundary between them refused the row, CI run 52432459665).
+ * `withdrawnInstants()`: ONE statement-constant instant (`now()`), never two `clock_timestamp()` reads (a millisecond boundary between them
+ * refused the row, CI run 52432459665). The deterministic pin below calls the same helper, so it fails if the seed's values stop sharing an instant.
  */
-const WITHDRAWN_INSTANTS = ["(now() AT TIME ZONE 'UTC')", "(now() AT TIME ZONE 'UTC')"] as const;
+/** The SQL expressions for a withdrawn row's `revoked_at` and `withdrawn_at`; `seed` and the #9289 pin both take them from here. */
+const withdrawnInstants = (): readonly [string, string] => {
+  const instant = "(now() AT TIME ZONE 'UTC')";
+  return [instant, instant];
+};
 type SeedState = 'pending' | 'withdrawn' | 'revoked' | 'expired' | 'active' | 'departed' | 'startsLater' | 'expiresLater' | 'expiredJustNow';
 async function seed(n: number, by: Requester, state: SeedState = 'pending', appId = w.appId, workerHolder = holderWorkerId, agentHolder = w.agentId): Promise<void> {
   const agentHeld = 'run' in by || 'agent' in by;
@@ -107,12 +111,13 @@ async function seed(n: number, by: Requester, state: SeedState = 'pending', appI
       : 'run' in by ? { u: null, wk: null, r: by.run, a: null }
         : { u: null, wk: null, r: null, a: by.agent };
   const NOW = "(clock_timestamp() AT TIME ZONE 'UTC')";
+  const [revokedAt, withdrawnAt] = withdrawnInstants();
   const extra: Record<SeedState, { cols: string; vals: string }> = {
     pending: { cols: '', vals: '' },
     startsLater: { cols: ', starts_at', vals: `, ${NOW} + interval '1 day'` },
     expiresLater: { cols: ', expires_at', vals: `, ${NOW} + interval '1 hour'` },
     expiredJustNow: { cols: ', expires_at', vals: `, ${NOW} - interval '1 second'` },
-    withdrawn: { cols: ', revoked_at, withdrawn_at, revoked_by', vals: `, ${WITHDRAWN_INSTANTS[0]}, ${WITHDRAWN_INSTANTS[1]}, $8` },
+    withdrawn: { cols: ', revoked_at, withdrawn_at, revoked_by', vals: `, ${revokedAt}, ${withdrawnAt}, $8` },
     revoked: { cols: ', revoked_at, revoked_by', vals: `, ${NOW}, $8` },
     expired: { cols: ', expires_at', vals: `, ${NOW} - interval '1 minute'` },
     active: { cols: ', issuer_user_id, verification_kind, verified_by, activated_at', vals: `, $8, 'passkey', $8, ${NOW}` },
@@ -283,12 +288,13 @@ describe('only live pending grants count; install-written ones never do', () => 
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
   });
 
-  // #9289: the two values a withdrawn row takes come from one instant. Deterministic: the seed's own two expressions are evaluated in ONE statement
+  // #9289: the two values a withdrawn row takes come from one instant. Deterministic: the two expressions `seed` uses are evaluated in ONE statement
   // with a pause between them. Two `clock_timestamp()` reads differ by the pause (about 10 ms, far over the millisecond column), so the old seed fails
   // this on every run; statement-constant `now()` does not. The row-count test below shows the seed still inserts what the cap tests count.
   it('#9289: the withdrawn seed takes withdrawn_at and revoked_at from one instant, even with time passing between the two reads', async () => {
+    const [revokedAt, withdrawnAt] = withdrawnInstants();
     const [r] = await db.$queryRawUnsafe<Array<{ revoked: Date; withdrawn: Date }>>(
-      `SELECT ${WITHDRAWN_INSTANTS[0]} AS revoked, pg_sleep(0.01)::text AS pause, ${WITHDRAWN_INSTANTS[1]} AS withdrawn`);
+      `SELECT ${revokedAt} AS revoked, pg_sleep(0.01)::text AS pause, ${withdrawnAt} AS withdrawn`);
     expect(r!.withdrawn.getTime()).toBe(r!.revoked.getTime());
   });
 

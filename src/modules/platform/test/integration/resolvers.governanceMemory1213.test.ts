@@ -469,7 +469,7 @@ it('a caller-owned transaction refuses an endpoint outside its predeclared set i
   await expect(db.$transaction(tx => writeNodeCore({ memoryId, loc: 'ordinary', content: 'must roll back',
     edges: [{ targetId: target.id, name: 'rel' }] }, ctx(), 'update', { ownerLimit: 'refuse', sizeCeiling: 'check', targetNodeId: nodeId, authoring: { kind: 'carry' },
       transaction: { tx, pooledDb: db, coordinationMemories: [memoryId], afterCommit: () => {} },
-    }))).rejects.toMatchObject({ extensions: { code: 'NODE_WRITE_CONFLICT' } });
+    }))).rejects.toMatchObject({ extensions: { code: 'NODE_WRITE_CONFLICT' }, message: expect.stringMatching(/different memory/) }); // #4676 F4: the code is the pin; the text only has to name the cause
   expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).content).toBe('before');
   expect(await db.edge.count({ where: { sourceId: nodeId } })).toBe(0);
 });
