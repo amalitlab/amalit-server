@@ -27,6 +27,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { deliveryReadersMemo, loadDeliveryEligibility, type EligibleDeliveryWorker } from '../../../lib/tickers/deliveryBatch.js';
 import { holderAccess, mayRead, type AppLike } from '../../../lib/tickers/dueWakes.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
+import { expandRulesToMembers } from '../../../../platform/test/expandRules.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -63,7 +64,9 @@ async function say(ch: Ch, body: string, mentions: string[] = []) {
     { asChannel: true });
 }
 async function worker(name: string, heldByUserId: string | null = null) {
-  return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}`, heldByUserId }, select: { id: true, name: true } });
+  const made = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}`, heldByUserId }, select: { id: true, name: true } });
+  await expandRulesToMembers(db); // #8887: a rule written before the Worker exists names it only once the member rows are made again
+  return made;
 }
 async function register(workers: Array<{ id: string }>) {
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: workers.map((w) => ({ worker: w.id, family: 'claude', worktrees: [] })) } }, keyCtx());

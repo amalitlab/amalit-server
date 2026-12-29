@@ -17,6 +17,7 @@ import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.setConfig({ testTimeout: 30_000 });
@@ -378,6 +379,7 @@ describe('#2181 the pinned read', () => {
     expect(await readState()).toMatchObject({ lastSeenSeq: 1, channelIncarnation: 1 });
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
     await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await recreate();
     await expect(readPinned(1)).rejects.toMatchObject(changed(2));
     expect(await readState()).toBeNull();
@@ -473,6 +475,7 @@ describe('#2181 the pinned read', () => {
     expect((await readState())?.lastCheckedAt).not.toBeNull();
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
     await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await recreate();
     await expect(readPinned(1, { advanceReadState: false })).rejects.toMatchObject(changed(2));
     expect(await readState()).toBeNull();

@@ -84,20 +84,24 @@ describe('#8886 acceptance: a worker\'s mark advanced through its session moves 
     for (let i = 1; i <= 3; i++) await say(`@kit m${i}`, { mentions: ['kit'] });
     const due = async () => (await computeDueWakes({ ctx: ctx(manager.id), app: { id: app.id, organizationId: org.id, ownerUserId: null }, reader: { manager: true, userId: manager.id }, requester: { userId: manager.id }, preview: true })).wakes.map((w) => w.workerId);
     expect(await due()).toContain(kit.id);
-    await db.channelMember.create({ data: { channelId: channel.id, workerId: kit.id, lastSeenSeq: 3, channelIncarnation: 1 } });
+    await db.channelMember.updateMany({ where: { channelId: channel.id, workerId: kit.id }, data: { lastSeenSeq: 3, channelIncarnation: 1 } }); // #8887: the rule made the row at mark 0
     expect(await oldOf(kit.id)).toBeNull();
     expect(await due()).not.toContain(kit.id);
   });
 
   it('a read of the member row wins over the backup: nothing reads channel_read_states', async () => {
     await say('one'); await say('two');
-    await db.channelMember.create({ data: { channelId: channel.id, workerId: kit.id, lastSeenSeq: 2 } });
+    await db.channelMember.updateMany({ where: { channelId: channel.id, workerId: kit.id }, data: { lastSeenSeq: 2 } });
+    await db.channelMember.deleteMany({ where: { workerId: rook.id } });
     expect(await readStatesFor(db, { workerId: kit.id }, [channel.id])).toEqual(new Map([[channel.id, 2]]));
     expect(await readStatesFor(db, { workerId: rook.id }, [channel.id])).toEqual(new Map());
   });
 });
 
 describe('#8886 the dual write and its winner', () => {
+  // #8887: a rule now makes member rows; these tests are about the rows a MARK makes, so they start from none.
+  beforeEach(async () => { await db.channelMember.deleteMany(); });
+
   it('a lower mark changes neither home; a higher one moves both, in one transaction', async () => {
     await advanceReadState(db, { workerId: kit.id }, channel.id, 5);
     expect([(await memberOf(kit.id))?.lastSeenSeq, (await oldOf(kit.id))?.lastSeenSeq]).toEqual([5, 5]);
@@ -149,6 +153,9 @@ describe('#8886 the dual write and its winner', () => {
 });
 
 describe('#8886 security: a row a mark makes is not a membership', () => {
+  // #8887: a rule now makes member rows; these tests are about the rows a MARK makes, so they start from none.
+  beforeEach(async () => { await db.channelMember.deleteMany(); });
+
   it('a Worker\'s own mark and an Agent cursor both make rows that are inactive, cannot post and notify NONE; a later raise leaves those columns alone', async () => {
     await advanceReadState(db, { workerId: kit.id }, channel.id, 2);
     await advanceReadState(db, { workerId: rook.id }, channel.id, 1);
@@ -183,6 +190,9 @@ describe('#8886 security: a row a mark makes is not a membership', () => {
 });
 
 describe('#8886 the check and response stamps, and the readers of them', () => {
+  // #8887: a rule now makes member rows; these tests are about the rows a MARK makes, so they start from none.
+  beforeEach(async () => { await db.channelMember.deleteMany(); });
+
   it('a check stamps the member row (made at 0 when there is none); a response stamps only its response time', async () => {
     expect(await stampChannelCheck(db, kit.id, channel.id)).toBe(true);
     const checked = await memberOf(kit.id);
@@ -206,6 +216,9 @@ describe('#8886 the check and response stamps, and the readers of them', () => {
 });
 
 describe('#8886 an Agent-in-App cursor goes to the member row of the Agent\'s first non-retired Worker', () => {
+  // #8887: a rule now makes member rows; these tests are about the rows a MARK makes, so they start from none.
+  beforeEach(async () => { await db.channelMember.deleteMany(); });
+
   it('a cursor ahead of that Worker\'s own mark moves the member mark up', async () => {
     await advanceReadState(db, { workerId: kit.id }, channel.id, 2);
     await advanceReadState(db, { agentId, appId: app.id }, channel.id, 5);
@@ -237,6 +250,9 @@ describe('#8886 an Agent-in-App cursor goes to the member row of the Agent\'s fi
 });
 
 describe('#8886 the migration copies what is there, and the dry run names what it drops', () => {
+  // #8887: a rule now makes member rows; these tests are about the rows a MARK makes, so they start from none.
+  beforeEach(async () => { await db.channelMember.deleteMany(); });
+
   const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
   const MIGRATION = 'migrations/20261228120000_channel_member_marks/migration.sql';
   const run = async (sql: string) => {

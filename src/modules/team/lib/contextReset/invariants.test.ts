@@ -14,7 +14,10 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { CONTEXT_RESET_FAILURES, CONTEXT_RESET_PHASES, CONTEXT_RESET_REFUSALS } from './types.js';
 import { HOST_CAPABILITIES } from '../hostOperations/types.js';
 
-const SOURCE = readFileSync(new URL('../../../../../prisma/context-reset-invariants.sql', import.meta.url), 'utf8');
+const SOURCE_NOW = readFileSync(new URL('../../../../../prisma/context-reset-invariants.sql', import.meta.url), 'utf8');
+// amalit-server#8997 (S6 of #1880): the capability CHECK gained worker.relaunch, carried by 20261228130000; every older
+// copy is compared with the file as it was before.
+const SOURCE = SOURCE_NOW.replace(", 'worker.relaunch']::text[]", "]::text[]");
 
 let app: { id: string };
 let kit: { id: string };
@@ -58,10 +61,14 @@ describe('the invariants file', () => {
     expect(cap.endsWith(SOURCE.slice(SOURCE.indexOf(marker)))).toBe(true);
     const post = readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8');
     expect(post).toContain('\\ir context-reset-invariants.sql');
+    const capBlock = SOURCE_NOW.slice(SOURCE_NOW.indexOf('-- cor:agt:070:01 (Proposed)'), SOURCE_NOW.indexOf(');\n', SOURCE_NOW.indexOf('-- cor:agt:070:01 (Proposed)')) + 3);
+    expect(capBlock).toContain("'worker.relaunch'");
+    const reissue8997 = readFileSync(new URL('../../../../../prisma/migrations/20261228130000_worker_session_credential_reissue/migration.sql', import.meta.url), 'utf8');
+    expect(reissue8997.endsWith(capBlock)).toBe(true);
   });
 
   it('the CHECK\'s phases and reasons are exactly types.ts\'s sets, and the capability CHECK is HOST_CAPABILITIES', () => {
-    const list = (re: RegExp) => [...(SOURCE.match(re)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    const list = (re: RegExp) => [...(SOURCE_NOW.match(re)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
     expect(list(/phase IN \(([^)]*)\) AND\n/)).toEqual([...CONTEXT_RESET_PHASES]);
     expect(list(/reason IN \(([^)]*)\)\) AND/).sort()).toEqual([...CONTEXT_RESET_REFUSALS, ...CONTEXT_RESET_FAILURES].sort());
     expect(list(/capabilities <@ ARRAY\[([^\]]*)\]/)).toEqual([...HOST_CAPABILITIES]);

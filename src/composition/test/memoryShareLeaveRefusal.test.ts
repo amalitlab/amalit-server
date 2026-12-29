@@ -1,7 +1,7 @@
 /**
  * cor:acl:010:01 "Stays out", cor:acl:100:03: the grantee's own removal of a share
- * (`deleteMemoryShare` with no `granteeRef`, or one naming the caller) takes the share arm's refusal as every other
- * share door does. A context the refusal names (an impersonation, a session bound at init or per request,
+ * (`deleteMemoryShare` with no `granteeRef`, or one naming the caller) is judged by the share arm's refusal
+ * (`shareArmRefusedTo`), before the share row is read and again inside the transaction. A context the refusal names (an impersonation, a session bound at init or per request,
  * a refused binding, an App key, a run, a context `userPrincipalOnly` narrowed from one) holds no share there, so it is
  * answered exactly as someone with no share is, and the share row stays.
  *
@@ -10,7 +10,7 @@
  * a context the server builds for the person; and the memory's owner, whose right to remove a share does not come from
  * a share, unchanged.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -19,6 +19,8 @@ import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { bindPresentedSession } from '../../modules/platform/lib/requestSessionBinding.js';
+import { issueWorkerSessionCredential, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 
 const HOOK_TIMEOUT = 60_000;
 const CASE_TIMEOUT = 60_000;
@@ -66,6 +68,13 @@ const failure = async (call: () => Promise<unknown>) => {
   }
   return null;
 };
+
+/** Helpers for the spies: a method of the real client or model keeps its own `this`. */
+const bindTo = (t: object, k: string | symbol) => { const v = Reflect.get(t, k); return typeof v === 'function' ? v.bind(t) : v; };
+const spyOn = <T extends object>(model: T, seen: string[]): T => new Proxy(model, {
+  get: (m, f) => { const v = bindTo(m, f); return typeof f === 'string' && typeof v === 'function' ? (...a: unknown[]) => { seen.push(f); return v(...a); } : v; },
+});
+const make = (entry: readonly [string, (who: string) => Context]) => entry[1];
 
 /** Every context the refusal names, built for a person at call time (the ids are made in `beforeEach`). */
 const refused: ReadonlyArray<readonly [string, (who: string) => Context]> = [
@@ -126,15 +135,93 @@ describe('the grantee\'s own removal of a share asks the share arm\'s refusal', 
 
   it('a person\'s own call that names a session, bound by the server\'s own binding step (the X-Amalit-Session header), is refused as a stranger is', async () => {
     const session = await db.session.create({ data: { id: generateId(), userId: grantee, appId }, select: { id: true } });
-    const auth = { workerCredential: null, userId: grantee, signInCredential: true, roles: [], clientId: `user:${grantee}` } as AuthContext;
+    /** The person's sign-in credential: the same auth for the call with the header and the call without it. */
+    const signIn = () => ({ workerCredential: null, userId: grantee, signInCredential: true, roles: [], clientId: `user:${grantee}` }) as AuthContext;
+    const auth = signIn();
     await bindPresentedSession({ headers: { 'x-amalit-session': session.id } } as never, db, auth);
     const bound = { db, ...auth } as Context;
     expect(bound.sessionId, 'the server bound the session').toBe(session.id);
     const strangerFailure = await failure(() => leave(ctxOf(userKey(stranger))));
     expect(await failure(() => leave(bound))).toEqual(strangerFailure);
     expect(await shareRows(), 'the share row is still there').toBe(1);
-    // The same person with no session named leaves as they always could.
-    await expect(leave(serverBuilt(grantee))).resolves.toEqual({ memoryId: shared.id, granteeId: grantee });
+    // Control: the same auth with no header binds nothing, and the grantee leaves as they always could.
+    const unbound = signIn();
+    await bindPresentedSession({ headers: {} } as never, db, unbound);
+    expect(unbound.sessionId, 'no header, no binding').toBeUndefined();
+    await expect(leave({ db, ...unbound } as Context)).resolves.toEqual({ memoryId: shared.id, granteeId: grantee });
+    expect(await shareRows()).toBe(0);
+  });
+
+  it('the grantee\'s refused call does not read the share row (the guard comes before the read)', async () => {
+    const reads: string[] = [];
+    const spied = (auth: Context): Context => ({
+      ...auth,
+      db: new Proxy(db, { get: (t, k) => k === 'memoryShare' ? spyOn(t.memoryShare, reads) : bindTo(t, k) }),
+    }) as Context;
+    expect(await failure(() => leave(spied(make(refused[1]!)(grantee))))).toMatchObject({ code: 'FORBIDDEN' });
+    expect(reads, 'a refused context reads no share row').toEqual([]);
+    await expect(leave(spied(ctxOf(userKey(grantee))))).resolves.toEqual({ memoryId: shared.id, granteeId: grantee });
+    expect(reads, 'the control reads it (the spy sees the read)').toContain('findUnique');
+  });
+
+  it('the in-transaction re-check asks the share arm\'s refusal: a context refused after the first check is answered as a stranger is, and the share stays', async () => {
+    const auth = ctxOf(userKey(grantee)) as Context & { shareArmRefused?: boolean };
+    // The context cannot change in production between the check and the transaction; here it does, at the share read before it.
+    auth.db = new Proxy(db, {
+      get: (t, k) => k === 'memoryShare' ? new Proxy(t.memoryShare, {
+        get: (m, f) => f === 'findUnique'
+          ? async (a: never) => { const row = await m.findUnique(a); auth.shareArmRefused = true; return row; }
+          : bindTo(m, f),
+      }) : bindTo(t, k),
+    }) as never;
+    const strangerFailure = await failure(() => leave(ctxOf(userKey(stranger))));
+    expect(await failure(() => leave(auth))).toEqual(strangerFailure);
+    expect(await shareRows(), 'the share row is still there').toBe(1);
+  });
+
+  // A worker session's credential (`hdr_wsc_`): the holder's user id, the session's App and session id, and `workerCredential`.
+  // It is refused the share arm through its session id; the leave path and the owner's removal are pinned for it.
+  describe('a worker session\'s credential', () => {
+    const fake = (who: string): Context => ctxOf(userKey(who, {
+      appId, organizationId: orgId, sessionId: generateId(),
+      workerCredential: Object.freeze({ id: generateId(), sessionId: generateId(), workerId: generateId() }),
+    }));
+    const savedSwitch = process.env.WORKER_SESSION_CREDENTIAL_ENABLED;
+    afterEach(() => {
+      if (savedSwitch === undefined) delete process.env.WORKER_SESSION_CREDENTIAL_ENABLED; else process.env.WORKER_SESSION_CREDENTIAL_ENABLED = savedSwitch;
+      resetCredentialSwitchOnMemo();
+    });
+    /** A live credential of a Worker of the App, held by `holder`: the deployment accepts them, and it is issued after that. */
+    const live = async (holder: string): Promise<Context> => {
+      process.env.WORKER_SESSION_CREDENTIAL_ENABLED = 'true';
+      resetCredentialSwitchOnMemo();
+      await recordCredentialSwitchOn(db);
+      const admin = (await db.user.create({ data: { handle: 'admin' } })).id;
+      await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
+      const agent = await M.createAgent({}, { orgRef: orgId, name: 'Agent W' }, ctxOf(userKey(admin)));
+      const memory = await db.memory.create({ data: { id: generateId(), class: 'app', name: 'wm', urn: `org.example:wm-${generateId().toLowerCase()}`, appId, organizationId: orgId } as never });
+      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name: 'W1', slug: 'w1', memoryId: memory.id, heldByUserId: holder, heldAt: new Date() } });
+      const session = await db.session.create({ data: { id: generateId(), appId, workerId: worker.id, agentId: agent.id, userId: holder } });
+      await issueWorkerSessionCredential(db as never, { sessionId: session.id, workerId: worker.id, appId, holderUserId: holder, holdAt: worker.heldAt, lineage: { kind: 'token' } });
+      const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session.id } });
+      return ctxOf(userKey(holder, {
+        appId, organizationId: orgId, sessionId: session.id,
+        workerCredential: Object.freeze({ id: credential.id, sessionId: session.id, workerId: worker.id }),
+      }));
+    };
+
+    it('the grantee\'s leave is answered as a stranger is, and the share stays', async () => {
+      const strangerFailure = await failure(() => leave(ctxOf(userKey(stranger))));
+      for (const call of [() => leave(fake(grantee)), () => leave(fake(grantee), shared, grantee), async () => leave(await live(grantee))]) {
+        expect(await failure(call)).toEqual(strangerFailure);
+      }
+      expect(await shareRows(), 'the share row is still there').toBe(1);
+    });
+
+    it('the memory\'s owner removes a grantee\'s share through it: today\'s behaviour', async () => {
+      await expect(leave(await live(owner), shared, grantee)).resolves.toEqual({ memoryId: shared.id, granteeId: grantee });
+      expect(await shareRows()).toBe(0);
+    });
   });
 
   it('the memory\'s owner removes a grantee\'s share by naming them: unchanged', async () => {

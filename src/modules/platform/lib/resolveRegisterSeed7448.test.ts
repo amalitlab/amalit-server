@@ -12,7 +12,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, truncateRowsSql } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
-import { initializeCastChannelHeads, initializeNewRegisterHeads } from './resolveRegister.js';
+import { initializeNewRegisterHeads, seedWorkerChannelHeads } from './resolveRegister.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 let appId: string;
@@ -117,11 +117,11 @@ describe('#7448 seeding the positions of every worker', () => {
     for (const h of heads) {
       const made = (await ensureChannelWithRoot(db, { memoryId, loc: h.loc, name: h.loc, createdBy: user.id })).channel;
       await db.channel.update({ where: { id: made.id }, data: { lastSeq: h.lastSeq, incarnation: h.incarnation } });
-      await db.registerEntry.create({ data: { id: generateId(), appId, channelId: made.id, role: 'BOTH' } });
       channels.push({ id: made.id, lastSeq: h.lastSeq, incarnation: h.incarnation });
     }
     await db.$transaction(async (tx) => {
-      await initializeCastChannelHeads(tx, workerId!);
+      // #8887: a cast no longer seeds every channel a rule names (it joins the default Channel only), so the one-statement seeding is driven directly.
+      await seedWorkerChannelHeads(tx, channels.map((c) => ({ workerId: workerId!, channelId: c.id })));
       // The seeding is not committed: another connection that asks for any of the three rows without waiting is refused. (NO KEY UPDATE: the
       // inserted rows' foreign keys hold a KEY SHARE on each channel, which a plain FOR UPDATE probe would hit with no lock of the seeding's own.)
       for (const c of channels) {
