@@ -9,7 +9,9 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cleanDb, createDbNode } from '../../../../shared/test/helpers.js';
+import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
+import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 
 let appId = '';
 let otherAppId = '';
@@ -111,15 +113,6 @@ describe('#6332 B same name in the same place: a single value keeps the later wr
     expect((await get(t))?.value).toEqual({ v: 'from-target' });
   });
 
-  it('the later write carries its own share setting', async () => {
-    await value(source, T1, { shared: true });
-    await value(target, T0, { shared: false });
-    await merge();
-    const rows = await db.chatbotValue.findMany({ where: { userId: target, key: 'weight' } });
-    expect(rows).toHaveLength(1);
-    expect(rows[0].shared).toBe(true);
-  });
-
   it('the same name in a different place is not the same value: both stay', async () => {
     const s = await value(source, T0, { scope: 'CHANNEL', channelId });
     const t = await value(target, T1);
@@ -175,5 +168,168 @@ describe('#6332 B a failing move aborts the whole merge', () => {
     expect((await db.user.findUnique({ where: { id: source } }))?.deletedAt).toBeNull();
     expect(await db.userMerge.count({ where: { sourceUserId: source } })).toBe(0);
     expect((await get(s))?.userId).toBe(source);
+  });
+});
+
+/**
+ * findings:serializable-advisory-wait-keeps-old-snapshot: the merge's snapshot predates its wait at the anchors, so a value
+ * written about either account while it waited is invisible to it unless the freshness check re-runs the merge.
+ */
+describe('#6332 B a value written while the merge waits at an account anchor', () => {
+  async function writeWhileMergeWaits(holder: () => string, write: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => { locked = r; });
+    const held = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'user', id: holder() }], 'shared');
+      await write(tx);
+      locked();
+      await gate;
+    }, { timeout: 30_000 });
+    await ready;
+    const merging = merge();
+    try { await waitForLockWaitersOfType(db, 'advisory', 1); } finally { release(); await held; }
+    await merging;
+  }
+
+  it('a value about the merged account written during the wait moves too', async () => {
+    await writeWhileMergeWaits(() => source, (tx) => tx.chatbotValue.create({ data: {
+      appId, scope: 'APP', userId: source, shared: false, key: 'late', value: { v: 'late' }, writtenByKind: 'AGENT',
+    } }));
+    expect(await namingSource()).toBe(0);
+    expect(await db.chatbotValue.count({ where: { userId: target, key: 'late' } })).toBe(1);
+  });
+
+  it('a survivor value written during the wait in the same place is settled, not a broken merge', async () => {
+    const s = await value(source, T0);
+    await writeWhileMergeWaits(() => target, (tx) => tx.chatbotValue.create({ data: {
+      appId, scope: 'APP', userId: target, shared: false, key: 'weight', value: { v: 'late-target' }, writtenByKind: 'AGENT',
+    } }));
+    expect(await namingSource()).toBe(0);
+    expect(await get(s)).toBeNull();
+    const rows = await db.chatbotValue.findMany({ where: { userId: target, key: 'weight' } });
+    expect(rows.map((r) => r.value)).toEqual([{ v: 'late-target' }]);
+  });
+});
+
+/**
+ * Q2 as re-ruled on #6332 (Xenophon, 2026-12-29 19:35Z, after Victor's check 8197438717): the same shape with another share
+ * setting keeps every value the decided rule keeps; a list or log that mixes settings becomes not shared. Two shapes under one
+ * name is Holger's QAOV: until it is answered the merge refuses, deletes nothing, and names only a count.
+ */
+describe('#6332 B Q2 the same name with another share setting', () => {
+  it.each([['the source', true, false], ['the survivor', false, true]])('a single value keeps the later write and its own setting (shared on %s)', async (_, sShared, tShared) => {
+    const s = await value(source, T1, { shared: sShared });
+    const t = await value(target, T0, { shared: tShared });
+    await merge();
+    expect(await get(t)).toBeNull();
+    expect((await get(s))?.shared).toBe(sShared);
+    expect((await get(s))?.userId).toBe(target);
+  });
+
+  it.each([['the source', true, false], ['the survivor', false, true]])('a list keeps every item, the newer for one key, and becomes not shared (shared on %s)', async (_, sShared, tShared) => {
+    const item = (who: string, when: Date, itemKey: string, shared: boolean) => value(who, when, { key: 'goals', shape: 'LIST_ITEM', itemKey, shared });
+    const sOnly = await item(source, T0, 'g1', sShared);
+    const sNewer = await item(source, T1, 'g2', sShared);
+    const tOlder = await item(target, T0, 'g2', tShared);
+    const tOnly = await item(target, T0, 'g3', tShared);
+    await merge();
+    expect(await get(tOlder)).toBeNull();
+    const rows = await db.chatbotValue.findMany({ where: { key: 'goals' }, orderBy: { itemKey: 'asc' } });
+    expect(rows.map((r) => [r.id, r.userId, r.shared])).toEqual([[sOnly, target, false], [sNewer, target, false], [tOnly, target, false]]);
+  });
+
+  it.each([['the source', true, false], ['the survivor', false, true]])('a log appends every entry and becomes not shared (shared on %s)', async (_, sShared, tShared) => {
+    await log(source, [{ seq: 1, at: at(1), value: 1 }], 2, { shared: sShared });
+    const t = await log(target, [{ seq: 1, at: at(2), value: 2 }], 2, { shared: tShared });
+    await merge();
+    const row = await get(t);
+    expect(row?.shared).toBe(false);
+    expect((row?.value as { entries: unknown[] }).entries).toHaveLength(2);
+  });
+
+  it('a list or log with one setting on both accounts keeps it', async () => {
+    await value(source, T0, { key: 'goals', shape: 'LIST_ITEM', itemKey: 'g1', shared: true });
+    await value(target, T0, { key: 'goals', shape: 'LIST_ITEM', itemKey: 'g2', shared: true });
+    await merge();
+    expect((await db.chatbotValue.findMany({ where: { key: 'goals' } })).map((r) => r.shared)).toEqual([true, true]);
+  });
+});
+
+describe('#6332 B QAOV two shapes under one name: refused until Holger rules', () => {
+  it.each([['SINGLE against LIST_ITEM', 'SINGLE', 'LIST_ITEM'], ['LIST_ITEM against SINGLE', 'LIST_ITEM', 'SINGLE'], ['LOG against SINGLE', 'LOG', 'SINGLE']] as const)('%s: the merge refuses, deletes nothing and names no key or value', async (_, sShape, tShape) => {
+    const shaped = (shape: string) => (shape === 'LIST_ITEM' ? { shape: 'LIST_ITEM' as const, itemKey: 'secretitem' }
+      : shape === 'LOG' ? { shape: 'LOG' as const, logNextSeq: 2, value: { entries: [{ seq: 1, at: at(1), value: 'secretvalue' }] } } : {});
+    const s = await value(source, T1, { key: 'secretkey', ...shaped(sShape) });
+    const t = await value(target, T0, { key: 'secretkey', ...shaped(tShape) });
+    const error = await merge().then(() => null, (e: Error) => e);
+    expect(error?.name).toBe('ChatbotValueMergeRefused');
+    expect(error?.message).toContain('SHAPE_CLASH');
+    expect(error?.message).not.toMatch(/secret|from-|\{|01[0-9a-f]{20}/);
+    expect((await get(s))?.userId).toBe(source);
+    expect((await get(t))?.userId).toBe(target);
+    expect((await db.user.findUnique({ where: { id: source } }))?.deletedAt).toBeNull();
+  });
+});
+
+const at = (i: number) => new Date(Date.UTC(2026, 11, 1, 0, 0, i)).toISOString();
+async function log(who: string, entries: Array<{ seq: number; at: string; value: unknown }>, logNextSeq: number, over: Partial<Prisma.ChatbotValueUncheckedCreateInput> = {}) {
+  return value(who, T0, { key: 'weightlog', shape: 'LOG', logNextSeq, value: { entries } as Prisma.InputJsonValue, ...over });
+}
+
+describe('#6332 B a log: the source\'s entries follow the survivor\'s with new numbers', () => {
+  it('appends in the source\'s own order, renumbered from the survivor\'s next number, each keeping its time', async () => {
+    const s = await log(source, [{ seq: 1, at: at(1), value: 70 }, { seq: 4, at: at(4), value: 71 }], 6);
+    const t = await log(target, [{ seq: 2, at: at(2), value: 80 }, { seq: 3, at: at(9), value: 81 }], 7);
+    await merge();
+    expect(await get(s)).toBeNull();
+    const row = await get(t);
+    expect(row?.value).toEqual({ entries: [
+      { seq: 2, at: at(2), value: 80 }, { seq: 3, at: at(9), value: 81 },
+      { seq: 7, at: at(1), value: 70 }, { seq: 8, at: at(4), value: 71 },
+    ] });
+    expect(row?.logNextSeq).toBe(9);
+    expect(row?.updatedAt.toISOString()).toBe(T0.toISOString());
+    expect(await namingSource()).toBe(0);
+  });
+
+  it('a log only the source has moves as it is', async () => {
+    const s = await log(source, [{ seq: 3, at: at(3), value: 1 }], 5);
+    await merge();
+    expect((await get(s))?.userId).toBe(target);
+    expect((await get(s))?.value).toEqual({ entries: [{ seq: 3, at: at(3), value: 1 }] });
+    expect((await get(s))?.logNextSeq).toBe(5);
+  });
+
+  it('Q3: a merged log past 16 KiB and past any length is kept whole, in order, nothing cut', async () => {
+    const big = 'x'.repeat(100);
+    const mine = Array.from({ length: 300 }, (_, i) => ({ seq: i + 1, at: at(i % 59), value: `${big}${i}` }));
+    const theirs = Array.from({ length: 300 }, (_, i) => ({ seq: i + 1, at: at(i % 59), value: `t${i}` }));
+    await log(source, mine, 301);
+    const t = await log(target, theirs, 301);
+    await merge();
+    const entries = ((await get(t))?.value as { entries: Array<{ seq: number; value: string }> }).entries;
+    expect(entries).toHaveLength(600);
+    expect(JSON.stringify(entries).length).toBeGreaterThan(16 * 1024);
+    expect(entries.slice(300).map((e) => e.value)).toEqual(mine.map((e) => e.value));
+    expect(entries.map((e) => e.seq)).toEqual([...theirs.map((e) => e.seq), ...Array.from({ length: 300 }, (_, i) => 301 + i)]);
+  });
+
+  it('Q3: two lists past any length keep every item', async () => {
+    for (let i = 0; i < 150; i++) await value(source, T0, { key: 'goals', shape: 'LIST_ITEM', itemKey: `s${i}` });
+    for (let i = 0; i < 150; i++) await value(target, T0, { key: 'goals', shape: 'LIST_ITEM', itemKey: `t${i}` });
+    await merge();
+    expect(await db.chatbotValue.count({ where: { userId: target, key: 'goals' } })).toBe(300);
+  });
+
+  it('two encrypted logs in one place refuse the merge, naming no key or value (#6909 replaces this)', async () => {
+    const s = await log(source, [{ seq: 1, at: at(1), value: 1 }], 2, { memoryId, isEncrypted: true, key: 'sealedkey' });
+    await log(target, [{ seq: 1, at: at(1), value: 2 }], 2, { memoryId, isEncrypted: true, key: 'sealedkey' });
+    const error = await merge().then(() => null, (e: Error) => e);
+    expect(error?.name).toBe('ChatbotValueMergeRefused');
+    expect(error?.message).not.toMatch(/sealedkey|weightlog|\{|01[0-9a-f]{20}/);
+    expect((await get(s))?.userId).toBe(source);
+    expect((await db.user.findUnique({ where: { id: source } }))?.deletedAt).toBeNull();
   });
 });
