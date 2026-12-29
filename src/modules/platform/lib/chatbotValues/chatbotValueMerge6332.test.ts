@@ -333,3 +333,35 @@ describe('#6332 B a log: the source\'s entries follow the survivor\'s with new n
     expect((await db.user.findUnique({ where: { id: source } }))?.deletedAt).toBeNull();
   });
 });
+
+describe('#6332 B the place is the whole place: a name in a place that differs in one component is another value', () => {
+  // SECURITY P2-1 on #9427: `nameOf` decides which values are paired, and so which is deleted. Each case differs from the
+  // survivor's place in exactly one component; both values must stay and move. `scope` cannot differ alone: the place CHECK
+  // ties it to task_id and channel_id (APP has neither, TASK a task, CHANNEL a channel), so these cases cover it too.
+  const otherChannel = async () => {
+    const root = await createDbNode(db, { loc: 'chats:c2', memoryId, name: 'c2', content: 'x' });
+    return (await db.channel.create({ data: { id: generateId(), memoryId, loc: 'chats:c2', name: 'c2', kind: 'AGENT_CHAT', chatRootNodeId: root.id } })).id;
+  };
+  const cases: Array<[string, () => Promise<[Partial<Prisma.ChatbotValueUncheckedCreateInput>, Partial<Prisma.ChatbotValueUncheckedCreateInput>]>]> = [
+    ['the App', async () => [{ appId }, { appId: otherAppId }]],
+    ['the memory', async () => [{}, { memoryId }]],
+    ['the task', async () => [{ scope: 'TASK', taskId: 'task-1' }, { scope: 'TASK', taskId: 'task-2' }]],
+    ['the Channel', async () => [{ scope: 'CHANNEL', channelId }, { scope: 'CHANNEL', channelId: await otherChannel() }]],
+  ];
+  for (const [component, places] of cases) {
+    it(`another ${component.slice(4)}: both values stay, both now about the survivor`, async () => {
+      const [theirs, mine] = await places();
+      // Either one would be the loser if the two were paired: the survivor's is older here, the source's in the list case.
+      const t = await value(target, T0, theirs);
+      const s = await value(source, T1, mine);
+      const ti = await value(target, T1, { ...theirs, key: 'goals', shape: 'LIST_ITEM', itemKey: 'g1' });
+      const si = await value(source, T0, { ...mine, key: 'goals', shape: 'LIST_ITEM', itemKey: 'g1' });
+      await merge();
+      expect(await namingSource()).toBe(0);
+      for (const [id, v] of [[t, 'from-target'], [s, 'from-source'], [ti, 'from-target'], [si, 'from-source']] as const) {
+        expect((await get(id))?.userId).toBe(target);
+        expect((await get(id))?.value).toEqual({ v });
+      }
+    });
+  }
+});
