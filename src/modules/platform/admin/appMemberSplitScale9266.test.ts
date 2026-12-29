@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { applyMemberSplitGroup, previewMemberSplitGroup, SPLIT_APPLY_TIMEOUT_MS } from './appMemberSplitExecutor.js';
+import { applyMemberSplitGroup, previewMemberSplitGroup, SPLIT_APPLY_TIMEOUT_MS, splitApplyTimeoutMs, splitRoots, splitSizing } from './appMemberSplitExecutor.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
@@ -72,5 +72,55 @@ describe('#9266 the apply on a large legacy home', () => {
     expect(await db.appMemberSplitRun.count({ where: { proofHash: preview.manifest.proofHash } })).toBe(0);
     await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash });
     expect(await db.memory.count({ where: { appMemberHolding: true, userId: owner } })).toBe(2);
+  });
+});
+
+describe('#9266 the pieces the apply is built from', () => {
+  /** The first version of the roots filter, kept here as the definition the map version must equal. */
+  const oldRoots = (nodes: Array<{ id: string; loc: string }>, comments: Set<string>) =>
+    nodes.filter((n) => !comments.has(n.id)).filter((n) => !nodes.some((p) => p.id !== n.id && n.loc.startsWith(`${p.loc}:`))).map((n) => n.id);
+
+  it('splitRoots equals the old definition on trees with comments, siblings, and a prefix that is not an ancestor', () => {
+    const locs = ['a', 'a:b', 'a:b:c', 'a:bb', 'ab', 'x:y', 'x:y:z', 'x:q', 'solo', 'solo2:k', 'm:n:o:p'];
+    for (let seed = 0; seed < 40; seed++) {
+      const picked = locs.filter((_, i) => ((seed * 2654435761) >>> i) % 3 !== 0);
+      const nodes = picked.map((loc, i) => ({ id: `n${i}`, loc }));
+      const comments = new Set(nodes.filter((_, i) => (seed + i) % 4 === 0).map((n) => n.id));
+      const byId = new Map(nodes.map((n) => [n.id, n.loc]));
+      expect(splitRoots(nodes.map((n) => ({ nodeId: n.id })), (id) => byId.get(id)!, (id) => comments.has(id)).map((n) => n.nodeId)).toEqual(oldRoots(nodes, comments));
+    }
+  });
+
+  it('splitRoots takes 30,000 sibling roots in well under a second (a search per pair would take minutes)', () => {
+    const nodes = Array.from({ length: 30_000 }, (_, i) => ({ nodeId: `n${i}`, loc: `chat${i}` }));
+    const byId = new Map(nodes.map((n) => [n.nodeId, n.loc]));
+    const started = Date.now();
+    expect(splitRoots(nodes, (id) => byId.get(id)!, () => false)).toHaveLength(30_000);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('the sizing says when the apply is likely to exceed the limit', () => {
+    expect(splitSizing(12_000)).toEqual({ nodes: 12_000, estimatedApplySeconds: 600, applyTimeoutSeconds: 600, mayExceedTimeout: false });
+    expect(splitSizing(12_001)).toMatchObject({ estimatedApplySeconds: 601, mayExceedTimeout: true });
+    expect(splitSizing(63).estimatedApplySeconds).toBe(4);
+  });
+
+  it('the limit is the 10-minute default unless the call names its own', () => {
+    expect(SPLIT_APPLY_TIMEOUT_MS).toBe(600_000);
+    expect(splitApplyTimeoutMs({})).toBe(600_000);
+    expect(splitApplyTimeoutMs({ timeoutMs: 5 })).toBe(5);
+  });
+
+  it('a transaction that runs out of time AFTER the nodes moved rolls everything back', async () => {
+    await seedHome(30);
+    const preview = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    const err = await applyMemberSplitGroup(db, {
+      ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash, timeoutMs: 3_000,
+      onStage: async (stage) => { if (stage === 'moved') await new Promise((r) => setTimeout(r, 3_500)); },
+    }).then(() => null, (e) => e);
+    expect((err as { code?: string }).code).toBe('P2028');
+    expect(await db.node.count({ where: { memoryId: source } })).toBe(32);
+    expect(await db.memory.count({ where: { appMemberHolding: true, userId: owner } })).toBe(0);
+    expect(await db.appMemberSplitRun.count({ where: { proofHash: preview.manifest.proofHash } })).toBe(0);
   });
 });

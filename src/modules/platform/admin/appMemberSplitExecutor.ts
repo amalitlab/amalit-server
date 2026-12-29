@@ -39,6 +39,23 @@ export interface SplitGroupInput {
 export const SPLIT_APPLY_TIMEOUT_MS=600_000;
 /** The preview's estimate of the apply's cost per node: above the measured 10 to 15 ms with the lookups as maps (#9266), so it errs high. */
 const SPLIT_APPLY_MS_PER_NODE=50;
+/** The preview's sizing: how many nodes the apply moves, what it is estimated to cost, and whether that is above the limit. */
+export function splitSizing(nodes:number,limitMs:number=SPLIT_APPLY_TIMEOUT_MS){
+  const estimatedApplySeconds=Math.ceil(nodes*SPLIT_APPLY_MS_PER_NODE/1000),applyTimeoutSeconds=limitMs/1000;
+  return {nodes,estimatedApplySeconds,applyTimeoutSeconds,mayExceedTimeout:estimatedApplySeconds>applyTimeoutSeconds};
+}
+/** The transaction limit of one apply: the call's own (a test lowers it) or SPLIT_APPLY_TIMEOUT_MS. */
+export function splitApplyTimeoutMs(input:{timeoutMs?:number}):number{return input.timeoutMs??SPLIT_APPLY_TIMEOUT_MS;}
+/** True when some loc of `locs` is a proper ancestor of `loc` (the old test: `loc.startsWith(p + ':')` for each member p). */
+export function hasAncestorIn(locs:ReadonlySet<string>,loc:string):boolean{return ancestorLocs(loc).some(a=>locs.has(a));}
+/**
+ * The nodes of one source that are not a comment and have no mapped ancestor: each is moved with its subtree. Linear in the
+ * node count (the first version searched the whole list for every pair and grew with its cube, #9266).
+ */
+export function splitRoots<N extends {nodeId:string}>(mapped:readonly N[],locOf:(nodeId:string)=>string,isComment:(nodeId:string)=>boolean):N[]{
+  const mappedLocs=new Set(mapped.map(n=>locOf(n.nodeId)));
+  return mapped.filter(n=>!isComment(n.nodeId)).filter(n=>!hasAncestorIn(mappedLocs,locOf(n.nodeId)));
+}
 export interface SplitApplyInput extends SplitGroupInput {
   expectedProofHash:string;
   /** The transaction's time limit; a test lowers it. Default SPLIT_APPLY_TIMEOUT_MS. */
@@ -251,8 +268,7 @@ export async function previewMemberSplitGroup(db:PrismaClient,input:SplitGroupIn
   return db.$transaction(async tx=>{
     const {manifest}=await collect(tx,input);
     // The apply's cost grows with the node count and the preview does not run it: say how large it is and whether it is likely to hit the limit.
-    const nodes=manifest.nodes.length,estimatedApplySeconds=Math.ceil(nodes*SPLIT_APPLY_MS_PER_NODE/1000),applyTimeoutSeconds=SPLIT_APPLY_TIMEOUT_MS/1000;
-    return {manifest,sizing:{nodes,estimatedApplySeconds,applyTimeoutSeconds,mayExceedTimeout:estimatedApplySeconds>applyTimeoutSeconds}};
+    return {manifest,sizing:splitSizing(manifest.nodes.length)};
   },{isolationLevel:'RepeatableRead',timeout:30_000});
 }
 
@@ -335,8 +351,6 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const commentIds=new Set(state.comments.map(c=>c.nodeId));
     const sourceById=new Map(state.sources.map(s=>[s.id,s]));
     const edgeById=new Map(state.edges.map(e=>[e.id,e]));
-    // True when some loc of `locs` is a proper ancestor of `loc` (the old test: `loc.startsWith(p + ':')` for each member p).
-    const hasAncestorIn=(locs:Set<string>,loc:string):boolean=>ancestorLocs(loc).some(a=>locs.has(a));
     // Declare the entire loc lock set before invoking any subtree mover. The
     // mover then re-enters these same keys, retaining normal schema/role gates.
     await acquireLockSet(tx,m.nodes.flatMap(n=>{
@@ -345,9 +359,8 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     }));
     for(const source of state.sources){
       const mapped=m.nodes.filter(n=>n.sourceMemoryId===source.id);
-      const mappedLocs=new Set(mapped.map(n=>nodeById.get(n.nodeId)!.loc));
       const mappedById=new Map(mapped.map(n=>[n.nodeId,n]));
-      const roots=mapped.filter(n=>!commentIds.has(n.nodeId)).filter(n=>!hasAncestorIn(mappedLocs,nodeById.get(n.nodeId)!.loc));
+      const roots=splitRoots(mapped,id=>nodeById.get(id)!.loc,id=>commentIds.has(id));
       // If an ordinary parent contains chats for different Apps, move each
       // destination-homogeneous subtree independently, deepest roots first.
       const visit=async(nodeId:string):Promise<void>=>{
@@ -529,7 +542,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const snapshot=await resultSnapshot(tx,resultIds);
     await tx.appMemberSplitRun.create({data:{id:generateId(),ownerUserId:input.ownerUserId,proofHash:m.proofHash,manifest:{...m,...result,resultIds,historyCapture,inputProofHash:splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)})} as unknown as Prisma.InputJsonValue,resultHash:splitRowSetHash(snapshot)}});
     return result;
-  },{isolationLevel:'ReadCommitted',timeout:input.timeoutMs??SPLIT_APPLY_TIMEOUT_MS,maxWait:1000});
+  },{isolationLevel:'ReadCommitted',timeout:splitApplyTimeoutMs(input),maxWait:1000});
 }
 async function resultSnapshot(tx:Tx,ids:string[]){
   const memories=await tx.memory.findMany({where:{id:{in:ids}}});
