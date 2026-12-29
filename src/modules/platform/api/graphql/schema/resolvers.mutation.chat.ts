@@ -46,7 +46,6 @@ import {
   agentSlugFromUrn,
 } from '../../../../../shared/lib/urn.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
-import { isIncludeLiteralNode } from '../../../../core/lib/includes/spliceIncludes.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { noWorkerVariables } from '../../../lib/bootPrompt/variables.js';
@@ -121,27 +120,6 @@ import { refusedAppUserMemoryPrincipal } from './appUserMemoryEligibility.js';
 import { loadChatScript, type ChatScript, type ScriptRule } from '../../../lib/chatScript.js';
 import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
-
-type PromptNode = { content?: string | null; nodeType?: string | null; data?: unknown };
-
-/**
- * The text of a stage's prompt: the node `promptRef` names, else the stage's own content. #9101 (#9015 applied to the prompt itself): a
- * prompt that is a literal node (`record`, `chat-message`, run-written) is placed as stored, never compiled as a template. The nodes come
- * from the chat script (`ScriptNode`: `nodeType`, `content` and `data` are selected, and a system memory's nodes are never sealed), so
- * `isIncludeLiteralNode` reads the same columns it reads everywhere else.
- */
-async function loadStagePrompt(
-  findSystemNode: (loc: string) => Promise<PromptNode | null>,
-  stageNode: PromptNode | null,
-  promptRef: string | undefined,
-): Promise<{ content: string; isLiteral: boolean }> {
-  if (promptRef) {
-    const promptNode = await findSystemNode(promptRef);
-    return { content: promptNode?.content ?? '', isLiteral: promptNode ? isIncludeLiteralNode(promptNode) : false };
-  }
-  if (stageNode?.content) return { content: stageNode.content, isLiteral: isIncludeLiteralNode(stageNode) };
-  return { content: '', isLiteral: false };
-}
 
 /**
  * How many of a chat's most recent messages `sendChatMessage` hands the model.
@@ -1004,7 +982,13 @@ export const chatMutations = {
 
             // Load the prompt
             const promptRef = stageData.promptRef as string | undefined;
-            const { content: promptContent, isLiteral: promptIsLiteral } = await loadStagePrompt(findSystemNode, stageNode, promptRef);
+            let promptContent = '';
+            if (promptRef) {
+              const promptNode = await findSystemNode(promptRef);
+              promptContent = promptNode?.content ?? '';
+            } else if (stageNode?.content) {
+              promptContent = stageNode.content;
+            }
 
             let targetMemoryId = target.targetMemoryId;
             const sharedAppId = target.sharedAppId;
@@ -1034,7 +1018,7 @@ export const chatMutations = {
             const actualHome = await txCtx.db.memory.findUnique({ where: { id: targetMemoryId }, select: { appId: true } });
             if (!actualHome || actualHome.appId !== chatAppId) throw new AgentNotFoundError(agentRef);
             let systemMessage = promptContent;
-            if (promptContent.includes('{{') && !promptIsLiteral) {
+            if (promptContent.includes('{{')) {
               const access =
                 chatScope === 'shared' && sharedAppId && txCtx.userId
                   ? chatScopeAccessFilter(
@@ -1408,7 +1392,13 @@ export const chatMutations = {
 
           // Load prompt
           const promptRef = stageData.promptRef as string | undefined;
-          const { content: promptContent, isLiteral: promptIsLiteral } = await loadStagePrompt(findSystemNode, stageNode, promptRef);
+          let promptContent = '';
+          if (promptRef) {
+            const promptNode = await findSystemNode(promptRef);
+            promptContent = promptNode?.content ?? '';
+          } else if (stageNode?.content) {
+            promptContent = stageNode.content;
+          }
 
           // Compile with data.
           //
@@ -1441,7 +1431,7 @@ export const chatMutations = {
           } else {
             access = await memoryAccessFilter(ctx);
           }
-          if (promptContent.includes('{{') && !promptIsLiteral) {
+          if (promptContent.includes('{{')) {
             // #910: the sender's own extracted values, never another participant's
             // (the same identity the user message is attributed to, #914).
             // #40: a served resolved read, so it counts toward the request's aggregate like any other.
