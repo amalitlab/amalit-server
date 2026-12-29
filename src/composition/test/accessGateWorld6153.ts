@@ -447,7 +447,8 @@ export const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0); //
 export async function buildCallerRows(callerName: string): Promise<Table> {
   const table: Table = new Map();
   const allIds = Object.values(memories).map((m) => m.id);
-  const auth = callers[callerName]!;
+  const auth = callers[callerName];
+  if (!auth) throw new Error(`buildCallerRows: no caller named ${callerName} in the world`);
   const batch = await filterReadableMemoryIds(db, auth, allIds);
   const mcpList = await mcpAccessibleMemoryIds(db, auth);
   const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };

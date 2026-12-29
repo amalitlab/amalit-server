@@ -80,8 +80,7 @@
  *
  * Regenerate the golden (only after a decision change was judged intended, never to make a red run green):
  *   ACCESS_GATE_GOLDEN_WRITE=1 pnpm test src/composition/test/accessGateDecisions6153.test.ts
- * Refused under CI. The per-caller cases (#9151) compare with the golden as it was when the run began, so on a regeneration run
- * they report the changed cells and the whole-table case writes the file; run again to see all green.
+ * Refused under CI. The per-caller cases (#9151) are skipped on a regeneration run; run again without the variable to see them green.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -267,19 +266,30 @@ function crossCheck(table: Table): { unexplained: string[]; stale: string[] } {
  * no caller's `it` has built yet, so they also hold when run alone or filtered. The callers are listed from the golden at collection
  * time (`callers` is filled by `seedWorld` at run time), and a test below holds that list equal to the world's callers.
  */
-const goldenText = readFileSync(GOLDEN_PATH, 'utf8');
-const goldenTable = parse(goldenText);
+const goldenTable = parse(readFileSync(GOLDEN_PATH, 'utf8'));
+// Keys are `<caller> | <memory>`: a caller name holding ' | ' would split wrongly, and the guard case below would show it.
 const GOLDEN_CALLERS = [...new Set([...goldenTable.keys()].map((k) => k.split(' | ')[0]!))].sort(byCode);
 const rowsByCaller = new Map<string, Promise<Table>>();
 const rowsFor = (name: string): Promise<Table> => {
   let rows = rowsByCaller.get(name);
   if (!rows) {
     const start = Date.now();
-    rows = buildCallerRows(name).then((t) => {
-      // One line per caller: a case that creeps toward its budget can be judged from the CI log.
-      console.log(`[accessGate6153] ${name}: ${t.size} rows, ${Date.now() - start} ms`);
-      return t;
+    // The deadline is inside the cached promise (a test's own timeout only stops waiting for it): a caller whose build hangs rejects
+    // here once, naming the caller, and every later waiter (the whole-table cases) fails at once instead of waiting its own budget.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`caller ${name}: rows not built within ${CALLER_BUDGET_MS} ms`)), CALLER_BUDGET_MS);
     });
+    rows = Promise.race([
+      buildCallerRows(name).then((t) => {
+        // One line per caller: a case that creeps toward its budget can be judged from the CI log.
+        console.log(`[accessGate6153] ${name}: ${t.size} rows, ${Date.now() - start} ms`);
+        return t;
+      }),
+      deadline,
+    ]).finally(() => clearTimeout(timer));
+    // A rejection nobody has awaited yet is not an unhandled one: every waiter below awaits it and fails with it.
+    rows.catch(() => {});
     rowsByCaller.set(name, rows);
   }
   return rows;
@@ -298,13 +308,15 @@ const CALLER_BUDGET_MS = 300_000;
  * and its budget of 1200 s had to catch a hang. A caller now has its own case of CALLER_BUDGET_MS; the whole-table cases may build every
  * caller, so they keep the 1200 s.
  */
-const SETUP_BUDGET_MS = 1_200_000;
+const WHOLE_TABLE_BUDGET_MS = 1_200_000;
 
+// The world is seeded once, before any case; every case after it only reads (the cases below ask the gate, they write no row), so a
+// caller's rows do not depend on which case built them first or on `-t` filtering.
 beforeAll(async () => {
   const start = Date.now();
   await seedWorld();
   console.log(`[accessGate6153] setup: seedWorld ${Date.now() - start} ms`);
-}, SETUP_BUDGET_MS);
+}, 120_000);
 
 afterAll(async () => {
   await cleanDb(db);
@@ -324,11 +336,12 @@ describe('#6153 the memory access gate, every decision pinned', () => {
   });
 
   // One case per caller: a decision that changes for one caller turns that caller's case red, naming its cells.
-  describe.each(GOLDEN_CALLERS)('caller %s', (name) => {
+  // Skipped on a regeneration run, when the golden on disk is about to change under them (the whole-table case writes it).
+  describe.skipIf(process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI).each(GOLDEN_CALLERS)('caller %s', (name) => {
     it('every row matches the golden', async () => {
       const changed = diff(goldenRowsOf(name), await rowsFor(name));
       expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
-    }, CALLER_BUDGET_MS);
+    }, CALLER_BUDGET_MS + 30_000);
   });
 
   it('every cell matches the golden', async () => {
@@ -336,7 +349,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     if (process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI) writeFileSync(GOLDEN_PATH, render(table));
     const changed = diff(parse(readFileSync(GOLDEN_PATH, 'utf8')), table);
     expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
-  }, SETUP_BUDGET_MS);
+  }, WHOLE_TABLE_BUDGET_MS);
 
   it('the stated invariants hold, with every exception named and explained', async () => {
     const table = await fullTable();
@@ -351,7 +364,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     const { unexplained, stale } = crossCheck(table);
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);
     expect(stale, `exceptions that no longer occur:\n${stale.join('\n')}`).toEqual([]);
-  }, SETUP_BUDGET_MS);
+  }, WHOLE_TABLE_BUDGET_MS);
 
   it('#7109: asked about some ids, it answers the list filter restricted to them', async () => {
     const all = Object.values(memories).map((m) => m.id);
