@@ -173,8 +173,8 @@ copy merely because a process exited.
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
 Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
-pending edges, source shares/configuration, incompatible comment destinations, deleted
-node dispositions and source policy/integration shapes the shared seam cannot
+pending edges, source shares/configuration, incompatible comment destinations
+and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
 identity remains a separate unchanged remainder.
 
@@ -183,6 +183,18 @@ identity remains a separate unchanged remainder.
 These are availability and provenance limits found in review (private#20); none lets a
 caller read another tenant's data.
 
+- **Soft-deleted nodes stay on the retired old memory** (Holger, QAOC = A and QAOD = a,
+  amalit-server#9350). The plan does not block on them, and the apply does not move, delete
+  or alter them: no new memory holds a deleted node. The preview's `deletedNodes` lists each
+  one (old memory, node id, and the App it would have gone to, or `null` when no proof names
+  the chat it sat in): read it with the owner. A deleted chat root needs no proof entry unless
+  a live node sits under it. A deleted node's revisions, and an edge between two deleted
+  nodes, stay with it; an edge between a live and a deleted node still needs a disposition
+  (`EDGE_ENDPOINT_DISPOSITION_REQUIRED`). A file used only by deleted nodes still
+  needs a disposition (`ASSET_REFERENCE_DISPOSITION_REQUIRED`): a deleted attachment must not
+  surface in a live memory. What changes for a person: a deleted node can no longer be restored into
+  their new memory; an operator can still read it on the retired, soft-deleted memory, where it stays (no job
+  purges a retired memory's nodes today). The check at the end of the apply (`SPLIT_INCOMPLETE`) counts live nodes only.
 - **Tombstones and retention.** The original shared asset row becomes a non-public
   tombstone, and a soft-deleted source asset blocks the group with
   `DELETED_ASSET_DISPOSITION_REQUIRED` until the asset janitor purges it (24 hours
