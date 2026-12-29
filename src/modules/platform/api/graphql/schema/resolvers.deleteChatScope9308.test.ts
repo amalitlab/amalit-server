@@ -85,7 +85,7 @@ describe('#9308 item 1: deleteChat reads its scope again under the chat-root loc
    * A turn in flight holds the chat-root lock. `deleteChat` reads its scope, then parks on that lock; the turn commits one more
    * message and lets go. Returns what the delete answered and the rows after.
    */
-  async function deleteWhileATurnCommits(chatId: string, caller = as(ann)) {
+  async function deleteWhileATurnCommits(chatId: string, opts: { alsoRemoveOne?: boolean } = {}, caller = as(ann)) {
     const root = await chatNodeByLocOrThrow(db, chatId);
     const messages = `${chatId}:messages`;
     let release!: () => void;
@@ -101,6 +101,11 @@ describe('#9308 item 1: deleteChat reads its scope again under the chat-root loc
         id: generateId(), memoryId: root.memoryId, loc: `${messages}:999-late`, name: '999-late', nodeType: 'record', content: 'late', seq: 999,
       } });
       late = node.id;
+      // A swap: one message of the scope the delete read goes while another arrives, so the scope's size is unchanged.
+      if (opts.alsoRemoveOne) {
+        const gone = await tx.node.findFirstOrThrow({ where: { memoryId: root.memoryId, loc: { startsWith: `${messages}:` }, deletedAt: null, id: { not: node.id } } });
+        await tx.node.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+      }
     }, { timeout: 30_000 });
     await taken;
     const outcome = M.deleteChat({}, { chatId }, caller).then(() => 'deleted' as const, (e: any) => ({ code: e?.extensions?.code as string }));
@@ -126,6 +131,15 @@ describe('#9308 item 1: deleteChat reads its scope again under the chat-root loc
     expect(await M.deleteChat({}, { chatId }, as(ann))).toBe(true);
     expect((await db.node.findUniqueOrThrow({ where: { id: lateId } })).deletedAt).not.toBeNull();
     expect((await channelOf(chatId)).deletedAt).not.toBeNull();
+  });
+
+  it('a scope of the same size but other rows (one message gone, one arrived) fails closed too', async () => {
+    const { chatId } = await start(as(ann), { scope: 'shared' });
+    await send(as(ann), chatId);
+    const { outcome, rootId, lateId } = await deleteWhileATurnCommits(chatId, { alsoRemoveOne: true });
+    expect(outcome).toEqual({ code: 'CHAT_TURN_BUSY' });
+    expect((await db.node.findUniqueOrThrow({ where: { id: rootId } })).deletedAt).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: lateId } })).deletedAt).toBeNull();
   });
 
   it('with no turn in flight the scope stands and the delete goes through', async () => {
