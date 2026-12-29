@@ -168,7 +168,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     return {
       memory,
       comments:comments.filter(c=>ownNodes.some(n=>n.id===c.nodeId)).map(c=>({nodeId:c.nodeId,targetNodeId:c.targetNodeId})),
-      nodes:plaintext.map(n=>({id:n.id,loc:n.loc,nodeType:n.nodeType,data:n.data && typeof n.data==='object' && !Array.isArray(n.data)?{scope:(n.data as {scope?:unknown}).scope}:null,revisionContentHash:n.revisionContentHash,updatedAt:n.updatedAt?.toISOString()??n.createdAt.toISOString()})),
+      nodes:plaintext.map(n=>({id:n.id,loc:n.loc,nodeType:n.nodeType,deleted:!!n.deletedAt,data:n.data && typeof n.data==='object' && !Array.isArray(n.data)?{scope:(n.data as {scope?:unknown}).scope}:null,revisionContentHash:n.revisionContentHash,updatedAt:n.updatedAt?.toISOString()??n.createdAt.toISOString()})),
       edges:edges.filter(e=>ownNodes.some(n=>n.id===e.sourceId)),
       revisions:revisions.filter(r=>ownNodes.some(n=>n.id===r.nodeId)),
       assets:ownAssets.map(a=>({id:a.id,referenceNodeIds:[...decodedCensus,...historyCensus].filter(n=>sourceIds.includes(n.memoryId)).filter(n=>{
@@ -186,7 +186,9 @@ async function collect(tx:Tx,input:SplitGroupInput){
     const memory=externalEndpoints.find(n=>n.id===id)?.memory;
     return memory && (memory.appMemberHolding || memory.class==='app')?memory.appId:null;
   })();
+  const deletedNodeIds=new Set(nodes.filter(n=>n.deletedAt && sourceIds.includes(n.memoryId)).map(n=>n.id));
   for(const edge of edges){
+    if(deletedNodeIds.has(edge.sourceId) && deletedNodeIds.has(edge.targetId))continue; // between deleted nodes: stays on the retired memory
     const sourceAppId=endpointApp(edge.sourceId),targetAppId=endpointApp(edge.targetId);
     if(!sourceAppId || !targetAppId){
       if(!manifest.blockers.some(b=>b.code==='EDGE_ENDPOINT_DISPOSITION_REQUIRED' && b.ids.includes(edge.id)))manifest.blockers.push({code:'EDGE_ENDPOINT_DISPOSITION_REQUIRED',ids:[edge.id]});
@@ -238,9 +240,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
   }
   for(const r of historyRefs)if(sourceIds.includes(nodes.find(n=>n.id===r.nodeId)?.memoryId??'') && r.memoryId!==null && r.memoryId!==nodes.find(n=>n.id===r.nodeId)?.memoryId)block('HISTORY_CAPTURE_DISPOSITION_REQUIRED',[r.id]);
   for(const r of historyRefs)if(sourceIds.includes(r.memoryId??'') && !nodeIds.includes(r.nodeId))block('HISTORY_CAPTURE_DISPOSITION_REQUIRED',[r.id]);
-  // Tombstoned nodes remain data and history, not an excuse to skip a row. The
-  // shared mover excludes them, so they need explicit disposition before apply.
-  for(const n of nodes)if(sourceIds.includes(n.memoryId) && n.deletedAt)block('DELETED_NODE_DISPOSITION_REQUIRED',[n.id]);
+  // Tombstoned nodes (#9350, QAOC = A) stay on the retired old memory: the plan lists them and does not move, delete or alter them.
   for(const s of sessions)if(sourceIds.includes(s.memoryId??'') && (!s.appId || !manifest.appIds.includes(s.appId)))block('SESSION_APP_DISPOSITION_REQUIRED',[s.id]);
   for(const c of channels)if(sourceIds.includes(c.memoryId)){
     const mapping=manifest.nodes.find(n=>n.nodeId===c.chatRootNodeId);
@@ -525,7 +525,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     }
     const destinationIds=[...destinations.values()].map(x=>x.id);
     for(const s of state.sources)if(!destinationIds.includes(s.id)){
-      if(await tx.node.count({where:{memoryId:s.id}}) || await tx.asset.count({where:{memoryId:s.id,deletedAt:null}}))return fail('SPLIT_INCOMPLETE');
+      if(await tx.node.count({where:{memoryId:s.id,deletedAt:null}}) || await tx.asset.count({where:{memoryId:s.id,deletedAt:null}}))return fail('SPLIT_INCOMPLETE');
       await tx.memory.update({where:{id:s.id},data:{deletedAt:new Date(),appMemberHolding:false}});
     }
     for(const n of m.nodes){
