@@ -101,6 +101,14 @@ export interface IncludeWriteOptions {
 }
 
 /**
+ * #9203 item 7: the options of a caller that checks AFTER its row is written, in the same transaction (see `rowIsWritten`). One place to
+ * say it, so a new post-write caller reaches for this and not for the strict default, which fails closed and silently.
+ */
+export function writtenRowOptions(storedPlaintext?: string | null): IncludeWriteOptions & { rowIsWritten: true } {
+  return { storedPlaintext, rowIsWritten: true };
+}
+
+/**
  * True when the node's stored row is literal (#9105). Read from the row again, though a caller often holds it: the write has
  * just changed it, and the judgment must be the STORED one. A literal TYPE needs no key; only the run stamp lives in `data`,
  * which an encrypted memory keeps sealed. No key, or a `data` that will not open, means the strict reading: not literal.
@@ -256,7 +264,11 @@ export async function assertIncludesWritable(
   return tags;
 }
 
-/** #9105 (BLIND F4): a write that can flip the literal status without new text. A literal node makes no derived edge, so the ones it had as a page go. */
+/**
+ * #9105 (BLIND F4): a write that can flip the literal status without new text. A literal node makes no derived edge, so the ones it had as a page go.
+ * It runs a query and an edge sync on every type or data update, flip or not: that is deliberate (#9203 item 5). The caller cannot tell cheaply
+ * whether the STORED row turned literal (the run stamp may be sealed in `data`), so the stored row is judged here, once, and a page's edges stay.
+ */
 export async function dropIncludeEdgesIfLiteral(tx: Tx, node: { id: string; memoryId: string; loc: string }): Promise<void> {
   if (await storedRowIsLiteral(tx, node.id)) await syncDerivedIncludesEdges(tx, node, [], null);
 }
@@ -358,7 +370,7 @@ export async function assertCopiedIncludesWritable(
     orderBy: { loc: 'asc' },
   });
   // #9105: the rows are already inserted, so a literal copy (a record, a run page) keeps its tags as text, as it did at its source.
-  for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination, undefined, { rowIsWritten: true });
+  for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination, undefined, writtenRowOptions());
 }
 
 export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[]): Promise<void> {

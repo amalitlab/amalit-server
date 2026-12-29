@@ -55,6 +55,9 @@ import {
 } from '../../core/lib/nodeCrypto.js';
 import { chatDataObject, lockedChatCounter, setChatCounterTime, type ChatCounter } from './chatRootCounters.js';
 import { lockPathForCreateUnder } from '../../core/lib/nodeSubtreeLock.js';
+import { assertLocWritable } from '../../core/lib/protectedLoc.js';
+import { adoptChatChannel, channelKindMismatchError, channelOfChatRoot } from './chatChannel.js';
+import { resolveChatHomeAgent } from './chatHomeAgent.js';
 
 /**
  * The nodeTypes that ARE messages, and therefore occupy a seq the allocator
@@ -133,16 +136,30 @@ export async function withChatRootLock<T>(
     memEncInfo = freshInfo;
     // The Channel's own operation passes the protected-loc gate that every
     // generic writer is refused by (spec 049 S4); a chat that is not a Channel
-    // passes either way.
-    await lockPathForCreateUnder(tx, chat.memoryId, `${chat.loc}:messages`, { owns: opts?.asChannel === true ? 'channel' : undefined });
+    // passes either way. #8890: a chatbot chat is a Channel too, and its turn is
+    // its own operation, so the chat surface skips exactly the Channel of the
+    // root it writes (never another Channel on the path); which kind that
+    // Channel is, is judged below under the lock.
+    const teamPost = opts?.asChannel === true;
+    const messagesLoc = `${chat.loc}:messages`;
+    await lockPathForCreateUnder(tx, chat.memoryId, messagesLoc, teamPost ? { owns: 'channel' } : { ownsChannelRoot: chat.id });
+    const channel = await channelOfChatRoot(tx, chat.id);
+    if (teamPost && channel?.kind === 'AGENT_CHAT') throw channelKindMismatchError('team');
+    // A team Channel's root reached through the chat surface: the generic writer's refusal, as before #8890.
+    if (!teamPost && channel?.kind === 'CHAT') await assertLocWritable(tx, chat.memoryId, [messagesLoc], 'create under');
     // Read AFTER the lock: at READ COMMITTED this statement takes a fresh
     // snapshot, so it sees whatever committed while we waited to be granted it.
     const row = await tx.node.findUnique({
       where: { id: chat.id },
-      select: { data: true, memoryId: true, loc: true, nodeType: true },
+      select: { data: true, memoryId: true, loc: true, nodeType: true, deletedAt: true },
     });
     if (!row) throw chatNotFoundError();
     if (row.memoryId !== chat.memoryId || row.loc !== chat.loc) throw new GraphQLError('Chat authority changed.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
+    // #8890: a chat restored from the trash after `deleteChat` has a deleted Channel; its turn makes the Channel live again,
+    // so a live chat is a live Channel.
+    if (!teamPost && channel?.kind === 'AGENT_CHAT' && channel.deletedAt && !row.deletedAt) {
+      await tx.channel.update({ where: { id: channel.id }, data: { deletedAt: null, deletedBy: null } });
+    }
     let decrypted: { data: unknown };
     try { decrypted = decryptNodeFields({ data: row.data }, memEncInfo); }
     catch (error) {
@@ -154,6 +171,16 @@ export async function withChatRootLock<T>(
     delete chatData.messageCount; delete chatData.lastMessageAt;
 
     const isEngineRoot = row.nodeType === 'record' && /^chats:[^:]+$/.test(row.loc);
+    // #8890 adopt-on-touch (plan B11): a chatbot chat started before its Channel existed gets one now, before this turn
+    // writes anything else, with the high-water seq it has reached.
+    if (!teamPost && !channel && isEngineRoot) {
+      await adoptChatChannel(tx, chat, chatData.userId, await highWaterSeq(tx, chat, counter), async (client) => {
+        const memory = await client.memory.findUniqueOrThrow({
+          where: { id: chat.memoryId }, select: { id: true, appId: true, sharedMemoryOfAgentId: true, userMemoryOfAgentId: true },
+        });
+        return (await resolveChatHomeAgent(client as never, memory, undefined, chat.id)).agent?.id ?? null;
+      });
+    }
     const engine = isEngineRoot ? await lockedChatEngineState(tx, chat.id, memEncInfo, chatData) : null;
     const retainedLegacy = engine ? Object.fromEntries(ENGINE_KEYS.filter(key => Object.hasOwn(chatData, key) && (!Object.hasOwn(engine, key) || !validEngineValue(key, chatData[key]))).map(key => [key, chatData[key]])) : {};
     const baseline = structuredClone(chatData);
@@ -240,7 +267,11 @@ async function highWaterSeq(
 ): Promise<number> {
   const counter = state.messageCount;
   const top = await maxMessageSeqAtLiteralLocPrefix(tx, chat.memoryId, `${chat.loc}:messages:`);
-  return Math.max(counter, top);
+  // #8890 (plan B9): the Channel's `lastSeq` is the sequence. The counter and the stored maximum stay in the max until the
+  // contract slice drops the counter (B1), so neither home can hand out a seq the other has used. A team Channel's reuse
+  // resets its `lastSeq` (#1226); the stored maximum, tombstones included, still covers what it held.
+  const channel = await tx.channel.findUnique({ where: { chatRootNodeId: chat.id }, select: { lastSeq: true } });
+  return Math.max(counter, top, channel?.lastSeq ?? 0);
 }
 
 /**

@@ -404,7 +404,7 @@ describe('the request module: typed refusals before any write, the pins it recor
     const g = await insertGrant(w, { action_values: { entryNode: 'n1' }, reason: 'to run the nightly job' });
     const row = await create(g);
     const grant = await db.grant.findUniqueOrThrow({ where: { id: g } });
-    expect(row).toMatchObject({ grantId: g, version: await versionOf(g), payloadVersion: 'amalit-grant-signature-v1', state: 'open', requesterUserId: w.userId,
+    expect(row).toMatchObject({ grantId: g, version: await versionOf(g), payloadVersion: 'amalit-grant-signature-v2', state: 'open', requesterUserId: w.userId,
       requesterAppId: null, requesterWorkerId: w.workerId, requesterSessionId: w.sessionId });
     expect(row.termsHash).toBe(grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT));
     expect(row.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
