@@ -487,7 +487,7 @@ export type EventSubscription = {
 };
 
 /**
- * #6311 (cor:agt:080:01 and :10, Proposed; QFF A, QBR A): the task and assignment events a worker is due a wake for because a
+ * #6311 (hrn:node:hadronmemory.com:specs:cor:agt:080:01 and :10, Proposed; QFF A, QBR A): the task and assignment events a worker is due a wake for because a
  * ticker it is subscribed to names the event's code (`eventReasons`). As `pendingSubscribedAlarmWakes`, the caller passes only
  * the subscriptions due at this tick and decides who may READ them (the App's tasks, cor:agt:050:21): this only says what is pending.
  *
