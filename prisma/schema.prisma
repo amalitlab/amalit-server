@@ -446,7 +446,16 @@ model User {
   updatedBy        String?           @map("updated_by")
   deletedAt        DateTime?         @map("deleted_at")
   deletedBy        String?           @map("deleted_by")
+  /// amalit-server#8922 — the registry's identity id, 32 lower-case hex characters (CHECK in
+  /// prisma/registry-invariants.sql); NULL on a server that has joined no registry. One account per identity.
+  identityId          String?   @unique @map("identity_id")
+  /// amalit-server#8922 — when this account last proved its email by a sign-in this server mailed; S2b sets it.
+  emailCodeVerifiedAt DateTime? @map("email_code_verified_at")
+  /// amalit-server#8922 — set while the registry holds this account's identity suspended.
+  registrySuspendedAt DateTime? @map("registry_suspended_at")
 
+  registryRefusedLinks          RegistryRefusedLink[]
+  registryLinkTargets           RegistryLinkTarget[]
   memberships                   OrgMember[]
   issuedGrants                  Grant[]                     @relation("GrantIssuer")
   sentInvitations               UserInvitation[]            @relation("SentInvitations")
@@ -806,8 +815,9 @@ model Principal {
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
-  user         User?         @relation("UserPrincipal")
-  organization Organization? @relation("OrgPrincipal")
+  user            User?            @relation("UserPrincipal")
+  organization    Organization?    @relation("OrgPrincipal")
+  registryReceipt RegistryReceipt?
 
   @@map("principals")
 }
@@ -12192,4 +12202,117 @@ model InstalledModule {
   installedAt DateTime @default(now()) @map("installed_at")
 
   @@map("installed_modules")
+}
+
+/// amalit-server#8922 — what this server last heard from the registry: one row, `id` 1 (CHECK in
+/// prisma/registry-invariants.sql). Empty on a server that has joined no registry.
+model RegistryState {
+  id                 Int       @id @default(1)
+  feedCursor         BigInt?   @map("feed_cursor")
+  directory          Json?
+  directoryEtag      String?   @map("directory_etag")
+  directoryFetchedAt DateTime? @map("directory_fetched_at")
+  /// The last time a push or a feed answer arrived.
+  lastRegistryWordAt DateTime? @map("last_registry_word_at")
+  prefixLength       Int?      @map("prefix_length")
+
+  @@map("registry_state")
+}
+
+/// amalit-server#8922 — the receipt and chain of hops a server keeps for one of its principals. The only place a
+/// name and an identity id are joined. `storedAt` moves only when the receipt or the hops change.
+model RegistryReceipt {
+  principalId  String   @id @map("principal_id")
+  receipt      String
+  /// An array of hop tokens, empty on the holder server.
+  hops         Json
+  holderServer String   @map("holder_server")
+  storedAt     DateTime @default(now()) @map("stored_at")
+
+  principal Principal @relation(fields: [principalId], references: [id], onDelete: Cascade)
+
+  @@map("registry_receipts")
+}
+
+/// amalit-server#8922 — an open claim of a name at the registry. `reservation` is a bearer secret: stored here only,
+/// deleted once the receipt is stored, never logged.
+model RegistryClaim {
+  id                  String    @id @default(cuid())
+  reservation         String    @unique
+  name                String
+  /// `user` or `org`.
+  kind                String
+  identityId          String?   @map("identity_id")
+  /// Set at confirm. No foreign key.
+  principalId         String?   @map("principal_id")
+  /// The old principal of a rename.
+  previousPrincipalId String?   @map("previous_principal_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  commitBy            DateTime? @map("commit_by")
+  attempts            Int       @default(0)
+  /// Set when the claim is given up for the admin.
+  stuckAt             DateTime? @map("stuck_at")
+
+  @@index([createdAt])
+  @@map("registry_claims")
+}
+
+/// amalit-server#8922 — a link being accepted, kept until the link expires. Holds hashes, never the link token.
+model RegistryPendingLink {
+  jti               String    @id
+  identityId        String    @map("identity_id")
+  expiresAt         DateTime  @map("expires_at")
+  /// A change for the id arrived meanwhile.
+  flaggedAt         DateTime? @map("flagged_at")
+  /// SHA-256 of the link token.
+  linkHash          String    @map("link_hash")
+  /// SHA-256 of a secret the browser holds.
+  ceremonyHash      String    @map("ceremony_hash")
+  proofMethod       String    @map("proof_method")
+  proofOkAt         DateTime? @map("proof_ok_at")
+  emailAddressTries Int       @default(0) @map("email_address_tries")
+  emailCodeTries    Int       @default(0) @map("email_code_tries")
+  emailCodeHash     String?   @map("email_code_hash")
+
+  @@index([identityId])
+  @@map("registry_pending_links")
+}
+
+/// amalit-server#8922 — a link id already used, kept until the link expires.
+model RegistryUsedLinkId {
+  jti       String   @id
+  expiresAt DateTime @map("expires_at")
+
+  @@map("registry_used_link_ids")
+}
+
+/// amalit-server#8922 — a refused link attempt, for a platform admin to read.
+model RegistryRefusedLink {
+  id             String    @id @default(cuid())
+  identityId     String    @map("identity_id")
+  existingUserId String    @map("existing_user_id")
+  issuerServer   String    @map("issuer_server")
+  hopCount       Int       @map("hop_count")
+  proofMethod    String    @map("proof_method")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  resolvedAt     DateTime? @map("resolved_at")
+  resolvedBy     String?   @map("resolved_by")
+
+  existingUser User @relation(fields: [existingUserId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([existingUserId])
+  @@map("registry_refused_links")
+}
+
+/// amalit-server#8922 — a server an account asked to link to. A server id, never an account there.
+model RegistryLinkTarget {
+  userId    String   @map("user_id")
+  serverId  String   @map("server_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, serverId])
+  @@map("registry_link_targets")
 }

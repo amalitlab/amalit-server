@@ -6,8 +6,8 @@
  *    holding the address, so the unique index alone keeps it off; here no one holds it, so only `emailVerified` does.
  * 2. The same-provider-id race: a first sign-in whose insert loses to a concurrent first sign-in of the same provider
  *    account returns the winner's account. A real transaction inserts the winner's row and stays open; the sign-in's
- *    insert waits on the unique index (seen in pg_locks: a barrier, not a sleep); the winner then commits, and the
- *    sign-in's P2002 must resolve to the winner.
+ *    insert waits on the unique index (seen in pg_locks: a barrier, not a sleep) and the waiter is that insert, blocked
+ *    by the winner's own backend (#9313); the winner then commits, and the sign-in's P2002 must resolve to the winner.
  *
  * Test-only: no source changes.
  */
@@ -37,23 +37,29 @@ const providers: Provider[] = [
   { name: 'apple', column: 'appleId', signIn: (over) => resolveAppleUser(apple(over), 'Ada') },
 ];
 
-/** Hold a transaction open after `body` ran, until `release()`; its result is the body's. */
+/** Hold a transaction open after `body` ran, until `release()`; its result is the body's, and `isReady` resolves with it. */
 function hold<T>(body: (tx: Tx) => Promise<T>) {
   let release!: () => void;
   const released = new Promise<void>((r) => { release = r; });
-  let ready!: () => void;
-  const isReady = new Promise<void>((r) => { ready = r; });
-  const done = db.$transaction(async (tx) => { const out = await body(tx); ready(); await released; return out; }, { timeout: 30_000, maxWait: 10_000 });
+  let ready!: (out: T) => void;
+  const isReady = new Promise<T>((r) => { ready = r; });
+  const done = db.$transaction(async (tx) => { const out = await body(tx); ready(out); await released; return out; }, { timeout: 30_000, maxWait: 10_000 });
   return { isReady, release, done };
 }
 
-/** Wait until some other backend of this database waits on a lock: polled, no fixed sleep. */
-async function someoneWaits(ms = 10_000): Promise<boolean> {
+/**
+ * Wait until the sign-in's INSERT into users waits on the transaction of the backend `blockerPid` (the winner): polled, no
+ * fixed sleep. Another backend waiting on any other lock does not count, and neither does a statement that is not that insert (#9313).
+ */
+async function insertWaitsOn(blockerPid: number, ms = 10_000): Promise<boolean> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
     const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-       WHERE NOT l.granted AND a.datname = current_database() AND l.pid <> pg_backend_pid()`;
+      SELECT count(DISTINCT l.pid) AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+       WHERE NOT l.granted AND a.datname = current_database() AND l.pid <> pg_backend_pid()
+         AND l.locktype IN ('transactionid', 'speculative token')
+         AND ${blockerPid}::int = ANY (pg_blocking_pids(l.pid))
+         AND a.query ILIKE 'INSERT INTO%users%'`;
     if (n > 0n) return true;
     await new Promise((r) => setTimeout(r, 25));
   }
@@ -79,14 +85,18 @@ for (const p of providers) {
     it('a sign-in that loses the same-provider-id insert race returns the winner\'s account', async () => {
       const sub = `${p.name}-race-${randomBytes(6).toString('hex')}`;
       // The concurrent first sign-in, as far as its insert: the row written, not yet committed.
-      const winner = hold((tx) => tx.user.create({
-        data: { [p.column]: sub, handle: `win-${randomBytes(4).toString('hex')}`, identityProvider: p.name === 'google' ? 'GOOGLE' : 'APPLE', roles: ['READER'] },
-      }));
-      await winner.isReady;
+      const winner = hold(async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        const user = await tx.user.create({
+          data: { [p.column]: sub, handle: `win-${randomBytes(4).toString('hex')}`, identityProvider: p.name === 'google' ? 'GOOGLE' : 'APPLE', roles: ['READER'] },
+        });
+        return { pid, user };
+      });
+      const { pid: winnerPid } = await winner.isReady;
       const losing = p.signIn({ sub });
-      expect(await someoneWaits()).toBe(true); // its insert waits on the winner's uncommitted unique key
+      expect(await insertWaitsOn(winnerPid)).toBe(true); // its insert waits on the winner's uncommitted unique key
       winner.release();
-      const won = await winner.done;
+      const won = (await winner.done).user;
       expect((await losing).id).toBe(won.id);
       expect(await db.user.count({ where: { [p.column]: sub } })).toBe(1);
     }, 30_000);

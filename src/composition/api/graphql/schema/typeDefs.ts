@@ -12253,7 +12253,9 @@ const restTypeDefs = `#graphql
     updateChatTitle(chatId: String!, title: String!): Boolean!
     """
     Soft-delete a saved chat and all its messages. Requires current write access
-    to its host memory.
+    to its host memory. A delete that races a turn, or whose scope (the rows, their
+    role or isRunnable) changed under the chat-root lock, fails closed with
+    CHAT_TURN_BUSY (retryable: true) and deletes nothing; delete again.
     """
     deleteChat(chatId: String!): Boolean!
 
@@ -12395,11 +12397,11 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
-    can only read it joins with \`canPost\` false. A Worker never joins by itself
-    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
-    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
-    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
+    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
+    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
+    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
+    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
+    keeps the read mark.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
@@ -13461,7 +13463,7 @@ const restTypeDefs = `#graphql
     FR-015 — re-attaches automatically if the user later rejoins the same
     App.
 
-    Accepts the entity's ID or URN.
+    appRef takes an App's id or URN; userRef takes a user's id, handle or hrn:user:<handle> URN (an email is refused).
     """
     removeAppMember(
       "#764 — the App as an id / URN."
@@ -16977,11 +16979,32 @@ const restTypeDefs = `#graphql
     tasks: [TeamRosterPersonTask!]!
   }
 
+  "#9337 — one row of TeamRoster.freeByTier: a model tier, the workers free now under it, and all workers under it."
+  type TeamRosterTierCount {
+    """
+    low, mid or high; null is the row of workers with no model reported, or one the platform cannot place. Such a worker
+    is matched only to tasks with no minimum tier.
+    """
+    tier: String
+    "Workers under this tier that are free for work now (hrn:node:hadronmemory.com:specs:cor:agt:060:05)."
+    free: Int!
+    "All workers of the roster under this tier: the totals of the four rows add up to the roster's rows."
+    total: Int!
+  }
+
   "#1707 — the team roster of one App."
   type TeamRoster {
     appId: ID!
     asOf: DateTime!
     workers: [TeamRosterEntry!]!
+    """
+    #9337 (hrn:node:hadronmemory.com:specs:cor:agt:060:04, Proposed): workers free now and in total, by the tier matching
+    uses. Always four rows, in the order low, mid, high, null, zero ones included. A worker with no bound session is counted
+    by its last-used model, or its host assignment's when it has none recorded, so it can count under a tier its own row
+    does not show. A worker no live host can launch counts under null and is never free. A task's own run settings are not
+    considered. Read under the roster's own gate.
+    """
+    freeByTier: [TeamRosterTierCount!]!
     """
     #7038: the people holding open tasks of the App, the one whose oldest open task is oldest first (ties by user id), at most 50.
     Returned only to a reader who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21); any other reader gets an

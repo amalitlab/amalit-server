@@ -85,7 +85,7 @@ async function encryptedMemory(embeddingSource: 'contentChunks' | 'both', name: 
     ctx,
   );
   expect(updated.vectorIndexEncryptedAckAt, 'the risk is acknowledged').not.toBeNull();
-  sessionKeyCache.set('embed5094', memory.id, parseDataKey(generateDataKey().raw.toString('base64')));
+  sessionKeyCache.set('embed5094', memory.id, parseDataKey(generateDataKey().raw.toString('base64')), { memoryClass: 'private' });
   await idle();
   return memory.id;
 }
