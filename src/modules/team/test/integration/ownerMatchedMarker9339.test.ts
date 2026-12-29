@@ -101,27 +101,27 @@ const item = (extra: Record<string, unknown> = {}) => ({ task: { title: 'Seat', 
 const payloadsOf = async (ids: string[]) => Promise.all(ids.map((id) => matchedPayload(id)));
 
 it('createAgentTask by a worker with match now: the event names that worker (the caller)', async () => {
-  const t = await asWorker(creator.id, () => M.createAgentTask({}, { input: { appRef: app.id, title: 'By a worker', match: true, requirements: { role: 'reviewer' } } }, callerCtx()));
+  const t = (await asWorker(creator.id, () => M.createAgentTask({}, { input: { appRef: app.id, title: 'By a worker', match: true, requirements: { role: 'reviewer' } } }, callerCtx()))) as { id: string };
   expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).assigneeWorkerId).toBe(assignee.id);
   expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
 });
 
 it('createAgentTasks by a worker (the ordinary batch, one attempt per task after the commit): each event names the caller', async () => {
   await worker('Second', 'reviewer');
-  const made = await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()] }, callerCtx()));
+  const made = (await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()] }, callerCtx()))) as Array<{ id: string }>;
   for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).toMatchObject({ answeredWorkerId: creator.id });
 });
 
 it('createAgentTasks by a worker with distinctAssignees (matched in one transaction): each event names the caller', async () => {
   await worker('Second', 'reviewer');
-  const made = await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()], distinctAssignees: true }, callerCtx()));
+  const made = (await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()], distinctAssignees: true }, callerCtx()))) as Array<{ id: string }>;
   for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).toMatchObject({ answeredWorkerId: creator.id });
 });
 
 it('createAgentTasks by a person, both batch paths: no field', async () => {
   await worker('Second', 'reviewer'); await worker('Third', 'reviewer'); await worker('Fourth', 'reviewer');
   for (const distinctAssignees of [undefined, true]) {
-    const made = await M.createAgentTasks({}, { appRef: app.id, tasks: [item()], distinctAssignees }, callerCtx());
+    const made = (await M.createAgentTasks({}, { appRef: app.id, tasks: [item()], distinctAssignees }, callerCtx())) as Array<{ id: string }>;
     for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).not.toHaveProperty('answeredWorkerId');
   }
 });
