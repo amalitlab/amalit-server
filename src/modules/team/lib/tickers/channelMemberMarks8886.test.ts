@@ -260,6 +260,11 @@ describe('#8886 the migration copies what is there, and the dry run names what i
     await c.connect();
     try { return await c.query(sql); } finally { await c.end(); }
   };
+  // #9303: the migration under test replaces `channel_member_mark_from_read_state` with its own (older) definition. A fork's database
+  // lives on across files, so put the current one back (the last file post-push applies, which defines it); otherwise the files that
+  // run after this one in the fork see the old shape.
+  const restoreCurrentMarkFunction = () => run(read('channel-member-register-invariants.sql'));
+  afterEach(restoreCurrentMarkFunction);
 
   it('ships the invariants file verbatim and the post-push file includes it', () => {
     expect(read(MIGRATION)).toContain(read('channel-member-marks-invariants.sql'));
@@ -296,5 +301,15 @@ describe('#8886 the migration copies what is there, and the dry run names what i
     ].sort());
     await run(read(MIGRATION));
     expect(await marks()).toEqual(after);
+  });
+
+  // #9303: a fork reuses one cloned database across files, and the migration above redefines the mark function in the C3a shape
+  // (a row a mark makes: active false and NOT left). Left in place, every later file of the fork (server.register, ownWorkerSessions)
+  // made member rows `channel_member_add` cannot revive, and its register came back empty. This describe puts the current definition back.
+  it('#9303 leaves the current mark function in place: a row a mark makes is a LEFT row that an add can bring back', async () => {
+    // runs right after the test above, which applied the migration: only the afterEach above stands between it and this read
+    await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 1, channelIncarnation: 1 } });
+    expect(await memberOf(kit.id)).toMatchObject({ active: false, canPost: false, notify: 'NONE' });
+    expect((await memberOf(kit.id))?.removedAt).not.toBeNull();
   });
 });
