@@ -50,6 +50,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { issueExchangeStartNonce } from '../../../auth/auth/authHandoff.js';
 import { createToolConnection, deleteToolConnection } from '../../lib/emailClient.js';
+import { chatToolTeardownIdle } from '../../lib/chatToolTeardown.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
@@ -357,6 +358,7 @@ describe('item 5: coverage', () => {
     const res = await callback('code=c');
     expect(new URL(res.headers.get('location')!).searchParams.get('exchangeError')).toBe('server_error');
     expect(createToolConnection).toHaveBeenCalledTimes(1);
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(deleteToolConnection).toHaveBeenCalledWith('gmail', 'tool-conn-orphan-5770');
     expect(internalFaultLines()).toHaveLength(1);
     expect(await db.exchangeConnection.count()).toBe(0);

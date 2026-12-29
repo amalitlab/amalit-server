@@ -94,7 +94,8 @@ import { Prisma, SessionType } from '../../../../../generated/prisma/index.js';
 
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
 import { serializeJson } from '../../../../../shared/integrations/db/provider.js';
-import { deleteToolConnection, runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { dispatchChatToolTeardown, recordMailboxTeardown } from '../../../lib/chatToolTeardown.js';
 import {
   loadLastEventBySession,
   mostRecentlyActive,
@@ -3526,7 +3527,8 @@ export const sessionMutations = {
             data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
           });
           if (count === 0) throw authorizationDenied();
-          return locked;
+          // #6917 (cor:int:030:03 clause 2): the teardown is recorded with the delete, in this transaction.
+          return recordMailboxTeardown(tx, { connectionId: id, provider: locked.provider, toolConnectionId: locked.toolConnectionId });
         },
         {
           lockMode: 'exclusive',
@@ -3535,12 +3537,9 @@ export const sessionMutations = {
           },
         },
       );
-      // Tear down the provider tool's side (token + Graph subscriptions) —
-      // best-effort fire-and-forget (deleteToolConnection never throws); the
-      // soft-delete above already committed and must not wait on the tool.
-      if (deleted.toolConnectionId) {
-        void deleteToolConnection(deleted.provider, deleted.toolConnectionId);
-      }
+      // The first attempt on the provider tool's side (token + subscriptions), after the commit; the sweep retries an
+      // unconfirmed one (#6917). The delete never waits on the tool.
+      if (deleted) dispatchChatToolTeardown([deleted]);
       return true;
     },
 
