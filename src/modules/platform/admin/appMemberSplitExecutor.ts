@@ -32,8 +32,34 @@ export interface SplitGroupInput {
   /** Internal object-store capability, never accepted from public requests. */
   objects?:SplitObjectStore;
 }
+/**
+ * The apply is one transaction per person: a failed split changes nothing and nobody reads a half-split home. The application is
+ * stopped during a run (the runbook), so a long transaction blocks nobody extra. Measured on the maps (#9266): see the runbook.
+ */
+export const SPLIT_APPLY_TIMEOUT_MS=600_000;
+/** The preview's estimate of the apply's cost per node: above the measured 10 to 15 ms with the lookups as maps (#9266), so it errs high. */
+const SPLIT_APPLY_MS_PER_NODE=50;
+/** The preview's sizing: how many nodes the apply moves, what it is estimated to cost, and whether that is above the limit. */
+export function splitSizing(nodes:number,limitMs:number=SPLIT_APPLY_TIMEOUT_MS){
+  const estimatedApplySeconds=Math.ceil(nodes*SPLIT_APPLY_MS_PER_NODE/1000),applyTimeoutSeconds=limitMs/1000;
+  return {nodes,estimatedApplySeconds,applyTimeoutSeconds,mayExceedTimeout:estimatedApplySeconds>applyTimeoutSeconds};
+}
+/** The transaction limit of one apply: the call's own (a test lowers it) or SPLIT_APPLY_TIMEOUT_MS. */
+export function splitApplyTimeoutMs(input:{timeoutMs?:number}):number{return input.timeoutMs??SPLIT_APPLY_TIMEOUT_MS;}
+/** True when some loc of `locs` is a proper ancestor of `loc` (the old test: `loc.startsWith(p + ':')` for each member p). */
+export function hasAncestorIn(locs:ReadonlySet<string>,loc:string):boolean{return ancestorLocs(loc).some(a=>locs.has(a));}
+/**
+ * The nodes of one source that are not a comment and have no mapped ancestor: each is moved with its subtree. Linear in the
+ * node count (the first version searched the whole list for every pair and grew with its cube, #9266).
+ */
+export function splitRoots<N extends {nodeId:string}>(mapped:readonly N[],locOf:(nodeId:string)=>string,isComment:(nodeId:string)=>boolean):N[]{
+  const mappedLocs=new Set(mapped.map(n=>locOf(n.nodeId)));
+  return mapped.filter(n=>!isComment(n.nodeId)).filter(n=>!hasAncestorIn(mappedLocs,locOf(n.nodeId)));
+}
 export interface SplitApplyInput extends SplitGroupInput {
   expectedProofHash:string;
+  /** The transaction's time limit; a test lowers it. Default SPLIT_APPLY_TIMEOUT_MS. */
+  timeoutMs?:number;
   /** Fault-injection/observation hook for the offline operator; never a public request input. */
   onStage?:(stage:'locked'|'destinations'|'moved'|'promoted',tx:Prisma.TransactionClient)=>void|Promise<void>;
 }
@@ -239,7 +265,11 @@ async function collect(tx:Tx,input:SplitGroupInput){
 
 /** Offline metadata-only output. Read-only preview decrypts only with explicitly supplied verified keys. */
 export async function previewMemberSplitGroup(db:PrismaClient,input:SplitGroupInput){
-  return db.$transaction(async tx=>({manifest:(await collect(tx,input)).manifest}),{isolationLevel:'RepeatableRead',timeout:30_000});
+  return db.$transaction(async tx=>{
+    const {manifest}=await collect(tx,input);
+    // The apply's cost grows with the node count and the preview does not run it: say how large it is and whether it is likely to hit the limit.
+    return {manifest,sizing:splitSizing(manifest.nodes.length)};
+  },{isolationLevel:'RepeatableRead',timeout:30_000});
 }
 
 /**
@@ -314,39 +344,49 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     // R203: exactly the reviewed cross-App set, in the same rollback boundary.
     const removed=await tx.edge.deleteMany({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}});
     if(removed.count!==m.removedEdges.length)return fail('SPLIT_EDGE_REMOVAL_DRIFT');
+    // Lookups by id, loc and memory are maps: a search of the whole list per node made the apply grow with the cube of the node count (#9266).
+    const nodeById=new Map(state.nodes.map(x=>[x.id,x]));
+    const nodeAt=new Map(state.nodes.map(x=>[`${x.memoryId}\u0000${x.loc}`,x]));
+    const mappingById=new Map(m.nodes.map(x=>[x.nodeId,x]));
+    const commentIds=new Set(state.comments.map(c=>c.nodeId));
+    const sourceById=new Map(state.sources.map(s=>[s.id,s]));
+    const edgeById=new Map(state.edges.map(e=>[e.id,e]));
     // Declare the entire loc lock set before invoking any subtree mover. The
     // mover then re-enters these same keys, retaining normal schema/role gates.
     await acquireLockSet(tx,m.nodes.flatMap(n=>{
-      const source=state.nodes.find(x=>x.id===n.nodeId)!;
+      const source=nodeById.get(n.nodeId)!;
       return [...ancestorLocs(source.loc),source.loc].map(loc=>({memoryId:n.sourceMemoryId,loc})).concat([...ancestorLocs(n.destLoc),n.destLoc].map(loc=>({memoryId:destinations.get(n.appId)!.id,loc})));
     }));
     for(const source of state.sources){
       const mapped=m.nodes.filter(n=>n.sourceMemoryId===source.id);
-      const roots=mapped.filter(n=>!state.comments.some(c=>c.nodeId===n.nodeId)).filter(n=>!mapped.some(p=>p.nodeId!==n.nodeId && state.nodes.find(x=>x.id===n.nodeId)!.loc.startsWith(`${state.nodes.find(x=>x.id===p.nodeId)!.loc}:`)));
+      const mappedById=new Map(mapped.map(n=>[n.nodeId,n]));
+      const roots=splitRoots(mapped,id=>nodeById.get(id)!.loc,id=>commentIds.has(id));
       // If an ordinary parent contains chats for different Apps, move each
       // destination-homogeneous subtree independently, deepest roots first.
       const visit=async(nodeId:string):Promise<void>=>{
         const row=await tx.node.findUniqueOrThrow({where:{id:nodeId}});
-        const group=mapped.filter(n=>{const r=state.nodes.find(x=>x.id===n.nodeId)!;return r.loc===row.loc || r.loc.startsWith(`${row.loc}:`);});
+        const group=mapped.filter(n=>{const r=nodeById.get(n.nodeId)!;return r.loc===row.loc || r.loc.startsWith(`${row.loc}:`);});
         const own=group.find(n=>n.nodeId===nodeId)!;
         const foreign=group.filter(n=>n.appId!==own.appId);
         if(foreign.length){
-          const descendants=group.filter(n=>n.nodeId!==nodeId).filter(n=>!group.some(p=>p.nodeId!==nodeId && p.nodeId!==n.nodeId && state.nodes.find(x=>x.id===n.nodeId)!.loc.startsWith(`${state.nodes.find(x=>x.id===p.nodeId)!.loc}:`)));
+          const groupLocs=new Set(group.filter(p=>p.nodeId!==nodeId).map(p=>nodeById.get(p.nodeId)!.loc));
+          const descendants=group.filter(n=>n.nodeId!==nodeId).filter(n=>!hasAncestorIn(groupLocs,nodeById.get(n.nodeId)!.loc));
           for(const n of descendants)await visit(n.nodeId);
         }
         const target=destinations.get(own.appId)!;
         if(row.memoryId===target.id)return;
         const remaining=await tx.node.findMany({where:{memoryId:source.id,deletedAt:null,OR:[{id:nodeId},{loc:{startsWith:`${row.loc}:`}}]}});
-        for(const comment of state.comments.filter(c=>remaining.some(n=>n.id===c.targetNodeId))){
+        const remainingIds=new Set(remaining.map(n=>n.id));
+        for(const comment of state.comments.filter(c=>remainingIds.has(c.targetNodeId))){
           const row=await tx.node.findUniqueOrThrow({where:{id:comment.nodeId}});
           if(row.memoryId!==source.id)return fail('COMMENT_SOURCE_DISPOSITION_REQUIRED');
-          remaining.push(row);
+          remaining.push(row);remainingIds.add(row.id);
         }
-        if(remaining.some(n=>mapped.find(x=>x.nodeId===n.id)?.appId!==own.appId))return fail('SPLIT_SUBTREE_MAPPING_CONFLICT');
+        if(remaining.some(n=>mappedById.get(n.id)?.appId!==own.appId))return fail('SPLIT_SUBTREE_MAPPING_CONFLICT');
         // No overwrite or automatic renumbering: an occupied slot needs an
         // explicit new reviewed mapping rather than a silent merge.
-        if(await tx.node.count({where:{memoryId:target.id,loc:{in:remaining.map(n=>m.nodes.find(x=>x.nodeId===n.id)!.destLoc)}}}))return fail('SPLIT_DESTINATION_COLLISION');
-        if(remaining.some(n=>!state.comments.some(c=>c.nodeId===n.id) && m.nodes.find(x=>x.nodeId===n.id)!.destLoc!==own.destLoc+n.loc.slice(row.loc.length)))return fail('SPLIT_PLACEMENT_SUBTREE_CONFLICT');
+        if(await tx.node.count({where:{memoryId:target.id,loc:{in:remaining.map(n=>mappingById.get(n.id)!.destLoc)}}}))return fail('SPLIT_DESTINATION_COLLISION');
+        if(remaining.some(n=>!commentIds.has(n.id) && mappingById.get(n.id)!.destLoc!==own.destLoc+n.loc.slice(row.loc.length)))return fail('SPLIT_PLACEMENT_SUBTREE_CONFLICT');
         const cap=issueMemberSplitMove({ownerUserId:input.ownerUserId,appId:own.appId,nodeIds:new Set(remaining.map(n=>n.id)),sourceKey:memoryKey(input,source),destinationKey:target.isEncrypted?(input.keys?.get(target.id)??input.keys?.get(`app:${own.appId}`)):undefined});
         await moveNodeSubtree(tx,{source:row,destLoc:own.destLoc,destMemoryId:target.id,editor:{userId:input.ownerUserId,info:'offline-member-split'},memberSplit:cap,principal:null,ownerLimitCaller:null});
         // The mover snapshots under the OLD memory. Re-key every snapshot of
@@ -358,8 +398,8 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
           const fields=splitMoveFields({content:r.content,abstract:r.abstract,data:r.data},cap,source.isEncrypted,target.isEncrypted);
           await tx.nodeRevision.update({where:{id:r.id},data:{memoryId:target.id,content:fields.content,abstract:fields.abstract,data:fields.data===null?Prisma.DbNull:fields.data as Prisma.InputJsonValue}});
         }
-        for(const channel of state.channels.filter(c=>remaining.some(n=>n.id===c.chatRootNodeId))){
-          const mapped=m.nodes.find(n=>n.nodeId===channel.chatRootNodeId)!;
+        for(const channel of state.channels.filter(c=>c.chatRootNodeId!==null && remainingIds.has(c.chatRootNodeId))){
+          const mapped=mappingById.get(channel.chatRootNodeId!)!;
           await tx.channel.update({where:{id:channel.id},data:{memoryId:target.id,loc:mapped.destLoc}});
         }
       };
@@ -368,8 +408,8 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     // Legacy chat data predates per-chat Agent identity. Stamp only proven
     // roots, under the destination key, before any canonical promotion.
     for(const mapping of m.nodes){
-      const original=state.nodes.find(n=>n.id===mapping.nodeId)!;
-      const source=state.sources.find(s=>s.id===mapping.sourceMemoryId)!;
+      const original=nodeById.get(mapping.nodeId)!;
+      const source=sourceById.get(mapping.sourceMemoryId)!;
       const plain=source.isEncrypted?decryptNodeFieldsWithKey({...original},memoryKey(input,source)!):original;
       const data=plain.data as Record<string,unknown>|null;
       if(original.nodeType!=='chat' && !(original.nodeType==='record' && data?.scope==='private'))continue;
@@ -442,7 +482,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     // the active tag as well, including its historical projection, or a later
     // resync could recreate the cross-App relationship. Literal code stays.
     for(const mapping of m.nodes){
-      const removedTargets=new Set(m.removedEdges.filter(e=>e.sourceNodeId===mapping.nodeId && state.edges.some(original=>original.id===e.edgeId && original.governedKind==='INCLUDE')).map(e=>e.targetNodeId));
+      const removedTargets=new Set(m.removedEdges.filter(e=>e.sourceNodeId===mapping.nodeId && edgeById.get(e.edgeId)?.governedKind==='INCLUDE').map(e=>e.targetNodeId));
       if(!removedTargets.size)continue;
       const target=destinations.get(mapping.appId)!;
       const key=target.isEncrypted?(input.keys?.get(target.id)??input.keys?.get(`app:${mapping.appId}`)):undefined;
@@ -450,7 +490,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         if(!content)return content;
         const removals:Array<{index:number;length:number}>=[];
         for(const tag of locateIncludeTags(content)){
-          const id=tag.kind==='loc'?state.nodes.find(n=>n.memoryId===mapping.sourceMemoryId && n.loc===tag.target)?.id:(await includeUrnTarget(tx,tag.target))?.id;
+          const id=tag.kind==='loc'?nodeAt.get(`${mapping.sourceMemoryId}\u0000${tag.target}`)?.id:(await includeUrnTarget(tx,tag.target))?.id;
           if(id && removedTargets.has(id))removals.push({index:tag.index,length:tag.raw.length});
         }
         for(const tag of removals.sort((a,b)=>b.index-a.index))content=content.slice(0,tag.index)+content.slice(tag.index+tag.length);
@@ -468,7 +508,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         await tx.nodeRevision.update({where:{id:revision.id},data:{content:fields.content}});
       }
     }
-    for(const s of state.sessions)if(state.sources.some(x=>x.id===s.memoryId))await tx.session.update({where:{id:s.id},data:{memoryId:destinations.get(s.appId!)!.id}});
+    for(const s of state.sessions)if(s.memoryId!==null && sourceById.has(s.memoryId))await tx.session.update({where:{id:s.id},data:{memoryId:destinations.get(s.appId!)!.id}});
     const destinationKeys=new Map<string,EncryptionKey>();
     for(const [appId,t] of destinations)if(t.isEncrypted)destinationKeys.set(t.id,(input.keys?.get(t.id)??input.keys?.get(`app:${appId}`))!);
     await resyncDerivedIncludesForNodes(tx,m.nodes.map(n=>n.nodeId),destinationKeys);
@@ -502,7 +542,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const snapshot=await resultSnapshot(tx,resultIds);
     await tx.appMemberSplitRun.create({data:{id:generateId(),ownerUserId:input.ownerUserId,proofHash:m.proofHash,manifest:{...m,...result,resultIds,historyCapture,inputProofHash:splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)})} as unknown as Prisma.InputJsonValue,resultHash:splitRowSetHash(snapshot)}});
     return result;
-  },{isolationLevel:'ReadCommitted',timeout:60_000,maxWait:1000});
+  },{isolationLevel:'ReadCommitted',timeout:splitApplyTimeoutMs(input),maxWait:1000});
 }
 async function resultSnapshot(tx:Tx,ids:string[]){
   const memories=await tx.memory.findMany({where:{id:{in:ids}}});

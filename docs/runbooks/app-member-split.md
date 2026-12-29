@@ -6,11 +6,26 @@ recorded operator authority; a code-review receipt is not it.
 
 Before a run, stop the application: the executor takes `EXCLUSIVE` locks on its
 dependency tables (it fails fast with no queueing), which stop every writer for
-the run (the transaction timeout is 60 seconds). It refuses to start against a
+the run (the transaction timeout is 10 minutes, below). It refuses to start against a
 production `DATABASE_URL` only by this rule and the register grant, not by code.
 
+One person's group is applied in one transaction, so a failed split changes nothing
+and nobody reads a half-split home. The transaction's limit is 10 minutes
+(`SPLIT_APPLY_TIMEOUT_MS`). Measured on a disposable stack with a chat of N
+messages in one legacy home (lookups by map since #9266; before, the apply grew
+with the cube of N and 1,500 nodes ran past 60 s): 1,500 nodes in about 20 s and
+3,003 nodes in about 46 s, including the test's own setup and checks.
+
+The preview prints `sizing`: the person's node count, an estimate of the apply
+(50 ms a node, deliberately above the measured cost), the limit, and
+`mayExceedTimeout`. If it is true, or the home is far above 3,003 nodes (the
+largest size tested), do not apply: a larger home needs its own design (batches
+break the one-transaction rule and need a gate). An apply that runs out of time
+rolls back completely, prints `SPLIT_TRANSACTION_TIMEOUT` and repeats on a retry
+of the same proof. Count the nodes of each legacy home before a window is planned.
+
 A run's record (`app_member_split_runs`) names the person's id and the ids of the
-moved memories, nodes and edges (hashes and ids, no content). It outlives the
+moved memories, nodes and edges (hashes, ids and destination locs, no content). It outlives the
 account on purpose: account deletion does not remove it.
 
 The holding's organization is the App's, else the provisioning Agent's: for a
