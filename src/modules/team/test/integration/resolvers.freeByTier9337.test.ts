@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #9337 (slice C of #2252) — `TeamRoster.freeByTier`: how many workers are free now, and how many there are, per model
  * tier (hrn:node:hadronmemory.com:specs:cor:agt:060:04, Proposed). One row each for low, mid and high, then one for the
@@ -10,13 +10,13 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  * The roster's read gate is unchanged: a caller refused the roster gets the same refusal.
  */
 import { ApolloServer } from '@apollo/server';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { registerHost } from '../../../../team/lib/agentTasks/hosts.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { registerHost } from '../../lib/agentTasks/hosts.js';
 
 const M = resolvers.Mutation as any;
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
