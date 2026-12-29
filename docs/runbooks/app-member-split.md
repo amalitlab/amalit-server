@@ -97,7 +97,8 @@ there is no keyless fallback. Errors are reduced to a fixed code.
 `STALE_SPLIT_PROOF` identifies proof drift. `SPLIT_TABLES_BUSY` (#9361) means a
 writer holds one of the tables the apply fences (it takes them without waiting):
 nothing was changed, retry when the writers are quiet. `SPLIT_LOCK_UNAVAILABLE`
-identifies any other held lock the apply met after that fence. No code includes
+is what the CLI prints for any other 55P03 (lock not available) the apply raises:
+`splitFailureCode` maps every one, wherever in the apply it happened. No code includes
 database detail or input.
 
 ## Apply and transaction boundary
