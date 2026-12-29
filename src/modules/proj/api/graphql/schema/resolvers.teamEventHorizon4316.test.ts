@@ -25,7 +25,24 @@ useTeamEventHorizonTimeout(); // this file's two-connection pins wait on the hor
 
 const T = Date.UTC(2026, 10, 1);
 let appId: string, userId: string;
-const context = (over: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...over });
+/**
+ * #9306 capture: the horizon probe swallows its own fault and logs only the class and code (`P2010`), never the message
+ * (#4408 item 3), so a red run could not say why a probe failed. This client passes every raw statement through and
+ * records the message, code and meta of one that rejects, for `expectNoProbeFault` to print when a silence assertion fails.
+ */
+const probeFaults: Array<Record<string, unknown>> = [];
+const recordedDb = Object.create(db) as typeof db;
+{
+  const real = db.$queryRaw.bind(db) as unknown as (...args: unknown[]) => Promise<unknown>;
+  (recordedDb as unknown as { $queryRaw: unknown }).$queryRaw = (...args: unknown[]) =>
+    real(...args).catch((error: unknown) => {
+      const e = error as { name?: string; code?: unknown; message?: unknown; meta?: unknown };
+      probeFaults.push({ name: e?.name, code: e?.code, message: String(e?.message ?? error).slice(0, 600), meta: e?.meta });
+      throw error;
+    });
+}
+beforeEach(() => { probeFaults.length = 0; });
+const context = (over: Partial<Context> = {}): Context => ({ db: recordedDb, userId, roles: ['READER'], workerCredential: null, ...over });
 const event = (at: number, app = appId) => db.agentTeamEvent.create({ data: { appId: app, type: 'task.created', createdAt: new Date(at) } });
 const settle = () => settleTeamEventHorizon(db);
 
@@ -46,6 +63,13 @@ const expectLagLineCount = async (spy: { mock: { calls: unknown[][] } }, count: 
   throw new Error(
     `${what}: expected ${count} team_events.horizon_lag line(s), got ${lines.length}: ${JSON.stringify(lines)}; holders now: ${await describeHorizonHolders(db)}`,
   );
+};
+
+/** #9306 capture: `probeErrorLines` must be empty; when it is not, the failure carries the rejected statements' messages. */
+const expectNoProbeFault = (spy: { mock: { calls: unknown[][] } }): void => {
+  const lines = probeErrorLines(spy);
+  if (lines.length === 0) return;
+  throw new Error(`expected no team_events.horizon_probe_error line, got ${JSON.stringify(lines)}; rejected statements: ${JSON.stringify(probeFaults)}`);
 };
 
 /**
@@ -119,14 +143,14 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       await pg.query('SELECT pg_current_xact_id()'); // assigns this connection's xid, holding xmin
       const held = await event(Date.now() - 60_000); // committed, 60 s old, at or above the held horizon
       expect(lagLines(log)).toEqual([]); // nothing logged yet: no read has happened
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: and no fault either
+      expectNoProbeFault(log); // #4408 item 4: and no fault either
       // #4372 fold (the vacuous-assertion P2s): the newest-first read comes FIRST — before any forward read
       // of this App — and its silence is asserted after the probe has settled, so the once-per-minute limit
       // cannot be the reason nothing appears. Dropping the !newestFirst guard makes this red on its own.
       await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10, newestFirst: true }, context());
       await teamEventHorizonSettled();
       expect(lagLines(log)).toEqual([]); // a newest-first read is not a forward read: no line
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4
+      expectNoProbeFault(log); // #4408 item 4
       const rows = await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context());
       await teamEventHorizonSettled(); // the probe is fire-and-forget: settle before reading the spy
       // The log changes nothing: the page is exactly the below-horizon row, byte-identical in shape.
@@ -144,7 +168,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       expect(await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context())).toEqual(rows);
       await teamEventHorizonSettled();
       expect(lagLines(log)).toHaveLength(1);
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: the probe that logged succeeded, not faulted
+      expectNoProbeFault(log); // #4408 item 4: the probe that logged succeeded, not faulted
       await pg.query('ROLLBACK');
       open = false;
       await settle();
@@ -157,7 +181,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       await resolvers.Query.agentTeamEvents({}, { appRef: afterApp, limit: 10 }, context());
       await teamEventHorizonSettled();
       await expectLagLineCount(log, 1, 'a fresh App after the hold ended'); // nothing held back any more: a short read logs nothing
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: and never a fault line
+      expectNoProbeFault(log); // #4408 item 4: and never a fault line
     } finally {
       if (open) await pg.query('ROLLBACK');
       await pg.end();
@@ -180,7 +204,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       expect(page.events).toHaveLength(1);
       expect(lagLines(log)).toHaveLength(1);
       expect(lagLines(log)[0]).toMatchObject({ event: 'team_events.horizon_lag', appId, heldBack: 1 });
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4
+      expectNoProbeFault(log); // #4408 item 4
     } finally {
       if (open) await pg.query('ROLLBACK');
       await pg.end();
@@ -201,7 +225,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       await teamEventHorizonSettled();
       expect(rows).toHaveLength(1); // the below-horizon row only; the young held row is not served
       await expectLagLineCount(log, 0, 'a held-back event younger than the floor'); // young lag is not yet worth a line — dropping the floor makes this red
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: silence is silence on both lines
+      expectNoProbeFault(log); // #4408 item 4: silence is silence on both lines
     } finally {
       if (open) await pg.query('ROLLBACK');
       await pg.end();
@@ -212,8 +236,8 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
     await event(T); // nothing held back: the App is healthy, so no line — but the probe still runs once
     await settle();
     let checks = 0;
-    const hooked = Object.create(db) as typeof db;
-    const realQueryRaw = db.$queryRaw.bind(db) as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>;
+    const hooked = Object.create(recordedDb) as typeof db;
+    const realQueryRaw = recordedDb.$queryRaw.bind(recordedDb) as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>;
     (hooked as unknown as { $queryRaw: typeof db.$queryRaw }).$queryRaw = ((strings: TemplateStringsArray, ...values: unknown[]) => {
       // The horizon check is the only statement naming "heldBack"; the forward read and the cursor lookup differ.
       const out = realQueryRaw(strings, ...values);
@@ -224,7 +248,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
     await teamEventHorizonSettled();
     expect(checks).toBe(1); // the first poll checks; the next two are inside the window and check nothing
     await expectLagLineCount(log, 0, 'a caught-up App'); // and a healthy App never logs
-    expect(probeErrorLines(log)).toEqual([]); // #4408 item 4
+    expectNoProbeFault(log); // #4408 item 4
   });
 
   it('a slow check never delays the page it explains (#4372 fold: the probe is not awaited)', async () => {
@@ -232,8 +256,8 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
     await settle();
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const hooked = Object.create(db) as typeof db;
-    const realQueryRaw = db.$queryRaw.bind(db) as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>;
+    const hooked = Object.create(recordedDb) as typeof db;
+    const realQueryRaw = recordedDb.$queryRaw.bind(recordedDb) as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>;
     (hooked as unknown as { $queryRaw: typeof db.$queryRaw }).$queryRaw = ((strings: TemplateStringsArray, ...values: unknown[]) => {
       const out = realQueryRaw(strings, ...values);
       // Only the horizon check is gated; the page's own statements pass straight through.
@@ -316,7 +340,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       expect(rootChecks).toBe(1); // the check ran on the ROOT pooled client, not the read's transaction
       expect(lagLines(log)).toHaveLength(1); // and it was not swallowed: the line landed
       expect(lagLines(log)[0]).toMatchObject({ event: 'team_events.horizon_lag', appId, heldBack: 1 });
-      expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: the root-client check succeeded, not faulted
+      expectNoProbeFault(log); // #4408 item 4: the root-client check succeeded, not faulted
     } finally {
       if (open) await pg.query('ROLLBACK');
       await pg.end();
@@ -381,7 +405,7 @@ describe('#4408: the #4372 review follow-ups (eviction, timer clear, sanitized f
     await logStalledHorizon(probeDb, 'evict-app-500');
     expect(checks.get('evict-app-500')).toBe(1);
     expect(lagLines(log)).toEqual([]); // the stub serves no rows: nothing logs either way
-    expect(probeErrorLines(log)).toEqual([]);
+    expectNoProbeFault(log);
   });
 
   it('an expired re-check of an App already in the map at the cap evicts nobody, and refreshes its recency (#4436 item 1)', async () => {
