@@ -6,9 +6,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, parse } from 'graphql';
 import { readFileSync } from 'node:fs';
-import { parse } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';

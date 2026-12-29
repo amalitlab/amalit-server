@@ -191,9 +191,11 @@ describe('#9339 the own-task check reads one task\'s events through the task_id 
     const spy = { $queryRaw: (sql: Prisma.Sql) => { sent.push(sql); return db.$queryRaw(sql); } } as unknown as PrismaClient;
     const out = await pendingSubscribedEventWakes(spy, app.id, spec);
     expect((out.get(workers[0]!.id) ?? []).length).toBe(300);
-    const lookups = await eventScans(sent[0]!, 'later');
+    const lookups = await eventScans(sent[0]!, 'later', true);
     for (const scan of lookups) {
-      expect(scan.index, 'the lookup uses an index').not.toBe('(not an index scan)');
+      // The indexes of agent_team_events that lead on task_id today: (task_id, type) (agent_team_events_task_id_type_idx) and the
+      // unique (app_id, task_id, type, episode_start) (agent_team_events_episode_app_uniq, whose app_id and task_id are both equalities here).
+      expect(['agent_team_events_task_id_type_idx', 'agent_team_events_episode_app_uniq'], 'the lookup uses one of the task_id indexes').toContain(scan.index);
       expect(scan.indexCond, 'the index condition is the task').toMatch(/task_id = /);
       expect(scan.loops, 'it ran once per candidate').toBeGreaterThan(0);
       expect(scan.readPerPass, 'one pass reads about one task\'s events').toBeLessThanOrEqual(31);
@@ -242,8 +244,16 @@ describe('#7160 rows read', () => {
  * not summed over loops: a planner may rescan a bounded scan once per outer row (hosted CI did, without statistics), which reads
  * no event outside the bound. On main `since` was only a join filter and the types a semi join, so no scan carried them.
  */
-async function eventScans(sql: Prisma.Sql, alias = 'e'): Promise<Array<{ readPerPass: number; indexCond: string; conditions: string; loops: number; index: string }>> {
-  const [row] = await db.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
+async function eventScans(sql: Prisma.Sql, alias = 'e', noJoinPlans = false): Promise<Array<{ readPerPass: number; indexCond: string; conditions: string; loops: number; index: string }>> {
+  // `noJoinPlans`: the plan is read inside a transaction with hash joins, merge joins and sequential scans switched off for it, so the
+  // statement can only reach `agent_team_events` through an index and a nested loop. That is what the test asks (is a task_id index
+  // there for the per-task lookup), not which plan the planner would pick at a given row count, which varies with the statistics.
+  const [row] = noJoinPlans
+    ? await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('enable_hashjoin', 'off', true), set_config('enable_mergejoin', 'off', true), set_config('enable_seqscan', 'off', true)`;
+        return tx.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
+      })
+    : await db.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>(Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`);
   const plan = (row!['QUERY PLAN'] as Array<{ Plan: PlanNode }>)[0]!.Plan;
   const scans: PlanNode[] = [];
   const walk = (n: PlanNode) => {
