@@ -954,7 +954,7 @@ export type ManagerAct =
   | 'app.external-tasks-report'
   | 'app.model-group.set' | 'app.model-group.delete' | 'app.properties'
   // #3321 (S4b): the host-operation, stop-signal, ticker, settings, isolation and wake doors.
-  | `host-operation.${'worker.start' | 'worker.end' | 'worktree.create' | 'worktree.remove'}`
+  | `host-operation.${'worker.start' | 'worker.end' | 'worktree.create' | 'worktree.remove' | 'worker.relaunch'}`
   | 'stop.set' | 'stop.lift' | 'ticker.update' | 'ticker.delete' | 'ticker.subscribe' | 'ticker.unsubscribe'
   | 'ticker.templates-apply' | 'worker.wake-settings'
   | 'app.ticker-settings' | 'app.delivery-settings' | 'team.pause' | 'team.resume' | 'wake.read'

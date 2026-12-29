@@ -150,7 +150,7 @@ export type UserMergeCollision = Omit<UserMergeCollisionRow, 'appId'> & { appId?
 export type WorkerSessionCredentialNotLiveReason =
   | 'unknown' | 'not-accepted-here' | 'session-dormant'
   | 'session-ended' | 'session-deleted' | 'session-expired' | 'session-rebound' | 'worker-retired' | 'hold-changed'
-  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on';
+  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on' | 'rotated';
 
 /** What the module above answers about a presented worker session credential. `reason` never reaches the caller. */
 export type WorkerSessionCredentialAnswer =

@@ -59,14 +59,18 @@ it('rejects old sessions, outsiders, API keys, Apps and impersonation as approva
     { ...base, login: undefined },
     { ...base, login: { at: f.c.createdAt.getTime() - 1, method: 'email' as const } },
     { ...base, userId: f.admin.id },
-  ]) await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  ]) {
+    await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  }
   // #8299 (cor:api:010:02): a caller who may not approve at all is refused FORBIDDEN, as begin refuses it, before the proof is read.
   for (const ctx of [
     { ...base, apiKeyId: 'key' },
     { ...base, appId: 'app' },
     { ...base, sessionId: 'session' },
     { ...base, impersonation: { adminUserId: f.admin.id, reason: 'test' } },
-  ]) await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  ]) {
+    await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  }
   expect((await db.userMergeConsent.findUniqueOrThrow({ where: f.key })).sourceLoginAt).toBeNull();
 });
 
