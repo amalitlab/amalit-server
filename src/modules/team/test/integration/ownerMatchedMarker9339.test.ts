@@ -9,6 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { recoverInterruptedMatches, matchQueuedTasks, matchTaskNow, matchTaskNowInTx } from '../../../proj/lib/agentTasks/matcher.js';
 
@@ -91,4 +92,36 @@ it('the periodic matcher (a task queued without match now) answers no create cal
   const t = await queued(false);
   expect((await matchQueuedTasks(db, new Date(T0.getTime() + BOUND), { appId: app.id })).map((m) => m.taskId)).toEqual([t.id]);
   expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
+});
+
+// The resolvers' own wiring: which worker a create path names. Driven as a worker session would (the actor bound to the request).
+const asWorker = <T>(workerId: string, fn: () => Promise<T>) => runAsActor({ workerId, agentId: agent.id, userId: user.id }, fn);
+const callerCtx = () => ({ db, userId: user.id, roles: ['READER'] });
+const item = (extra: Record<string, unknown> = {}) => ({ task: { title: 'Seat', source: 'https://example.test/seat', match: true, requirements: { role: 'reviewer' }, ...extra } });
+const payloadsOf = async (ids: string[]) => Promise.all(ids.map((id) => matchedPayload(id)));
+
+it('createAgentTask by a worker with match now: the event names that worker (the caller)', async () => {
+  const t = await asWorker(creator.id, () => M.createAgentTask({}, { input: { appRef: app.id, title: 'By a worker', match: true, requirements: { role: 'reviewer' } } }, callerCtx()));
+  expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).assigneeWorkerId).toBe(assignee.id);
+  expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
+});
+
+it('createAgentTasks by a worker (the ordinary batch, one attempt per task after the commit): each event names the caller', async () => {
+  await worker('Second', 'reviewer');
+  const made = await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()] }, callerCtx()));
+  for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).toMatchObject({ answeredWorkerId: creator.id });
+});
+
+it('createAgentTasks by a worker with distinctAssignees (matched in one transaction): each event names the caller', async () => {
+  await worker('Second', 'reviewer');
+  const made = await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()], distinctAssignees: true }, callerCtx()));
+  for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).toMatchObject({ answeredWorkerId: creator.id });
+});
+
+it('createAgentTasks by a person, both batch paths: no field', async () => {
+  await worker('Second', 'reviewer'); await worker('Third', 'reviewer'); await worker('Fourth', 'reviewer');
+  for (const distinctAssignees of [undefined, true]) {
+    const made = await M.createAgentTasks({}, { appRef: app.id, tasks: [item()], distinctAssignees }, callerCtx());
+    for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).not.toHaveProperty('answeredWorkerId');
+  }
 });
