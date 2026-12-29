@@ -32,6 +32,14 @@ beforeEach(async()=>{
  await db.node.create({data:{memoryId:source,loc:'note',name:'ordinary A',content:'A note',createdBy:owner}});
  proofs=[{sourceMemoryId:source,provenance:{creatingApp:{appId:a,evidenceRef:'reviewed-source'},chats:[{rootNodeId:root,appId:b,evidenceRef:'reviewed-chat'}]}}];
 });
+/** Resolves once `nodes` can be locked exclusively without waiting: no background write is left on it. */
+async function waitForNodesUnlocked():Promise<void>{
+ for(let i=0;i<100;i++){
+  try{await db.$transaction(async tx=>{await tx.$executeRawUnsafe('LOCK TABLE nodes IN EXCLUSIVE MODE NOWAIT');});return;}
+  catch(e){if((e as {meta?:{code?:string}}|null)?.meta?.code!=='55P03')throw e;await new Promise(r=>setTimeout(r,100));}
+ }
+ throw new Error('nodes stayed locked by a background write');
+}
 describe('offline App/member split executor',()=>{
  it('owns a user-owned App member holding exactly as the runtime does: the Agent organization, not the App owner (blind1 F1)',async()=>{
   const appOwner=await db.user.create({data:{handle:`ao-${generateId()}`}});
@@ -278,6 +286,9 @@ it.each([false,true])('copies R203 shared files into independent per-App rows an
 
 it('carries a comment thread and its captured history with the target App',async()=>{
  const comment=await (resolvers.Mutation as any).createComment(null,{targetRef:child,body:'target-dependent feedback'},{db,userId:owner,roles:[]});
+ // createComment enqueues the node's embedding after it returns (a fire-and-forget write on nodes); the executor's table
+ // lock refuses rather than queues, so wait until that write has finished (the same retry an operator would make).
+ await waitForNodesUnlocked();
  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});expect(p.manifest.blockers).toEqual([]);
  expect(p.manifest.nodes.find(n=>n.nodeId===comment.id)?.appId).toBe(b);
  const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
