@@ -14709,6 +14709,8 @@ const restTypeDefs = `#graphql
     eventTag: String
     "#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive); null = any task."
     eventAssigneeRole: String
+    "#9339: with eventReasons of exactly assignment:matched, a subscriber is woken only for a task it owns that the matcher gave to another worker, while that assignment stands and the owner has not acted on it, and not for a match its own create call was answered with. False = every task. Old clients that do not select it are unaffected (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed)."
+    eventOwnTasksOnly: Boolean!
     enabled: Boolean!
     owner: TickerActorRef
     "The next moment this ticker ticks, quiet hours skipped; null when disabled."
@@ -15133,6 +15135,8 @@ const restTypeDefs = `#graphql
     eventTag: String
     "#6311: limit eventReasons to tasks whose current assignee holds this role (case-insensitive). Needs eventReasons."
     eventAssigneeRole: String
+    "#9339: with eventReasons of exactly [assignment:matched], wake a subscriber only for a task it owns that the matcher gave to another worker (see Ticker.eventOwnTasksOnly). Refused with any other codes. On update, absent = unchanged; false removes it and moves the event window up."
+    eventOwnTasksOnly: Boolean
     enabled: Boolean
   }
 
@@ -15156,6 +15160,8 @@ const restTypeDefs = `#graphql
     eventTag: String
     "#6311: limit eventReasons to tasks whose current assignee holds this role (case-insensitive). Needs eventReasons."
     eventAssigneeRole: String
+    "#9339: with eventReasons of exactly [assignment:matched], wake a subscriber only for a task it owns that the matcher gave to another worker (see Ticker.eventOwnTasksOnly). Refused with any other codes. On update, absent = unchanged; false removes it and moves the event window up."
+    eventOwnTasksOnly: Boolean
     clearEventTag: Boolean
     clearEventAssigneeRole: Boolean
     enabled: Boolean

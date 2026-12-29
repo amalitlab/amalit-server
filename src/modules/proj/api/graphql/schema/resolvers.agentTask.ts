@@ -1097,6 +1097,9 @@ async function checkFinishByAtDbClock(tx: Prisma.TransactionClient, finishBy: Da
 
 // ── Audit stamping (#1610 actor shape) ────────────────────────────────────
 
+/** #9339: the worker whose create call a match-now attempt answers: the calling worker, none for a person (`assignment.matched`'s `answeredWorkerId`). */
+const answeredWorkerOf = (actor: { kind: string; workerId?: string }): string | null => (actor.kind === 'worker' && actor.workerId ? actor.workerId : null);
+
 function createdStamp(ctx: ContextBase) {
   const a = currentActor();
   return {
@@ -2193,7 +2196,7 @@ export const agentTaskMutations = {
     // #1707 (cor:agt:060:06): a queued task is matched now, after its create
     // committed; the returned task shows the assignee when one was free.
     // #3816 (V22): a failed match's candidates ride this answer only; they are never stored.
-    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date()) : null;
+    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date(), undefined, answeredWorkerOf(p.actor)) : null;
     if (!input.match && made.queued) await matchAfterChange(ctx.db, p.app.id);
     const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
     // #2694 (cor:agt:020:11 r3): creating a task is the one task write outside `mutateTask`; same rule as there.
@@ -2300,7 +2303,7 @@ export const agentTaskMutations = {
         }
         for (const [i, p] of prepared.entries()) {
           if (!p.input.match) continue;
-          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool);
+          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool, answeredWorkerOf(prepared[i]!.actor));
           if ('reason' in outcome) throw taskError('TASK_MATCH_FAILED', 'A task of this distinct batch could not be matched.', { position: i + 1, reason: outcome.reason });
           excluded.add(outcome.workerId);
           matchedFamilies.set(out[i]!.id, outcome.family);
@@ -2315,7 +2318,7 @@ export const agentTaskMutations = {
     for (const [i, m] of made.entries()) {
       if (distinct || !prepared[i]!.input.match) continue;
       try {
-        await matchTaskNow(ctx.db, m.id, new Date());
+        await matchTaskNow(ctx.db, m.id, new Date(), undefined, answeredWorkerOf(prepared[i]!.actor));
       } catch (error) {
         // A committed sibling still owns its one attempt even when an earlier attempt throws.
         // Do not clear the throwing task's reservation: that could cause an automatic retry.
