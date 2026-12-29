@@ -7,7 +7,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Request } from 'express';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,17 +16,18 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
+import { recordCredentialSwitchOn } from '../../../lib/workerSessionCredential.js';
+import { resolveCredentialContextWithStatus } from '../../../../auth/middleware/auth.js';
+import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any;
 
 type Row = { id: string };
 let owner: Row, reader: Row, writer: Row, workerA: Row, pc: Row;
+let org: { id: string; urn: string }, app: Row, agent: Row;
 
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context =>
   ({ db, userId, roles: ['READER'], workerCredential: null, ...extra }) as Context;
-/** A worker session of `holder`, acting as `worker`. */
-const asWorker = (holder: Row, worker: Row) =>
-  ctx(holder.id, { workerCredential: { id: generateId(), sessionId: generateId(), workerId: worker.id } } as Partial<Context>);
 const code = (p: Promise<unknown>, c: string) => expect(p).rejects.toMatchObject({ extensions: { code: c } });
 const join = (who: Row) => M.joinChannel({}, { channelRef: pc.id }, ctx(who.id));
 /** #9244 (QALG): a reader may not join, so a reader's membership is a writer's add. */
@@ -37,13 +39,13 @@ beforeEach(async () => {
   await cleanDb(db);
   sessionKeyCache.clear();
   const t = generateId().toLowerCase();
-  const org = await db.organization.create({ data: { name: 'cp', urn: `cp-${t}.example` } });
+  org = await db.organization.create({ data: { name: 'cp', urn: `cp-${t}.example` } });
   const user = (tag: string) => db.user.create({ data: { handle: `cp-${tag}-${t}` } });
   [owner, reader, writer] = [await user('owner'), await user('reader'), await user('writer')];
   await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'CONTRIBUTOR' } });
   for (const u of [reader, writer]) await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: 'READER' } });
-  const agent = await db.agent.create({ data: { organizationId: org.id, name: 'Alpha', urn: `${org.urn}:alpha`, visibility: 'ORGANIZATION' } });
-  const app = await db.app.create({ data: { organizationId: org.id, name: 'cp-app', urn: `${org.urn}:cp-app` } });
+  agent = await db.agent.create({ data: { organizationId: org.id, name: 'Alpha', urn: `${org.urn}:alpha`, visibility: 'ORGANIZATION' } });
+  app = await db.app.create({ data: { organizationId: org.id, name: 'cp-app', urn: `${org.urn}:cp-app` } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'admin' } });
   workerA = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada' } });
@@ -129,32 +131,61 @@ describe('#9212 Proposed (Victor, for Holger): a member who paused themself may 
   });
 });
 
-describe('#9212 a Worker member, and a member acting through a Worker', () => {
+describe('#9212 a Worker member, and a member acting through a Worker (a REAL worker-session credential, #9199)', () => {
+  const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
+  let saved: string | undefined;
+  let ac: Row;
+  beforeEach(async () => {
+    saved = process.env[SWITCH];
+    process.env[SWITCH] = 'true';
+    await recordCredentialSwitchOn(db);
+    await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
+    // An App memory the App's credentials reach; the owner and the writer are App admins, so both write it.
+    await db.appMember.create({ data: { appId: app.id, userId: writer.id, role: 'admin' } });
+    const host = await db.memory.create({ data: { organizationId: org.id, appId: app.id, urn: `${org.urn}:appmem`, name: 'appmem', class: 'app' as never } });
+    ac = (await ensureChannelWithRoot(db, { memoryId: host.id, loc: 'chats:desk', name: 'desk', createdBy: owner.id })).channel;
+  });
+  afterEach(() => { if (saved === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = saved; });
+
+  /** The context the token step builds for a worker session `holder` starts for Ada (not built by hand). */
+  async function asWorker(holder: Row): Promise<Context> {
+    const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerA.id, appRef: app.id } }, ctx(holder.id));
+    const raw = (resolvers as any).Session.credential(session) as string;
+    const req = { headers: { authorization: `Bearer ${raw}` }, ip: '127.0.0.1', get: () => undefined } as unknown as Request;
+    const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+    expect(credentialStatus).toBe('authenticated');
+    expect(auth.workerCredential).toMatchObject({ workerId: workerA.id });
+    return { ...auth, db } as unknown as Context;
+  }
+  const addAda = () => M.addChannelMember({}, { channelRef: ac.id, workerRef: workerA.id }, ctx(owner.id));
+  const joinAc = (who: Row) => M.joinChannel({}, { channelRef: ac.id }, ctx(who.id));
+
   it('a Worker paused by a person cannot end the pause itself; its holder, a writer who is not the member, can', async () => {
-    const w = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
+    const w = await addAda();
     await setActive(w.id, false, ctx(owner.id));
     expect(await row(w.id)).toMatchObject({ pausedBy: owner.id, pausedByWorkerId: null });
-    await code(setActive(w.id, true, asWorker(owner, workerA)), 'CHANNEL_MEMBER_PAUSED');
+    await code(setActive(w.id, true, await asWorker(owner)), 'CHANNEL_MEMBER_PAUSED');
     expect(await setActive(w.id, true, ctx(owner.id))).toMatchObject({ active: true });
   });
 
   it('a Worker that paused itself may end that pause', async () => {
-    const w = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
-    await setActive(w.id, false, asWorker(owner, workerA));
+    const w = await addAda();
+    const ada = await asWorker(owner);
+    await setActive(w.id, false, ada);
     expect(await row(w.id)).toMatchObject({ pausedBy: owner.id, pausedByWorkerId: workerA.id });
-    expect(await setActive(w.id, true, asWorker(owner, workerA))).toMatchObject({ active: true, pausedByWorkerId: null });
+    expect(await setActive(w.id, true, ada)).toMatchObject({ active: true, pausedByWorkerId: null });
   });
 
   it('a paused person cannot end the pause through a Worker they hold: they are still that member', async () => {
-    const r = await join(writer);
+    const r = await joinAc(writer);
     await setActive(r.id, false, ctx(owner.id));
-    await code(setActive(r.id, true, asWorker(writer, workerA)), 'CHANNEL_MEMBER_PAUSED');
+    await code(setActive(r.id, true, await asWorker(writer)), 'CHANNEL_MEMBER_PAUSED');
     expect((await row(r.id)).active).toBe(false);
   });
 
   it('a person pausing their own row through a Worker they hold paused themself', async () => {
-    const r = await join(writer);
-    await setActive(r.id, false, asWorker(writer, workerA));
+    const r = await joinAc(writer);
+    await setActive(r.id, false, await asWorker(writer));
     expect(await row(r.id)).toMatchObject({ pausedBy: writer.id, pausedByWorkerId: workerA.id });
     expect(await setActive(r.id, true, ctx(writer.id))).toMatchObject({ active: true });
   });
