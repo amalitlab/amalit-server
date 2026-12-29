@@ -135,7 +135,7 @@ describe('#4102 F8 completion after an install/licence loss is engine-only (buil
     await foreignHome();
     const started = await start();
     const root = await chatNodeByLocOrThrow(db, started.chatId);
-    await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
     await loseLicence('revoked');
     const seen = await observeDefinitionReads<any>(() =>
       M.processChatResponse({}, { chatId: started.chatId, toolResponse: { message: 'done', next_stage: null, goal_reached: true } }, ctx()));

@@ -118,6 +118,8 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['strictOwnerHold.ownerHolds, MCP canWriteToMemory', () => canWriteToMemory(db, run, w['in-app']!)],
   ['strictOwnerHold.ownerHolds, MCP canReadMemory', () => canReadMemory(db, run, w['in-app']!)],
   ['strictOwnerHold.batch, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, run, [w.legacy!])],
+  ['memberHolding.licensed, MCP canWriteToMemory', () => canWriteToMemory(db, run, w.holding!)],
+  ['memberHolding.licensed, MCP canReadMemory', () => canReadMemory(db, run, w.holding!)],
   ['installedRow.audience, MCP canReadMemory', () => canReadMemory(db, participant(), w.install!)],
   ['installedRow.readable, MCP getMemoryAccess', () => getMemoryAccess(db, participant())],
   ['installedRow.readable, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(participant()), w.install!)],
@@ -198,6 +200,7 @@ beforeAll(async () => {
   await db.appAgent.create({ data: { appId: w.app, agentId: w.agent } });
   await db.agentSubscription.create({ data: { userId: w.owner!, agentId: w.agent, activatedAt: new Date() } });
   await mem('legacy', { class: 'personal', userId: w.owner, organizationId: org.id, userMemoryOfAgentId: w.agent });
+  await mem('holding', { class: 'personal', userId: w.owner, organizationId: org.id, appId: w.app, userMemoryOfAgentId: w.agent, appMemberHolding: true });
   await mem('in-app', { class: 'personal', userId: w.owner, organizationId: org.id, appId: w.app, userMemoryOfAgentId: w.agent });
   // The App's install memory of its Agent: read by its participants, written (fenced) and deleted by its managers.
   await mem('install', { class: 'system', appId: w.app, installOfAgentId: w.agent, isInstallMemory: true, organizationId: org.id });
@@ -285,6 +288,7 @@ afterAll(async () => {
 const KEYS = {
   definitionManagers: { kind: 'system-row', operation: ['write', 'read', 'record'], effect: 'widens' },
   strictOwnerHold: { kind: 'strict-owner-row', operation: ['read', 'write'], effect: 'narrows' },
+  memberHolding: { kind: 'member-holding-row', operation: ['read', 'write'], effect: 'replaces' },
   installedRow: { kind: 'installed-row', operation: ['read', 'write', 'delete', 'list'], effect: 'replaces' },
   appIdReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },
   workingMemoryReach: { kind: 'app-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },
@@ -301,6 +305,7 @@ const KEYS = {
 const MEMBERS = {
   definitionManagers: ['manages', 'managed', 'liveAgentDefinitionMemoryIds'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
+  memberHolding: ['licensed'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
   appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
   workingMemoryReach: ['reach'],
@@ -387,6 +392,10 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         legacyRowHeld: (ask) => { clients.push(ask.db); return p.strictOwnerHold.legacyRowHeld(ask); },
         ownerHolds: (ask) => { clients.push(ask.db); return p.strictOwnerHold.ownerHolds(ask); },
         batch: (ask) => { clients.push(ask.db); return p.strictOwnerHold.batch(ask); },
+      },
+      memberHolding: {
+        ...p.memberHolding,
+        licensed: (ask) => { clients.push(ask.db); return p.memberHolding.licensed(ask); },
       },
       installedRow: {
         ...p.installedRow,
@@ -828,6 +837,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     swap({
       definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, liveAgentDefinitionMemoryIds: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
+      memberHolding: { ...platformMemoryAccessRules.memberHolding, licensed: fail },
       installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
       appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail, keyListing: fail },
       workingMemoryReach: { ...platformMemoryAccessRules.workingMemoryReach, reach: fail },

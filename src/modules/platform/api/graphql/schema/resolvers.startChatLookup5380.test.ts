@@ -11,6 +11,7 @@
  *     route's) is found again, not provisioned a second time; a personal memory wins over it. #5394 retired that route:
  *     the knowledge-home controls now pin that no such home is provisioned, and that one left from before is never reused.
  */
+import { generateId } from '../../../../../shared/lib/id.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
@@ -59,35 +60,58 @@ const startAndSend = async (userId: string) => {
 const appMemory = async (memoryClass: 'personal' | 'private', userId = ann) =>
   (await M.createMemoryInApp({}, { appRef: appId, agentRef: agentId, memoryClass }, as(userId))).id as string;
 const nodesIn = (memoryId: string) => db.node.count({ where: { memoryId } });
+// internal#5: the member's canonical holding in the App (the home a start reuses). Unmarked rows from createMemoryInApp
+// are legacy: a start refuses to adopt one (APP_MEMBER_HOLDING_MIGRATION_REQUIRED) until the offline split has run.
+const holdingRow = async (userId = ann, extra: Record<string, unknown> = {}) => (await db.memory.create({ data: {
+  class: 'personal', name: 'holding', urn: `chat5380:holding-${generateId()}`, organizationId: orgId, appId, userId, createdBy: userId,
+  userMemoryOfAgentId: agentId, appMemberHolding: true, ...extra,
+} as never })).id;
 
 describe('#5380 startChat never picks a private-class memory as the per-user home', () => {
-  it('(a)+(d) a private memory only: the chat starts in a personal home, the send works, the private memory is untouched', async () => {
+  it('(a)+(d) a private memory only: the start refuses the unsplit legacy row, provisions nothing, and the private memory is untouched', async () => {
     const priv = await appMemory('private');
     const before = await nodesIn(priv);
-    const home = await startAndSend(ann);
-    expect(home).not.toBe(priv);
-    const row = await db.memory.findUniqueOrThrow({ where: { id: home } });
-    expect({ class: row.class, userId: row.userId, appId: row.appId }).toEqual({ class: 'personal', userId: ann, appId });
+    const memories = await db.memory.count();
+    await expect(start(ann)).rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+    expect(await db.memory.count()).toBe(memories);
     expect(await nodesIn(priv)).toBe(before);
   });
 
-  it('(b)+(d) a private and a personal memory: the personal one, every time', async () => {
+  it('(b)+(d) a private memory and a canonical holding: the holding, every time', async () => {
     const priv = await appMemory('private');
-    const personal = await appMemory('personal');
+    const personal = await holdingRow();
     const before = await nodesIn(priv);
     for (let i = 0; i < 3; i++) expect(await startAndSend(ann)).toBe(personal);
     expect(await nodesIn(priv)).toBe(before);
   });
 
   it('(b) the same with the private memory made last', async () => {
-    const personal = await appMemory('personal');
+    const personal = await holdingRow();
     await appMemory('private');
     for (let i = 0; i < 3; i++) expect(await startAndSend(ann)).toBe(personal);
   });
 
-  it('(c) a personal memory only: unchanged', async () => {
-    const personal = await appMemory('personal');
+  it('(c) a canonical holding only: unchanged', async () => {
+    const personal = await holdingRow();
     expect(await startAndSend(ann)).toBe(personal);
+  });
+
+  it('the legacy-home refusal comes after the usability gate: an App that does not install the Agent answers as an unknown Agent (LOCAL mutant)', async () => {
+    const legacy = await appMemory('personal');
+    await db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
+    const memories = await db.memory.count();
+    await expect(start(ann)).rejects.toMatchObject({ name: 'AgentNotFoundError' });
+    expect(await db.memory.count()).toBe(memories);
+    expect(await nodesIn(legacy)).toBe(0);
+  });
+
+  it('a legacy personal memory only: refused until the split, nothing provisioned, the row untouched', async () => {
+    const legacy = await appMemory('personal');
+    const before = await nodesIn(legacy);
+    const memories = await db.memory.count();
+    await expect(start(ann)).rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+    expect(await db.memory.count()).toBe(memories);
+    expect(await nodesIn(legacy)).toBe(before);
   });
 });
 
@@ -136,7 +160,7 @@ describe('#5380 controls', () => {
     await db.appAgent.create({ data: { appId, agentId: solo.id } });
     await db.appMember.create({ data: { appId, userId: adminId, role: 'member' } });
     const knowledge = await homeOf((await startSolo()).chatId);
-    await db.memory.update({ where: { id: knowledge }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: knowledge }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     const fresh = await homeOf((await startSolo()).chatId);
     expect(fresh).not.toBe(knowledge);
     expect(await db.memory.findUniqueOrThrow({ where: { id: fresh }, select: { class: true, appId: true, userId: true } }))
@@ -146,15 +170,20 @@ describe('#5380 controls', () => {
 });
 
 describe('#5380 the order within one class is deterministic (LOCAL P3-1 on #5382, Babaya; added with #5027)', () => {
-  it('two stamped personal memories: the older one wins even when the newer row was inserted first', async () => {
-    // Inserted newest-first, so heap order alone (an unordered or descending pick) returns the newer row.
-    const personalRow = (urn: string, createdAt: Date) => db.memory.create({ data: {
-      class: 'personal', name: urn, urn: `ann5380:${urn}`, appId, userId: ann, ownerUserId: ann, createdBy: ann,
-      userMemoryOfAgentId: agentId, appUserMemory: true, createdAt,
-    } });
-    const newer = await personalRow('newer', new Date('2026-06-01T00:00:00Z'));
-    const older = await personalRow('older', new Date('2026-01-01T00:00:00Z'));
-    expect(newer.id).not.toBe(older.id);
-    for (let i = 0; i < 2; i++) expect(await homeOf((await start(ann)).chatId)).toBe(older.id);
+  const personalRow = (urn: string, createdAt: Date, holding: boolean) => db.memory.create({ data: {
+    class: 'personal', name: urn, urn: `ann5380:${urn}`, appId, userId: ann, ownerUserId: ann, createdBy: ann,
+    userMemoryOfAgentId: agentId, appUserMemory: true, appMemberHolding: holding, createdAt,
+  } });
+  it('stamped personal memories: the canonical holding wins even when it is the newer row, inserted first', async () => {
+    // Inserted newest-first, so heap order or an oldest-first pick would return the legacy row.
+    const canonical = await personalRow('newer', new Date('2026-06-01T00:00:00Z'), true);
+    const legacy = await personalRow('older', new Date('2026-01-01T00:00:00Z'), false);
+    expect(canonical.id).not.toBe(legacy.id);
+    for (let i = 0; i < 2; i++) expect(await homeOf((await start(ann)).chatId)).toBe(canonical.id);
+  });
+  it('two unsplit stamped personal memories are refused, whichever is older: nothing picks between them', async () => {
+    await personalRow('newer', new Date('2026-06-01T00:00:00Z'), false);
+    await personalRow('older', new Date('2026-01-01T00:00:00Z'), false);
+    for (let i = 0; i < 2; i++) await expect(start(ann)).rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
   });
 });

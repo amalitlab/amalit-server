@@ -456,7 +456,7 @@ export async function canWriteToMemory(
 
 /** The columns the write gate judges a row by: {@link canWriteToMemory} loads one row, {@link filterWritableMemoryIds} a batch. */
 const MEMORY_WRITE_ROW_SELECT = {
-  id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+  id: true, appMemberHolding: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
   ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
   createdBy: true,
   // #6778: the tombstone, judged before any arm of the gate.
@@ -573,6 +573,10 @@ async function canWriteToMemoryRowAsHolder(
     // is evaluated as that App (see strictOwnerCallAppId).
     const callAppId = await strictOwnerCallAppId(db, auth, memory, opts);
     if (callAppId) {
+      if (memory.appMemberHolding) {
+        if (memory.appId !== callAppId) return false;
+        return !!memory.appId && !!memory.userId && memoryAccessRules().memberHolding.licensed({ db, appId: memory.appId, userId: memory.userId });
+      }
       // Per-App isolation: a session through App A cannot write the personal
       // memory at (B.id, user.id) for some other App B of the same Agent.
       // Existing rows that pre-date the migration may have appId = NULL —
@@ -754,7 +758,7 @@ export async function isWriteBeyondRead(
  * and no row can reach {@link canReadMemoryRow} without its tombstone.
  */
 const MEMORY_READ_ROW_SELECT = {
-  id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+  id: true, appMemberHolding: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
   ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
   createdBy: true,
   // #7243: the tombstone, judged before any arm of the gate.
@@ -762,7 +766,7 @@ const MEMORY_READ_ROW_SELECT = {
 } as const satisfies Prisma.MemorySelect;
 type MemoryReadRow = Pick<
   Memory,
-  'id' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
+  'id' | 'appMemberHolding' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
   | 'deletedAt'
 >;
 
@@ -890,6 +894,10 @@ async function canReadMemoryRowAsHolder(
     // #1503: the same call-App rule as canWriteToMemory, so read and write agree.
     const callAppId = await strictOwnerCallAppId(db, auth, memory, opts);
     if (callAppId) {
+      if (memory.appMemberHolding) {
+        if (memory.appId !== callAppId) return false;
+        return !!memory.appId && !!memory.userId && memoryAccessRules().memberHolding.licensed({ db, appId: memory.appId, userId: memory.userId });
+      }
       // Same legacy guard as canWriteToMemory: when memory.appId is NULL,
       // require the calling App to have the memory's Agent installed via
       // AppAgent.
