@@ -11074,8 +11074,6 @@ const restTypeDefs = `#graphql
 
     Binding a worker nobody holds takes its name. A platform admin who does not take part in the App without that role
     is refused (FORBIDDEN, #7044, hrn:node:hadronmemory.com:specs:cor:acl:010:01); a name they already hold stays theirs.
-    Whoever force-released a name and does not own its working memory is refused it (WORKER_RELEASED_BY_CALLER,
-    hadron-internal#290) until another person has held it.
     """
     startSession(input: SessionInput!): Session!
     """
@@ -12950,6 +12948,8 @@ const restTypeDefs = `#graphql
     unconditionally sends undefined — present, and read as an assertion nobody
     made. That is a live hazard in this codebase, so a safety precondition does
     not lean on it.
+    A person who force-releases a name and does not own its working memory is refused it by startSession
+    (WORKER_RELEASED_BY_CALLER, hadron-internal#290) until another person has held it.
     """
     releaseWorker(
       workerRef: ID!
