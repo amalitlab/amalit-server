@@ -2023,6 +2023,9 @@ export const agentMutations = {
           WHERE user_id = ${resolvedUserId}
             AND user_memory_of_agent_id = ${resolvedAgentId}
             AND class IN ('personal', 'private')
+            -- Canonical identity belongs to the App/user, across Agents. A
+            -- single Agent revocation must not delete another Agent's holding.
+            AND app_member_holding = false
             AND deleted_at IS NULL
           LIMIT 1
           FOR UPDATE`;

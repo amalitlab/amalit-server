@@ -1081,6 +1081,8 @@ CREATE TRIGGER agent_purge_audits_immutable
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
 
+\ir app-member-holding-invariants.sql
+
 -- #4222: host worker assignments and the App's setup-source switch. One source, shared verbatim with migration
 -- 20261115140000_host_worker_assignments (pinned by src/api/graphql/schema/resolvers.hostAssignment4222.test.ts). After
 -- worker-reference-invariants.sql, whose fence function its trigger uses.
@@ -1309,8 +1311,12 @@ COMMIT;
 -- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
 \ir channel-member-marks-invariants.sql
 
+-- amalit-server#8887 (#6382 C3b): the register's rules as member rows (and the mark function's replacement: a mark-made row is a left row).
+-- One source, shared verbatim with migration 20261228180000_channel_member_register. After channel-member-marks-invariants.sql.
+\ir channel-member-register-invariants.sql
+
 -- amalit-server#9212: who paused a Channel member (the trigger that clears the record on an active row). One source, shared verbatim
--- with migration 20261228230000_channel_member_paused_by_9212.
+-- with migration 20261229120000_channel_member_paused_by_9212.
 \ir channel-member-pause-invariants.sql
 
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
@@ -1362,6 +1368,9 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
   AND "state" IN ('open', 'completed')
   AND (("state" = 'open') = ("ended_at" IS NULL))
 );
+
+-- hadron-internal#267: the trigger detachment record's kind, re-attach pair and one-open-row index.
+\ir trigger-detachment-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

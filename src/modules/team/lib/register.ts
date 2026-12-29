@@ -152,8 +152,9 @@ export async function resolveChannelForOwner(
   // refusal a foreign one gets — the register never discloses a Channel.
   const id = await resolveChannelRefId(ctx.db, ref);
   if (!id) throw refuse();
+  // #8890: a team Channel only; a chatbot chat is never a register's Channel, and it is the same "no match" (no oracle).
   const row = await ctx.db.channel.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, kind: 'CHAT' },
     select: { id: true, memoryId: true, memory: { select: { appId: true, organizationId: true } } },
   });
   if (!row) throw refuse();

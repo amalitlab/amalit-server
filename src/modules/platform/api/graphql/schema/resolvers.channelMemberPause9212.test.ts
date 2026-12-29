@@ -251,7 +251,7 @@ describe('#9212 the decision and the write are one: a pause that lands first win
 
 describe('#9212 the schema: expand-safe', () => {
   const file = (p: string) => readFileSync(new URL(`../../../../../../prisma/${p}`, import.meta.url), 'utf8');
-  const MIGRATION = 'migrations/20261228230000_channel_member_paused_by_9212/migration.sql';
+  const MIGRATION = 'migrations/20261229120000_channel_member_paused_by_9212/migration.sql';
 
   it('the migration applies channel-member-pause-invariants.sql verbatim, and post-push applies it', () => {
     expect(file(MIGRATION)).toContain(file('channel-member-pause-invariants.sql'));

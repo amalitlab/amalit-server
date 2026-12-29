@@ -187,7 +187,10 @@ export const amalitCreateNode: RunToolDef = {
         } as never,
         ctx.principal,
         'create',
-        { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args) },
+        { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args),
+          // #9109: the created node is judged as written (stamped, so literal: its tags are text, #9105); the policy also lets a
+          // userless run's grant reach the include rules instead of refusing every `{{>`.
+          includeTagPolicy: 'no-more' },
       );
       return { created: true, urn, id: written.id };
     } catch (err) {

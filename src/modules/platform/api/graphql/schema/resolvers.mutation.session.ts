@@ -2,6 +2,7 @@ import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -115,7 +116,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import {
-  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp,
+  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, reissueWorkerSessionCredential, whyNotTakeWorkerOfApp,
   workerSessionCredentialEnabled, type WorkerSessionCredentialLineage,
 } from '../../../lib/workerSessionCredential.js';
 import { hostLaunchConsentLive } from '../../../lib/hostLaunchConsent.js';
@@ -153,7 +154,7 @@ import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOO
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
-import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
 import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -953,6 +954,8 @@ type ResumeSessionInput = {
   transcriptPath?: string | null;
   /** #7987: recorded on a session the redemption starts; an open session it resumes keeps its start label. */
   accountLabel?: string | null;
+  /** #8997: the session credential was lost: a RESUMED session's is issued again, by a rotation. A person act. */
+  credentialLost?: boolean | null;
   /**
    * #3822: the worker the caller expects to recover (the CLI worktree's last-bound worker). #5163: a reference, an id
    * or a worker URN (cor:api:140:01).
@@ -1094,6 +1097,56 @@ async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, ap
   });
   const app = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
   return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx, app));
+}
+
+/** #8997: `worker-credential.reissue` is person-only; every other shape of caller gets this one answer. */
+const refuseCredentialReissue = () => forbiddenError('Only the person who holds the worker may ask for its session credential again, with their own login.');
+
+/**
+ * #8997 (S6, QMF A): issue the credential of the caller's own open worker session again, because it was lost. The one door
+ * behind `reissueSessionCredential` and `resumeSession`'s `credentialLost`. A person act (`worker-credential.reissue`):
+ * a worker session credential, an impersonation, a run or an App key is refused (QMF: the old credential never earns a new
+ * one). Another person's session, and one that does not exist, are SESSION_NOT_FOUND. A credential that ended for good is
+ * CREDENTIAL_NOT_REISSUED with a closed `reason` (`reissueWorkerSessionCredential`), told to the holder only.
+ *
+ * Under the anchors a hand bind takes, so a door that takes the holder's access away (which takes them exclusively)
+ * either commits first and is judged here, or waits for the new credential and ends it. The presented login is judged
+ * again inside (`liveTxContext`): a key revoked while the call waited issues nothing. The refusal is answered after the
+ * transaction commits, so an end it found stays stamped.
+ */
+async function reissueOwnSessionCredential(ctx: Context, sessionId: string): Promise<string> {
+  await requirePersonOnlyAct(ctx, 'worker-credential.reissue', refuseCredentialReissue);
+  const lineage = bindLineageOf(ctx);
+  if (!ctx.userId || !lineage) throw refuseCredentialReissue();
+  const userId = ctx.userId;
+  const own = await ctx.db.session.findFirst({ where: { id: sessionId, userId, deletedAt: null }, select: { appId: true } });
+  if (!own) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
+  const anchors: AuthorityAnchor[] = [{ kind: 'user', id: userId }];
+  if (own.appId) {
+    const app = await ctx.db.app.findUnique({ where: { id: own.appId }, select: { organizationId: true, ownerUserId: true } });
+    anchors.unshift(
+      { kind: 'app', id: own.appId },
+      ...(app?.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app?.ownerUserId && app.ownerUserId !== userId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    );
+  }
+  const outcome = await ctx.db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, anchors, 'shared');
+    const asked = await liveTxContext(ctx, tx).catch((e: unknown) => {
+      if (e instanceof Error && e.message === 'Forbidden') return null;
+      throw e;
+    });
+    if (!asked) return { forbidden: true as const };
+    return reissueWorkerSessionCredential(tx, { sessionId, holderUserId: userId, lineage });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  if ('forbidden' in outcome) throw refuseCredentialReissue();
+  if ('refused' in outcome) {
+    throw new GraphQLError(
+      `This session's credential is not issued again (${outcome.refused}): it ended for good, not lost. Bind the worker again.`,
+      { extensions: { code: 'CREDENTIAL_NOT_REISSUED', reason: outcome.refused, sessionId } },
+    );
+  }
+  return outcome.raw;
 }
 
 export const sessionMutations = {
@@ -2313,6 +2366,16 @@ export const sessionMutations = {
      * once, and only by this caller. Replaces any unused claim for the same session. The receipt names no claim id:
      * redemption is judged by the caller's token, so there is nothing to present.
      */
+    /**
+     * #8997 (S6 of #1880): the caller's own session credential was lost (a dropped startSession answer, a process that no
+     * longer has it): issue it again, by a rotation that ends the old one. See {@link reissueOwnSessionCredential}.
+     */
+    reissueSessionCredential: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
+      const raw = await reissueOwnSessionCredential(ctx, sessionId);
+      const session = await ctx.db.session.findUniqueOrThrow({ where: { id: sessionId }, include: SESSION_INCLUDE });
+      return attachIssuedCredential(session, raw);
+    },
+
     createResumeClaim: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
       const own = await ownSessionForClaim(ctx, sessionId);
       if (own.endedAt) throw sessionEndedForClaim(sessionId);
@@ -2342,6 +2405,8 @@ export const sessionMutations = {
       const given = input ?? {};
       if (!ctx.userId || ctx.impersonation) throw nothingToResume();
       const userId = ctx.userId;
+      // #8997: a resume that asks for the credential again is a person act, judged before any claim is read or spent.
+      if (given.credentialLost === true) await requirePersonOnlyAct(ctx, 'worker-credential.reissue', refuseCredentialReissue);
       // #2086: a bad family refuses BEFORE any claim is read or spent. It sits after the NOTHING_TO_RESUME line
       // above, so an App key or an impersonation learns nothing about the value either way.
       const explicitFamily = explicitFamilyOrThrow(given.family);
@@ -2504,7 +2569,11 @@ export const sessionMutations = {
         if (verdict === 'GONE') throw nothingToResume();
         if (verdict === 'ELSEWHERE') throw sessionDrivenElsewhere(elsewhere!);
         if (verdict === 'REFUSED') throw resumeRefused((await lapsedResumeVerdict(ctx, sessionId)) === 'DORMANT');
-        return resumed(sessionId, 'RESUMED');
+        const answer = await resumed(sessionId, 'RESUMED');
+        // #8997: a plain resume never rotates (QMF: issued again only if it was lost); one that says it was lost does,
+        // after the resume committed. A refusal answers that the credential was not issued again; the resume stands.
+        if (given.credentialLost === true) attachIssuedCredential(answer.session, await reissueOwnSessionCredential(ctx, sessionId));
+        return answer;
       };
       const redeem = async (c: (typeof claims)[number]) => {
         const claimed = await ctx.db.session.findUnique({ where: { id: c.sessionId }, select: { endedAt: true, deletedAt: true } });
@@ -2697,9 +2766,6 @@ export const sessionMutations = {
         if (app.identifyUserMethod === 'SECRET' && !hasSuppliedKey) {
           throw new GraphQLError('A supplied operation key is required in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
-        if (app.identifyUserMethod === 'USER_ID' && hasSuppliedKey) {
-          throw new GraphQLError('An operation key is only accepted in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
-        }
 
         // #2406 / cor:aut:020:02: malformed caller timeouts cannot provision a session.
         assertPositiveSessionTimeout(sessionTimeoutSeconds);
@@ -2710,10 +2776,18 @@ export const sessionMutations = {
         // Resolve user (optional — null means anonymous session)
         let userId: string | null = null;
         if (externalUserId) {
+          // External identity precedes canonical identity. Distinct one-arg
+          // advisory namespace; no path takes it after a holding lock.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([appId, externalUserId])}, 5701))`;
           let user = await tx.user.findFirst({
             where: { externalAppId: appId, externalId: externalUserId, deletedAt: null },
           });
           if (!user) {
+            // A key is accepted outside SECRET mode only for an existing encrypted holding, and a user not known yet has
+            // none: the key gate still answers before the user lookup refusal (#6607) and before any user is created.
+            if (app.identifyUserMethod !== 'SECRET' && hasSuppliedKey) {
+              throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+            }
             if (app.createUserPermission !== 'IMPLICIT') {
               // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
               throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
@@ -2747,63 +2821,16 @@ export const sessionMutations = {
           });
         }
 
-        // Find or lazily provision the user memory for (agent, user)
+        // Canonical holding is keyed by App and owning user, independent of Agent.
         let memoryId: string;
         let memoryIsEncrypted = false;
         if (userId) {
-          const existing = await tx.memory.findFirst({
-            where: { userMemoryOfAgentId: agentId, createdBy: userId, deletedAt: null },
+          const holding = await findOrCreateAppMemberHolding(tx, {
+            appId, userId, agentId, encrypted: app.identifyUserMethod === 'SECRET' && parsedKey !== null,
+            keyVerifier: app.identifyUserMethod === 'SECRET' && parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
-          if (existing) {
-            memoryId = existing.id;
-            memoryIsEncrypted = existing.isEncrypted;
-          } else {
-            const org = await tx.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
-            });
-            const opaqueId = generateId();
-            // #697 Stage 3: mint a FLAT single-atom v2 urn (`<org>:<opaqueId>`) —
-            // the `app-user` scope now lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path, so node URNs in this
-            // memory round-trip through splitNodeUrn. The opaque id can't collide,
-            // so this stores `<org>:<opaqueId>` unaliased.
-            const memoryUrn = await mintMemoryUrnV2(tx, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlugFromUrn(agent.urn),
-            });
-            const created = await tx.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `User memory (${agent.name})`,
-                // 005-agent-subscription: per-user memory keyed on userId.
-                // Bidirectional CHECK constraint requires class IN
-                // (personal,private) ⇔ userId IS NOT NULL.
-                userId,
-                // 041 (#516): 'private' is the ONLY encryptable class. In SECRET
-                // mode we birth the memory encrypted, so it must be born 'private'
-                // (owner-only, caller-held key — that IS the private threat model).
-                // Plaintext USER_ID memories stay 'personal'. Both satisfy the
-                // bidirectional CHECK class IN (personal,private) ⇔ userId IS NOT NULL.
-                class: parsedKey !== null ? 'private' : 'personal',
-                // 035-visibility-enum-cleanup: personal/private privacy is
-                // class-driven; visibility is NULL (was PERSONAL).
-                visibility: null,
-                userMemoryOfAgentId: agentId,
-                // 008-agent-installation: personal memories pivot on
-                // (app_id, user_id). The chk_memory_class_app_id constraint
-                // requires app_id when class IN ('app', 'personal').
-                appId,
-                // New user memories in SECRET mode are encrypted from creation.
-                isEncrypted: parsedKey !== null,
-                keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
-                createdBy: userId,
-              },
-            });
-            memoryId = created.id;
-            memoryIsEncrypted = parsedKey !== null;
-          }
+          memoryId = holding.id;
+          memoryIsEncrypted = holding.isEncrypted;
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
@@ -2859,6 +2886,9 @@ export const sessionMutations = {
         // If the memory is encrypted, the caller must provide a matching key.
         // (In SECRET mode we already required a supplied key above; this check also
         // handles a later call with USER_ID mode on an already-encrypted mem.)
+        if (app.identifyUserMethod === 'USER_ID' && parsedKey && !memoryIsEncrypted) {
+          throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+        }
         if (memoryIsEncrypted && !parsedKey) {
           throw new GraphQLError('A supplied operation key is required for the encrypted memory.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }

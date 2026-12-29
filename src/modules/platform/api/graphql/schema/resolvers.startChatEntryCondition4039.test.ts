@@ -360,4 +360,15 @@ describe('#4039 Q19: the fallback re-route walks the same order', () => {
     expect(await reroute('I need a mentor')).toBe('alpha');
     expect(await reroute('tell me something about everything')).toBe('alpha');
   });
+  it('an unsplit legacy home is refused with the split-required code and leaves nothing behind (internal#5)', async () => {
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
+    await db.memory.create({ data: {
+      id: generateId(), organizationId: org.id, urn: `org-4039:legacy-${generateId()}`, name: 'legacy home', class: 'personal',
+      userId: alice.id, userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
+    } });
+    const before = await footprint();
+    const err = await M.startChat({}, { agentRef: agentId, appRef: appId }, ctxFor(alice.id)).then(() => null, (e: any) => e);
+    expect(err?.extensions).toMatchObject({ code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' });
+    expect(await footprint()).toEqual(before);
+  });
 });

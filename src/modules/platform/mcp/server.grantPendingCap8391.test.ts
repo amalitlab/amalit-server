@@ -93,6 +93,11 @@ type Requester =
  * its tests run one after another (no `test.concurrent`, no second connection writing grants while a seed runs). The boundary pins below
  * use a second connection but seed first and never seed while it is open.
  */
+/**
+ * #9289: `chk_grants_shape` needs `withdrawn_at = revoked_at`, and both are millisecond columns, so the two values of a withdrawn row come from
+ * ONE statement-constant instant (`now()`), never from two `clock_timestamp()` reads (a millisecond boundary between them refused the row, CI run 52432459665).
+ */
+const WITHDRAWN_INSTANTS = ["(now() AT TIME ZONE 'UTC')", "(now() AT TIME ZONE 'UTC')"] as const;
 type SeedState = 'pending' | 'withdrawn' | 'revoked' | 'expired' | 'active' | 'departed' | 'startsLater' | 'expiresLater' | 'expiredJustNow';
 async function seed(n: number, by: Requester, state: SeedState = 'pending', appId = w.appId, workerHolder = holderWorkerId, agentHolder = w.agentId): Promise<void> {
   const agentHeld = 'run' in by || 'agent' in by;
@@ -107,7 +112,7 @@ async function seed(n: number, by: Requester, state: SeedState = 'pending', appI
     startsLater: { cols: ', starts_at', vals: `, ${NOW} + interval '1 day'` },
     expiresLater: { cols: ', expires_at', vals: `, ${NOW} + interval '1 hour'` },
     expiredJustNow: { cols: ', expires_at', vals: `, ${NOW} - interval '1 second'` },
-    withdrawn: { cols: ', revoked_at, withdrawn_at, revoked_by', vals: `, ${NOW}, ${NOW}, $8` },
+    withdrawn: { cols: ', revoked_at, withdrawn_at, revoked_by', vals: `, ${WITHDRAWN_INSTANTS[0]}, ${WITHDRAWN_INSTANTS[1]}, $8` },
     revoked: { cols: ', revoked_at, revoked_by', vals: `, ${NOW}, $8` },
     expired: { cols: ', expires_at', vals: `, ${NOW} - interval '1 minute'` },
     active: { cols: ', issuer_user_id, verification_kind, verified_by, activated_at', vals: `, $8, 'passkey', $8, ${NOW}` },
@@ -276,6 +281,21 @@ describe('only live pending grants count; install-written ones never do', () => 
     await seed(PER_REQUESTER - 1, me);
     const r = await workerAsk();
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+  });
+
+  // #9289: the two values a withdrawn row takes come from one instant. Deterministic: the seed's own two expressions are evaluated in ONE statement
+  // with a pause between them. Two `clock_timestamp()` reads differ by the pause (about 10 ms, far over the millisecond column), so the old seed fails
+  // this on every run; statement-constant `now()` does not. The row-count test below shows the seed still inserts what the cap tests count.
+  it('#9289: the withdrawn seed takes withdrawn_at and revoked_at from one instant, even with time passing between the two reads', async () => {
+    const [r] = await db.$queryRawUnsafe<Array<{ revoked: Date; withdrawn: Date }>>(
+      `SELECT ${WITHDRAWN_INSTANTS[0]} AS revoked, pg_sleep(0.01)::text AS pause, ${WITHDRAWN_INSTANTS[1]} AS withdrawn`);
+    expect(r!.withdrawn.getTime()).toBe(r!.revoked.getTime());
+  });
+
+  it('#9289: a withdrawn seed inserts every row (the check admits them)', async () => {
+    await seed(200, { worker: w.workerId, user: memberId }, 'withdrawn');
+    const [r] = await db.$queryRawUnsafe<Array<{ total: bigint }>>('SELECT count(*) AS total FROM grants WHERE withdrawn_at IS NOT NULL AND withdrawn_at = revoked_at');
+    expect(Number(r!.total)).toBe(200);
   });
 
   it('install-written grants count toward neither cap: 500 of them leave a worker free to ask', async () => {

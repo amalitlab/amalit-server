@@ -39,6 +39,7 @@ import { testContext } from '../../modules/core/test/testContext.js';
 import { resolveAuthContextWithStatus } from '../../modules/platform/lib/requestSessionBinding.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { COMMENT_SUMMARIES, GET_NODE, LIVE_REVISIONS, RESOLVE_URN } from './nodeGetStatements7053.fixture.js';
+import { expandRulesToMembers } from '../../modules/platform/test/expandRules.js';
 import {
   ACK_DELIVERY_BATCHES, CHAT_READ_HEAD, CHAT_READ_PAGE, DELIVERY_BATCHES, DUE_WAKES, EVENTS_PAGE, TASK_LIST, TEAM_ROSTER,
 } from './dbOpsBudget7101.documents.js';
@@ -144,7 +145,6 @@ export async function seedWorld(): Promise<World> {
   await memory('team-shared', { class: 'app', appId: app, sharedMemoryOfAgentId: id('agent:first') });
   const made = await ensureChannelWithRoot(db, { memoryId: id('memory:team-shared'), loc: 'chats:team', name: 'team', createdBy: orgAdmin.userId });
   const channel: Channel = { id: made.channel.id, memoryId: id('memory:team-shared'), loc: 'chats:team', chatRootNodeId: made.rootId };
-  await db.registerEntry.create({ data: { id: id('register:team'), appId: app, channelId: channel.id, role: 'BOTH' } });
 
   const world: World = {
     appId: app,
@@ -158,6 +158,8 @@ export async function seedWorld(): Promise<World> {
   };
   const holderOf = (i: number) => (i === 0 || i === 1 ? admin.userId : i === MEMBER_WORKER ? member.userId : null);
   await addWorkers(world, WORKERS, holderOf);
+  // #8887: a rule becomes member rows for the Workers that exist when it is written (a seeded Worker is not cast), so the team rule follows them.
+  await db.registerEntry.create({ data: { id: id('register:team'), appId: app, channelId: channel.id, role: 'BOTH' } });
   // #7188: the member's worker session, open and bound to the member's own worker (the session binding reads this row).
   world.sessions['member-session'] = id('session:member');
   await db.session.create({ data: { id: id('session:member'), appId: app, userId: member.userId, workerId: world.ownWorker.member, agentId: id('agent:first') } });
@@ -209,6 +211,7 @@ export async function addWorkers(world: World, count: number, holderOf: (i: numb
     } });
   }
   world.workers = from + count;
+  await expandRulesToMembers(db); // #8887: the Workers that join after the team rule is written are members of what it names
   const keyCtx = await contextOf(world.keys['host-key']);
   await M.registerHost({}, { input: {
     appRef: world.appId, label: 'Orca 1', pollIntervalSeconds: 60,

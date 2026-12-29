@@ -272,13 +272,14 @@
  * |---|---|---|---|---|
  * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`); and (`definitions`, #6715) where the platform role's shortcut skips an Agent's instructions: the row read gate (`canReadMemoryRow`, point and batch), MCP `canWriteToMemory` and both branches of `requireMemoryWriteAccess` |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
+ * | `memberHolding` | an App member holding (`app_member_holding`) | read, write | replaces | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`), for a holding reached under the App it is held in (internal#5) |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
  * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
  * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
- * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess`; its `appsReached` (an App, by its owner, hadron-internal#202) narrows the App read gate (`requireAppRead` and `canReadApp`, after the holder's arms); its `agentsReached` (an Agent, by its owner or a live install in an App of that owner, hadron-internal#203) narrows the Agent read predicate (`agentRowReadable`, after its READER arm; PUBLIC unchanged); the Agent and App owner kinds' scope reads (`scope.reads` and `scope.readableWhere`, hadron-internal#210) take the same bounds |
+ * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess`; its `appsReached` (an App, by its owner, hadron-internal#202) narrows the App read gate (`requireAppRead` and `canReadApp`, after the holder's arms); its `agentsReached` (an Agent, by its owner or a live install in an App of that owner, hadron-internal#203) narrows the Agent read predicate (`agentRowReadable`, after its READER arm; PUBLIC unchanged); the Agent and App owner kinds' scope reads (`scope.reads` and `scope.readableWhere`, hadron-internal#210) take the same bounds, and its `organizationReached` bounds the organization arm of `canReadScope` and `readableScopesWhere` (hadron-internal#213) |
  * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
@@ -1020,7 +1021,7 @@ export type AccessEffect = 'widens' | 'narrows' | 'replaces';
  * The rows a rule is about, by `core`'s columns: a `system` row, a personal or private row (a strict owner's), an
  * installed row (`class = 'system'` and `is_install_memory`, `isInstallMemoryRow`), an `app` row, or any row.
  */
-export type AccessKind = 'system-row' | 'strict-owner-row' | 'installed-row' | 'app-row' | 'any-row';
+export type AccessKind = 'system-row' | 'strict-owner-row' | 'member-holding-row' | 'installed-row' | 'app-row' | 'any-row';
 /** What the gate decides when it asks: read a memory's content, open its record, write it, delete it, list its record. */
 export type AccessOperation = 'read' | 'record' | 'write' | 'delete' | 'list';
 
@@ -1194,6 +1195,18 @@ export interface MemoryAccessRules {
     batch(ask: AccessAsk & { appId: string; userId: string; rows: readonly StrictOwnerHoldRow[] }): Promise<StrictOwnerHoldBatch>;
   };
   /**
+   * An App member's canonical holding (internal#5), reached by its owner under the `app_id` it is held in. NARROWS: a no
+   * refuses at that place; a yes lets the gate's next check run. The holding names no Agent whose authority it rests on
+   * (its `user_memory_of_agent_id` is provenance), so the answer is the App's current one: see `licensed`.
+   */
+  memberHolding: AccessRuleKey<'member-holding-row', readonly ['read', 'write'], 'replaces'> & {
+    /**
+     * Does the owner still hold the App's licence? True when at least one Agent the owner actively subscribes to is
+     * installed in the App with a live licence. A record that cannot tell answers no (the narrower answer).
+     */
+    licensed(ask: AccessAsk & { appId: string; userId: string }): Promise<boolean>;
+  };
+  /**
    * What a caller may do with an installed row. REPLACES: for a row `isInstallMemoryRow` selects, the answer is the
    * gate's answer and no other check runs (no platform role, no owner arm); the sets name the installed rows the gate's
    * own queries leave out.
@@ -1291,6 +1304,12 @@ export interface MemoryAccessRules {
      * `appliesTo`, and only for an Agent the holder's own gate admitted that is not PUBLIC. NARROWS like `allows`.
      */
     agentsReached(ask: AccessAsk & { caller: AuthContext; agents: readonly CredentialReachAgent[] }): Promise<ReadonlySet<string>>;
+    /**
+     * hadron-internal#213: the organization that owns the credential's own App, the only organization whose scopes the
+     * credential may read (an organization-owned scope, point and list); `null` for a person-owned App, and for a credential
+     * or App that is gone (fails closed). Asked only where `appliesTo`. NARROWS: the holder must still be a member.
+     */
+    organizationReached(ask: AccessAsk & { caller: AuthContext }): Promise<string | null>;
   };
   /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach

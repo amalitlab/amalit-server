@@ -11,7 +11,7 @@ ALTER TABLE channel_members ADD COLUMN IF NOT EXISTS paused_by_worker_id TEXT;
 
 -- prisma/channel-member-pause-invariants.sql, verbatim:
 -- amalit-server#9212: who paused a Channel member (channel_members.paused_by, paused_by_worker_id). One source, shipped verbatim by
--- migration 20261228230000_channel_member_paused_by_9212 (pinned by
+-- migration 20261229120000_channel_member_paused_by_9212 (pinned by
 -- src/modules/platform/api/graphql/schema/resolvers.channelMemberPause9212.test.ts). Every statement is idempotent.
 --
 -- A pause someone else made is ended only by another person who may write the host memory (cor:dmo:090:00, QALU). The record of who

@@ -78,7 +78,7 @@ import {
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
+import { initializeCastChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
 import {
   newestHandoff,
   handoffsParentLocIn,
@@ -824,13 +824,14 @@ export async function provisionWorkerMemory(
  * memory yet gets one when its session starts, before the prompt is filled: its own, or for a Worker of the App's main
  * Agent the App's shared memory, find-or-created (#8882, `ensureWorkerWorkspace`). A Worker gone by now returns here. Failing to create it refuses the start
  * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
- * other than the worker's own memory, which the cast would have created anyway.
+ * other than the memory this step makes: the worker's own, which the cast would have created anyway, or, for a main-Agent
+ * Worker, the App's shared memory (find-or-created, shared by the App's other main-Agent Workers).
  */
 export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
   // #8882: a main-Agent Worker of an uninstalled App gets nothing here, so the bind's own refusal (APP_UNINSTALLED) is
   // the answer, judged after this step as before. Every other Worker is provisioned as it always was.
   const w = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, appId: true, agentId: true, memoryId: true, app: { select: { uninstalledAt: true } } } });
-  // A Worker gone by now is the bind's own refusal to give, as on main (#8962 blind P2-3).
+  // A Worker gone by now is the bind's own refusal to give, as on main.
   if (!w) return;
   if (w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
   await ensureWorkerWorkspace(ctx, workerId);
@@ -847,7 +848,7 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     where: { id: workerId },
     select: { id: true, name: true, slug: true, appId: true, agentId: true, memoryId: true },
   });
-  if (!worker) throw workerMemoryUnavailable(workerId);
+  if (!worker) throw workerMemoryUnavailable(workerId, false);
   const existing = await resolveWorkerWorkspace(ctx.db, worker);
   if (existing) return existing;
   const app = await ctx.db.app.findUniqueOrThrow({
@@ -856,7 +857,7 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
   });
   if (await usesSharedWorkspace(ctx.db, worker)) {
     // An uninstalled App's shared memory is not made here: the bind's own APP_UNINSTALLED refusal answers it.
-    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId);
+    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId, true);
     try {
       const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
       await findOrCreateAppClassMemory({
@@ -871,11 +872,11 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     }
     const memoryId = await liveSharedMemoryOf(ctx.db, app.id, worker.agentId);
     if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id) };
-    throw workerMemoryUnavailable(workerId);
+    throw workerMemoryUnavailable(workerId, true);
   }
   const memoryId = await provisionWorkerMemory(ctx, app, worker);
   if (memoryId) return { memoryId, locPrefix: '' };
-  throw workerMemoryUnavailable(workerId);
+  throw workerMemoryUnavailable(workerId, false);
 }
 
 /**
@@ -893,9 +894,12 @@ async function workspaceOfParent(
   return row ? resolveWorkerWorkspace(ctx.db, row) : null;
 }
 
-function workerMemoryUnavailable(workerId: string): GraphQLError {
+/** `shared`: the Worker works in the App's shared memory (a main-Agent Worker with none of its own), so that is the one named. */
+function workerMemoryUnavailable(workerId: string, shared: boolean): GraphQLError {
   return new GraphQLError(
-    'This worker has no working memory (its own, or the App\'s shared memory for a main-Agent Worker) and making it failed, so the session was not started; try again.',
+    shared
+      ? 'This worker has no working memory of its own, and the App\'s shared memory, where a main-Agent Worker works, could not be made, so the session was not started; try again.'
+      : 'This worker has no working memory and making it failed, so the session was not started; try again.',
     { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
   );
 }
@@ -1266,7 +1270,7 @@ export const workerMutations = {
             // App-level write.
             await adoptAppPointer(tx, appId, agent.id, [castRow.id]);
             const castWorkerRow = { ...castRow, name: castRow.name };
-            await initializeCastChannelHeads(tx, castWorkerRow.id);
+            await initializeCastChannelHeads(tx, castWorkerRow.id, ctx.userId ?? null);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
             await appendWorkerCastEvent(tx, {
               appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: castWorkerRow.id, agentId: agent.id, role: castRole,
@@ -1930,6 +1934,8 @@ export const workerMutations = {
         const fromNameId = before.name == null ? null : await nameRowId(before.name);
         const slug = await workerSlugFor(tx, app.id, worker.id, name);
         const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, slug, updatedBy: ctx.userId ?? null } });
+        // #8887 (plan B7): the first naming of a nameless Worker joins it to the App's default Channel, mark at the head.
+        if (before.name == null) await initializeCastChannelHeads(tx, worker.id, ctx.userId ?? null);
         await appendWorkerRenamedEvent(tx, {
           appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameRowId(name),
           actor: admission.kind === 'instructed-worker' ? { userId: admission.userId, workerId: admission.workerId, agentId: admission.agentId } : eventActor(ctx.userId),
@@ -2035,15 +2041,15 @@ export const workerMutations = {
       const tickerRefusals = await platformNeeds.use('generatedTickers')();
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
-        const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
         await tx.worker.update({
           where: { id: worker.id },
           data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null, bootPromptSource: null },
         });
         // #8881 (QAHI = A): its own pointer named the old pair's install memory and is cleared; it takes the new pair's current one.
         await adoptAppPointer(tx, app.id, agent.id, [worker.id]);
-        // #6398: other readers use the new agent immediately, even while an old session remains pinned.
-        await initializeChangedAgentChannelHeads(tx, worker.id, new Set(beforeRegister?.rows.map(row => row.channelId) ?? []));
+        // #8887, #6398: a moved Worker becomes a member of the Channels the rules give its new Agent (a new row at the head, an old one
+        // keeping its mark) and leaves those only its old Agent's rules gave it, so other readers use the new agent immediately.
+        await tx.$executeRaw`SELECT channel_member_resync_worker(${worker.id}, ${before.agentId}, ${ctx.userId ?? null})`;
         await instantiateAgentTickerTemplates(tx, {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });
@@ -2885,7 +2891,7 @@ export async function serveBindInTransaction(
   const role = worker.role ?? agent.personaRole ?? '';
   const variables = await workerPlatformValues({ ...ctx, db: tx as never }, worker, agent, role, bind.llmModel);
   // #1620 (QHT A): the start created the memory before this transaction; a bind never serves an unfilled value.
-  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId);
+  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId, await usesSharedWorkspace(tx, worker));
   await recordServedPrompt(tx, { kind: 'BIND', sessionId: bind.sessionId, appId: bind.appId, agentId: bind.agentId, workerId: bind.workerId }, served, { ...variables });
 }
 

@@ -123,6 +123,23 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
     expect(fractional.rows).toBe(exact.rows);
     expect(fractional.text).toBe(exact.text);
   });
+  // #9134: the other floor, one window per branch root, is reached only by a whole-memory listing of a branch-limited reader.
+  it('a branch-limited listing of the whole memory at depth 1.5 reads and answers as at depth 1 (each root floors)', async () => {
+    await seedBranchRig('br9134');
+    const m = await alicesMemory();
+    await seed(m.id, ['docs', 'docs:api', 'docs:api:v1', 'docs:api:v1:x', 'other']);
+    await activeGrant({ memory: m.id, branch: 'docs' });
+    const srv = createTestableMcpServer(keyAuth());
+    const args = { memoryUrn: `hrn:mem:${m.urn}` };
+    const exact = await measured(srv, { ...args, depth: 1 });
+    const next = await measured(srv, { ...args, depth: 2 });
+    const fractional = await measured(srv, { ...args, depth: 1.5 });
+    expect(next.rows).toBeGreaterThan(exact.rows);
+    expect(next.text).not.toBe(exact.text);
+    expect(fractional.ops).toBe(exact.ops);
+    expect(fractional.rows).toBe(exact.rows);
+    expect(fractional.text).toBe(exact.text);
+  });
 });
 
 describe('#8635 slice B: the same answer as before, literally', () => {

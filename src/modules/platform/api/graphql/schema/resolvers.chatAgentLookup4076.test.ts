@@ -50,7 +50,7 @@ async function start(scope: 'private' | 'shared' = 'private') {
 async function makeLegacy(chatId: string, linked: string[]) {
   const root = await chatNodeByLocOrThrow(db, chatId);
   await db.memory.update({ where: { id: root.memoryId }, data: {
-    class: 'knowledge', userId: null, organizationId: orgId, ownerUserId: null, visibility: 'ORGANIZATION',
+    appMemberHolding: false, class: 'knowledge', userId: null, organizationId: orgId, ownerUserId: null, visibility: 'ORGANIZATION',
     appId: null, userMemoryOfAgentId: null, sharedMemoryOfAgentId: null,
   } });
   for (const id of linked) await db.agentMemoryItem.create({ data: { agentId: id, memoryId: root.memoryId, role: 'read-write' } });
@@ -97,7 +97,7 @@ describe('#4076 soft-deleted Agent resolves to none on both paths', () => {
   it('App-less personal chat: response takes the no-Agent path for a deleted Agent', async () => {
     const started = await start('private');
     const root = await chatNodeByLocOrThrow(db, started.chatId);
-    await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+    await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
     await db.agent.update({ where: { id: agentId }, data: { deletedAt: new Date() } });
     // With an Agent, `onlyA` is a listed stage and is accepted; with none the stage list is unreadable and the name is refused (#4077).
     const response = await M.processChatResponse({}, { chatId: started.chatId, toolResponse: { message: 'done', next_stage: 'onlyA' } }, ctx());

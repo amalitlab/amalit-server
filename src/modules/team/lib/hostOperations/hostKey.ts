@@ -11,8 +11,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
-import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
 import { startedRootFields, markHostKeyDoorRecorded, markHostKeyTxRow, holdHostKeyUse, holdsHostKeyUses, takeHeldHostKeyUses, type CommittedUseCounter, type HeldHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
@@ -85,22 +84,6 @@ export class HostKeyMcpCheckFailedError extends Error {
     super('This App key could not be checked, so the call was refused. No tool was run. Retry later.');
     this.name = 'HostKeyMcpCheckFailedError';
   }
-}
-
-/**
- * #7003: what a failed host-key check or record may put in the log: an error class from the fixed list of
- * `diagnosticErrorClass`, and the code of a known Prisma request error when it has the `P` and four digits shape. Never the
- * message, `meta`, stack, `name`, any other property or the error itself (a Prisma error can carry query metadata).
- */
-function hostKeyErrorDiagnostic(thrown: unknown): string[] {
-  // `instanceof` reads the prototype, which a hostile value (a revoked Proxy) makes throw: a log line must never turn a refusal or a record into a throw (#7002).
-  let code: string[] = [];
-  try {
-    code = thrown instanceof prismaRuntime.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
-  } catch {
-    code = [];
-  }
-  return [diagnosticErrorClass(thrown), ...code];
 }
 
 /**
@@ -313,7 +296,7 @@ async function centralUses(db: PrismaClient, answer: AnsweredRoots, held: HeldHo
       action: 'call', operationId: null, count: null, refusedCode: null, xid: null,
     }));
   } catch (err) {
-    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', err);
+    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', ...hostKeyErrorDiagnostic(err));
     return [];
   }
 }
@@ -339,7 +322,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
   try {
     standingIds = await standingXids(db, xids);
   } catch (err) {
-    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', err);
+    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', ...hostKeyErrorDiagnostic(err));
     standingIds = new Set(xids);
   }
   // #7866: a root is covered only by a use that STANDS (a rolled-back door's use records nothing, so its root is not covered).
@@ -370,7 +353,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
         },
       });
     } catch (err) {
-      console.error('[host-key] recording a request\'s use failed:', actions.join(','), err);
+      console.error('[host-key] recording a request\'s use failed:', actions.join(','), ...hostKeyErrorDiagnostic(err));
       // #7479 item 5: one use the table refuses must not take the others with it. The request's one row is refused as a whole,
       // so each use is written as a row of its own (the same shape a one-action request leaves), and the one that cannot be
       // stored alone is logged and left out. A request then leaves several rows only when its one row could not be written.
@@ -390,7 +373,7 @@ async function recordOneUse(db: PrismaClient, u: HeldHostKeyUse): Promise<void> 
       },
     });
   } catch (err) {
-    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, err);
+    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, ...hostKeyErrorDiagnostic(err));
   }
 }
 

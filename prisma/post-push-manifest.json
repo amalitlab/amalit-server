@@ -340,6 +340,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_app_member_holding",
+      "kind": "check-constraint",
+      "file": "app-member-holding-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_app_owner_xor",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -1162,6 +1168,18 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_trigger_detachments_kind",
+      "kind": "check-constraint",
+      "file": "trigger-detachment-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_trigger_detachments_reattach_pair",
+      "kind": "check-constraint",
+      "file": "trigger-detachment-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_usage_event_one_billable",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -1390,6 +1408,24 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "channel_member_add",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_after_rule_change",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_from_rules",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "channel_member_mark_from_read_state",
       "kind": "function",
       "file": "channel-member-marks-invariants.sql",
@@ -1399,6 +1435,30 @@
       "name": "channel_member_mark_trigger_8886",
       "kind": "function",
       "file": "channel-member-marks-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_org_of_app",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_register_trigger_8887",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_resync_worker",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_member_rule_workers",
+      "kind": "function",
+      "file": "channel-member-register-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3742,6 +3802,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "register_entries.channel_member_register_8887",
+      "kind": "trigger",
+      "file": "channel-member-register-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "register_entries.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -4348,6 +4414,12 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "memories_app_member_holding_unique",
+      "kind": "unique-index",
+      "file": "app-member-holding-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "memories_install_memory_live_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
@@ -4573,6 +4645,12 @@
       "name": "tickers_generated_live_uniq",
       "kind": "unique-index",
       "file": "ticker-generated-live-unique.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "trigger_detachments_one_open_uniq",
+      "kind": "unique-index",
+      "file": "trigger-detachment-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

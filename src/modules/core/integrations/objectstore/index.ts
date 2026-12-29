@@ -37,6 +37,7 @@ export {
   copyObject,
   listObjectsPage,
   deleteObject,
+  digestObject,
 } from './s3/client.js';
 
 export type {
