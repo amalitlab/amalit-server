@@ -11,8 +11,7 @@
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { normalizeFamily } from '../../../../platform/lib/family.js';
-import { modelFamilyRefresh } from '../../../../platform/lib/agentTasks/modelReport.js';
-import { recordModelReport } from '../../../../platform/lib/agentTasks/runSettings.js';
+import { applyHostModelReport } from '../../../../platform/lib/agentTasks/modelReport.js';
 import { taskError } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { lockHostSetup } from '../../../lib/hostOperations/assignments.js';
@@ -63,10 +62,7 @@ export const hostModelReportMutations = {
         || (session.modelReportedAt !== null && observedAt < session.modelReportedAt);
       let version = session.modelReportVersion;
       if (!stale) {
-        const refresh = modelFamilyRefresh(family, llmModel, session.tool);
-        version = refresh.modelReportVersion!;
-        await tx.session.update({ where: { id: session.id }, data: { ...refresh, modelReportedAt: observedAt, updatedAt: session.updatedAt } });
-        await recordModelReport(tx, session.id);
+        version = await applyHostModelReport(tx, session, { llmModel, family, observedAt });
       }
       await recordHostKeyUse(tx, host, 'session', { count: stale ? 0 : 1 });
       return { applied: !stale, modelReportVersion: version };

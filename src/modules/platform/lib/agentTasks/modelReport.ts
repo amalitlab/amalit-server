@@ -3,9 +3,10 @@
  * session's own holder (updateSession, the resume of an open session) or, since #9336, its host. One definition, so the
  * family rules cannot drift between the two.
  */
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { deriveFamily } from '../family.js';
-import type { EffortLevel } from './runSettings.js';
+import { recordModelReport, type EffortLevel } from './runSettings.js';
 
 /**
  * An explicit family wins, otherwise a supplied model is read against the session's STORED tool (never a transport's).
@@ -29,4 +30,20 @@ export function modelFamilyRefresh(
     ...(effort != null ? { effort } : {}),
     ...(llmModel != null || explicitFamily != null ? { modelReportVersion: generateId() } : {}),
   };
+}
+
+/**
+ * #9336 — write a host's accepted report: the session's model, family, report time and version, and the worker's record.
+ * Not session activity, so `updatedAt` is written back as it was. The caller holds the worker row and then the session
+ * row FOR UPDATE and has judged the report under them. Answers the new version.
+ */
+export async function applyHostModelReport(
+  tx: Prisma.TransactionClient,
+  session: { id: string; tool: string | null; updatedAt: Date | null },
+  report: { llmModel: string; family: string | null; observedAt: Date },
+): Promise<string> {
+  const refresh = modelFamilyRefresh(report.family, report.llmModel, session.tool);
+  await tx.session.update({ where: { id: session.id }, data: { ...refresh, modelReportedAt: report.observedAt, updatedAt: session.updatedAt } });
+  await recordModelReport(tx, session.id);
+  return refresh.modelReportVersion!;
 }

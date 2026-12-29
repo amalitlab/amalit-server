@@ -10337,7 +10337,7 @@ const restTypeDefs = `#graphql
     platform or of a worker the platform placed on it (while hostSetupSource is SERVER); a host's own registration is no
     proof. Every other session answers SESSION_NOT_FOUND. The newest information counts, whoever reports it: see applied.
     An applied report sets the session's model, family and modelReportedAt and the worker's last-used model and family,
-    never the effort, and is not session activity. Every call is a recorded use of the key (cor:agt:070:07).
+    never the effort, and is not session activity. Every call is a recorded use of the key (hrn:node:hadronmemory.com:specs:cor:agt:070:07).
     """
     reportHostSessionModel(input: ReportHostSessionModelInput!): HostSessionModelReport!
     """
