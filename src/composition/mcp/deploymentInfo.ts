@@ -138,11 +138,11 @@ import { loadServerVersion } from './versionNotes.js';
 //  Naming rule (#4357 P3-B, in the words of cor:api:140:01 and the ref-param-naming
 //  convention): `ref` when the field names one entity and it is obvious which,
 //  `<entity>Ref` otherwise, so `deleteMemory(ref)` beside `encryptMemory(memoryRef)`
-//  is within the rule. Migration rule for a client (#4417 item 11): an argument named `id` is now `ref`, and one named `…Id` is
-//  now `<entity>Ref` (`orgId` → `orgRef`, `memoryId` → `memoryRef`, `userId` → `userRef`, and so on), on exactly the mutations
-//  listed above. For codegen users (P3-D, #4417 item 13): `userRef: ID!` takes an id, an
-//  email, a handle or an hrn:user URN, so the `ID` scalar there carries email and handle values, not only ids; `orgRef` also takes
-//  a slug.
+//  is within the rule.
+//  Migrating a client: an argument named `id` is now `ref`, and one named `…Id` is now `<entity>Ref` (`orgId` →
+//  `orgRef`, `memoryId` → `memoryRef`, `userId` → `userRef`), on the mutations listed above.
+//  For codegen users (P3-D): `userRef: ID!` takes an id, an email, a handle or an hrn:user URN, so the `ID` scalar
+//  there carries email and handle values, not only ids; `orgRef` also takes a slug.
 // `replaceSubtree.memoryId` is DELIBERATELY unchanged (legacy `String!`): the
 // field exists only so legacy callers reach REPLACE_SUBTREE_RETIRED instead
 // of an unknown-argument error (#4219 blind P2-A).

@@ -786,7 +786,7 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
     expect(paddedHiddenDelete).toEqual(paddedHidden);
   });
 
-  it('deleteMemorySubscription: with the org resolving, a padded ref to a hidden memory refuses as the memory miss (#4417 item 3)', async () => {
+  it('deleteMemorySubscription: with the org resolving, a hidden memory refuses as the memory miss, the same as a missing one (#4417 item 3)', async () => {
     // The org ref resolves here, so the answer comes from concealUnreadableDenial rather than from the org-error conversion the test
     // above covers. A padded ref to a hidden memory and one to a missing memory give the same answer. Since #5168 the miss never
     // quotes the ref, so the padding is no longer observable and a no-trim mutant is equivalent: this pins the concealment, not the trim.

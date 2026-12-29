@@ -13461,7 +13461,7 @@ const restTypeDefs = `#graphql
     FR-015 — re-attaches automatically if the user later rejoins the same
     App.
 
-    appRef and userRef accept what their argument descriptions list.
+    appRef takes an App's id or URN; userRef takes a user's id, handle or hrn:user:<handle> URN (an email is refused).
     """
     removeAppMember(
       "#764 — the App as an id / URN."
