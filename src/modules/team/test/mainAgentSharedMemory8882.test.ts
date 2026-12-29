@@ -15,6 +15,8 @@ import { generateId } from '../../../shared/lib/id.js';
 import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
+import { usesSharedWorkspace } from '../../platform/lib/workerWorkspace.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
 import { ensureWorkerMemoryForBind, workerPlatformValues, WORKER_MEMORY_UNSET } from '../../platform/api/graphql/schema/resolvers.worker.js';
 
 const M = resolvers.Mutation as any;
@@ -252,10 +254,16 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
   // Re-gate item 2(b): the old CLI reads `state` at the memory's root; the server must never write one there.
   it('15. the server writes no main-Agent Worker a root `state` in the shared memory', async () => {
     const ada = await cast('Ada');
+    // Seeded nodes of the App's own (and of another Worker) are not the server's writes and must not move the counts.
+    await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: 'notes:seeded', name: 'seed', content: 'seed' } });
+    const outside = () => db.node.count({ where: { memoryId: sharedId, deletedAt: null, NOT: { loc: { startsWith: `workers:${ada.id}:` } } } });
+    const outsideBefore = await outside();
     const s = await start(ada.id);
     await end(s.id, 'ada handoff');
     expect(await db.node.count({ where: { memoryId: sharedId, loc: 'state' } })).toBe(0);
-    expect(await db.node.count({ where: { memoryId: sharedId, NOT: { loc: { startsWith: `workers:${ada.id}:` } } } })).toBe(0);
+    // The positive write: the handoff landed, under the Worker's own prefix.
+    expect(await db.node.count({ where: { memoryId: sharedId, loc: { startsWith: `workers:${ada.id}:handoffs:` } } })).toBeGreaterThan(0);
+    expect(await outside()).toBe(outsideBefore);
   });
 
   it('16. a main-Agent Worker of an uninstalled App is refused APP_UNINSTALLED at bind, and nothing is created', async () => {
@@ -275,5 +283,85 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     const r = await row(ada.id);
     expect(await W.memoryId(r, {}, ctx(adminId))).toBeNull();
     expect(await W.stateNoteUrn(r, {}, ctx(adminId))).toBeNull();
+  });
+
+  // #9080 pins (the deferred P3s of #8962).
+  it('18. an App-key bind (no user) of a main-Agent Worker with no shared memory makes it, and no memory of its own', async () => {
+    await db.memory.delete({ where: { id: sharedId } });
+    const ada = await cast('Ada');
+    const appKey = { workerCredential: null, db, appId, roles: ['READER'] } as unknown as Context;
+    const s = await M.startSession({}, { input: { id: generateId(), tool: 'vitest', workerRef: ada.id } }, appKey);
+    const shared = await db.memory.findUniqueOrThrow({ where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: mainAgentId } } });
+    expect((await row(ada.id)).memoryId).toBeNull();
+    expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', shared.urn));
+  });
+
+  it('19. the bind step for a main-Agent Worker of an uninstalled App returns and makes nothing', async () => {
+    await db.memory.delete({ where: { id: sharedId } });
+    const ada = await cast('Ada');
+    await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
+    const before = await memoryCount();
+    await expect(ensureWorkerMemoryForBind(ctx(adminId), ada.id)).resolves.toBeUndefined();
+    expect(await memoryCount()).toBe(before);
+  });
+
+  it('20. a Worker with a memory of its own never uses the shared workspace, whatever its Agent', async () => {
+    const ada = await cast('Ada');
+    const r = await row(ada.id);
+    expect(await usesSharedWorkspace(db, r)).toBe(true);
+    expect(await usesSharedWorkspace(db, { ...r, memoryId: sharedId })).toBe(false);
+  });
+
+  it('17b. a bind never writes into another tenant\'s shared row: it gets no node and no Worker is pointed at it', async () => {
+    const ada = await cast('Ada');
+    const other = await db.organization.create({ data: { id: generateId(), name: 'w8-other-b', urn: `w8-other-b-${Date.now()}-${Math.floor(Math.random() * 100_000)}.com` } });
+    // The admin is a member there. Without the tenant check the bind would start, and the access layer's write gate
+    // (Forbidden) would then refuse the handoff: two guards, so this pin holds the outcome, and pin 17 alone holds the check.
+    await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: adminId, role: 'ADMIN' } });
+    await db.memory.update({ where: { id: sharedId }, data: { organizationId: other.id } });
+    const nodes = () => db.node.count({ where: { memoryId: sharedId } });
+    const before = await nodes();
+    // The write side: a session that does start, and then ends with a handoff, still writes nothing into the foreign row.
+    const s = await start(ada.id).catch(() => null);
+    if (s) await end(s.id, 'ada handoff').catch(() => null);
+    expect(await nodes()).toBe(before);
+    expect((await row(ada.id)).memoryId).toBeNull();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: sharedId } })).organizationId).toBe(other.id);
+  });
+
+  it('12b. an uninstall that nulls App.mainAgentId leaves a former main-Agent Worker with its own memory at its next bind', async () => {
+    const ada = await cast('Ada');
+    await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
+    expect(await W.memoryId(await row(ada.id), {}, ctx(adminId))).toBeNull();
+    const s = await start(ada.id);
+    const own = (await row(ada.id)).memoryId;
+    expect(own).not.toBeNull();
+    expect(own).not.toBe(sharedId);
+    expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', (await db.memory.findUniqueOrThrow({ where: { id: own! } })).urn));
+  });
+
+  it('21. a soft-deleted shared row is no workspace: reads answer null, and a bind writes no node into it', async () => {
+    const ada = await cast('Ada');
+    await db.memory.update({ where: { id: sharedId }, data: { deletedAt: new Date() } });
+    expect(await W.memoryId(await row(ada.id), {}, ctx(adminId))).toBeNull();
+    const nodes = () => db.node.count({ where: { memoryId: sharedId } });
+    const before = await nodes();
+    await start(ada.id).catch(() => null);
+    expect(await nodes()).toBe(before);
+    expect((await row(ada.id)).memoryId).toBeNull();
+  });
+
+  it('22. a Worker id with `_` reads only its own notes: the prefix is literal, never a pattern', async () => {
+    const mk = (id: string, name: string) => db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId, agentId: mainAgentId, name, slug: name.toLowerCase(), runBy: 'PLATFORM' },
+    });
+    const odd = await mk('w_a', 'Odd');
+    const lookalike = await mk('wxa', 'Lookalike');
+    for (const w of [odd, lookalike]) {
+      await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${w.id}:handoffs:1`, name: 'h', content: `note of ${w.id}` } });
+    }
+    const c = await W.continuity(await row(odd.id), {}, ctx(adminId));
+    expect(c.handoff?.content).toBe('note of w_a');
+    expect(await W.stateNoteUrn(await row(odd.id), {}, ctx(adminId))).toBe(emitNodeUrnV2(sharedUrn, 'workers:w_a:state'));
   });
 });
