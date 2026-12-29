@@ -13,6 +13,7 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
+import { authNeeds } from '../../needs.js';
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -33,6 +34,25 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // principal with this name would be unaffected.
   'staging',
 ]);
+
+/**
+ * amalit-server#8928 (QAHP, cor:urn:010:01): the five roots that are URN grammar. They are refused in the pool in BOTH modes,
+ * whatever a registry's list says: an operator's list only adds to them. `@amalit/urn-lib-js` refuses them too
+ * (`validateOrgSlug`, `validateUserHandle`); this is the pool's own backstop behind those.
+ */
+export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>(['ama', 'hrn', 'urn', 'platform', 'server']);
+
+/**
+ * amalit-server#8928 (D-2026-12-25-011, D-2026-12-25-002): is `name` (lower-cased) a word this server refuses by its own list?
+ * The five {@link FIXED_ROOT_NAMES} always. Every other word of {@link RESERVED_ROOT_NAMES} only on an island: on a server that
+ * has joined a registry the registry's list decides, and a word it reserves comes back from the claim as `NAME_TAKEN`
+ * (`RootNameTakenError`). `tmp-` roots are a separate check ({@link isTmpRoot}) and do not depend on the mode.
+ */
+export function isLocallyReservedRoot(name: string): boolean {
+  if (FIXED_ROOT_NAMES.has(name)) return true;
+  if (authNeeds.use('registryMode')() === 'registry') return false;
+  return RESERVED_ROOT_NAMES.has(name);
+}
 
 /**
  * #8946 (QAHQ = a, cor:urn:010:01): no person or org CLAIMS a root that starts with `tmp-`. The prefix is the server's own
@@ -178,7 +198,8 @@ export type RootAvailability = 'free' | 'invalid' | 'taken';
  * The single availability seam (federation hook, D-2026-07-15-003). It consults the
  * local pool only, also on a server that has joined the name registry: availability
  * stays local, and the claim is what asks the registry (amalit-server#8921, through
- * `auth`'s `reserveRoot` slot). Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
+ * `auth`'s `reserveRoot` slot). The reserved words are local only on an island ({@link isLocallyReservedRoot}, #8928): on a
+ * joined server a word the registry reserves answers 'free' here and is refused by the claim. Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
  * refuses (however free), `'taken'` for a reserved word or a claimed row.
  */
 export async function checkRootAvailable(db: PrincipalDb, name: string): Promise<RootAvailability> {
@@ -187,7 +208,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (RESERVED_ROOT_NAMES.has(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -214,7 +235,7 @@ async function mintUnder(
   // after lower-casing so the rule governs the name AS STORED (`Example` is
   // fine; `İ` is not, because its stored form leaves ASCII).
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
-  if (RESERVED_ROOT_NAMES.has(name)) throw new RootNameTakenError(name);
+  if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
   if (policy === 'claim' && isTmpRoot(name)) throw new RootNameTakenError(name);
