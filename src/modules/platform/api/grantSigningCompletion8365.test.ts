@@ -746,10 +746,20 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     expect(ok.status).toBe(200);
   });
 
-  it('this release: a new request still pins amalit v1 and completes on v1 bytes; its record keeps no attempt', async () => {
+  it('the flip: a new request pins v2 and completes on v2 bytes; its record keeps this attempt\'s nonce', async () => {
     const g = await insertGrant();
     const req = await openRequest(g);
-    expect(req.payloadVersion).toBe('amalit-grant-signature-v1');
+    expect(req.payloadVersion).toBe(V2);
+    const p = await prove(req.id, owner);
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(r.status).toBe(200);
+    const [rec] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT payload_version, attempt_nonce FROM grant_signatures WHERE grant_id = $1', g);
+    expect(rec).toEqual({ payload_version: V2, attempt_nonce: p.json.signing.ceremonyId });
+  });
+
+  it('mid-flight: an amalit v1 request the previous image opened still completes on v1 bytes after the flip; its record keeps no attempt', async () => {
+    const g = await insertGrant();
+    const req = await requestPinned(g, 'amalit-grant-signature-v1', 'V1midFlightRequest0001');
     const p = await prove(req.id, owner);
     const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
     expect(r.status).toBe(200);
