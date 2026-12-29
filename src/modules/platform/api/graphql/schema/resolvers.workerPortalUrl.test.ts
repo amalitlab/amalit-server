@@ -74,7 +74,7 @@ describe('Worker.portalUrl (#1026)', () => {
   it('is <origin>/app/u/<the same urn Worker.urn returns>', async () => {
     process.env.FRONTEND_URL = PORTAL;
     const urn = await resolvers.Worker.urn(worker as never, {}, ctx());
-    expect(urn).toBe(`hrn:worker:${org.urn}:team:dara`);
+    expect(urn).toBe(`ama:worker:${org.urn}:team:dara`);
     expect(await resolvers.Worker.portalUrl(worker as never, {}, ctx())).toBe(
       `${PORTAL}/app/u/${urn}`,
     );
@@ -86,7 +86,7 @@ describe('Worker.portalUrl (#1026)', () => {
     // The URN is still there: the two facts are independent, and losing the
     // link must not cost the caller the identifier.
     expect(await resolvers.Worker.urn(worker as never, {}, ctx())).toBe(
-      `hrn:worker:${org.urn}:team:dara`,
+      `ama:worker:${org.urn}:team:dara`,
     );
   });
 
@@ -133,7 +133,7 @@ describe('Worker.portalUrl — the App lookup it shares with Worker.urn (#1026)'
       resolvers.Worker.urn(worker as never, {}, c, QUERY_INFO as never),
       resolvers.Worker.portalUrl(worker as never, {}, c, QUERY_INFO as never),
     ]);
-    expect(urn).toBe(`hrn:worker:${org.urn}:team:dara`);
+    expect(urn).toBe(`ama:worker:${org.urn}:team:dara`);
     expect(url).toBe(`${PORTAL}/app/u/${urn}`);
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -150,8 +150,8 @@ describe('Worker.portalUrl — the App lookup it shares with Worker.urn (#1026)'
       resolvers.Worker.urn(second as never, {}, c, QUERY_INFO as never),
     ]);
     expect(urns).toEqual([
-      `hrn:worker:${org.urn}:team:dara`,
-      `hrn:worker:${org.urn}:team:gil`,
+      `ama:worker:${org.urn}:team:dara`,
+      `ama:worker:${org.urn}:team:gil`,
     ]);
     // The roster case PR #1000's review caught on this exact lookup: one App
     // read for the page, not one per item up to the 200-item cap.
@@ -171,13 +171,13 @@ describe('Worker.portalUrl — the App lookup it shares with Worker.urn (#1026)'
     process.env.FRONTEND_URL = PORTAL;
     const c = ctx();
     expect(await resolvers.Worker.urn(worker as never, {}, c, MUTATION_INFO as never)).toBe(
-      `hrn:worker:${org.urn}:team:dara`,
+      `ama:worker:${org.urn}:team:dara`,
     );
     await db.app.update({ where: { id: app.id }, data: { urn: `${org.urn}:renamed` } });
     // This is the whole reason the memo is query-scoped: a request-scoped cache
     // over writable data is stale by construction.
     expect(await resolvers.Worker.portalUrl(worker as never, {}, c, MUTATION_INFO as never)).toBe(
-      `${PORTAL}/app/u/hrn:worker:${org.urn}:renamed:dara`,
+      `${PORTAL}/app/u/ama:worker:${org.urn}:renamed:dara`,
     );
   });
 

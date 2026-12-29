@@ -72,6 +72,7 @@ const CLOSED_QUERY = `
   teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems teamWorkerLoad
   telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
   validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerHistoryCounts workerWakeSettings workers
+  agentTeamHostsPage dashboardWidgetDataPage agentProcessListPage agentTaskListPage attendeeRegisterPage chatAiConfigChoicesPage agentTickerSubscriptionsPage agentModelGroupsPage effectiveModelGroupsPage myPasskeysPage memoryUsageSummaryPage agentTaskTreePage secretChangeRequestsPage hostSweepRunsPage myHostLaunchConsentsPage mySecretReadClientsPage questionLogsPage
 `.split(/\s+/).filter(Boolean);
 
 /** Every other MCP tool: CLOSED, for the same reason (the MCP principal access never holds a branch-only memory). */

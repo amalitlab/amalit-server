@@ -68,7 +68,7 @@ describe('createApp — user-owned (no orgId), installing a PUBLIC agent', () =>
     expect(app.urn).toBe('appowner:my-gmail');
     // Round-trip (Codex P2, #720): the emitted v2 URN resolves back to this row.
     const emittedApp = emitEntityUrnV2('app', app.urn);
-    expect(emittedApp).toBe('hrn:app:appowner:my-gmail');
+    expect(emittedApp).toBe('ama:app:appowner:my-gmail');
     expect(await resolveAppRef(db, emittedApp)).toEqual({ id: app.id });
 
     // The agent is linked.

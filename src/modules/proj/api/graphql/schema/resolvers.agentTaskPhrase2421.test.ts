@@ -96,7 +96,7 @@ it('keeps unfiltered GraphQL and MCP lists byte-identical when phrase is absent'
   const paged = await srv.callToolText('amalit_agent_tasks', { agentRef: child.id, limit: 1 });
   expect(paged).toContain('10 task(s) for Agent');
   expect(paged).toContain('[cut] Showing entries 1-1 of 10 (limit 1); send offset: 1 for the next page.');
-  const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — hrn:node:phrase2421.example:child:${loc}`)].join('\n');
+  const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — ama:node:phrase2421.example:child:${loc}`)].join('\n');
   expect(await srv.callToolText('amalit_agent_tasks',{agentRef:child.id})).toBe(legacyText);
 });
 it('keeps the missing-system-memory refusal rather than an empty ranked list', async () => {

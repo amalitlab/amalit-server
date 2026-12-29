@@ -1566,6 +1566,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     expect(plain).toEqual([
       'agent_tasks.result_evidence',
       'agent_tasks.task_references',
+      'chatbot_values.key', // #6332: a field name an author wrote (slug charset, no dot); plain text
       'include_references.reference',
       'owner_limits.key',
       'usage_events.key_owner_type',

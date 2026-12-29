@@ -861,14 +861,16 @@ async function tryAssign(
   claim?: Date,
   /** #3825: set to the database time of the re-read that found the worker not free, taken inside the transaction. */
   readAt?: { at?: DbInstant },
+  /** #9339: the worker whose create call this attempt answers (see `assignment.matched`'s `answeredWorkerId`); only a create path passes one. */
+  answeredWorkerId?: string | null,
 ): Promise<AttemptOutcome> {
-  return db.$transaction(tx => tryAssignInTx(tx, task, workerId, family, now, hooks, anchor, matchNow, claim, readAt));
+  return db.$transaction(tx => tryAssignInTx(tx, task, workerId, family, now, hooks, anchor, matchNow, claim, readAt, answeredWorkerId));
 }
 
 /** Shared deciding write. A batch caller already holds every candidate worker lock before its task rows. */
 async function tryAssignInTx(
   tx: Prisma.TransactionClient, task: QueuedTask, workerId: string, family: string, now: Date,
-  hooks: MatcherHooks, anchor: number, matchNow: boolean, claim?: Date, readAt?: { at?: DbInstant },
+  hooks: MatcherHooks, anchor: number, matchNow: boolean, claim?: Date, readAt?: { at?: DbInstant }, answeredWorkerId?: string | null,
 ): Promise<AttemptOutcome> {
   await lockAuthorityAnchors(tx, [{ kind: 'app', id: task.appId }], 'shared');
   const app = await tx.app.findUnique({ where: { id: task.appId }, select: { deletedAt: true, uninstalledAt: true } });
@@ -918,7 +920,9 @@ async function tryAssignInTx(
   if (readAt) readAt.at = await decisionClock(tx);
   await appendTaskEvent(tx, {
     appId: task.appId, taskId: task.id, actor: PLATFORM_ACTOR, createdAt: now,
-    event: { type: 'assignment.matched', assignee: { workerId }, family, closeSessionWhenDone: task.closeSessionWhenDone },
+    // #9339: a create path says whose call it answers; no other path (a sweep, the periodic pass, a re-match) names anyone.
+    event: { type: 'assignment.matched', assignee: { workerId }, family, closeSessionWhenDone: task.closeSessionWhenDone,
+      ...(answeredWorkerId ? { answeredWorkerId } : {}) },
   });
   return 'assigned';
 }
@@ -1213,7 +1217,7 @@ export function skipReasonsOf(
  * the same worker lock and final gates as the automatic matcher. A manual assignment/cancel racing the attempt
  * wins its guarded write; a failure is recorded only while the task is still reserved, pending and unassigned.
  */
-export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, claim?: Date): Promise<SkippedCandidate[] | null> {
+export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, claim?: Date, answeredWorkerId?: string | null): Promise<SkippedCandidate[] | null> {
   const anchor = anchorNow();
   const task = await db.agentTask.findUniqueOrThrow({ where: { id: taskId } });
   if (!task.matchPending || task.status !== 'pending' || task.assigneeWorkerId || task.assigneeUserId) return null;
@@ -1227,7 +1231,7 @@ export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, 
   let decidedAt = await decisionClock(db);
   const outcome = await chooseMatchNow(db, task, now, async (workerId, family) => {
     const readAt: { at?: DbInstant } = {};
-    const attempt = await tryAssign(db, task, workerId, family, now, {}, anchor, true, claim, readAt);
+    const attempt = await tryAssign(db, task, workerId, family, now, {}, anchor, true, claim, readAt, answeredWorkerId);
     if (readAt.at) decidedAt = readAt.at;
     return attempt;
   }, undefined, undefined, true);
@@ -1411,10 +1415,10 @@ async function chooseMatchNow(
  * tryAssignInTx are same-transaction, same-mode. No commit, failure mark or launch
  * here; caller rolls back its entire batch on a reason. */
 export async function matchTaskNowInTx(
-  tx: Prisma.TransactionClient, taskId: string, now: Date, excluded: ReadonlySet<string>, poolIds: ReadonlySet<string>,
+  tx: Prisma.TransactionClient, taskId: string, now: Date, excluded: ReadonlySet<string>, poolIds: ReadonlySet<string>, answeredWorkerId?: string | null,
 ): Promise<{workerId: string; family: string; live: boolean; needsHostStart: boolean} | {reason: MatchFailureReason}> {
   const task = await tx.agentTask.findUniqueOrThrow({ where: { id: taskId } });
   const anchor = anchorNow();
   return chooseMatchNow(tx, task, now, (workerId, family) =>
-    tryAssignInTx(tx, task, workerId, family, now, {}, anchor, true), excluded, poolIds);
+    tryAssignInTx(tx, task, workerId, family, now, {}, anchor, true, undefined, undefined, answeredWorkerId), excluded, poolIds);
 }

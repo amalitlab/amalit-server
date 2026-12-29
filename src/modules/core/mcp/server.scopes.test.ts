@@ -56,13 +56,13 @@ describe('scope tools', () => {
     const asAdmin = server(admin.id);
     const created = await asAdmin.callToolText('amalit_create_scope', {
       name: 'research',
-      memoryUrns: [`hrn:mem:${personal.urn}`, `hrn:mem:${mem1.urn}`, mem2.id],
+      memoryUrns: [`ama:mem:${personal.urn}`, `ama:mem:${mem1.urn}`, mem2.id],
       description: 'what I read first',
     });
     expect(created).toContain('Created.');
     expect(created).toContain('**research** — app-owned by');
-    expect(created).toContain(`1. hrn:mem:${personal.urn}`);
-    expect(created).toContain(`3. hrn:mem:${mem2.urn}`);
+    expect(created).toContain(`1. ama:mem:${personal.urn}`);
+    expect(created).toContain(`3. ama:mem:${mem2.urn}`);
 
     const listed = await asAdmin.callToolText('amalit_list_scopes', {});
     expect(listed).toContain("1 scope(s) in this App's context");
@@ -74,10 +74,10 @@ describe('scope tools', () => {
     const memberList = await asMember.callToolText('amalit_list_scopes', {});
     expect(memberList).toContain('(+1 memory you cannot read)');
     expect(memberList).not.toContain(personal.urn);
-    expect(memberList).toContain(`hrn:mem:${mem1.urn}`);
+    expect(memberList).toContain(`ama:mem:${mem1.urn}`);
     const explained = await asMember.callToolText('amalit_scope_explain', { name: 'research' });
     expect(explained).toContain('resolved via app owner');
-    expect(explained).toContain(`1. hrn:mem:${mem1.urn}`);
+    expect(explained).toContain(`1. ama:mem:${mem1.urn}`);
     expect(explained).toContain('(1 memory dropped — not readable by you)');
     expect(explained).not.toContain(personal.urn);
   });
@@ -88,12 +88,12 @@ describe('scope tools', () => {
     const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
     for (const [name, owner] of [['by-app', {}], ['by-app-2', {}], ['by-agent', { agentRef: agent.id }], ['by-org', { organizationRef: org.id }]] as const) {
       const created = await asAdmin.callToolText('amalit_create_scope', { name, memoryUrns: [mem1.id], ...owner });
-      const label = name === 'by-agent' ? `agent-owned by hrn:agent:${agent.urn}` : name === 'by-org' ? `organization-owned by hrn:org:${org.urn}` : `app-owned by hrn:app:${app.urn}`;
+      const label = name === 'by-agent' ? `agent-owned by ama:agent:${agent.urn}` : name === 'by-org' ? `organization-owned by ama:org:${org.urn}` : `app-owned by ama:app:${app.urn}`;
       expect(created).toContain(`**${name}** — ${label} · id `);
     }
     const page = await asAdmin.callToolText('amalit_list_scopes', {});
-    expect(page.match(/app-owned by hrn:app:\S+/g)).toEqual([`app-owned by hrn:app:${app.urn}`, `app-owned by hrn:app:${app.urn}`]);
-    expect(page).toContain(`**by-org** — organization-owned by hrn:org:${org.urn} · id `);
+    expect(page.match(/app-owned by ama:app:\S+/g)).toEqual([`app-owned by ama:app:${app.urn}`, `app-owned by ama:app:${app.urn}`]);
+    expect(page).toContain(`**by-org** — organization-owned by ama:org:${org.urn} · id `);
   });
 
   it('names a removed owner by its URN too: an App and an Agent', async () => {
@@ -109,8 +109,8 @@ describe('scope tools', () => {
     const list = vi.spyOn(scopeQueries, 'scopes').mockResolvedValue({ items: rows, total: rows.length } as never);
     try {
       const page = await asAdmin.callToolText('amalit_list_scopes', {});
-      expect(page).toContain(`**of-app** — app-owned by hrn:app:${gone.urn} · id `);
-      expect(page).toContain(`**of-agent** — agent-owned by hrn:agent:${agent.urn} · id `);
+      expect(page).toContain(`**of-app** — app-owned by ama:app:${gone.urn} · id `);
+      expect(page).toContain(`**of-agent** — agent-owned by ama:agent:${agent.urn} · id `);
     } finally { list.mockRestore(); }
   });
 
@@ -119,10 +119,10 @@ describe('scope tools', () => {
     const second = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Second', urn: `${org.urn}:second` } });
     await db.appMember.create({ data: { appId: second.id, userId: admin.id, role: 'owner' } });
     const conn = server(admin.id);
-    expect(await conn.callToolText('amalit_create_scope', { name: 'first', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${app.urn} `);
-    await conn.callToolText('amalit_set_active_app', { app: `hrn:app:${second.urn}` });
+    expect(await conn.callToolText('amalit_create_scope', { name: 'first', memoryUrns: [mem1.id] })).toContain(`app-owned by ama:app:${app.urn} `);
+    await conn.callToolText('amalit_set_active_app', { app: `ama:app:${second.urn}` });
     expect(await conn.callToolText('amalit_list_scopes', {})).toContain("No scopes in this App's context");
-    expect(await conn.callToolText('amalit_create_scope', { name: 'second', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${second.urn} `);
+    expect(await conn.callToolText('amalit_create_scope', { name: 'second', memoryUrns: [mem1.id] })).toContain(`app-owned by ama:app:${second.urn} `);
   });
 
   it('returns success with only scope identity if rendering a committed create fails', async () => {
@@ -171,7 +171,7 @@ describe('scope tools', () => {
     await asAdmin.callToolText('amalit_create_scope', { name: 'r', memoryUrns: [mem1.id, mem2.id] });
     const id = (await db.scope.findFirstOrThrow({ where: { name: 'r' } })).id;
     const updated = await asAdmin.callToolText('amalit_update_scope', { scope: id, memoryUrns: [mem2.id, mem1.id] });
-    expect(updated).toContain(`1. hrn:mem:${mem2.urn}`);
+    expect(updated).toContain(`1. ama:mem:${mem2.urn}`);
     expect(await asAdmin.callToolText('amalit_delete_scope', { scope: id })).toContain('deleted');
     expect(await asAdmin.callToolText('amalit_create_scope', { name: 'r', memoryUrns: [mem1.id] })).toContain('Created.');
   });

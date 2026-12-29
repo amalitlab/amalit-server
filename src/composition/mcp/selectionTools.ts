@@ -164,7 +164,7 @@ export function registerActiveMemoryTool(
       if (parsed.type !== 'memory' && parsed.type !== 'unknown') {
         const prefix = parsed.type === 'loc' ? 'loc:' : urnPrefix(parsed.type);
         return textResult(
-          `Expected a memory URN, got '${prefix}'. Pass 'hadronmemory.com:dev' or 'hrn:mem:hadronmemory.com:dev'.`,
+          `Expected a memory URN, got '${prefix}'. Pass 'hadronmemory.com:dev' or 'ama:mem:hadronmemory.com:dev'.`,
         );
       }
 

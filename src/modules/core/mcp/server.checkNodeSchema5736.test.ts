@@ -21,7 +21,7 @@ const as = (userId: string) => createTestableMcpServer(
   { roles: ['READER'], userId, clientId: `user:${userId}` } as AuthContext,
   { sessionId: `cns-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
 );
-const urnOf = (loc: string) => `hrn:node:${orgUrn}:mem:${loc}`;
+const urnOf = (loc: string) => `ama:node:${orgUrn}:mem:${loc}`;
 const mk = (loc: string, data: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'body', ...data } as never });
 

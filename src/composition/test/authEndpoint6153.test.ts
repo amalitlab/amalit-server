@@ -125,7 +125,7 @@ describe('an operation both endpoints can answer', () => {
     expect(made.json.errors).toBeUndefined();
     const id = made.json.data.createOrganization.id as string;
     const read = await both(`{ organization(ref: "${id}") { id name urn } }`, tokens.admin);
-    expect(read.whole.json.data.organization).toEqual({ id, name: 'Made At Own', urn: 'hrn:org:made-at-own.example' });
+    expect(read.whole.json.data.organization).toEqual({ id, name: 'Made At Own', urn: 'ama:org:made-at-own.example' });
     expect(read.own.text).toBe(read.whole.text);
   });
 });

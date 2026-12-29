@@ -190,6 +190,20 @@ export const agentQueries = {
     },
 
     /**
+     * #9341 (#2213 S5, cor:api:120:04): `agentTaskList` as a page, without the phrase search (a phrase ranks and cuts, it is
+     * not a list). The same gate and the same entries in the same order (loc, then memory id: unique), with the real total.
+     * The entries are put together in memory as the list's are, so the page bounds the answer, not the work; only the page's
+     * rows are hydrated and re-verified (`listedEntries`), so a row dropped by that re-check leaves its page short and the total
+     * counts it.
+     */
+    agentTaskListPage: async (_: unknown, a: { ref: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const { id } = await resolveAgentRef(ctx.db, a.ref);
+      const all = await listAgentTasks(ctx.db, ctx, id, a.ref, {});
+      const { take, skip } = pageArgs(a);
+      return pageEnvelope(await listedEntries(ctx, id, all.slice(skip, skip + take)), all.length, skip);
+    },
+
+    /**
      * #5170 — the role-task set linter (src/lib/roleTaskLint.ts). The set and the gate are agentTaskList's own
      * (openAgentTaskLintSet); each task is hydrated and re-verified as the list serves it (listedEntries).
      * amalit_agent_task_lint calls this resolver.
@@ -231,6 +245,18 @@ export const agentQueries = {
     agentProcessList: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       const { id } = await resolveAgentRef(ctx.db, ref);
       return listedEntries(ctx, id, await listAgentProcesses(ctx.db, ctx, id, ref));
+    },
+
+    /**
+     * #9341 (#2213 S5, cor:api:120:04): `agentProcessList` as a page: the same gate, the entries in the list's order (those it
+     * starts by loc, then those it is involved in by loc), with the real total. As `agentTaskListPage`, put together in memory:
+     * the page bounds the answer, not the work.
+     */
+    agentProcessListPage: async (_: unknown, a: { ref: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const { id } = await resolveAgentRef(ctx.db, a.ref);
+      const all = await listAgentProcesses(ctx.db, ctx, id, a.ref);
+      const { take, skip } = pageArgs(a);
+      return pageEnvelope(await listedEntries(ctx, id, all.slice(skip, skip + take)), all.length, skip);
     },
 
     // #473 — the uniform single-agent read; the first top-level Agent query

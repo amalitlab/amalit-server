@@ -9,6 +9,7 @@
  * - A new member's read mark starts at the Channel's head (#8887's rule for every act that adds a Worker, applied to
  *   people too, so a newcomer is not handed the whole history as unread).
  */
+import { GraphQLError } from 'graphql';
 import { Prisma, type ChannelMember, type ChannelNotify } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
@@ -34,9 +35,14 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * Make `who` an active member of the Channel, or return their row when they already are. A row left by leaving or a
  * removal comes back with `removedAt` cleared and its read mark kept; `settings` apply to a new or returning row only.
  *
- * Coming back after a removal (QAMC = no, Holger 2026-12-28, amalit-server#9244): anyone whose row was removed may come
- * back, by themself or by a writer's add, whoever removed them. DEFERRED, not a bug: Holger will rule on how a person is
- * blocked; a block belongs in the restoring write below, so a removal racing the return is judged in the same statement.
+ * Coming back after a removal: anyone whose row was removed may come back, by themself or by a writer's add, whoever
+ * removed them. Blocking a person from a Channel is not built, so a removal is no sanction, and no caller may treat it as
+ * one. A block would belong in the restoring write below, so a removal racing the return is judged in the same statement.
+ *
+ * The answer is always the row as it stands: the restoring write and the read of its result run in one transaction, so a
+ * removal cannot land between them. A restoring write that matches nothing means another writer got to the row first, and
+ * the answer is that writer's row only when it is active. A first join that meets a row another write just made takes the same path: the row is read again and restored if it was ended. A row found removed after a restore that was not ours is tried once
+ * more, then refused with the retryable `CHANNEL_MEMBER_RESTORE_RACE`: a join is never answered with a removed row.
  *
  * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
  * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
@@ -51,11 +57,32 @@ export async function ensureChannelMember(
   settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
 ): Promise<ChannelMember> {
   const where = participantWhere(head.channelId, who);
-  const existing = await db.channelMember.findUnique({ where });
-  if (existing && !existing.removedAt) return existing;
-  if (existing) {
-    // Only the row that is still removed comes back: a concurrent return finds it already active and is the no-op.
-    await db.channelMember.updateMany({
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const existing = await db.channelMember.findUnique({ where });
+    if (!existing) {
+      const made = await createMember(db, head, who, settings);
+      if (made) return made;
+      continue; // another write made the row first: look at it as it stands, and restore it if it was ended
+    }
+    if (!existing.removedAt) return existing;
+    const answer = await restore(db, existing, head, settings);
+    if (answer) return answer;
+  }
+  throw new GraphQLError('The membership changed while it was being restored. Try again.', {
+    extensions: { code: 'CHANNEL_MEMBER_RESTORE_RACE', retryable: true },
+  });
+}
+
+/** The restoring write and the read of its row, in one transaction when the client can open one. Null: the row is removed. */
+async function restore(
+  db: DbClient,
+  existing: ChannelMember,
+  head: ChannelHead,
+  settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
+): Promise<ChannelMember | null> {
+  const run = async (client: DbClient): Promise<ChannelMember | null> => {
+    // Only the row that is still removed comes back: a concurrent return finds it already active and keeps what it set.
+    await client.channelMember.updateMany({
       where: { id: existing.id, removedAt: { not: null } },
       data: {
         removedAt: null,
@@ -63,14 +90,25 @@ export async function ensureChannelMember(
         canPost: settings.canPost,
         ...(settings.notify ? { notify: settings.notify } : {}),
         addedBy: settings.addedBy,
-        // #8887: a row only a read mark made (never added, never read through) has no position of its own to keep, so an add starts it
+        // A row only a read mark made (never added, never read through) has no position of its own to keep, so an add starts it
         // at the head, as it does a new row; any other returning row keeps its mark.
         ...(!existing.addedBy && !existing.lastCheckedAt && !existing.lastRespondedAt && existing.lastSeenSeq < head.lastSeq
           ? { lastSeenSeq: head.lastSeq, channelIncarnation: head.incarnation } : {}),
       },
     });
-    return db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
-  }
+    const row = await client.channelMember.findUnique({ where: { id: existing.id } });
+    return row && !row.removedAt ? row : null;
+  };
+  return '$transaction' in db ? (db as Prisma.DefaultPrismaClient).$transaction((tx) => run(tx)) : run(db);
+}
+
+/** Make the row for a first join or add. Null when another write made it first (the unique decides): the caller reads it again. */
+async function createMember(
+  db: DbClient,
+  head: ChannelHead,
+  who: Participant,
+  settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
+): Promise<ChannelMember | null> {
   try {
     return await db.channelMember.create({
       data: {
@@ -84,10 +122,7 @@ export async function ensureChannelMember(
       },
     });
   } catch (e) {
-    // Two joins at once: the unique decides, and the second answers with the first's row.
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      return db.channelMember.findUniqueOrThrow({ where });
-    }
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return null;
     throw e;
   }
 }

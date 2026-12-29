@@ -1319,6 +1319,11 @@ COMMIT;
 -- with migration 20261229170000_channel_member_paused_by_9212.
 \ir channel-member-pause-invariants.sql
 
+-- amalit-server#6332 Slice A (A1): the chatbot's saved values (the place rules, the key charset, one value per place, the
+-- Worker fence). One source, shared verbatim with migration 20261229150000_chatbot_values. After
+-- worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir chatbot-value-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql

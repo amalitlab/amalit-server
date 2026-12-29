@@ -80,7 +80,7 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, urn: 'acme.com:gates', name: 'gates', class: 'knowledge', visibility: 'ORGANIZATION' },
   });
   memId = mem.id;
-  memUrn = 'hrn:mem:acme.com:gates';
+  memUrn = 'ama:mem:acme.com:gates';
   const mk = async (githubId: number, handle: string) =>
     (await db.user.create({ data: { githubId, githubUsername: handle, handle, roles: [] } })).id;
   readerId = await mk(589001, 'mp-reader');
@@ -95,14 +95,14 @@ describe('#589 matching', () => {
     expect(r.errors).toBeUndefined();
     expect(r.data!.matchPaths).toEqual({
       matches: [{
-        urn: 'hrn:node:acme.com:gates:review:dart', loc: 'review:dart', name: 'Gate review:dart',
+        urn: 'ama:node:acme.com:gates:review:dart', loc: 'review:dart', name: 'Gate review:dart',
         patterns: ['**/*.dart'], appliesWhen: DART,
       }],
       skipped: [],
     });
     const out = await call({ paths: ['lib/a/b.dart'] });
     expect(out.isError).toBeFalsy();
-    expect(out.content[0].text).toContain('hrn:node:acme.com:gates:review:dart');
+    expect(out.content[0].text).toContain('ama:node:acme.com:gates:review:dart');
     expect(out.content[0].text).toContain('Gate review:dart');
     // jsonb does not keep key order, so the value is compared, not the text.
     const printed = /appliesWhen: (.*)/.exec(out.content[0].text)![1];
@@ -128,7 +128,7 @@ describe('#589 matching', () => {
     await node('reviews:other', any);
     await node('elsewhere', any);
     expect(await locs(['x.dart'], 'review')).toEqual(['review', 'review:dart']);
-    expect(await locs(['x.dart'], 'hrn:node:acme.com:gates:review')).toEqual(['review', 'review:dart']);
+    expect(await locs(['x.dart'], 'ama:node:acme.com:gates:review')).toEqual(['review', 'review:dart']);
     const out = await text({ paths: ['x.dart'], parentRel: 'review' });
     expect(out).toContain('Found 2 node(s)');
     // The tool's description gives the caller the same boundary.
@@ -192,7 +192,7 @@ describe('#589 matching', () => {
     const author = await db.user.create({ data: { githubId: 589003, githubUsername: 'mp-author', handle: 'mp-author', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: author.id, role: 'ADMIN' } });
     const made = await createTestableMcpServer({ workerCredential: null, userId: author.id, roles: ['ADMIN'], clientId: `user:${author.id}` })
-      .callToolText('amalit_create_comment', { targetRef: 'hrn:node:acme.com:gates:review:dart', body: 'Is this right?' });
+      .callToolText('amalit_create_comment', { targetRef: 'ama:node:acme.com:gates:review:dart', body: 'Is this right?' });
     expect(made).toContain('Commented.');
     const comment = await db.node.findFirstOrThrow({ where: { memoryId: memId, nodeType: 'comment' } });
     await db.node.update({ where: { id: comment.id }, data: { properties: { appliesWhen: DART } } });
@@ -241,7 +241,7 @@ describe('#589 matching', () => {
 describe('#589 refusals', () => {
   it('answers an unreadable memory byte for byte as an unknown one, naming no node', async () => {
     const denied = await call({ paths: ['a.dart'] }, outsiderId);
-    const unknown = await call({ paths: ['a.dart'], memoryUrn: 'hrn:mem:acme.com:no-such' }, outsiderId);
+    const unknown = await call({ paths: ['a.dart'], memoryUrn: 'ama:mem:acme.com:no-such' }, outsiderId);
     expect(denied).toEqual(unknown);
     expect(denied.isError).toBe(true);
     expect(denied.content[0].text).toBe(UNREADABLE);
@@ -258,22 +258,22 @@ describe('#589 refusals', () => {
     await db.memory.create({
       data: { id: generateId(), organizationId: other.id, urn: 'other.com:secret', name: 's', class: 'knowledge', visibility: 'ORGANIZATION' },
     });
-    const real = await gql({ p: ['a.dart'], r: 'hrn:node:other.com:secret:review' });
-    const none = await gql({ p: ['a.dart'], r: 'hrn:node:other.com:no-such:review' });
+    const real = await gql({ p: ['a.dart'], r: 'ama:node:other.com:secret:review' });
+    const none = await gql({ p: ['a.dart'], r: 'ama:node:other.com:no-such:review' });
     // Same refusal code; the message echoes the reference the caller sent, so only that differs.
     expect(real.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
     expect(none.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
     expect(real.errors![0].message.replace('secret', 'X')).toBe(none.errors![0].message.replace('no-such', 'X'));
     expect(real.data).toBeNull();
     const mcp = (r: string) => call({ paths: ['a.dart'], parentRel: r });
-    expect((await mcp('hrn:node:other.com:secret:review')).isError).toBe(true);
-    expect((await mcp('hrn:node:other.com:secret:review')).content[0].text.replace('secret', 'X'))
-      .toBe((await mcp('hrn:node:other.com:no-such:review')).content[0].text.replace('no-such', 'X'));
+    expect((await mcp('ama:node:other.com:secret:review')).isError).toBe(true);
+    expect((await mcp('ama:node:other.com:secret:review')).content[0].text.replace('secret', 'X'))
+      .toBe((await mcp('ama:node:other.com:no-such:review')).content[0].text.replace('no-such', 'X'));
   });
 
   it('refuses a parentRel with no live node at or under its loc, on both surfaces', async () => {
     await node('review:gone', { appliesWhen: DART }, { deletedAt: new Date() });
-    for (const rel of ['nothing:here', 'review:gone', 'hrn:node:acme.com:gates:nothing:here']) {
+    for (const rel of ['nothing:here', 'review:gone', 'ama:node:acme.com:gates:nothing:here']) {
       const r = await gql({ p: ['a.dart'], r: rel });
       expect(r.errors?.[0]?.extensions?.code, rel).toBe('BAD_USER_INPUT');
       expect(r.errors?.[0]?.message, rel).toContain('no live node at or under that loc in this memory or what it inherits');
@@ -290,9 +290,9 @@ describe('#589 refusals', () => {
 
   // GraphQL only: what MCP answers for such a `memoryUrn` is older than this tool and is tracked as hadron-server#7459.
   it.each([
-    ['a NUL', 'hrn:mem:acme.com:ga\u0000tes'],
-    ['a lone high surrogate', 'hrn:mem:acme.com:gates\ud800'],
-    ['a lone low surrogate', 'hrn:mem:acme.com:\udc00gates'],
+    ['a NUL', 'ama:mem:acme.com:ga\u0000tes'],
+    ['a lone high surrogate', 'ama:mem:acme.com:gates\ud800'],
+    ['a lone low surrogate', 'ama:mem:acme.com:\udc00gates'],
   ])('refuses a memoryRef holding %s before any memory is looked up', async (_name, m) => {
     const watched = watchedDb();
     const r = await gql({ m, p: ['a.dart'] }, readerId, watched.client);
@@ -318,8 +318,8 @@ describe('#589 refusals', () => {
     const insider = await db.user.create({ data: { githubId: 589004, githubUsername: 'mp-insider', handle: 'mp-insider', roles: [] } });
     await db.orgMember.create({ data: { organizationId: other.id, userId: insider.id, role: 'READER' } });
     await db.orgMember.create({ data: { organizationId: (await db.organization.findFirstOrThrow({ where: { urn: 'acme.com' } })).id, userId: insider.id, role: 'READER' } });
-    const shared = 'hrn:node:other.com:old:review';
-    const gone = 'hrn:node:other.com:no-such:review';
+    const shared = 'ama:node:other.com:old:review';
+    const gone = 'ama:node:other.com:no-such:review';
     // Control: the address really is ambiguous, as a caller who reads the claimants is told.
     const told = await gql({ p: ['a.dart'], r: shared }, insider.id);
     expect(told.errors?.[0]?.extensions?.code).not.toBe('MEMORY_NOT_FOUND');
@@ -362,7 +362,7 @@ describe('#589 refusals', () => {
     await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: 'acme.com:second', name: 's', class: 'knowledge', visibility: 'ORGANIZATION' },
     });
-    const r = await gql({ p: ['a.dart'], r: 'hrn:node:acme.com:second:review' });
+    const r = await gql({ p: ['a.dart'], r: 'ama:node:acme.com:second:review' });
     expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
   });
 

@@ -24,6 +24,11 @@ describe('assertRunIncludePolicy with a malformed tag (#9105)', () => {
       { nodeType: 'record', content: MALFORMED }, { nodeType: 'info', content: MALFORMED }, false))).toBe(RUN_INCLUDE_TAG_REFUSED);
   });
 
+  it('(c) #9040: a run cannot retype a page that already holds a malformed tag into a record, with no new text written', () => {
+    expect(refused(() => assertRunIncludePolicy('no-more',
+      { nodeType: 'info', content: MALFORMED }, { nodeType: 'record', content: MALFORMED }, false))).toBe(RUN_INCLUDE_TAG_REFUSED);
+  });
+
   it('#9203 item 6: the refusal for a malformed tag says where it starts, with no text of it; a well-formed tag still names itself', () => {
     const message = (prior: object, next: object) => { try { assertRunIncludePolicy('no-more', prior, next, false); return 'ALLOWED'; } catch (e) { return (e as Error).message; } };
     expect(message({ nodeType: 'record', content: 'ab' + MALFORMED }, { nodeType: 'info', content: 'ab' + MALFORMED }))
