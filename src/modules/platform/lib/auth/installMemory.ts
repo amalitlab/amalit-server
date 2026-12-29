@@ -33,7 +33,7 @@ import { resolveAppInstallation } from '../appInstallations.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { managesApp, platformAdminManagesPersonalApp, ownerRoleOfPerson } from './appManagement.js';
 import { participantAppWhere } from './appParticipation.js';
-import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { credentialAppId, isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
@@ -47,6 +47,8 @@ export type InstallPrincipal = {
   /** A pure App key bound to a session: confined to its session reach, never an install memory. */
   appId?: string | null;
   sessionId?: string | null;
+  /** hadron-internal#287: set when an App key was presented. */
+  appKeyId?: string | null;
   /** #1880: a worker session's credential, carried so the App's rules can bound it (#7701 item 3). */
   workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
   /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
@@ -125,10 +127,13 @@ export async function installMemoryAudience(
   const installed = manages && memory.installOfAgentId
     ? (await resolveAppInstallation(client, app.id, memory.installOfAgentId)) !== null
     : false;
+  // hadron-internal#287: a credential scoped to another App reads and writes nothing here.
+  const scopedTo = credentialAppId(principal);
+  const inScope = !scopedTo || scopedTo === app.id;
   return {
-    read: participates,
-    record: participates || manages,
-    write: manages && installed && textAllowed,
+    read: participates && inScope,
+    record: (participates && inScope) || manages,
+    write: manages && installed && textAllowed && inScope,
     delete: mayDelete,
   };
 }
@@ -159,10 +164,11 @@ export async function readableInstallMemoryIds(
   if (!principal.userId || isRunPrincipal(principal)) return [];
   const where = await participantAppWhere(db, principal, { includeMemberships: true });
   if (!where) return [];
+  const scopedTo = credentialAppId(principal); // hadron-internal#287
   const rows = await db.memory.findMany({
     where: {
       ...(onlyIds ? { id: { in: [...onlyIds] } } : {}),
-      class: 'system', deletedAt: null, isInstallMemory: true, appId: { not: null },
+      class: 'system', deletedAt: null, isInstallMemory: true, appId: scopedTo ?? { not: null },
       app: { is: where },
     },
     select: { id: true, appId: true, installOfAgentId:true, organizationId: true, ownerUserId: true, app: { select: { organizationId: true, ownerUserId: true } } },
