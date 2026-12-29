@@ -173,6 +173,12 @@ describe('when the wake stops', () => {
     expect(eventWakes(await dueFor(), liam.id)).toEqual([]);
   });
 
+  it('a started task (the other open status) still wakes its owner', async () => {
+    await subscribed();
+    const { ev } = await matched({ taskOver: { status: 'started', startedAt: new Date(Date.now() - 8 * MIN) } });
+    expect(eventWakes(await dueFor(), liam.id).map((r) => r.eventId)).toEqual([ev.id]);
+  });
+
   it('another worker\'s later event on the task does not end it', async () => {
     await subscribed();
     const { task, ev } = await matched();

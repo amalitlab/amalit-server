@@ -501,6 +501,9 @@ export type EventSubscription = {
  *   worker, the very worker the event named, with no later assignment event; the task is open; the owner has not acted on it since
  *   (no later event with the owner as actor, the rule the built-in assignment wakes use); and the match was not named in the answer to
  *   the owner's own create call (`answeredWorkerId` on the payload, a marker, never a delivery row: that would move the worker's wake floor).
+ *   "Later" is (created_at, id) order. An id is a UUIDv7 (millisecond prefix, random rest), so two events of ONE millisecond order
+ *   at random: an owner act and an assignment inside the same millisecond may fall either way. That only makes a wake stop, or not
+ *   stop, for that one event; any event a millisecond or more apart orders correctly.
  * - The nudge is built from the task's title and handle and the event TYPE only, never the event's payload. Delivery acknowledges nothing.
  *
  * #7160: the event scan is bounded by three constants, each implied by a predicate that stays, so the answer is unchanged: the
@@ -560,9 +563,9 @@ export async function pendingSubscribedEventWakes(
                         AND t.assignee_worker_id IS NOT NULL AND t.assignee_worker_id <> w.worker_id
                         AND t.assignee_worker_id = e.payload #>> '{assignee,workerId}'
                         AND COALESCE(e.payload ->> 'answeredWorkerId', '') <> w.worker_id
-                        AND NOT EXISTS (SELECT 1 FROM agent_team_events x
-                                        WHERE x.task_id = t.id AND x.app_id = t.app_id AND (x.created_at, x.id) > (e.created_at, e.id)
-                                          AND (x.actor_worker_id = w.worker_id OR x.type IN ('task.assigned', 'task.reassigned', 'assignment.matched'))))))
+                        AND NOT EXISTS (SELECT 1 FROM agent_team_events later
+                                        WHERE later.task_id = t.id AND later.app_id = t.app_id AND (later.created_at, later.id) > (e.created_at, e.id)
+                                          AND (later.actor_worker_id = w.worker_id OR later.type IN ('task.assigned', 'task.reassigned', 'assignment.matched'))))))
         AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
         AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${toNaiveUtc(after.at)}::timestamp, ${after.eventId}, ${after.workerId})`})
       ORDER BY e.created_at, e.id, w.worker_id

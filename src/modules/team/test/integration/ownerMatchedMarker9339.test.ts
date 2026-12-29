@@ -43,22 +43,41 @@ const queued = (reserved: boolean, extra: Record<string, unknown> = {}) =>
   });
 const matchedPayload = async (taskId: string) => (await db.agentTeamEvent.findFirstOrThrow({ where: { taskId, type: 'assignment.matched' } })).payload as Record<string, unknown>;
 
-it('the create-time attempt names the creator in the payload, beside the assignee', async () => {
+it('a create path names the worker whose call it answers, beside the assignee (not the task\'s creator by inference)', async () => {
   const t = await queued(true);
-  expect(await matchTaskNow(db, t.id, new Date())).toBeNull();
+  expect(await matchTaskNow(db, t.id, new Date(), undefined, creator.id)).toBeNull();
   expect(await matchedPayload(t.id)).toMatchObject({ assignee: { workerId: assignee.id }, answeredWorkerId: creator.id });
 });
 
-it('the batch create-time attempt (in a transaction) names the creator too', async () => {
+it('it names the CALLER, who need not be the owner: a task owned by one worker and created by another names the caller', async () => {
+  const other = await worker('Other', 'planner');
+  const t = await queued(true, { ownerWorkerId: other.id });
+  await matchTaskNow(db, t.id, new Date(), undefined, creator.id);
+  expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
+});
+
+it('a match-now attempt that no create call asked for names no one, whoever created the task (a re-match, a retry by another actor)', async () => {
   const t = await queued(true);
-  const out = await db.$transaction((tx) => matchTaskNowInTx(tx, t.id, new Date(), new Set(), new Set([assignee.id])));
+  await matchTaskNow(db, t.id, new Date());
+  expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
+});
+
+it('the batch create-time attempt (in a transaction) names the caller too', async () => {
+  const t = await queued(true);
+  const out = await db.$transaction((tx) => matchTaskNowInTx(tx, t.id, new Date(), new Set(), new Set([assignee.id]), creator.id));
   expect('workerId' in out).toBe(true);
   expect(await matchedPayload(t.id)).toMatchObject({ answeredWorkerId: creator.id });
 });
 
-it('a task made by a person has no worker to name: no field', async () => {
-  const t = await queued(true, { createdByWorkerId: null, createdBy: user.id });
-  await matchTaskNow(db, t.id, new Date());
+it('the in-transaction attempt without a caller names no one', async () => {
+  const t = await queued(true);
+  await db.$transaction((tx) => matchTaskNowInTx(tx, t.id, new Date(), new Set(), new Set([assignee.id])));
+  expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
+});
+
+it('createAgentTask by a person with match now: no worker was answered, so no field', async () => {
+  const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'By a person', match: true, requirements: { role: 'reviewer' } } }, { db, userId: user.id, roles: ['READER'] });
+  expect(await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ assigneeWorkerId: assignee.id });
   expect(await matchedPayload(t.id)).not.toHaveProperty('answeredWorkerId');
 });
 

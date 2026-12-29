@@ -223,11 +223,11 @@ export function checkAlarmReasons(list: unknown): string[] {
   return ALARM_REASONS.filter((k) => out.has(k));
 }
 
-/** #6311: event reasons are exact `task:<type>` / `assignment:<type>` strings from {@link EVENT_REASONS}; nothing is normalized. */
 /** #9339: `eventOwnTasksOnly` is meaningful only for `assignment:matched` as the ticker's one event code. */
 const OWN_TASKS_ONLY_NEEDS = 'eventOwnTasksOnly needs eventReasons of exactly assignment:matched.';
 const ownTasksOnlyAllowed = (eventReasons: readonly string[]): boolean => eventReasons.length === 1 && eventReasons[0] === 'assignment:matched';
 
+/** #6311: event reasons are exact `task:<type>` / `assignment:<type>` strings from {@link EVENT_REASONS}; nothing is normalized. */
 export function checkEventReasons(list: unknown): string[] {
   if (!Array.isArray(list)) throw badInput('eventReasons must be a list.');
   const out = new Set<string>();

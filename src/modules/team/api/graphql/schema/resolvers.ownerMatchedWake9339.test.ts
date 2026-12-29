@@ -8,6 +8,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
+import { parse } from 'graphql';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -132,12 +134,33 @@ describe('update', () => {
   });
 });
 
+describe('the read', () => {
+  it('ticker, tickers and tickersPage return the field (not only the mutation that wrote it)', async () => {
+    const t = await createTicker(OWN);
+    const Q = resolvers.Query as any;
+    expect((await Q.ticker({}, { ref: t.id }, ctx(admin.id))).eventOwnTasksOnly).toBe(true);
+    expect((await Q.tickers({}, { appRef: app.id }, ctx(admin.id))).find((x: { id: string }) => x.id === t.id).eventOwnTasksOnly).toBe(true);
+    const page = await Q.tickersPage({}, { appRef: app.id }, ctx(admin.id));
+    expect((page.items ?? page.tickers ?? page.nodes ?? []).find((x: { id: string }) => x.id === t.id)?.eventOwnTasksOnly).toBe(true);
+  });
+});
+
 describe('the surfaces', () => {
-  it('the SDL declares the field on Ticker, TickerInput and TickerPatch with the version note', () => {
-    const sdl = readFileSync(new URL('../../../../../composition/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8');
-    expect(sdl.match(/eventOwnTasksOnly: Boolean!/g)).toHaveLength(1);
-    expect(sdl.match(/eventOwnTasksOnly: Boolean\n/g)).toHaveLength(2);
-    expect(sdl).toMatch(/#9339[^"]*"/);
+  it('the SDL declares the field on Ticker (non-null), TickerInput and TickerPatch (nullable), each with the #9339 note', () => {
+    const doc = parse(typeDefs);
+    const field = (type: string) => {
+      const defs = doc.definitions.filter((d) => (d.kind === 'ObjectTypeDefinition' || d.kind === 'InputObjectTypeDefinition' || d.kind === 'ObjectTypeExtension' || d.kind === 'InputObjectTypeExtension') && d.name.value === type);
+      const fields = defs.flatMap((d) => ('fields' in d && d.fields ? [...d.fields] : []));
+      return fields.find((f) => f.name.value === 'eventOwnTasksOnly');
+    };
+    const typeText = (t: unknown): string => {
+      const n = t as { kind: string; name?: { value: string }; type?: unknown };
+      return n.kind === 'NonNullType' ? `${typeText(n.type)}!` : n.kind === 'ListType' ? `[${typeText(n.type)}]` : n.name!.value;
+    };
+    expect(typeText(field('Ticker')!.type)).toBe('Boolean!');
+    expect(typeText(field('TickerInput')!.type)).toBe('Boolean');
+    expect(typeText(field('TickerPatch')!.type)).toBe('Boolean');
+    for (const t of ['Ticker', 'TickerInput', 'TickerPatch']) expect(field(t)!.description?.value).toMatch(/#9339/);
   });
 
   it('MCP hands the field through and declares it on create and update', () => {
