@@ -64,7 +64,7 @@ const expectLagLineCount = async (
   const lines = lagLines(spy);
   if (lines.length === count) return;
   // #9367: the holders are a diagnostic. If reading them throws, say so in the message; the assertion it reports is still the error thrown.
-  const holders = await holdersNow().catch((error: unknown) => `(the holder lookup itself failed: ${error instanceof Error ? error.message : String(error)})`);
+  const holders = await Promise.resolve().then(holdersNow).catch((error: unknown) => `(the holder lookup itself failed: ${error instanceof Error ? error.message : String(error)})`);
   throw new Error(`${what}: expected ${count} team_events.horizon_lag line(s), got ${lines.length}: ${JSON.stringify(lines)}; holders now: ${holders}`);
 };
 
@@ -135,6 +135,10 @@ describe('#9367 the lag-count diagnostic', () => {
   it('a throwing holder lookup does not replace the count assertion it reports', async () => {
     const err = await expectLagLineCount(noLines, 1, 'the probe', () => Promise.reject(new Error('pool closed'))).then(() => null, (e: Error) => e);
     expect(err?.message).toMatch(/^the probe: expected 1 team_events\.horizon_lag line\(s\), got 0: \[\]; holders now: \(the holder lookup itself failed: pool closed\)$/);
+  });
+  it('a holder lookup that throws before it returns a promise is noted the same way', async () => {
+    const err = await expectLagLineCount(noLines, 1, 'the probe', () => { throw new Error('sync'); }).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('(the holder lookup itself failed: sync)');
   });
   it('passes silently when the count is right, and reads no holders', async () => {
     const holders = vi.fn(async () => 'x');

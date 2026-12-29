@@ -18,7 +18,7 @@ const HORIZON = thisDatabaseEventHorizon();
  * `endsDuring`: how many of the product statement's runs a recorded transaction ends in (the race). `via` is a second client
  * that runs the product statement only (a transaction client of the same database), each run taking `runMs` of fake time.
  */
-function standIn(options: { endsDuring: number; fails?: 'always' | 'first'; runMs?: number }) {
+function standIn(options: { endsDuring: number; fails?: 'always' | 'first'; runMs?: number; baseRefusesProduct?: boolean }) {
   const seen: string[] = [];
   let productRuns = 0;
   const runProduct = (): unknown => {
@@ -31,7 +31,10 @@ function standIn(options: { endsDuring: number; fails?: 'always' | 'first'; runM
   const $queryRaw: Statement = async (strings, ...values) => {
     const text = strings.join('?');
     // The same detection `raceCheckedHorizonDb` uses, not a substring of its own.
-    if (embedsEventHorizon(values) && text.includes('PRODUCT')) return runProduct();
+    if (embedsEventHorizon(values) && text.includes('PRODUCT')) {
+      if (options.baseRefusesProduct) throw new Error('the product statement ran on base, not on via');
+      return runProduct();
+    }
     if (text.includes('AS done')) { seen.push('done'); return [{ done: true }]; }
     if (text.includes('pg_snapshot_xip(pg_current_snapshot()) t')) { seen.push('open'); return [{ open: ['41'] }]; }
     if (text.includes('unnest')) { seen.push('ended'); return [{ ended: productRuns <= options.endsDuring ? ['41'] : [] }]; }
@@ -49,7 +52,8 @@ describe('#9367 the detection of a horizon statement', () => {
   it('finds the real thisDatabaseEventHorizon() fragment, with or without its own snapshot, and nothing else', () => {
     expect(embedsEventHorizon([thisDatabaseEventHorizon()])).toBe(true);
     expect(embedsEventHorizon([1, thisDatabaseEventHorizon(Prisma.sql`pg_current_snapshot()`)])).toBe(true);
-    expect(thisDatabaseEventHorizon().sql).toContain(HORIZON_STATEMENT_KEY);
+    expect(HORIZON_STATEMENT_KEY).toBe('pg_snapshot_xmax'); // spelled out here, so changing the key and the fragment together is not silent
+    expect(thisDatabaseEventHorizon().sql).toContain('pg_snapshot_xmax');
     expect(embedsEventHorizon([])).toBe(false);
     expect(embedsEventHorizon([null, undefined, 'pg_snapshot_xmax', { sql: 5 }, Prisma.sql`SELECT 1`])).toBe(false);
   });
@@ -100,11 +104,21 @@ describe('#9367 raceCheckedHorizonDb with a client to run the statement on', () 
   afterEach(() => { vi.useRealTimers(); });
 
   it('runs the statement on `via` and its checks on `base`', async () => {
-    const s = standIn({ endsDuring: 1 });
+    const s = standIn({ endsDuring: 1, baseRefusesProduct: true }); // base answers the helper's own statements only
     const checked = raceCheckedHorizonDb(s.db, () => '100', s.via) as unknown as { $queryRaw: Statement };
     expect(await product(checked)).toEqual([{ run: 2 }]);
     expect(s.seen).toEqual(['done', 'open', 'product', 'ended', 'done', 'open', 'product', 'ended']);
     expect(s.seen.filter(x => x === 'product')).toHaveLength(2);
+  });
+
+  it('repeats a statement that rejected on `via` while a recorded transaction ended, and throws a rejection during which nothing ended', async () => {
+    const raced = standIn({ endsDuring: 1, fails: 'first', baseRefusesProduct: true });
+    const checked = raceCheckedHorizonDb(raced.db, () => '100', raced.via) as unknown as { $queryRaw: Statement };
+    expect(await product(checked)).toEqual([{ run: 2 }]);
+    const real = standIn({ endsDuring: 0, fails: 'always', baseRefusesProduct: true });
+    const onVia = raceCheckedHorizonDb(real.db, () => '100', real.via) as unknown as { $queryRaw: Statement };
+    await expect(product(onVia)).rejects.toThrow('integer out of range');
+    expect(real.runs()).toBe(1);
   });
 
   it(`gives up a repeat on a transaction client after ${VIA_CLIENT_REPEAT_BUDGET_MS / 1000} s, inside Prisma's 5 s timeout; on the client itself the budget is 20 s`, async () => {
