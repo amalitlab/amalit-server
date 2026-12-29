@@ -47,6 +47,26 @@ describe('applyChanges (item 3)', () => {
     expect(await db.registryPendingLink.count()).toBe(0);
   });
 
+  it('a change already behind the cursor writes nothing: a pull that applies 39 late cannot undo what 40 did (either order)', async () => {
+    const id = identityOf(1);
+    await userWithIdentity(id, 'late1');
+    await pendingLinkFor(id, 'late-p');
+    // 39 `suspended`, then 40 `lifted` (a push got there first); the pull applies 39 afterwards.
+    await applyChanges(db, [change(39, id), change(40, id, 'lifted')]);
+    expect(await suspendedAt(id)).toBeNull();
+    await db.registryPendingLink.update({ where: { jti: 'late-p' }, data: { flaggedAt: null } });
+    await applyChanges(db, [change(39, id)]);
+    expect(await suspendedAt(id)).toBeNull();
+    expect((await db.registryPendingLink.findUniqueOrThrow({ where: { jti: 'late-p' } })).flaggedAt).toBeNull(); // the pending flag is behind the cursor too
+    expect(await cursorOf()).toBe(40);
+    // the other way: 39 `lifted`, then 40 `suspended`; 39 arriving late must not lift it
+    await applyChanges(db, [change(41, id, 'lifted'), change(42, id)]);
+    expect(await suspendedAt(id)).not.toBeNull();
+    await applyChanges(db, [change(41, id, 'lifted')]);
+    expect(await suspendedAt(id)).not.toBeNull();
+    expect(await cursorOf()).toBe(42);
+  });
+
   it('applies in order, one transaction each: a failure leaves the cursor at the last one applied', async () => {
     const [a, b] = [identityOf(1), identityOf(2)];
     await userWithIdentity(a, 'ap3a');

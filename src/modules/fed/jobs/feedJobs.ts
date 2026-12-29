@@ -55,7 +55,7 @@ export function startPrefixLengthLoop(db: PrismaClient): () => void {
   });
 }
 
-/** Under a sweep lock: two servers of one deployment do not pull together. Both pulls are safe, as each change applies twice without harm. */
+/** Under a sweep lock: two servers of one deployment do not pull together. Both pulls are safe: `applyChanges` writes nothing for a change at or below the cursor, under a lock on the state row, so a change that arrives late cannot undo a newer one. */
 export function startFeedLoop(db: PrismaClient): () => void {
   let first = true;
   return loop('feed', FEED_CHECK_INTERVAL_MS, async () => {
