@@ -9354,7 +9354,7 @@ model HostRegistration {
   /// #2162 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the capability-gated operation types this host declared it performs. A host
   /// is never issued such a type unless its live registration lists it; today that is only `worker.reset-context`.
   capabilities        String[]  @default([])
-  /// #9333 (cor:agt:070:01): whether this host carries out context resets the platform asks for. Off unless whoever manages
+  /// #9333 (hrn:node:hadronmemory.com:specs:cor:agt:070:01): whether this host carries out context resets the platform asks for. Off unless whoever manages
   /// the App turns it on; checked when a reset is issued. A host key never changes it.
   resetContextEnabled Boolean   @default(false) @map("reset_context_enabled")
 
