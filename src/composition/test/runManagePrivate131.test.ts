@@ -61,6 +61,12 @@ describe('hadron-internal#131: a run is not a manager of a private memory', () =
       expect(await db.nodeRoleRule.count({ where: { config: { memoryId: id() } } })).toBe(0);
     }, 120_000);
 
+    it(`${pv}: a run does not delete it`, async () => {
+      // The delete door authorizes through requireMemoryDeleteAccess, not the manage gate.
+      expect(await outcome(() => (memoryMutations as any).deleteMemory(null, { ref: id() }, run()))).not.toBe('OK');
+      expect((await rowOf(id())).deletedAt).toBeNull();
+    });
+
     it(`${pv}: a run is not a manager in the boolean doors either`, async () => {
       const memory = await db.memory.findUniqueOrThrow({ where: { id: id() }, select: MANAGED_MEMORY_SELECT });
       expect(await managesGrantMemory(run(), memory as any)).toBe(false);
