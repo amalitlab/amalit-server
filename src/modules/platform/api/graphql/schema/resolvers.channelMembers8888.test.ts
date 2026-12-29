@@ -119,7 +119,9 @@ describe('#8888 joining is read access (QAGQ = A)', () => {
     const row = await join(reader);
     await db.channelMember.update({ where: { id: row.id }, data: { lastSeenSeq: 3 } });
     expect(await M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id))).toBe(true);
-    expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    const left = await db.channelMember.findUniqueOrThrow({ where: { id: row.id } });
+    expect(left.removedAt).not.toBeNull();
+    expect(left.removedBy).toBe(reader.id); // #9180: a self-leave is stamped with the member themselves (the moderator's removal: see Q17 below)
     expect((await members(owner)).items).toEqual([]);
     const back = await join(reader);
     expect(back).toMatchObject({ id: row.id, removedAt: null, lastSeenSeq: 3 });
