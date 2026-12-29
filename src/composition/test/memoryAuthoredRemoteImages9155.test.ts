@@ -14,6 +14,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { authoredRemoteImagesClassDefault } from '../../modules/core/lib/memory/authoredRemoteImages.js';
+import { requirePersonAsThemselves } from '../../modules/auth/lib/auth/personAsThemselves.js';
 
 const R = resolvers as unknown as {
   Query: { memory: (a: unknown, b: { ref: string }, c: Context) => Promise<{ id: string }> };
@@ -156,6 +157,17 @@ describe('#9155 setting it', () => {
     expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
   });
 
+  it('the person gate, called directly with an impersonating context, refuses it (the setter\'s own check, not through the manage gate) (#9197 item 3)', async () => {
+    // The setter's check is `requirePersonAsThemselves` with a FORBIDDEN refusal. Through the setter the memory-manage gate refuses an
+    // impersonation first (see the case above), so this calls the person gate itself: delete its impersonation arm and this fails.
+    // (`requireInPerson` is private to the resolver; exporting it would change a production file.)
+    const refuse = () => new Error('Only a person acting as themselves can change this setting.');
+    const impersonated = { ...ctxOf(owner.id, { impersonation: { actorUserId: other.id } } as never), db } as unknown as Parameters<typeof requirePersonAsThemselves>[0];
+    await expect(requirePersonAsThemselves(impersonated, refuse)).rejects.toThrow('Only a person acting as themselves');
+    // The control: the same person without the impersonation is let through and named.
+    await expect(requirePersonAsThemselves({ ...ctxOf(owner.id), db } as unknown as Parameters<typeof requirePersonAsThemselves>[0], refuse)).resolves.toBe(owner.id);
+  });
+
   it('a call with `enabled: undefined` (a direct resolver call, as GraphQL never sends undefined) is refused like an omitted one and clears nothing (#9166 item 2)', async () => {
     const mem = await make('knowledge');
     await set(mem.id, true);
@@ -225,7 +237,10 @@ describe('#9155 setting it', () => {
       expect(await db.node.count({ where: { memoryId: target.id, loc: 'merged-in', deletedAt: null } }), 'the merge ran').toBe(1);
       expect(await view(target.id)).toEqual({ enabled: false, isSet: false });
       await set(target.id, false);
+      // The second merge brings a node of its own, so a second merge that did nothing leaves it out and fails here (#9197 item 2).
+      await db.node.create({ data: { id: generateId(), memoryId: source.id, loc: 'merged-in-again', name: 'merged-in-again', tags: [] } });
       await R.Mutation.mergeMemories(null, { input: { source: source.id, target: target.id } }, ctxOf(owner.id));
+      expect(await db.node.count({ where: { memoryId: target.id, loc: 'merged-in-again', deletedAt: null } }), 'the second merge ran').toBe(1);
       expect(await view(target.id)).toEqual({ enabled: false, isSet: true });
       expect(await view(source.id)).toEqual({ enabled: true, isSet: true });
     });

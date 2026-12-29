@@ -12,6 +12,7 @@ import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { lockAppInstallation, listUnfilteredAppInstallations, readInstallBootPrompt } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 const M = resolvers.Mutation as any;
 let user: { id: string },
   org: { id: string },
@@ -319,6 +320,8 @@ it('an explicit install later writes its row and survives removal', async () => 
 });
 
 it('compiles and serves an App-level prompt for a derived Agent, retaining it on explicit install', async () => {
+  // #8881: the derived install's own Worker (W5 makes it) holds the App-level pointer the compile writes.
+  await addInstallWorker(db, app.id, role.id);
   const own = await db.agent.findUniqueOrThrow({ where: { id: role.id } });
   await db.node.create({
     data: {
@@ -532,6 +535,8 @@ it('reports a derived Worker live session through the existing activity gate', a
 it.each(['node', 'memory'] as const)(
   'never falls through when a derived App prompt target %s is deleted',
   async (deleted) => {
+    // #8881: the derived install's own Worker (W5 makes it) holds the App-level pointer the compile writes.
+    await addInstallWorker(db, app.id, role.id);
     const own = await db.agent.findUniqueOrThrow({ where: { id: role.id } });
     await db.node.create({
       data: {

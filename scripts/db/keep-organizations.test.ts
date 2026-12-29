@@ -924,7 +924,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       UPDATE nodes SET content = 'a gone.test:agent-sys b hrn:mem:gone.test:agent-sys c hrn:node:gone.test:agent-sys:tasks:x d urn:mem:gone.test:agent-sys e https://hadronmemory.com/app/u/hrn:agent:gone.test:agent f GONE.TEST:Agent-Sys. g gone.test:docs',
         data = '{"ref": "hrn:agent:gone.test:agent", "list": ["gone.test:agent-sys", 7], "gone.test:agent": 1}', tags = ARRAY['gone.test:agent', 'x'] WHERE id = 'n-k-client';
       UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'child';
-      UPDATE workers SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'w-client';
+      UPDATE workers SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot', boot_prompt_source = 'OWN' WHERE id = 'w-client';
       UPDATE agent_schedules SET entry_node_urn = 'gone.test:agent-sys:start' WHERE id = 'sch';
       INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-old', 'n-k-client', 'k-client', 'topic', 'N', 'was gone.test:agent', 1)`);
     // `g gone.test:docs` names a memory that goes, not a moved one: the scan of #7929 reports it, read and accepted here.

@@ -4866,6 +4866,13 @@ enum WorkerRetiredReason {
   AGENT_DELETED
 }
 
+/// #8881 (#6382 W7): whose choice a Worker's boot-prompt pointer is. OWN: a person set it on this Worker (QAFS = a: an App-level
+/// compile keeps it). APP: the App-level pointer, written to every Worker of the pair whose source is not OWN.
+enum BootPromptSource {
+  OWN
+  APP
+}
+
 /// A named member of a team: one Agent that is installed in an App, cast under a name of its own (for example
 /// "Iris"). The Agent carries the reusable part, its persona role and compiled boot prompt. The Worker is the local
 /// identity that work is attributed to: sessions, chat posts, agent tasks and commit trailers name the Worker.
@@ -4966,10 +4973,15 @@ model Worker {
   /// those deletes. `bootPromptUrn` is the target's canonical URN at write time,
   /// read only when the row is gone; both are set or both NULL
   /// (chk_*_boot_prompt_pointer_pair, prisma/boot-prompt-pointer-invariants.sql).
-  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts).
-  /// Set for customised workers only, empty otherwise (hrn:node:hadronmemory.com:specs:cor:dmo:050:11).
+  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts) and, from #8881, the adoption of the App's pointer.
+  /// #8881 (#6382 W7): the one pointer of the Worker's (App, Agent) pair lives here. A customised Worker's own (source OWN), or
+  /// the App-level pointer an App-level compile or `setAppAgentBootPrompt` wrote (source APP).
   bootPromptNodeId  String?   @map("boot_prompt_node_id")
   bootPromptUrn     String?   @map("boot_prompt_urn")
+  /// #8881 (#6382 W7): whose choice the pointer is; NULL exactly when there is no pointer (chk_workers_boot_prompt_source,
+  /// prisma/worker-boot-prompt-source-invariants.sql). Written with the pointer, by `setBootPromptPointer` and the adoption of
+  /// the App's pointer when a Worker is made, revived or moved (src/modules/platform/lib/bootPrompt/appPointer.ts).
+  bootPromptSource  BootPromptSource? @map("boot_prompt_source")
   /// #974 — the worker-scoped working memory in the App's container
   /// (`hrn:mem:<owner>:<app-slug>:<worker-slug>`), provisioned at cast.
   /// Identity is THIS column, never the memory's URN (the #723 rule).
@@ -5030,7 +5042,7 @@ model Worker {
   /// (`src/lib/workerTerminal.ts`): host {id,label}, status, prompt, reason (a closed code), lastTurnAt, checkedAt,
   /// reportedAt. Null until a host first reports. A stored report that decides ONE thing (#4933): the platform issues no
   /// desired-running start for a worker whose agent this host already runs (`src/lib/desiredState/desiredStart.ts`); it feeds no `checkStatus`,
-  /// availability, stall rule or alarm. No screen text is ever stored; `chk_workers_terminal_shape` (in
+  /// availability or stall rule; a counted lock feeds the dark-worker alarm (#9208). No screen text is ever stored; `chk_workers_terminal_shape` (in
   /// prisma/host-operation-invariants.sql) allows exactly the keys above, so a write that bypasses the resolver still
   /// cannot store more. Read behind `maySeeWorkerInternals` (hrn:node:hadronmemory.com:specs:cor:dmo:050:11).
   /// #4225 S4a — the object also carries `contextTokens` and `contextMeasuredAt` (the worker's context size as its
@@ -5038,6 +5050,9 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
+  /// #9208 (hrn:node:hadronmemory.com:specs:cor:agt:100:06, Proposed) — since when the reports have shown a terminal lock that counts; null otherwise.
+  /// Written with `terminal`, by the same store. The dark-worker alarm reads it.
+  terminalLockedSince DateTime? @map("terminal_locked_since")
   /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
   repairNoticeKey String? @map("repair_notice_key")
   /// #4224 (S3 of #4229) — the leave-alone marker: the host sweep observes and reports this worker but never starts,
@@ -8594,7 +8609,7 @@ model DarkWorkerEpisode {
   workerId String    @map("worker_id")
   /// The task-less alarm raised with the episode (agent_team_events, type `alarm.dark-worker`).
   eventId  String    @unique @map("event_id")
-  /// `overdue` | `wake-unacked`.
+  /// `overdue` | `wake-unacked` | `terminal-locked` (#9208).
   reason   String
   openedAt DateTime  @map("opened_at")
   endedAt  DateTime? @map("ended_at")
@@ -9630,8 +9645,9 @@ model WorkerSessionCredential {
   keyHash             String    @unique @map("key_hash")
   /// Last 4 characters of the raw value, for display.
   keyPreview          String    @map("key_preview")
-  /// How it was issued: `bind` (a session bound by hand) or `launch` (a host's start, redeemed with
-  /// `redeemLaunchGrant` under a HostLaunchConsent; amalit-server#8996). Closed set (CHECK), tied to `lineageKind`.
+  /// How it was issued: `bind` (a session bound by hand), `launch` (a host's start, redeemed with `redeemLaunchGrant` under a
+  /// HostLaunchConsent; amalit-server#8996), or (#8997) `reissue` / `relaunch` (issued again to its session by a rotation:
+  /// on its holder's own login, or on a relaunch grant under the consent). Closed set (CHECK), tied to `lineageKind`.
   issuedVia           String    @map("issued_via")
   /// What the bind authenticated with: `user-api-key` (an `hdr_user_` key, `lineageUserApiKeyId`, with the sign-in it
   /// descends from in `lineageSignInId` when it has one), `sign-in` (a token that names its sign-in,
@@ -9645,7 +9661,7 @@ model WorkerSessionCredential {
   lineageLaunchConsentId String? @map("lineage_launch_consent_id")
   issuedAt            DateTime  @default(now()) @map("issued_at")
   revokedAt           DateTime? @map("revoked_at")
-  /// Why it ended, set with `revokedAt`. Closed set (CHECK).
+  /// Why it ended, set with `revokedAt`. Closed set (CHECK); `rotated` when a re-issue replaced it (#8997).
   revokedReason       String?   @map("revoked_reason")
 
   session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
@@ -11857,6 +11873,9 @@ model GrantSignature {
   holderKind          String   @map("holder_kind")
   holderId            String   @map("holder_id")
   payloadVersion      String   @map("payload_version")
+  /// #8365 (hrn:node:hadronmemory.com:specs:cor:acl:140:09 v2): the attempt's nonce, the GRANT_SIGN ceremony's id, signed in the payload's `attempt` line. Set exactly
+  /// on a `amalit-grant-signature-v2` record (CHECK chk_grant_signature_shape); a verifier rebuilds the bytes from it.
+  attemptNonce        String?  @map("attempt_nonce")
   /// The WebAuthn RP ID the signature was made under (re-verification uses it, never the current config).
   rpId                String   @map("rp_id")
   authenticatorData   Bytes    @map("authenticator_data")

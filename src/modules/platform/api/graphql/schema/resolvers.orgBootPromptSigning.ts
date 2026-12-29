@@ -106,6 +106,8 @@ export const orgBootPromptSigningMutations = {
   ) => {
     if (typeof required !== 'boolean') throw new GraphQLError('required must be true or false.', { extensions: { code: 'BAD_USER_INPUT' } });
     const { userId, orgId } = await audienceOrgId(ctx, orgRef);
+    // hadron-internal#284 (cor:agt:040:09): the audience is judged first, unlocked; the locked gate inside `authorize` decides.
+    await requireSigningSwitchAudience(ctx.db, userId, orgId);
     return retryOnSerializationFailure(() => withAuthorizedTx(
       ctx,
       [{ kind: 'org', id: orgId }],
