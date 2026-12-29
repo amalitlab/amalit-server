@@ -329,6 +329,13 @@ describe('Holger #10775: anything that changed between issue and redemption refu
     expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId).toBeNull();
   });
 
+  it('hadron-internal#290: the hold was released by the holder\'s own force-release record: the start fails with its reason', async () => {
+    const { opId, grant } = await collectedStart();
+    await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: null, heldAt: null, releasedByUserId: holder.id } });
+    await expectRefused(opId, grant, 'LAUNCH_REFUSED');
+    expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).releasedByUserId).toBe(holder.id);
+  });
+
   it('the hold moved to someone else', async () => {
     const { opId, grant } = await collectedStart();
     await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: other.id } });

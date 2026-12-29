@@ -1,4 +1,5 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -419,6 +420,8 @@ async function requireWorkerVisibleOrNotFound(ctx: Context, appId: string, worke
 const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   LAUNCH_REFUSED: 'The hold changed after this start was issued.',
   WORKER_HELD: 'The hold changed after this start was issued.',
+  // hadron-internal#290: a name force-released by the person this start would bind it for is not theirs to take back yet.
+  WORKER_RELEASED_BY_CALLER: 'The hold was released after this start was issued, and may not be taken back by whoever released it.',
   WORKER_TAKEN: 'The worker already has a live session.',
   FORBIDDEN: 'The holder may no longer hold this worker.',
   WORKER_RETIRED: 'The worker was retired.',
@@ -1970,9 +1973,13 @@ export const sessionMutations = {
             // its working memory, may not take it until another person has held it (every claim clears the record below).
             const [lockedRelease] = await tx.$queryRaw<Array<{ released_by_user_id: string | null }>>`
               SELECT released_by_user_id FROM workers WHERE id = ${claimWorkerId} FOR UPDATE`;
-            if (lockedRelease?.released_by_user_id === ctx.userId) {
+            // The bar ends at once for a releaser who now owns the working memory (made the organization's OWNER, or the App
+            // transferred to them): the record may outlive that fact, so ownership is asked at the take as well.
+            if (lockedRelease?.released_by_user_id === ctx.userId
+              && !(app && await callerOwnsWorkerMemory(tx as unknown as Context['db'], ctx, app))) {
               throw new GraphQLError(
-                'You released this name, and you do not own its working memory, so you cannot take it until another person has held it.',
+                'You released this name, and you do not own its working memory, so you cannot take it until another person has held it. ' +
+                  'Ask the organization\'s owner or another member to take it, or cast your own worker.',
                 { extensions: { code: 'WORKER_RELEASED_BY_CALLER', workerId: claimWorkerId } },
               );
             }

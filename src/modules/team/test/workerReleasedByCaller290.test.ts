@@ -12,6 +12,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { addInstallWorker } from '../../platform/test/installWorker.js';
 import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
+import { callerOwnsWorkerMemory } from '../../platform/lib/auth/workingMemoryReach.js';
 
 const M = resolvers.Mutation as any;
 const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] }) as Context;
@@ -75,6 +76,14 @@ describe('hadron-internal#290 a force-released name is not takeable by its relea
     expect(await codeOf(start(who.admin))).toBe('ok');
   });
 
+  it('the bar ends at once for a releaser who becomes the organization\'s OWNER', async () => {
+    await release(who.admin);
+    expect(await codeOf(start(who.admin))).toBe('WORKER_RELEASED_BY_CALLER');
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: who.admin }, data: { role: 'OWNER' } });
+    expect(await codeOf(start(who.admin))).toBe('ok');
+    expect((await row()).heldByUserId).toBe(who.admin);
+  });
+
   it('the organization\'s OWNER, who owns its working memory, may release and take it; no record is written', async () => {
     await release(who.owner);
     expect((await row()).releasedByUserId).toBeNull();
@@ -90,13 +99,50 @@ describe('hadron-internal#290 a force-released name is not takeable by its relea
     expect((await row()).releasedByUserId).toBeNull();
   });
 
-  it('the record is read from the locked row: a release racing the releaser\'s own start never leaves them the holder', async () => {
+  it('the start reads the name under the worker row\'s lock: a claim that commits while the releaser\'s start waits on the row is seen, so the start refuses as held and never takes the name', async () => {
+    await release(who.admin);
+    expect((await row()).releasedByUserId).toBe(who.admin);
+    let started: Promise<string> | undefined;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerId} FOR UPDATE`;
+      // The ADMIN's start has read the name as unheld with the record against them, and waits on the lock this transaction holds.
+      started = codeOf(start(who.admin));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      // Another person's claim commits first: it takes the name and clears the record.
+      await tx.worker.update({ where: { id: workerId }, data: { heldByUserId: who.member, heldAt: new Date(), releasedByUserId: null } });
+    });
+    expect(await started).toBe('WORKER_HELD');
+    expect((await row()).heldByUserId).toBe(who.member);
+  }, 30_000);
+
+  it('a release and the releaser\'s own start racing never leave the releaser holding the name', async () => {
     for (let i = 0; i < 8; i++) {
       await db.worker.update({ where: { id: workerId }, data: { heldByUserId: who.holder, heldAt: new Date(), releasedByUserId: null } });
       const [, started] = await Promise.all([codeOf(release(who.admin)), codeOf(start(who.admin))]);
       expect(['WORKER_HELD', 'WORKER_RELEASED_BY_CALLER', 'FORBIDDEN']).toContain(started);
       expect((await row()).heldByUserId).not.toBe(who.admin);
     }
+  });
+
+  it('releasing a name that is already unheld leaves the record as it was, whoever calls', async () => {
+    await release(who.admin);
+    expect((await row()).releasedByUserId).toBe(who.admin);
+    await release(who.owner);
+    expect((await row()).releasedByUserId).toBe(who.admin);
+    await release(who.admin);
+    expect((await row()).releasedByUserId).toBe(who.admin);
+  });
+
+  it('who owns a Worker\'s working memory: the owner of a user-owned App, the organization\'s OWNER, no ADMIN, no member', async () => {
+    const orgApp = { ownerUserId: null, organizationId: orgId };
+    expect(await callerOwnsWorkerMemory(db, { userId: who.owner }, orgApp)).toBe(true);
+    expect(await callerOwnsWorkerMemory(db, { userId: who.admin }, orgApp)).toBe(false);
+    expect(await callerOwnsWorkerMemory(db, { userId: who.member }, orgApp)).toBe(false);
+    expect(await callerOwnsWorkerMemory(db, { userId: undefined }, orgApp)).toBe(false);
+    const personApp = { ownerUserId: who.member, organizationId: null };
+    expect(await callerOwnsWorkerMemory(db, { userId: who.member }, personApp)).toBe(true);
+    expect(await callerOwnsWorkerMemory(db, { userId: who.owner }, personApp)).toBe(false);
+    expect(await callerOwnsWorkerMemory(db, { userId: who.owner }, { ownerUserId: null, organizationId: null })).toBe(false);
   });
 
   it('the column is in no GraphQL type and no MCP tool output', async () => {
