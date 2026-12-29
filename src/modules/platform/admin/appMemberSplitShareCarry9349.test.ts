@@ -123,25 +123,31 @@ describe('#9349 item 2: only the old memories with a node or the creating App pi
   });
 });
 
-describe('#9349 item 2, file-only old memories (blind review of #9417, F1)', () => {
-  const fileOnly = async (s2: string) => db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+describe('#9349 item 2, an old memory with only a file that lands in the creating App through another old memory\'s note', () => {
+  /** The file of `s2` (created in App b, no node of its own) is used by the shared old memory's note, which goes to App a: the file lands in a. */
+  async function fileOfS2UsedByTheNote(s2: string) {
+    const asset = await db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    const note = await db.node.findFirstOrThrow({ where: { memoryId: source, loc: 'note' } });
+    await db.node.update({ where: { id: note.id }, data: { data: { asset: { id: asset.id } } } });
+  }
 
-  it('an encrypted old memory with only a file, created in the creating App and shared beside the first: the new memory is private, so no share', async () => {
+  it('an encrypted file-only old memory of another App, shared beside the first: it is not among the memories that pick the new memory\'s encryption, so the share stays', async () => {
     const key = generateDataKey();
-    const s2 = await secondSource(a);
-    await fileOnly(s2);
+    const s2 = await secondSource(b);
+    await fileOfS2UsedByTheNote(s2);
     await db.memory.update({ where: { id: s2 }, data: { class: 'private', isEncrypted: true, keyVerifier: makeKeyVerifier(key), vectorIndexEnabled: false } });
     await share(source, ben, 'reader', NEXT_YEAR);
     await share(s2, ben, 'reader', NEXT_YEAR);
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs, keys: new Map([[s2, key]]) });
     expect(p.manifest.assets).toEqual([expect.objectContaining({ sourceMemoryId: s2, appId: a })]);
-    expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'dropped', reason: 'PRIVATE_MEMORY' });
+    expect(p.manifest.nodes.some(n => n.sourceMemoryId === s2)).toBe(false);
+    expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'kept', reason: undefined });
   });
 
-  it('an old memory of another organization with only a file, created in the creating App and shared beside the first: no share (OTHER_ORGANIZATION)', async () => {
+  it('an old memory of another organization with only a file that lands in the creating App, shared beside the first: no share (OTHER_ORGANIZATION)', async () => {
     const org2 = await db.organization.create({ data: { name: 'Other', urn: `o-${generateId()}.example` } });
-    const s2 = await secondSource(a, { organizationId: org2.id });
-    await fileOnly(s2);
+    const s2 = await secondSource(b, { organizationId: org2.id });
+    await fileOfS2UsedByTheNote(s2);
     await share(source, ben, 'reader', NEXT_YEAR);
     await share(s2, ben, 'reader', NEXT_YEAR);
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
