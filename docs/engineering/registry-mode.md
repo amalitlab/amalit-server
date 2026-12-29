@@ -30,6 +30,10 @@ says (`isLocallyReservedRoot`, amalit-server#8928). `tmp-` roots stay refused in
 because an object-store key begins with the root name; if the registry's operator ever frees it, a joined server can mint a
 `staging` root and that collision comes back.
 
+A server must not join a registry before amalit-server#8925 and #8926 are live on it: until then some places take a name
+without asking the registry (creating or renaming an organization, changing a handle, and six of the places that create a
+user), and there the registry's reserved words are not checked.
+
 ## The three settings
 
 All set or all unset; production refuses to boot otherwise.
