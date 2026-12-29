@@ -6,7 +6,7 @@
 // extraction leave every file mode 600, which is what a mode-600 archive does to a root unpack.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -26,10 +26,14 @@ test('the unpacked source is world-readable even when the archive carries mode 6
 case " $* " in
   *" -xf "*) dest=; prev=; for a in "$@"; do [ "$prev" = -C ] && dest=$a; prev=$a; done
     '${realTar}' "$@" || exit $?
+    echo "$dest" >> '${root}/extracted'
     chmod -R go-rwx "$dest" ;;
   *) exec '${realTar}' "$@" ;;
 esac
 `, { mode: 0o700 });
+  // The private env file lives OUTSIDE the unpacked tree (private_env_file in stack.sh) and must stay private.
+  mkdirSync(join(opt, 'hadron-private'), { mode: 0o700 });
+  writeFileSync(join(opt, 'hadron-private/env'), 'SECRET=1\n', { mode: 0o600 });
   const seeded = join(root, 'seeded');
   writeFileSync(join(bin, 'incus'), `#!/bin/sh
 case "$1" in
@@ -44,12 +48,27 @@ exec)
 *) exit 0 ;;
 esac
 `, { mode: 0o700 });
-  spawnSync('bash', [script, 'up', 'modes9261', '4993', '4994'], {
+  const run = spawnSync('bash', [script, 'up', 'modes9261', '4993', '4994'], {
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: root, E2E_BACKEND: 'incus', E2E_DNS_SEED_AFTER: '1', E2E_DNS_POLL_SECONDS: '0' },
-    stdio: 'ignore', timeout: 60_000,
+    encoding: 'utf8', timeout: 60_000,
   });
+  // The run is expected to end at the bridge-address probe, after the unpack; anything else means it never got there.
+  assert.equal(run.error, undefined, `stack.sh did not run: ${run.error}`);
+  assert.equal(run.signal, null, 'stack.sh was killed');
+  assert.match(run.stderr, /No QA bridge address/, `stack.sh must reach the bridge-address probe; stderr:\n${run.stderr}`);
+  assert(existsSync(join(root, 'extracted')), 'the tar wrapper never saw the unpack, so the test proves nothing');
+  assert.match(readFileSync(join(root, 'extracted'), 'utf8'), /\/hadron\n/, 'the unpack of /opt/hadron must have gone through the wrapper');
   const s3 = join(opt, 'hadron/scripts/objectstore/seaweedfs-s3.json');
   assert(existsSync(s3), 'the archive must have been unpacked');
-  assert.equal(statSync(s3).mode & 0o044, 0o044, `seaweedfs-s3.json must be group- and world-readable, got ${(statSync(s3).mode & 0o777).toString(8)}`);
-  assert.equal(statSync(join(opt, 'hadron/scripts/objectstore')).mode & 0o005, 0o005, 'its directory must be traversable by others');
+  // The whole unpacked tree, not one directory.
+  const bad = [];
+  const walk = dir => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name); const m = statSync(p).mode;
+      if (e.isDirectory()) { if ((m & 0o005) !== 0o005) bad.push(`${p} ${(m & 0o777).toString(8)}`); walk(p); } else if ((m & 0o044) !== 0o044) bad.push(`${p} ${(m & 0o777).toString(8)}`);
+    }
+  };
+  walk(join(opt, 'hadron'));
+  assert.deepEqual(bad, [], 'every unpacked file must be group- and world-readable and every directory traversable');
+  assert.equal(statSync(join(opt, 'hadron-private/env')).mode & 0o777, 0o600, 'the private env file outside the tree must stay mode 600');
 });
