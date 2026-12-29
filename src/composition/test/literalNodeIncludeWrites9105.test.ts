@@ -214,5 +214,6 @@ describe('the other writers that call the include check after their write (#9105
     // The page case (#9203 item 4): a page that holds an unreadable tag (stored directly: the writer would refuse it) still refuses the clone.
     await db.node.create({ data: { id: generateId(), memoryId, loc: 'cpage', name: 'cpage', content: `p ${UNREADABLE}` } });
     expect(await gqlCode(M.cloneMemory(null, { ref: memoryId, targetUrn: 'hrn:mem:lit9105.example:copy2' }, gql()))).toBe('INCLUDE_TARGET_UNAVAILABLE');
+    expect(await db.memory.count({ where: { urn: 'lit9105.example:copy2' } }), 'a refused clone leaves no memory behind').toBe(0);
   });
 });

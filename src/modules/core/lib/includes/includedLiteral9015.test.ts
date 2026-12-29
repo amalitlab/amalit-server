@@ -159,7 +159,7 @@ describe('#9015: restoring held bodies refuses a placeholder it did not place (A
     expect(() => restoreLiteralBodies('a \u0001G\u00017\u0001G\u0001 b', held)).toThrow(/names no body/);
     expect(() => restoreLiteralBodies('a \u0001G\u0001x\u0001G\u0001 b', held)).toThrow(/names no body/);
     // #9101 item 2: the index is digits only. An empty one would read as body 0 (`Number('')`), and so would ' 0' and '+0'.
-    for (const index of ['', ' 0', '+0', '-1', '0x0', '1.5', '0 ']) {
+    for (const index of ['', ' 0', '+0', '-1', '0x0', '1.5', '0 ', '\u0660']) {
       expect(() => restoreLiteralBodies(`a \u0001G\u0001${index}\u0001G\u0001 b`, held), JSON.stringify(index)).toThrow(/names no body/);
     }
   });

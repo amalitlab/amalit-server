@@ -20,7 +20,7 @@
  * `core` knows no runs: the run paths pass `includeTagPolicy` and nothing else sets it.
  */
 import { GraphQLError } from 'graphql';
-import { parseIncludeTags } from './parseIncludeTags.js';
+import { IncludeSyntaxError, maskCode, parseIncludeTags } from './parseIncludeTags.js';
 import { includeTagKey } from './writeIncludes.js';
 import { isIncludeLiteralNode } from './spliceIncludes.js';
 
@@ -47,6 +47,23 @@ function liveTags(text: string | null | undefined): ReturnType<typeof parseInclu
   }
 }
 
+/**
+ * #9203 item 6 (BLIND F1): where the malformed tag of `text` starts, as a 1-based position in UTF-16 units, or null when the parser did
+ * not name one. The parser throws at the first malformed tag it reaches outside code; its `raw` is searched in the code-masked text, so an
+ * earlier well-formed tag, a fenced copy or a tag in code is never the one named. A position only, never the text.
+ */
+function malformedTagPosition(text: string | null | undefined): number | null {
+  try {
+    parseIncludeTags(text ?? '');
+  } catch (e) {
+    if (e instanceof IncludeSyntaxError) {
+      const at = maskCode(text ?? '').indexOf(e.raw);
+      return at < 0 ? null : at + 1;
+    }
+  }
+  return null;
+}
+
 function refusal(message: string, tag?: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: RUN_INCLUDE_TAG_REFUSED, ...(tag ? { tag } : {}) } });
 }
@@ -70,8 +87,8 @@ export function assertRunIncludePolicy(_policy: IncludeTagPolicy, prior: NodeSta
     if (!nextLiteral) {
       if (nextTags === null) {
         // #9203 item 6: a malformed tag has no raw text to name, so say where it starts (a position, never the text).
-        const at = (next.content ?? '').indexOf('{{>');
-        throw refusal(`A run can't change this node's type so that the malformed include tag in its text (from character ${at + 1}) becomes live.`);
+        const at = malformedTagPosition(next.content);
+        throw refusal(`A run can't change this node's type so that the malformed include tag in its text${at === null ? '' : ` (from character ${at})`} becomes live.`);
       }
       if (nextTags.length > 0) throw refusal("A run can't change this node's type so that the include tags in its text become live.", nextTags[0]?.raw);
     }

@@ -122,6 +122,27 @@ import { loadChatScript, type ChatScript, type ScriptRule } from '../../../lib/c
 import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
+type PromptNode = { content?: string | null; nodeType?: string | null; data?: unknown };
+
+/**
+ * The text of a stage's prompt: the node `promptRef` names, else the stage's own content. #9101 (#9015 applied to the prompt itself): a
+ * prompt that is a literal node (`record`, `chat-message`, run-written) is placed as stored, never compiled as a template. The nodes come
+ * from the chat script (`ScriptNode`: `nodeType`, `content` and `data` are selected, and a system memory's nodes are never sealed), so
+ * `isIncludeLiteralNode` reads the same columns it reads everywhere else.
+ */
+async function loadStagePrompt(
+  findSystemNode: (loc: string) => Promise<PromptNode | null>,
+  stageNode: PromptNode | null,
+  promptRef: string | undefined,
+): Promise<{ content: string; isLiteral: boolean }> {
+  if (promptRef) {
+    const promptNode = await findSystemNode(promptRef);
+    return { content: promptNode?.content ?? '', isLiteral: promptNode ? isIncludeLiteralNode(promptNode) : false };
+  }
+  if (stageNode?.content) return { content: stageNode.content, isLiteral: isIncludeLiteralNode(stageNode) };
+  return { content: '', isLiteral: false };
+}
+
 /**
  * How many of a chat's most recent messages `sendChatMessage` hands the model.
  *
@@ -983,17 +1004,7 @@ export const chatMutations = {
 
             // Load the prompt
             const promptRef = stageData.promptRef as string | undefined;
-            let promptContent = '';
-            // #9101 (#9015 applied to the prompt itself): a prompt that is a literal node (record, chat-message, run-written) is placed as stored.
-            let promptIsLiteral = false;
-            if (promptRef) {
-              const promptNode = await findSystemNode(promptRef);
-              promptContent = promptNode?.content ?? '';
-              promptIsLiteral = promptNode ? isIncludeLiteralNode(promptNode) : false;
-            } else if (stageNode?.content) {
-              promptContent = stageNode.content;
-              promptIsLiteral = isIncludeLiteralNode(stageNode);
-            }
+            const { content: promptContent, isLiteral: promptIsLiteral } = await loadStagePrompt(findSystemNode, stageNode, promptRef);
 
             let targetMemoryId = target.targetMemoryId;
             const sharedAppId = target.sharedAppId;
@@ -1397,17 +1408,7 @@ export const chatMutations = {
 
           // Load prompt
           const promptRef = stageData.promptRef as string | undefined;
-          let promptContent = '';
-          // #9101 (#9015 applied to the prompt itself): a prompt that is a literal node (record, chat-message, run-written) is placed as stored.
-          let promptIsLiteral = false;
-          if (promptRef) {
-            const promptNode = await findSystemNode(promptRef);
-            promptContent = promptNode?.content ?? '';
-            promptIsLiteral = promptNode ? isIncludeLiteralNode(promptNode) : false;
-          } else if (stageNode?.content) {
-            promptContent = stageNode.content;
-            promptIsLiteral = isIncludeLiteralNode(stageNode);
-          }
+          const { content: promptContent, isLiteral: promptIsLiteral } = await loadStagePrompt(findSystemNode, stageNode, promptRef);
 
           // Compile with data.
           //

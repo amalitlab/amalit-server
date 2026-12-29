@@ -66,6 +66,7 @@ describe('searchReplaceInSpecNodes', () => {
     const apply = async (nodeId: string) => {
       const input = request([nodeId], { newText: UNREADABLE });
       const preview = await call(input);
+      expect(preview.nodesChanged, 'the preview itself does not refuse').toBe(1);
       return call({ ...input, dryRun: false, expectedPlan: preview.plan });
     };
     // The literal row: judged on the row as written (`rowIsWritten`), so the tag is text and no edge is derived.

@@ -3,25 +3,15 @@
  * node) is placed as stored, as #9015 places an included one. An ordinary prompt still compiles as a template. Both
  * compile sites are pinned: `startChat` (the first prompt) and `sendChatMessage` (a rebuild).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { compileTemplate } from '../../../../core/lib/includes/template.js';
-import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/prisma-memory-layer.js';
-import { computeRevisionStateHash } from '../../../../core/lib/nodeRevisionSnapshot.js';
-import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
-import { parseDataKey } from '../../../../../shared/lib/crypto.js';
-import { encryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../../core/lib/nodeCrypto.js';
-import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 
 let org: { id: string; urn: string };
 let alice: { id: string };
-let bob: { id: string };
-let outsider: { id: string };
 let adminId: string;
 let agent: { id: string };
 let systemMemoryId: string;
@@ -36,11 +26,9 @@ beforeEach(async () => {
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-910', urn: 'org-910' } });
   alice = await db.user.create({ data: { githubId: 9101, githubUsername: 'alice-910', roles: ['READER'] } });
-  bob = await db.user.create({ data: { githubId: 9102, githubUsername: 'bob-910', roles: ['READER'] } });
-  outsider = await db.user.create({ data: { githubId: 9103, githubUsername: 'outsider-910', roles: ['READER'] } });
   const admin = await db.user.create({ data: { githubId: 9100, githubUsername: 'admin-910', roles: ['ADMIN'] } });
   adminId = admin.id;
-  for (const u of [admin, alice, bob]) {
+  for (const u of [admin, alice]) {
     await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: u === admin ? 'ADMIN' : 'CONTRIBUTOR' } });
   }
   const created = await resolvers.Mutation.createAgent(
@@ -56,7 +44,7 @@ beforeEach(async () => {
     },
   });
   appId = app.id;
-  for (const u of [alice, bob]) {
+  for (const u of [alice]) {
     await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
   }
   const nodes: Array<{ loc: string; data?: unknown; content?: string }> = [
@@ -87,24 +75,6 @@ beforeEach(async () => {
   await serveEveryAgent(db);
 });
 
-async function startShared(userId: string) {
-  return resolvers.Mutation.startChat({}, { agentRef: agent.id, scope: 'shared', appRef: appId }, ctxFor(userId));
-}
-async function extract(userId: string, chatId: string, data: Record<string, unknown>) {
-  return resolvers.Mutation.processChatResponse(
-    {}, { chatId, toolResponse: { message: 'ok', data, next_stage: 'scope', onTrack: true } },
-    ctxFor(userId),
-  );
-}
-async function promptFor(userId: string, chatId: string) {
-  const sent = await resolvers.Mutation.sendChatMessage({}, { chatId, userMessage: 'hi' }, ctxFor(userId));
-  return sent.systemMessage as string;
-}
-async function dataNodeOf(chatId: string) {
-  const chat = await chatNodeByLocOrThrow(db, chatId);
-  const node = await db.node.findFirst({ where: { memoryId: chat.memoryId, loc: 'data', deletedAt: null } });
-  return { memoryId: chat.memoryId, data: (node?.data ?? null) as Record<string, unknown> | null };
-}
 
 
 const LITERAL = 'industry={{industry}}; region={{region}} {{> missing:nowhere}}';
@@ -136,8 +106,19 @@ describe('#9101: a literal chat stage prompt is placed as stored', () => {
     expect(first.systemMessage).not.toContain('{{industry}}');
     expect(first.systemMessage).not.toContain('{{region}}');
     expect(first.systemMessage).toContain('industry=');
+    expect(first.systemMessage, 'the template path resolves the include to its notice').not.toContain('{{> missing:nowhere}}');
     const sent = await resolvers.Mutation.sendChatMessage({}, { chatId: first.chatId, userMessage: 'hi' }, ctxFor(alice.id));
     expect(sent.systemMessage).not.toContain('{{industry}}');
     expect(sent.systemMessage).not.toContain('{{region}}');
+  });
+
+  it('a stage with no promptRef takes its own content, and a literal stage is placed as stored too', async () => {
+    const stage = { loc_memoryId: { loc: 'conversations:intake:scope', memoryId: systemMemoryId } };
+    await db.node.update({ where: stage, data: { data: {} as never, content: LITERAL, nodeType: 'record' } });
+    expect((await start(alice.id)).systemMessage).toContain(LITERAL);
+    await db.node.update({ where: stage, data: { nodeType: 'system' } });
+    const compiled = (await start(alice.id)).systemMessage as string;
+    expect(compiled).not.toContain('{{industry}}');
+    expect(compiled, 'the template path resolves the include to its notice').not.toContain('{{> missing:nowhere}}');
   });
 });
