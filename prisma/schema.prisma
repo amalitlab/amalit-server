@@ -9372,6 +9372,9 @@ model HostRegistration {
   /// #2162 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the capability-gated operation types this host declared it performs. A host
   /// is never issued such a type unless its live registration lists it; today that is only `worker.reset-context`.
   capabilities        String[]  @default([])
+  /// #9333 (hrn:node:hadronmemory.com:specs:cor:agt:070:01): whether this host carries out context resets the platform asks for. Off unless whoever manages
+  /// the App turns it on; checked when a reset is issued. A host key never changes it.
+  resetContextEnabled Boolean   @default(false) @map("reset_context_enabled")
 
   app         App                      @relation(fields: [appId], references: [id], onDelete: Cascade)
   workers     HostRegistrationWorker[]
@@ -10028,6 +10031,8 @@ model ContextReset {
   agentStoppedAt       DateTime? @map("agent_stopped_at")
   relaunchedAt         DateTime? @map("relaunched_at")
   relaunchProcess      Json?     @map("relaunch_process")
+  /// #9333: when the host reported it cleared the conversation in the same process (no stop, no relaunch).
+  clearedAt            DateTime? @map("cleared_at")
   /// When a cancellation found a stop lease outstanding: the mark lifts no earlier than this.
   releasePendingAt     DateTime? @map("release_pending_at")
   endedAt              DateTime? @map("ended_at")
