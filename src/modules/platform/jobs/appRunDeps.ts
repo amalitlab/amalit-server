@@ -304,7 +304,9 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         // requireMemoryWriteAccess applies — surfaced here, before any
         // write, as a plain message naming the destination and the next
         // step instead of the generic Forbidden.
-        if (!(await canWriteToMemory(db, ctx, targetMemory.id, { destination: { loc: split.loc, verb: 'upsert' } }))) {
+        // #9109: the write below always passes `includeTagPolicy`, so its include tags are judged in the write (`includesJudged`); the
+        // pre-check names the same destination the write's own gate will.
+        if (!(await canWriteToMemory(db, ctx, targetMemory.id, { destination: { loc: split.loc, verb: 'upsert', includesJudged: true } }))) {
           throw new Error(
             `Output destination "${targetMemory.urn}" is not granted to this app — ` +
               `grant the app read-write access to that memory (or a write grant for this location), or change the flow's output destination.`,
@@ -363,8 +365,9 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         // #1328: generated output states no task, so a governed target refuses.
         {
           ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run),
-          // #9104 (QAJF = yes): a replace and an append alike keep the page's own tags and add none.
-          ...(exists ? { includeTagPolicy: 'no-more' } as const : {}),
+          // #9104 (QAJF = yes): a replace and an append alike keep the page's own tags and add none. #9109: a fresh node too, judged
+          // as written (stamped, so literal); the policy also lets a userless run's grant reach these rules.
+          includeTagPolicy: 'no-more',
           // #9096 (cor:agt:010:03): the two stamp entries are added to what an existing node's `data` holds, never in its place.
           ...(exists ? { keepStoredData: true } : {}),
         },

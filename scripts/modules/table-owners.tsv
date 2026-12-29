@@ -218,3 +218,4 @@ InstalledModule	installed_modules	auth	ruled	#6899: the record of installed modu
 AppMemberSplitRun	app_member_split_runs	platform	listed	
 MemoryRemoteImagesAudit	memory_remote_images_audits	core	follows	
 ChannelMember	channel_members	platform	follows	a participant's membership of a Channel; the Channel and its rules are platform (#8885)
+TriggerDetachment	trigger_detachments	platform	follows	the operator's record of a trigger switched off after its Memory was transferred away (#267); the triggers are platform

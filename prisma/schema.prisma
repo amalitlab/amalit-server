@@ -694,6 +694,7 @@ model DashboardWidgetPreset {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:02.
 model Organization {
+  triggerDetachments TriggerDetachment[]
   id                           String    @id @default(cuid())
   name                         String
   /// The organization's domain name, e.g. "baragaun.com",
@@ -7209,6 +7210,50 @@ model AgentWebhook {
   @@index([appId, deletedAt])
   @@index([scopeId])
   @@map("agent_webhooks")
+}
+
+/// The record that a trigger was switched off because its entry node's Memory had been transferred away from the trigger's
+/// Organization, and what switching it back on needs (hadron-internal#267). One row per detachment of one Schedule, Webhook or
+/// web-fetch poll; a row is kept after the trigger is attached again.
+///
+/// Relationships: belongs to the Organization whose trigger it is and is deleted with it. `triggerId` (the poll's `jobId`
+/// for a poll), `appId` and `memoryId` are plain values with no foreign key: the record outlives a deleted trigger or Memory.
+///
+/// Behaviour:
+/// - `kind` is `schedule`, `webhook` or `poll`. `priorState` is what the trigger held before: `{ "enabled": <bool>,
+///   "appliedUpdatedAt": <the row's `updatedAt` the detach left> }` for the first two, `{ "cancelledAt": null }` for a poll.
+///   A detach sets `enabled` false (a poll's `cancelledAt` to `detachedAt`); the re-attach puts the prior value back, and only
+///   where the trigger still holds exactly what the detach left (a trigger written since is left alone).
+/// - At most one row per trigger has no `reattachedAt` (the open one), so a second detach run finds the trigger already
+///   detached and changes nothing.
+/// - The row is read by the operator's tooling only (scripts/detach-transferred-triggers.ts). No API field returns it: it
+///   names an Organization's triggers, which no other tenant may see.
+///
+/// Background: hadron-internal#267 (hadron-internal#168, amalit-server#8725).
+model TriggerDetachment {
+  id             String    @id
+  kind           String
+  triggerId      String    @map("trigger_id")
+  organizationId String    @map("organization_id")
+  appId          String    @map("app_id")
+  memoryId       String    @map("memory_id")
+  /// The trigger's entry node URN as stored, the source Organization's own address for it.
+  entryNodeUrn   String    @map("entry_node_urn")
+  priorState     Json      @map("prior_state")
+  /// When the Memory left the Organization (the transfer's log entry).
+  transferredAt  DateTime  @map("transferred_at")
+  detachedAt     DateTime  @map("detached_at")
+  detachedBy     String    @map("detached_by")
+  reattachedAt   DateTime? @map("reattached_at")
+  reattachedBy   String?   @map("reattached_by")
+  /// What the re-attach found: `restored`, or why it put nothing back (`trigger-gone`, `changed-since-detach`).
+  reattachNote   String?   @map("reattach_note")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([kind, triggerId])
+  @@map("trigger_detachments")
 }
 
 /// What one MCP client of one user has selected: its active App, memory, organization and scope. The row lets those

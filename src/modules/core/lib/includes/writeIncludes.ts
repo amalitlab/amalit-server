@@ -274,11 +274,13 @@ export async function dropIncludeEdgesIfLiteral(tx: Tx, node: { id: string; memo
  * longer read its target (R110); no edge is ever created to a target the
  * writer can't read. Idempotent; only INCLUDE rows are touched, so a client's
  * own edges are never disturbed. The caller is the node's content writer,
- * inside its transaction.
+ * inside its transaction. `noNewEdges` (#9109): the write may keep or drop the
+ * node's INCLUDE edges but creates none, for a writer whose authority ends at
+ * the place it writes (a run with no on-behalf-of user, under a write grant).
  */
 export async function syncDerivedIncludesEdges(
   tx: Tx, node: { id: string; memoryId: string; loc: string }, tags: IncludeTag[], readable: ReadableMemoryIds,
-  opts: Pick<IncludeWriteOptions, 'storedPlaintext'> & { keys?: ReadonlyMap<string, EncryptionKey> } = {},
+  opts: Pick<IncludeWriteOptions, 'storedPlaintext'> & { keys?: ReadonlyMap<string, EncryptionKey>; noNewEdges?: boolean } = {},
 ): Promise<void> {
   const wanted = new Map<string, string>();
   const kept = new Set<string>();
@@ -300,7 +302,7 @@ export async function syncDerivedIncludesEdges(
   if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale } } });
   const have = new Set(existing.map(e => e.targetId));
   for (const [targetId, loc] of wanted) {
-    if (have.has(targetId)) continue;
+    if (have.has(targetId) || opts.noNewEdges) continue;
     await tx.edge.create({
       data: { id: generateId(), memoryId: node.memoryId, sourceId: node.id, targetId, loc, name: 'includes', governedKind: 'INCLUDE' },
     });
