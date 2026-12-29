@@ -4,6 +4,7 @@
  * from BASE_URL. The warning names the provider and both origins and never a path, a query or a secret.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildAuthUrl } from '../auth/github.js';
 import { inspectProviderCallbacks, providerCallbackChecks, warnProviderCallbackOrigins } from './providerCallbackOrigins.js';
 
 const OVERRIDE = 'GITHUB_OAUTH_APP_AUTH_CALLBACK_URL';
@@ -20,7 +21,6 @@ describe('#9450 provider callback origins', () => {
     vi.stubEnv('BASE_URL', 'https://new.example.com');
     vi.stubEnv(OVERRIDE, 'https://new.example.com/other/path');
     expect(providerCallbackChecks()).toEqual([{ provider: 'github', originMatchesBaseUrl: true }]);
-    vi.stubEnv(OVERRIDE, undefined as unknown as string);
     delete process.env[OVERRIDE];
     expect(providerCallbackChecks()).toEqual([]);
   });
@@ -46,6 +46,28 @@ describe('#9450 provider callback origins', () => {
     }
   });
 
+  it('BASE_URL that is not a readable origin: the comparison is skipped, a readable override is not blamed, an unreadable one still is (BLIND F2)', () => {
+    vi.stubEnv('BASE_URL', 'not a url at all');
+    vi.stubEnv(OVERRIDE, 'https://old.example.com/cb');
+    expect(inspectProviderCallbacks()).toEqual([{ provider: 'github', overrideOrigin: 'https://old.example.com', baseOrigin: null, originMatchesBaseUrl: true }]);
+    vi.stubEnv(OVERRIDE, 'garbage');
+    expect(inspectProviderCallbacks()).toEqual([{ provider: 'github', overrideOrigin: null, baseOrigin: null, originMatchesBaseUrl: false }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(() => warnProviderCallbackOrigins()).not.toThrow();
+    expect(String(warn.mock.calls[0]![0])).toContain('base_origin=unreadable');
+  });
+
+  it('an empty override is the override auth/github.ts uses (`??`, so an empty string is sent as redirect_uri): the two agree (BLIND F1)', () => {
+    vi.stubEnv('BASE_URL', 'https://new.example.com');
+    vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'cid');
+    vi.stubEnv(OVERRIDE, '');
+    expect(new URL(buildAuthUrl('s')).searchParams.get('redirect_uri')).toBe('');
+    expect(providerCallbackChecks()).toEqual([{ provider: 'github', originMatchesBaseUrl: false }]);
+    delete process.env[OVERRIDE];
+    expect(new URL(buildAuthUrl('s')).searchParams.get('redirect_uri')).toBe('https://new.example.com/auth/github/callback');
+    expect(providerCallbackChecks()).toEqual([]);
+  });
+
   it('boot: one warning line per mismatching provider, with both origins and nothing else', () => {
     vi.stubEnv('BASE_URL', 'https://new.example.com/ignored/path?q=1');
     vi.stubEnv(OVERRIDE, 'https://user:pw@old.example.com:8443/auth/github/callback?code=SECRET#frag');
@@ -53,10 +75,10 @@ describe('#9450 provider callback origins', () => {
     warnProviderCallbackOrigins();
     expect(warn).toHaveBeenCalledTimes(1);
     const line = String(warn.mock.calls[0]![0]);
-    expect(line).toContain('provider=github');
-    expect(line).toContain('override_origin=https://old.example.com:8443');
-    expect(line).toContain('base_origin=https://new.example.com');
-    for (const leak of ['SECRET', 'pw', 'user', '/auth/github/callback', 'frag', 'ignored', 'q=1']) expect(line).not.toContain(leak);
+    // The exact key=value head: the two origins and nothing between or after them but the fixed explanation.
+    expect(line).toMatch(/^auth\.provider_callback_origin_mismatch provider=github override_origin=https:\/\/old\.example\.com:8443 base_origin=https:\/\/new\.example\.com: /);
+    // The inputs' own strings (credentials, path, query, fragment) are absent; the fixed text names none of them.
+    for (const leak of ['SECRET', 'user:pw', '@old', '/auth/github/callback?', 'frag', 'ignored', 'q=1']) expect(line).not.toContain(leak);
   });
 
   it('boot: a malformed override warns the same way and never prints its value; same origin and none stay quiet', () => {

@@ -55,8 +55,8 @@ export function warnProviderCallbackOrigins(): void {
     if (c.originMatchesBaseUrl) continue;
     console.warn(
       `auth.provider_callback_origin_mismatch provider=${c.provider} override_origin=${c.overrideOrigin ?? 'unreadable'} ` +
-        `base_origin=${c.baseOrigin ?? 'unreadable'}: the sign-in is sent to the override's origin, not to this server's, and cannot finish there; ` +
-        'unset the override or move it to BASE_URL\'s origin, and change the provider\'s registered redirect URI with it (docs/engineering/environment-variables.md)',
+        `base_origin=${c.baseOrigin ?? 'unreadable'}: the sign-in is sent to the override's origin, not to this server's, and a browser-bound sign-in cannot finish there; ` +
+        'if that is not deliberate, unset the override or move it to BASE_URL\'s origin, and change the provider\'s registered redirect URI with it (docs/engineering/environment-variables.md)',
     );
   }
 }
