@@ -78,6 +78,12 @@ async function expired(grantId: string) {
   }
   throw new Error('test deadline never passed');
 }
+/**
+ * The own budget of a test that waits out a 4 s DB-clock window (#9229): the 4 s is the margin for signing the client and
+ * its first read before the window ends, so it stays, and the 5 s default would leave the work either side of the wait only
+ * about 1 s.
+ */
+const EXPIRY_WAIT_BUDGET_MS = 15_000;
 
 it('admits a bounded mark at the client door and refuses the unbounded mark at both doors before writes', async () => {
   const issue = (maxReads: number | null) => resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: secretId, holderKind: 'WORKER', holderRef: workerId, autoDelete: true, maxReads, reason: 's6' } }, ctx());
@@ -341,7 +347,7 @@ describe('#4635 a signed delete mark with both a window and a read budget ends a
     expect(await exists()).toBe(0);
     expect(await deletedEvents()).toBe(1);
     expect(await failure(reveal(a.clientId))).toBe('SECRET_DELETED');
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 });
 
 describe('#4635 a read racing the sweep', () => {
