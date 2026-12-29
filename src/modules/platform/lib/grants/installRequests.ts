@@ -34,6 +34,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { resolveAppInstallation } from '../appInstallations.js';
 import { DESCRIBED_ACT_ACTION } from './actText.js';
+import { registeredDefinition } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
@@ -163,8 +164,8 @@ export async function writeInstallGrantRequests(
       if (encrypted.has(n.memoryId)) { skip('REQUEST_UNREADABLE'); continue; }
       const p = n.properties && typeof n.properties === 'object' && !Array.isArray(n.properties) ? (n.properties as Record<string, unknown>) : {};
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
-      const registered = await tx.$queryRaw<Array<{ name: string }>>`SELECT name FROM actions WHERE name = ${p.action}`;
-      if (registered.length === 0) { skip('ACTION_NOT_REGISTERED'); continue; }
+      // #9262 (cor:acl:140:02): registered as grant creation reads it, the code list's definition while its stored row matches.
+      if (!(await registeredDefinition(tx, p.action))) { skip('ACTION_NOT_REGISTERED'); continue; }
       if (p.action === DESCRIBED_ACT_ACTION) { skip('DESCRIBED_ACT'); continue; }
       const startsAt = asDate(p.startsAt); const expiresAt = asDate(p.expiresAt);
       const maxUses = p.maxUses === undefined || p.maxUses === null ? null : p.maxUses;
