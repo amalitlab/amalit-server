@@ -6,6 +6,9 @@ User.findFirst {"where":{"deletedAt":null,"externalAppId":"<APP>","externalId":"
 Agent.findUniqueOrThrow {"where":{"id":"<AGENT>"}}
 Organization.findUniqueOrThrow {"select":{"urn":true},"where":{"id":"<ORG>"}}
 BEGIN
+$executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding-user'), hashtext(?))","values":["<APP_USER>"]}
+$executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding'), hashtext(?))","values":["[\"<APP>\",\"<APP_USER>\"]"]}
+Memory.findFirst {"select":{"id":true},"where":{"appId":"<APP>","appMemberHolding":true,"deletedAt":null,"userId":"<APP_USER>"}}
 $queryRaw {"sql":"SELECT handle, principal_id FROM users WHERE id = ? AND deleted_at IS NULL FOR SHARE","values":["<APP_USER>"]}
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
 Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
@@ -41,7 +44,7 @@ Principal.findUnique {"select":{"id":true},"where":{"name":"appuser6153pins"}}
 Memory.findMany {"select":{"legacyUrn":true,"urn":true},"where":{"OR":[{"urn":{"in":["pins6153.example:<id>"]}},{"legacyUrn":{"in":["pins6153.example:<id>"]}}]}}
 UrnAlias.findMany {"select":{"entityId":true,"urn":true},"where":{"entityType":"MEMORY","urn":{"in":["pins6153.example:<id>"]}}}
 UrnAlias.upsert {"create":{"createdBy":"<APP_USER>","entityId":"<MEMORY>","entityType":"MEMORY","id":"<id>","reason":"RENAME","replacedByUrn":"pins6153.example:<id>","urn":"pins6153.example:anon"},"update":{"replacedByUrn":"pins6153.example:<id>"},"where":{"urn_entityType_entityId":{"entityId":"<MEMORY>","entityType":"MEMORY","urn":"pins6153.example:anon"}}}
-$executeRaw {"sql":"UPDATE memories SET urn = ?, created_by = ?, anonymous_expires_at = NULL, is_encrypted = true, key_verifier = ?, class = 'private', user_id = ?, updated_by = ?, updated_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = ? AND is_encrypted = false AND key_verifier IS NULL AND urn = ? AND user_id IS NULL AND anonymous_expires_at > (clock_timestamp() AT TIME ZONE 'UTC') AND user_memory_of_agent_id IS NOT NULL AND app_id = ? AND organization_id = ? AND class = 'app' AND deleted_at IS NULL","values":["pins6153.example:<id>","<APP_USER>","<opaque>","<APP_USER>","<APP>","<MEMORY>","pins6153.example:anon","<APP>","<ORG>"]}
+$executeRaw {"sql":"UPDATE memories SET urn = ?, created_by = ?, anonymous_expires_at = NULL, is_encrypted = true, key_verifier = ?, class = 'private', user_id = ?, app_member_holding = true, updated_by = ?, updated_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = ? AND is_encrypted = false AND key_verifier IS NULL AND urn = ? AND user_id IS NULL AND anonymous_expires_at > (clock_timestamp() AT TIME ZONE 'UTC') AND user_memory_of_agent_id IS NOT NULL AND app_id = ? AND organization_id = ? AND class = 'app' AND deleted_at IS NULL","values":["pins6153.example:<id>","<APP_USER>","<opaque>","<APP_USER>","<APP>","<MEMORY>","pins6153.example:anon","<APP>","<ORG>"]}
 Node.updateMany {"data":{"approvalHash":null},"where":{"approvalHash":{"not":null},"memoryId":"<MEMORY>"}}
 NodeRevision.updateMany {"data":{"approvalHash":null},"where":{"OR":[{"memoryId":"<MEMORY>"},{"node":{"memoryId":"<MEMORY>"}}],"approvalHash":{"not":null}}}
 COMMIT

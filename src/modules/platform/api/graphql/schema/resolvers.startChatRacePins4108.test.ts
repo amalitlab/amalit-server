@@ -238,7 +238,7 @@ describe('#4108 item 3: the home App between selection and locked admission', ()
       const seen = observeStart(async () => {
         if (changed) return;
         changed = true;
-        await db.memory.update({ where: { id: home }, data: { appId: move === 'detached' ? null : other } });
+        await db.memory.update({ where: { id: home }, data: { appMemberHolding: false, appId: move === 'detached' ? null : other } });
         expectedMemories = await memories();
       });
       const result = await settle(startChat());

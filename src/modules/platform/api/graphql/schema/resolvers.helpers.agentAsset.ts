@@ -10,6 +10,7 @@ import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { type Context, requireReadableAgent } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { selectMemberApp } from '../../../lib/selectMemberApp.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
 import { AGENT_LINK_MEMORY_LIVE } from '../../../../core/lib/agentLinkMemoryLive.js';
@@ -53,16 +54,20 @@ export async function resolveAssetTargetMemoryId(
   db: PrismaClient,
   agentId: string,
   userId: string,
+  appId?: string,
 ): Promise<{ memoryId: string }> {
+  const app = await selectMemberApp({ db, userId, appId }, agentId);
   const userMemory = await db.memory.findFirst({
-    where: {
-      userMemoryOfAgentId: agentId,
-      createdBy: userId,
+    where: app ? {
+      appId: app.id, userId, appMemberHolding: true, deletedAt: null,
+    } : {
+      appId: null, userMemoryOfAgentId: agentId, createdBy: userId,
       deletedAt: null,
     },
     select: { id: true },
   });
   if (userMemory) return { memoryId: userMemory.id };
+  if (app) throw new Error('NO_TARGET_MEMORY: start a member session before uploading');
 
   // Fallback: first agent-attached memory (single-user agent case).
   // #1349: only a link the agent's own tenant can WRITE on its own
