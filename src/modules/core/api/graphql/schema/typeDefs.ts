@@ -1822,7 +1822,8 @@ export const coreTypeDefs = `#graphql
     """
     #766 — derived shareability signal: true iff this memory can be shared
     with an individual user via MemoryShare, i.e. class = 'personal'
-    (spec 023 FR-018). Lets the CLI and portal surface or gate the share
+    (spec 023 FR-018) and, since #6909, not encrypted (an encrypted memory
+    is not shared yet, hrn:node:hadronmemory.com:specs:cor:sec:040:02). Lets the CLI and portal surface or gate the share
     action before a createMemoryShare attempt rather than discovering
     InvalidMemoryClassForShareError at execution time.
     """
@@ -5304,14 +5305,27 @@ export const coreTypeDefs = `#graphql
     linkMemoryToUser(memoryRef: ID!, externalUserId: String!): Memory!
 
     """
-    Convert a plaintext PRIVATE memory to encrypted (spec 041, caller-held
-    keys). Exactly one of dataKey (base64, 32 bytes) / passphrase (scrypt-
+    Convert a plaintext PRIVATE or PERSONAL memory to encrypted (spec 041,
+    caller-held keys; hrn:node:hadronmemory.com:specs:cor:sec:040:02, #6909).
+    knowledge, group, app and system memories are refused (BAD_USER_INPUT).
+    Exactly one of dataKey (base64, 32 bytes) / passphrase (scrypt-
     derived; salt + params stored on the memory, the key itself never).
     First encryption requires the strict owner. The owning App key may only
     complete already-encrypted private memory using its existing dataKey and
     matching verifier; impersonation and sibling Apps grant no authority. Live and
     historical node fields are converted in bounded locked passes. One-way
     without the key: the server cannot recover the content.
+
+    What is encrypted: node content, abstract and data, and their revisions.
+    Not encrypted: node names and the other node fields, and attachments: an
+    attachment's bytes and its file name and type stay readable at rest.
+
+    #6909: a memory with a share (live or ended) is refused, MEMORY_HAS_SHARES
+    (an encrypted memory is not shared yet: remove the shares first), and a
+    personal memory with a Git mirror binding is refused, MEMORY_HAS_GIT_MIRROR
+    (the mirror keeps what it already pushed: remove the binding first). While
+    the owner holds the key of an encrypted personal memory, only the owner
+    acting as themselves is served it; any other reader reads it locked.
 
     A chat-engine state whose stored envelope fails authentication is never
     treated as plaintext and is never repaired. The conversion still converts

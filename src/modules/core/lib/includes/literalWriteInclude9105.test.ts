@@ -51,7 +51,7 @@ describe('assertIncludesWritable and the stored row (#9105)', () => {
     const sealed = (await db.memory.create({
       data: { id: generateId(), class: 'system', name: 'sealed', urn: `w9105-${n}.example:sealed`, organizationId: orgId, isEncrypted: true },
     })).id;
-    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
     try {
       const enc = encryptNodeFields({ content: 'x', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
       await put('stamped', { content: enc.content, data: enc.data }, sealed);

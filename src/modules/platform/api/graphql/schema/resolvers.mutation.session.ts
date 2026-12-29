@@ -2908,7 +2908,9 @@ export const sessionMutations = {
       });
 
       // The cache must only observe a committed session.
-      if (parsedKey) sessionKeyCache.set(session.id, memoryId, parsedKey);
+      // #6909: a key supplied at session start births the memory `private` (above), so the holding is private's; a
+      // `personal` memory is never held from this door.
+      if (parsedKey) sessionKeyCache.set(session.id, memoryId, parsedKey, { memoryClass: 'private' });
       return session;
     },
 

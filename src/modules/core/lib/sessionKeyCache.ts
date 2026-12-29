@@ -1,6 +1,7 @@
 import type { SessionType } from '../../../generated/prisma/index.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { getRequestKey } from './requestKeys.js';
+import { currentKeyOwner } from '../../../shared/lib/requestActor.js';
 import { idleWindowMsFor, DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../../shared/lib/sessionIdleWindow.js';
 import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
@@ -21,8 +22,28 @@ const SESSION_TYPES_FOR_TTL: SessionType[] = ['DEVELOPER', 'CHATBOT', 'AUTOMATIO
  * resolvers and middleware share.
  */
 
+/**
+ * #6909: what a holding records about its memory when the key is held, so the cache can judge at the point of use who is
+ * served (cor:sec:040:02 "the check 'may this person be served' sits where the key is used"). An encrypted memory never
+ * changes class (transfer refuses it), so the class read at hold time stays true. The owner is a snapshot: compared on
+ * every use, it fails closed when ownership moves (a merge or an erasure), and the current owner's own unlock re-records
+ * it.
+ */
+export type KeyHolding =
+  | { memoryClass: 'private' }
+  | { memoryClass: 'personal'; ownerUserId: string };
+
+/** #6909: a held key of a `personal` memory needs its owner; the cache refuses one without. */
+export class PersonalKeyWithoutOwnerError extends Error {
+  constructor() {
+    super('A personal memory key is held only with its owner (#6909)');
+    this.name = 'PersonalKeyWithoutOwnerError';
+  }
+}
+
 interface MemoryKeyEntry {
   key: EncryptionKey;
+  holding: KeyHolding;
   sessionIds: Set<string>;
   /** Epoch ms of the last `set` or successful lookup — the TTL clock below. */
   lastUsedAt: number;
@@ -102,7 +123,9 @@ export class SessionKeyCache {
    * This protects against a caller accidentally passing the wrong key for a
    * user with concurrent sessions.
    */
-  set(sessionId: string, memoryId: string, key: EncryptionKey): void {
+  set(sessionId: string, memoryId: string, key: EncryptionKey, holding: KeyHolding): void {
+    // #6909: enforced here, not left to each caller (Riana's plan condition 2).
+    if (holding.memoryClass === 'personal' && !holding.ownerUserId) throw new PersonalKeyWithoutOwnerError();
     const existing = this.byMemory.get(memoryId);
     if (existing) {
       if (!existing.key.raw.equals(key.raw)) {
@@ -110,9 +133,12 @@ export class SessionKeyCache {
       }
       existing.sessionIds.add(sessionId);
       existing.lastUsedAt = Date.now();
+      // The holder passed the unlock gate against the live row, so its view of the owner is the current one.
+      existing.holding = holding;
     } else {
       this.byMemory.set(memoryId, {
         key,
+        holding,
         sessionIds: new Set([sessionId]),
         lastUsedAt: Date.now(),
       });
@@ -137,6 +163,12 @@ export class SessionKeyCache {
     if (staged) return staged;
     const entry = this.byMemory.get(memoryId);
     if (!entry) return null;
+    // #6909 (cor:sec:040:02, cor:sec:040:04): a held key of a `personal` memory is served only to its owner acting as
+    // themselves in this request (`currentKeyOwner`, published from the validated auth by `publishRequestCaller`). Any
+    // other reader the access gate admits (an App key, a run, a Worker session, an impersonator, a grantee) reads the
+    // memory as locked, and the lookup does NOT touch the idle clock, so another caller's reading never keeps the memory
+    // open. Judged before the expiry so an unserved caller learns nothing from it either. `private` is unchanged.
+    if (!this.serves(entry)) return null;
     // EXPIRE BEFORE TOUCHING (#1120 review, Codex P2). Touching first meant a
     // read after the TTL but before the next sweep returned the key AND reset
     // its clock — so a caller polling slower than the TTL and faster than the
@@ -151,6 +183,30 @@ export class SessionKeyCache {
     // being actively decrypted must never expire under its own session.
     entry.lastUsedAt = Date.now();
     return entry.key;
+  }
+
+  /**
+   * #6909: the asset sweeps' lookup (`scanPendingAssets`, `sweepAssetBytes`, `janitorAssets`, `asset/purge`), one asset at
+   * a time, outside any request. The key turns the asset's stored object path into the plain one; no plaintext content
+   * is produced. For a `personal` memory it is served without the request's caller and WITHOUT touching the idle clock,
+   * so a sweep never keeps an idle owner's key alive; for `private` it is today's lookup. Any other caller is a bypass of
+   * the owner rule: `sessionKeyServerWork6909.test.ts` scans the source and allows these four files only.
+   */
+  keyForServerWork(memoryId: string): EncryptionKey | null {
+    const entry = this.byMemory.get(memoryId);
+    if (!entry || entry.holding.memoryClass !== 'personal') return this.getByMemoryId(memoryId);
+    if (this.isExpired(entry)) {
+      this.dropEntry(memoryId, entry);
+      return null;
+    }
+    return entry.key;
+  }
+
+  /** #6909: does the current request's caller get this held key? `private`: as before; `personal`: its owner only. */
+  private serves(entry: MemoryKeyEntry): boolean {
+    if (entry.holding.memoryClass !== 'personal') return true;
+    const caller = currentKeyOwner();
+    return caller !== null && caller === entry.holding.ownerUserId;
   }
 
   /** #3496: a read preserving locked-session semantics must not borrow another session's resident key.

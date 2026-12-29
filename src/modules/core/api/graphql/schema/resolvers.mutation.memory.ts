@@ -39,6 +39,7 @@ import {
   MemoryNotFoundForShareError,
   MemoryShareGranteeMissingError,
   CrossOrgShareNotAllowedError,
+  EncryptedMemoryNotShareableError,
 } from '../../../controller/operations/createMemoryShare.js';
 import { cloneMemoryGraph } from '../../../controller/operations/cloneMemory.js';
 import { OWN_READ_REFUSAL, readsInOwnRight, requireOwnRead } from '../../../lib/auth/ownRead.js';
@@ -357,6 +358,25 @@ async function requireOwnCloneClaim(ctx: Context, client: Context['db'] | Prisma
 
 /** A memory slug a client may not supply: one that starts with a scheme or a URN type word, or holds a `::` separator. */
 const PREFIXED_OR_HIERARCHICAL_SLUG = new RegExp(`^(?:${ANY_SCHEME_PATTERN}|memory|agent|app|node|org):|::`);
+
+
+/** #6909 (cor:sec:040:02): the classes that may be encrypted. QON A supersedes D-2026-07-06-B's private-only rule. */
+const isEncryptableClass = (memoryClass: string): boolean => memoryClass === 'private' || memoryClass === 'personal';
+const ENCRYPTABLE_CLASS_REFUSAL = "Only class='private' or class='personal' memories support encryption (cor:sec:040:02).";
+
+/** #6909: no Git mirror binding is attached to an encrypted `personal` memory (it would never be cleaned). */
+const encryptedMirrorRefusal = () => new GraphQLError(
+  'An encrypted personal memory takes no Git mirror binding: the mirror would hold its content in plaintext.',
+  { extensions: { code: 'BAD_USER_INPUT', reason: 'MEMORY_ENCRYPTED' } },
+);
+
+/** #6909: a Git mirror binding, by the same columns the transfer blockers read (`resolvers.mutation.memoryTransfer.ts`). */
+export function hasGitMirrorBinding(memory: {
+  source: string | null; sourceTokenEncrypted: string | null; sourceTokenExpiresAt: Date | null; readBranch: string | null; writeBranch: string | null;
+}): boolean {
+  return memory.source !== null || memory.sourceTokenEncrypted !== null || memory.sourceTokenExpiresAt !== null ||
+    memory.readBranch !== null || memory.writeBranch !== null;
+}
 
 export const memoryMutations = {
     mergeMemories: async (
@@ -1174,6 +1194,11 @@ export const memoryMutations = {
         // concurrent attach and log creation cannot both succeed. #6153: the
         // module that holds such a memory answers, through `core`'s register.
         if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
+        // #6909 (Riana's plan condition 3): the reciprocal of encryptMemory's mirror refusal, under the same row lock, so an
+        // encryption and a binding never both succeed on a `personal` memory.
+        if ((source != null || readBranch != null || writeBranch != null) && lockedMemory.class === 'personal' && lockedMemory.isEncrypted) {
+          throw encryptedMirrorRefusal();
+        }
         if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
           // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
           // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
@@ -1861,6 +1886,8 @@ export const memoryMutations = {
         if (current.deletedAt) throw new MemoryNotFoundError(ref);
         const txCtx = withoutRequestCaches(ctx, tx);
         await concealUnreadableDenial(txCtx, id, ref, () => requireMemoryManageAccess(txCtx, current));
+        // #6909: a token is part of a mirror binding (`hasGitMirrorBinding`): none on an encrypted `personal` memory.
+        if (current.class === 'personal' && current.isEncrypted) throw encryptedMirrorRefusal();
         return tx.memory.update({
           where: { id },
           data: {
@@ -2393,18 +2420,14 @@ export const memoryMutations = {
           });
         }
       });
-      // Class gate (D-2026-07-06-B, #516 resolved): 'private' is the ONLY
-      // encryptable class — no exceptions. Tier 2.5's SECRET-mode memories are
-      // now born class='private' (resolvers.mutation.session.ts) and the anon→
-      // registered encrypted promotion lands 'private' (linkMemoryToUser), so
-      // the pre-041 'personal' grandfather is retired and the platform has ONE
-      // answer to "which classes encrypt?".
-      const classAllowed = memory.class === 'private';
-      if (!classAllowed) {
-        throw new GraphQLError(
-          "Only class='private' memories support encryption (D-2026-07-06-B).",
-          { extensions: { code: 'BAD_USER_INPUT', memoryClass: memory.class } },
-        );
+      // Class gate (cor:sec:040:02): only `private` and `personal` encrypt. #6909 part 1: Holger's QON A (2026-12-16,
+      // D-2026-12-16-R8) SUPERSEDES D-2026-07-06-B's "'private' is the ONLY encryptable class": a `personal` memory may be
+      // encrypted again. Do not restore the private-only rule from the old decision. The classes with an audience
+      // (`knowledge`, `group`, `app`, `system`) stay refused. Session start with a key and `linkMemoryToUser` still birth
+      // `private`, and the owning App's completion (`appCompletionOnly`) stays `private`-only: it finishes only what an
+      // App itself birthed encrypted.
+      if (!isEncryptableClass(memory.class)) {
+        throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: memory.class } });
       }
       // #1434: an encryption interrupted after the flip, or completed before
       // historical revisions were included, may leave plaintext rows behind.
@@ -2499,9 +2522,24 @@ export const memoryMutations = {
               });
             }
           });
-          if (current.class !== 'private') {
-            throw new GraphQLError("Only class='private' memories support encryption (D-2026-07-06-B).", {
-              extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class },
+          if (!isEncryptableClass(current.class)) {
+            throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class } });
+          }
+          // #6909 part 1 (QAMG, confirmed 2026-12-28): no share reaches an encrypted memory until the first kind of
+          // encrypted share is built. Judged under this row's FOR UPDATE, which conflicts with the FOR SHARE the share doors
+          // hold while they write, so a share and an encryption never both succeed, in either order. Any share row counts,
+          // an ended one too: its owner can renew it.
+          if (await tx.memoryShare.count({ where: { memoryId: resolvedMemoryId } }) > 0) {
+            throw new GraphQLError('Remove the shares of this memory before encrypting it: an encrypted memory is not shared yet.', {
+              extensions: { code: 'MEMORY_HAS_SHARES' },
+            });
+          }
+          // #6909 (Riana's plan review, P2-4 and condition 3): a Git mirror keeps the plaintext it already pushed, and every
+          // Git path refuses an encrypted memory, so nothing would ever remove it. A `personal` memory is not encrypted
+          // while it has a mirror binding; judged under this lock, which the binding's writer (`updateMemory`) also takes.
+          if (current.class === 'personal' && hasGitMirrorBinding(current)) {
+            throw new GraphQLError('Remove the Git mirror binding of this memory before encrypting it: the mirror keeps what it already pushed.', {
+              extensions: { code: 'MEMORY_HAS_GIT_MIRROR' },
             });
           }
           // #1641 §5.4 (Q5) — reciprocal to createQuestionLog's refusal: a
@@ -2541,7 +2579,7 @@ export const memoryMutations = {
             throw new GraphQLError('Only the memory owner may encrypt it.', { extensions: { code: 'FORBIDDEN' } });
           }
         });
-        if (!current || current.class !== 'private' || !current.isEncrypted || !current.keyVerifier ||
+        if (!current || !isEncryptableClass(current.class) || !current.isEncrypted || !current.keyVerifier ||
             !verifyDataKey(current.keyVerifier, key)) {
           throw new GraphQLError('Memory encryption state changed; retry with its current key.', {
             extensions: { code: 'BAD_UNLOCK_INPUT', memoryId: resolvedMemoryId },
@@ -2825,6 +2863,7 @@ export const memoryMutations = {
       } catch (e: unknown) {
         if (
           e instanceof InvalidMemoryClassForShareError ||
+          e instanceof EncryptedMemoryNotShareableError ||
           e instanceof MemoryNotFoundForShareError ||
           e instanceof MemoryShareGranteeMissingError ||
           e instanceof CrossOrgShareNotAllowedError
@@ -2998,7 +3037,7 @@ export const memoryMutations = {
         return { memoryShare };
       } catch (e: unknown) {
         if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
-        if (e instanceof MemoryShareNotFoundError) {
+        if (e instanceof MemoryShareNotFoundError || e instanceof EncryptedMemoryNotShareableError) {
           throw new GraphQLError(e.message, {
             extensions: { code: e.name },
           });

@@ -47,7 +47,7 @@ beforeEach(async () => {
       revisionContentHash: revisionStateHashRefreshMarker(),
     } as never,
   });
-  sessionKeyCache.set('m3727', memory.id, key);
+  sessionKeyCache.set('m3727', memory.id, key, { memoryClass: 'private' });
 });
 afterEach(() => sessionKeyCache.clear());
 

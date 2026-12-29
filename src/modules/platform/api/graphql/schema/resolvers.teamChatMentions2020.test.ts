@@ -216,7 +216,7 @@ describe('the gates the read had stay as they were', () => {
 describe('an encrypted team chat', () => {
   async function encrypt(): Promise<void> {
     const key = generateDataKey();
-    sessionKeyCache.set('mr-2020', memory.id, key);
+    sessionKeyCache.set('mr-2020', memory.id, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
     for (const m of await db.node.findMany({ where: { memoryId: memory.id, nodeType: 'chat-message' } })) {
       const enc = encryptNodeFieldsWithKey({ content: m.content ?? null, data: (m.data ?? null) as unknown }, key);
@@ -393,7 +393,7 @@ describe('S3 filter audience and transport boundaries', () => {
     });
     async function sealStampHistory(target: { id: string } = memory, cacheSessionId = 'mr-2595') {
       const key = generateDataKey();
-      sessionKeyCache.set(cacheSessionId, target.id, key);
+      sessionKeyCache.set(cacheSessionId, target.id, key, { memoryClass: 'private' });
       await db.memory.update({where: {id: target.id}, data: {isEncrypted: true}});
       for (const row of await db.node.findMany({where: {memoryId: target.id, nodeType: 'chat-message'}})) {
         const sealed = encryptNodeFieldsWithKey({content: row.content, data: row.data}, key);

@@ -45,7 +45,7 @@ it('myChats and myChatsPage keep order and counter values after alternating post
 it.each([false, true])('encrypted chat without a key reads 0/null and does not fail its page, seeded=%s', async (seeded) => {
     const r = await root('chats:encrypted', 40);
     const key = generateDataKey();
-    sessionKeyCache.set('s', memoryId, key);
+    sessionKeyCache.set('s', memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
     await db.node.update({ where: { id: r.id }, data: encryptNodeFields({ data: { messageCount: 40, lastMessageAt: '2026-01-01T00:00:00Z' } }, { id: memoryId, isEncrypted: true }) });
     if (seeded)

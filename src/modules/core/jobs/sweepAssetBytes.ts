@@ -146,7 +146,7 @@ export async function sweepAssetBytes(
     outcome.examined += 1;
 
     const sessionKey = asset.memory?.isEncrypted
-      ? sessionKeyCache.getByMemoryId(asset.memory.id)
+      ? sessionKeyCache.keyForServerWork(asset.memory.id)
       : null;
     let plainStorageKey: string;
     try {

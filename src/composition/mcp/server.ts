@@ -21,7 +21,8 @@ import {
   parseUrnV2,
   composeUrnV2,
 } from '../../shared/lib/urn.js';
-import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { currentActorAmbiguity, publishActor, publishKeyOwner, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.js';
 import { installToolServing } from './toolServing.js';
 import {
   ACTOR_NEUTRAL_TOOLS,
@@ -626,7 +627,11 @@ export function createMcpServerInstance(
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
           // #9074: a session this read names in its own `session` argument decides for the call, when the caller holds it.
           const namedRead = !addsSession && shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
-          await attachCallSessionApp(typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null);
+          const namedReadSession = typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null;
+          await attachCallSessionApp(namedReadSession);
+          // #6909: a read that names a session acts in it, not as the person: it is served no held personal key (fail closed;
+          // the request layer published the caller, `bindPresentedSession`).
+          if (namedReadSession) publishKeyOwner(null);
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -685,7 +690,8 @@ export function createMcpServerInstance(
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
-          publishUser(auth.userId ?? null);
+          // #6909: with it, the caller a held personal key may be served to (none for a bound or refused session).
+          publishRequestCaller(auth);
           input = await canonicalSessionArgument(input, argumentName);
           const named = (input as Record<string, unknown> | undefined)?.[argumentName];
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
@@ -701,6 +707,8 @@ export function createMcpServerInstance(
           let boundByArgument = false;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; boundByArgument = true; });
           if (refusal) return refusal;
+          // #6909: a call bound to a session by its own argument acts in that session, not as the person: no personal key.
+          if (boundByArgument) publishKeyOwner(null);
           // #7757 (ruling QVC, "refuse with a typed error"): a write whose session HEADER names no resolvable session is
           // refused, never credited to nobody. A session named in the call's own argument that resolves answers for the
           // call. The one tool exempted HERE is `amalit_end_session` (its late-metrics path for an ended session). Reads,

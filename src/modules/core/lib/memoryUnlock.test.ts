@@ -212,7 +212,7 @@ describe('stageRequestMemoryKeys', () => {
   });
 
   it('session-lived keys in the global cache still resolve outside any request scope', () => {
-    sessionKeyCache.set('sess-1', memoryId, key);
+    sessionKeyCache.set('sess-1', memoryId, key, { memoryClass: 'private' });
     expect(sessionKeyCache.getByMemoryId(memoryId)?.raw.equals(key.raw)).toBe(true);
     sessionKeyCache.evict('sess-1');
     expect(sessionKeyCache.getByMemoryId(memoryId)).toBeNull();
