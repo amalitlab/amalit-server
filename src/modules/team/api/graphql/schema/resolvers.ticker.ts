@@ -288,8 +288,9 @@ async function checkChannels(ctx: Context, refs: unknown): Promise<string[]> {
   // an id and a URN. The ticker stores the resolved ids, so the column is unchanged.
   const resolved = await Promise.all(uniqueRefs.map((r) => resolveChannelRefId(ctx.db, r)));
   const unique = [...new Set(resolved.filter((id): id is string => id !== null))];
+  // #8890: a team Channel only; a chatbot chat is the same single refusal (no oracle).
   const rows = await ctx.db.channel.findMany({
-    where: { id: { in: unique }, deletedAt: null },
+    where: { id: { in: unique }, deletedAt: null, kind: 'CHAT' },
     select: { id: true, memoryId: true },
   });
   const accessible = await getAccessibleMemoryIds(ctx);

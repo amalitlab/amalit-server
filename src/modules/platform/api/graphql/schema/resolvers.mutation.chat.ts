@@ -3,6 +3,7 @@ import { personalOrgAgentLicenseHolds, personalOrgAgentServeAllowed } from '../.
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { ENGINE_KEYS, engineState, readTurnNames } from '../../../lib/chatRootEngineState.js';
+import { channelOfChatRoot, openChatChannel, seatedWorkerId } from '../../../lib/chatChannel.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { assertAuthoring, attestedAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
@@ -1183,6 +1184,23 @@ export const chatMutations = {
                 createdBy: txCtx.userId ?? null,
               },
             });
+            // #8890 (#6382 C6a, plan 5.2): the chat is a Channel, opened with its root (cor:dmo:090:01), with its members:
+            // the person it is started for (none for a visitor with no account, Q14) and the seated Worker, the Agent's
+            // first non-retired Worker in the chat's App, which carries the chat's script state (B1: the engine row above
+            // is its twin until C8). An installed Agent always has one (W3 to W5). A pair with none (data the Worker
+            // reconcile has not reached) still starts: membership grants nothing before C5 (#8889), which decides whether a
+            // seat is required to take a turn; the gap is logged, and the chat's state stays on the engine row.
+            const seatedWorker = chatAppId ? await seatedWorkerId(tx, resolvedAgentId, chatAppId) : null;
+            if (chatAppId && !seatedWorker) {
+              console.error('[chat-start] the Agent has no Worker in the chat\'s App; the chat seats none', { agentId: resolvedAgentId, appId: chatAppId });
+            }
+            await openChatChannel(tx, {
+              rootId: chatNodeId, memoryId: targetMemoryId, loc: chatLoc, createdBy: txCtx.userId ?? null, lastSeq: 0,
+              personUserId: effectiveUserId !== 'anonymous' ? effectiveUserId : null,
+              workerId: seatedWorker,
+              scriptState: storedState.data as InputJsonValue,
+              addedBy: txCtx.userId ?? null,
+            });
             return { chatId: chatLoc, systemMessage: chatServed.text + '\n\n' + systemMessage, tools, conversationName: convName, stageName: firstStage };
 
           });
@@ -2184,7 +2202,8 @@ export const chatMutations = {
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
       // #3501/0208: no-op is checked under the same root lock, before any maintenance.
       await inTx(async tx => {
-        await lockPathForCreateUnder(tx, chatNode.memoryId, `${chatNode.loc}:messages`);
+        // #8890: the chat's own Channel is this surface's; no other Channel on the path is.
+        await lockPathForCreateUnder(tx, chatNode.memoryId, `${chatNode.loc}:messages`, { ownsChannelRoot: chatNode.id });
         await tx.$queryRaw`SELECT id FROM nodes WHERE id=${chatNode.id} FOR UPDATE`;
         const locked = await tx.node.findUniqueOrThrow({ where: { id: chatNode.id } });
         if (locked.memoryId !== chatNode.memoryId || locked.loc !== chatNode.loc) throw new GraphQLError('Chat authority changed.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
@@ -2261,12 +2280,19 @@ export const chatMutations = {
         // deleted. Checked before the general governed-kind gate below, which
         // also refuses it, so the caller gets the specific reason.
         await refuseQuestionFamily(tx, scope, 'deleteChat');
-        await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding');
+        // #8890 (#6382 C6a): the chat's own Channel is deleted with it, so its address does not refuse its own rows; any
+        // other Channel still does. The gate (the host memory's write access, above) is unchanged.
+        const own = await channelOfChatRoot(tx, chatNode.id);
+        await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding', own ? { movingChannelId: own.id } : {});
+        // A turn in flight holds the chat-root lock; the delete waits for it, and a later turn finds the Channel deleted.
+        await lockPathForCreateUnder(tx, chatNode.memoryId, messages, { ownsChannelRoot: chatNode.id, op: 'delete' });
 
+        const at = new Date();
         await tx.node.updateMany({
           where: { id: { in: scope }, deletedAt: null },
-          data: { deletedAt: new Date(), deletedBy: ctx.userId },
+          data: { deletedAt: at, deletedBy: ctx.userId },
         });
+        if (own) await tx.channel.updateMany({ where: { id: own.id, deletedAt: null }, data: { deletedAt: at, deletedBy: ctx.userId } });
       });
       return true;
     },

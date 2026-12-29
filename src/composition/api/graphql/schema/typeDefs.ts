@@ -145,9 +145,10 @@ const restTypeDefs = `#graphql
 
   # ── Spec 049 Phase 4 — Channels (D-2026-09-13-006) ──
 
-  "What kind of feed a Channel is. CHAT today; BLOCKERS / TASKS when built."
+  "What kind of feed a Channel is. CHAT is a team channel; AGENT_CHAT a chatbot chat (#8890), which the team-channel surface never returns."
   enum ChannelKind {
     CHAT
+    AGENT_CHAT
   }
 
   """
