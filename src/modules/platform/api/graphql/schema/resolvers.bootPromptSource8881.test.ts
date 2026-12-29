@@ -25,6 +25,7 @@ import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { lockInstallWorkers, reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { writeAppPointerToWorkers } from '../../../lib/bootPrompt/appPointer.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
@@ -212,10 +213,18 @@ describe('#8881 the App-level pointer lives on the Workers', () => {
 
   it('a retired Worker\'s pointer is never served to a Worker-less chat', async () => {
     const iris = await worker('Iris', 10);
-    await worker('Otto', 5);
-    const appNode = await appCompile();
-    await db.worker.update({ where: { id: iris }, data: { retiredAt: new Date(), retiredReason: 'MANUAL', bootPromptNodeId: agentNodeId, bootPromptUrn: 'x', bootPromptSource: 'APP' } as never });
-    expect(await chat()).toMatchObject({ compiledNodeId: appNode });
+    const otto = await worker('Otto', 5);
+    const first = await appCompile();
+    // Iris is retired holding an APP pointer (written by the App-level compile, so the trigger leaves its source APP), then the
+    // App changes its pointer: only the non-retired Otto takes it. Iris, the oldest, still holds the first one with source APP, so
+    // only the serve's `retiredAt` filter keeps it from being read (#9243 item 3; a plain update would have turned it OWN).
+    await db.worker.update({ where: { id: iris }, data: { retiredAt: new Date(), retiredReason: 'MANUAL' } });
+    expect(await pointerOf(iris)).toEqual({ node: first, source: 'APP' });
+    const second = await compiledInInstall('boot:app:second', 'SECOND text');
+    await setApp(second);
+    expect(await pointerOf(otto)).toEqual({ node: second, source: 'APP' });
+    expect(await pointerOf(iris)).toEqual({ node: first, source: 'APP' });
+    expect(await chat()).toMatchObject({ compiledNodeId: second });
   });
 
   it('a bound Worker with no pointer of its own is served the App\'s pointer; one with its own is served its own', async () => {
@@ -465,5 +474,35 @@ describe('#8881 the App-level write takes the pair\'s locks in the bind\'s order
     await moving;
     expect(await pointerOf(mover)).toEqual({ node: second, source: 'APP' });
     expect(first).not.toBe(second);
+  });
+});
+
+describe('#9243 the App-level writer mark (hadron.boot_prompt_app_write)', () => {
+  const pair = () => ({ appId, agentId: agent.id });
+
+  it('is cleared after the write: a raw pointer change later in the same transaction reads OWN', async () => {
+    const iris = await worker('Iris', 10);
+    const first = await compiledInInstall('boot:app:first', 'FIRST text');
+    const other = await compiledInInstall('boot:app:other', 'OTHER text');
+    await db.$transaction(async (tx) => {
+      expect(await writeAppPointerToWorkers(tx, pair().appId, pair().agentId, { bootPromptNodeId: first, bootPromptUrn: 'x' })).toBe(1);
+      // A later write that is not the App-level writer's (the previous image's `setWorkerBootPrompt` shape): the mark must be off.
+      await tx.worker.update({ where: { id: iris }, data: { bootPromptNodeId: other, bootPromptUrn: 'y' } });
+    });
+    expect(await pointerOf(iris)).toEqual({ node: other, source: 'OWN' });
+  });
+
+  it('is kept when the write fails: the real error reaches the caller, not 25P02', async () => {
+    await worker('Iris', 10);
+    const first = await compiledInInstall('boot:app:first', 'FIRST text');
+    let error: unknown;
+    await db.$transaction(async (tx) => {
+      // A trigger that makes the next update of a Worker fail, inside this transaction only (the failure rolls the DDL back too).
+      await tx.$executeRawUnsafe(`CREATE FUNCTION zz_fail_9243() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'boom 9243'; END $$`);
+      await tx.$executeRawUnsafe('CREATE TRIGGER zz_fail_9243 BEFORE UPDATE ON workers FOR EACH ROW EXECUTE FUNCTION zz_fail_9243()');
+      await writeAppPointerToWorkers(tx, appId, agent.id, { bootPromptNodeId: first, bootPromptUrn: 'x' });
+    }).catch((e: unknown) => { error = e; });
+    expect(String((error as Error)?.message)).toContain('boom 9243');
+    expect(String((error as Error)?.message)).not.toContain('25P02');
   });
 });

@@ -36,6 +36,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { assertRequiredNeedsFilled } from '../../shared/lib/needs.js';
 import { assertProductionAddresses } from '../../shared/lib/ownAddresses.js';
+import { activeRegistryConfig, assertProductionRegistryConfig } from '../../shared/lib/registryConfig.js';
 import { publishUser } from '../../shared/lib/requestActor.js';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { slowRequestMs } from '../../shared/lib/telemetry/requestLine.js';
@@ -100,6 +101,11 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   // `proj`'s event keys): #421, #7110, then every required slot filled (#6153, D2).
   assertProductionSigningSecret();
   assertProductionAddresses();
+  // amalit-server#8921: this server has no `fed` and stays an island, and still refuses a half-set configuration.
+  assertProductionRegistryConfig();
+  if (activeRegistryConfig()) {
+    console.warn('registry.config_ignored: the REGISTRY_* settings are set, but the memory-only server has no registry support and runs as an island.');
+  }
   assertRequiredNeedsFilled();
   const app = express();
   await applyTrustProxy(app);

@@ -320,6 +320,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   resend_senders: 'none',
   agent_webhooks: 'none',
   webfetch_poll_bindings: 'none',
+  trigger_detachments: 'none', // names triggers, which this tool drops (agent_webhooks, webfetch_poll_bindings)
   webfetch_event_receipts: 'none',
   git_mirror_obligations: 'none',
 

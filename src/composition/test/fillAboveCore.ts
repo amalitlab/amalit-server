@@ -15,6 +15,7 @@ import { fillTeamForTests } from '../../modules/team/test/fill.js';
 import { fillBillingForTests } from '../../modules/billing/test/fill.js';
 import { fillChatbotForTests } from '../../modules/chatbot/test/fill.js';
 import { fillAnalyticsForTests } from '../../modules/analytics/test/fill.js';
+import { fillFedForTests } from '../../modules/fed/test/fill.js';
 import { fillGhForTests } from '../../tools/gh/test/fill.js';
 import { fillCompositionForTests } from './fillComposition.js';
 
@@ -34,6 +35,9 @@ fillChatbotForTests();
 fillAnalyticsForTests();
 // `tools/gh`'s own fillers next, in `tools/gh/test/fill.ts`: it provides `core`'s `nodesMoved` and `memoryGitFields`.
 fillGhForTests();
+
+// `fed`'s own fillers, in `fed/test/fill.ts`: it provides `auth`'s registry slots.
+fillFedForTests();
 
 // The composition's own fillers last, in `fillComposition.ts`: the slots no module's fill file can hold (#8153).
 fillCompositionForTests();

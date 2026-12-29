@@ -460,6 +460,10 @@ describe('#8912: refusals', () => {
     expect(refused).toBeDefined();
     expect(Number(refused!.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(await refused!.text()).toBe('');
+    // Another caller is unaffected: judged on its own principal, not on how much of the ADDRESS's 120 a minute this file's
+    // earlier calls (and a loaded shard's slow ones, which can straddle a window edge) have already spent. The address
+    // limit is cleared first so the half is deterministic; the address limit itself is pinned in the next test.
+    await resetGraphViewAddressLimit();
     expect((await get(route(otherMemoryId), outsider)).status).toBe(200);
   });
 
