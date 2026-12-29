@@ -14,7 +14,8 @@
  * not fit the database (`--apply` once the organization holds the current root, `--resume` before); 4 the run finished
  * but skipped nodes or edges written meanwhile. After a stopped run or exit 4, take a FRESH dry run and pass it to
  * `--resume`: the old one's counts and digest no longer match. A rerun with nothing left writes nothing. Rollback is the
- * snapshot taken just before the apply: there is no `--reverse`.
+ * snapshot taken just before the apply: there is no `--reverse`. A node or edge whose JSON would not survive the write
+ * (a number beyond double precision) is left out of the move and listed in the report's `lossyJson`, for a hand step.
  *
  * Each step on a production database (the dry run, the snapshot, the apply, the probes) needs its own register row.
  * Nothing here is a grant.
@@ -28,6 +29,7 @@ import {
 } from './moveOrgRoot.js';
 
 const SAMPLE = 3;
+const LOSSY_JSON_NOTE = 'A node or edge in lossyJson holds JSON that would change if read and written back (a number beyond double precision). The move leaves it as written: rewrite its former-root URNs by hand.';
 const SIGNED_NOTE = 'A signature on a rewritten node reads EARLIER and its open signing requests end stale. Only the signer can make it current again, by signing anew.';
 
 function report(plan: Plan) {
@@ -55,6 +57,8 @@ function report(plan: Plan) {
     preRenameScheme: plan.preRenameScheme,
     residue: plan.nodes.filter((n) => n.residue).map((n) => ({ id: n.id, loc: n.loc })),
     residueColumns: plan.residueColumns,
+    lossyJson: plan.lossyJson,
+    lossyJsonNote: LOSSY_JSON_NOTE,
     nodeSample: plan.nodes.slice(0, SAMPLE).map((n) => ({ id: n.id, loc: n.loc, name: n.set.name, abstract: n.set.abstract })),
   };
 }

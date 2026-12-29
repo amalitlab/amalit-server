@@ -71,6 +71,13 @@ const URN_COLUMNS: ReadonlyArray<{ table: string; column: string; identity: bool
 /** A SQL `ILIKE` pattern that finds any former root (the matcher decides what is a token). */
 const likeAny = (): Prisma.Sql => Prisma.join([...FORMER_ORG_ROOTS.keys()].map((r) => Prisma.sql`${`%${r}%`}`), ', ');
 
+/**
+ * A JSON value as the text of a `jsonb` parameter. The driver reads a stored JSON `null` and an SQL NULL alike, as a JS
+ * `null`, so `null` is sent as the JSON `null`; a write keeps an SQL NULL column NULL by checking the column itself
+ * (nodes) or the stored text the plan read (edges), never the JS value (BLIND and LOCAL on amalit-server#9448).
+ */
+const jsonValue = (v: unknown): string => JSON.stringify(v ?? null);
+
 /** Every string in a JSON value rewritten; `rewrites` adds up the URNs rewritten. */
 export function rewriteJson(value: unknown, bareSlugs: ReadonlySet<string>): { value: unknown; rewrites: number } {
   if (typeof value === 'string') {
@@ -157,8 +164,16 @@ export interface Plan {
   moves: Array<{ from: string; to: string; organizationId: string | null; principalTaken: boolean }>;
   columns: Array<{ table: string; column: string; changes: Array<{ from: string; to: string; rows: number }> }>;
   nodes: NodeRewrite[];
-  /** `before`: the values the plan read; the apply writes an edge only while it still holds them. */
-  edges: Array<{ id: string; memoryId: string; rewrites: number; data: unknown; condition: unknown; before: { data: unknown; condition: unknown } }>;
+  /**
+   * `before`: the stored text (`::text`) of each column as the plan read it, SQL NULL as `null`; the apply writes an edge
+   * only while its columns still hold that text, so a JSON `null` and an SQL NULL stay apart.
+   */
+  edges: Array<{ id: string; memoryId: string; rewrites: number; data: unknown; condition: unknown; before: { data: string | null; condition: string | null } }>;
+  /**
+   * Rows whose JSON does not survive being read and written back (a number beyond double precision): set aside, never
+   * written, so the move rounds nothing. Each is a hand step (BLIND, LOCAL and SECURITY on amalit-server#9448).
+   */
+  lossyJson: Array<{ table: 'nodes' | 'edges'; id: string; memoryId: string; loc: string }>;
   /** Encrypted memories, every one: the server holds no key outside a user's session, so none is read or written. */
   skippedEncrypted: Array<{ memoryId: string; urn: string; nodes: number; edges: number }>;
   signed: Array<{ nodeId: string; loc: string; signers: string[]; openRequests: string[] }>;
@@ -190,6 +205,7 @@ export function countsOf(plan: Plan): Record<string, number> {
     edges: plan.edges.length,
     signedNodes: plan.signed.length,
     skippedEncryptedNodes: plan.skippedEncrypted.reduce((a, s) => a + s.nodes, 0),
+    lossyJson: plan.lossyJson.length,
   };
   for (const c of plan.columns) counts[`${c.table}.${c.column}`] = c.changes.reduce((a, ch) => a + ch.rows, 0);
   return counts;
@@ -208,6 +224,7 @@ export function digestOf(plan: Plan): string {
     columns: plan.columns.map((c) => [c.table, c.column, [...c.changes].sort((a, b) => a.from.localeCompare(b.from)).map((ch) => [ch.from, ch.to, ch.rows])]),
     nodes: [...plan.nodes].sort((a, b) => a.id.localeCompare(b.id)).map((n) => [n.id, n.revSeq, sha256(n.set)]),
     edges: [...plan.edges].sort((a, b) => a.id.localeCompare(b.id)).map((e) => [e.id, sha256([e.before, e.data, e.condition])]),
+    lossyJson: plan.lossyJson.map((r) => [r.table, r.id]).sort(),
   };
   return sha256(writeSet).slice(0, 16);
 }
@@ -252,7 +269,7 @@ const REWRITTEN_COLUMNS = new Set([
 export async function planMove(db: Db, { pageSize = MAX_BIND, residue = false }: { pageSize?: number; residue?: boolean } = {}): Promise<Plan> {
   const plan: Plan = {
     phase: 'resume', moves: [], columns: [], nodes: [], edges: [], skippedEncrypted: [], signed: [], pins: [], gitSynced: [],
-    preRenameScheme: [], residueColumns: [], collisions: [],
+    preRenameScheme: [], residueColumns: [], collisions: [], lossyJson: [],
   };
 
   for (const { from, to } of MOVES) {
@@ -334,6 +351,7 @@ export async function planMove(db: Db, { pageSize = MAX_BIND, residue = false }:
     SELECT DISTINCT n.memory_id FROM nodes n JOIN memories m ON m.id = n.memory_id WHERE NOT m.is_encrypted AND ${nodeMatch}
     ORDER BY n.memory_id`;
   const rewritten: NodeRewrite[] = [];
+  const readJson = new Map<string, { properties: unknown; data: unknown }>();
   for (const { memory_id: memoryId } of nodeMemories) {
     let after = '';
     for (;;) {
@@ -344,25 +362,56 @@ export async function planMove(db: Db, { pageSize = MAX_BIND, residue = false }:
         ORDER BY n.id LIMIT ${pageSize}`;
       for (const n of page) {
         const r = rewriteNode(n, bareSlugs, bootPromptIds);
-        if (r !== null) rewritten.push(r);
+        if (r === null) continue;
+        rewritten.push(r);
+        readJson.set(n.id, { properties: n.properties, data: n.data });
       }
       if (page.length < pageSize) break;
       after = page[page.length - 1]!.id;
     }
   }
+  // A node whose JSON, as read, is no longer equal to what is stored would be written back changed: set it aside.
+  const lossyNodes = new Set<string>();
+  for (const page of chunked(rewritten, pageSize)) {
+    const ids = page.map((n) => n.id);
+    const props = page.map((n) => jsonValue(readJson.get(n.id)!.properties));
+    const datas = page.map((n) => jsonValue(readJson.get(n.id)!.data));
+    const rows = await db.$queryRaw<{ id: string }[]>`
+      SELECT n.id FROM nodes n JOIN unnest(${ids}::text[], ${props}::text[], ${datas}::text[]) AS r(id, properties, data) ON r.id = n.id
+      WHERE coalesce(n.properties, 'null'::jsonb) <> r.properties::jsonb OR coalesce(n.data, 'null'::jsonb) <> r.data::jsonb`;
+    for (const row of rows) lossyNodes.add(row.id);
+  }
+  for (const n of rewritten) if (lossyNodes.has(n.id)) plan.lossyJson.push({ table: 'nodes', id: n.id, memoryId: n.memoryId, loc: n.loc });
   // Boot prompt nodes first: Holger re-approves them first.
-  plan.nodes = rewritten.sort((a, b) => Number(b.bootPrompt) - Number(a.bootPrompt));
+  plan.nodes = rewritten.filter((n) => !lossyNodes.has(n.id)).sort((a, b) => Number(b.bootPrompt) - Number(a.bootPrompt));
 
-  const edges = await db.$queryRaw<{ id: string; memory_id: string; data: unknown; condition: unknown }[]>`
-    SELECT e.id, e.memory_id, e.data, e.condition FROM edges e JOIN memories m ON m.id = e.memory_id
+  const edges = await db.$queryRaw<{ id: string; memory_id: string; loc: string; data: unknown; condition: unknown; data_text: string | null; condition_text: string | null }[]>`
+    SELECT e.id, e.memory_id, e.loc, e.data, e.condition, e.data::text AS data_text, e.condition::text AS condition_text
+    FROM edges e JOIN memories m ON m.id = e.memory_id
     WHERE NOT m.is_encrypted AND (coalesce(e.data::text, '') ILIKE ANY (ARRAY[${likeAny()}]) OR coalesce(e.condition::text, '') ILIKE ANY (ARRAY[${likeAny()}]))
     ORDER BY e.id`;
+  const edgeRows = new Map(edges.map((e) => [e.id, e]));
+  const rewrittenEdges: Plan['edges'] = [];
   for (const e of edges) {
     const d = rewriteJson(e.data, bareSlugs);
     const c = rewriteJson(e.condition, bareSlugs);
     if (d.rewrites + c.rewrites > 0) {
-      plan.edges.push({ id: e.id, memoryId: e.memory_id, rewrites: d.rewrites + c.rewrites, data: d.value, condition: c.value, before: { data: e.data, condition: e.condition } });
+      rewrittenEdges.push({ id: e.id, memoryId: e.memory_id, rewrites: d.rewrites + c.rewrites, data: d.value, condition: c.value, before: { data: e.data_text, condition: e.condition_text } });
     }
+  }
+  const lossyEdges = new Set<string>();
+  for (const page of chunked(rewrittenEdges, pageSize)) {
+    const ids = page.map((e) => e.id);
+    const datas = page.map((e) => jsonValue(edgeRows.get(e.id)!.data));
+    const conditions = page.map((e) => jsonValue(edgeRows.get(e.id)!.condition));
+    const rows = await db.$queryRaw<{ id: string }[]>`
+      SELECT e.id FROM edges e JOIN unnest(${ids}::text[], ${datas}::text[], ${conditions}::text[]) AS r(id, data, condition) ON r.id = e.id
+      WHERE coalesce(e.data, 'null'::jsonb) <> r.data::jsonb OR coalesce(e.condition, 'null'::jsonb) <> r.condition::jsonb`;
+    for (const row of rows) lossyEdges.add(row.id);
+  }
+  for (const e of rewrittenEdges) {
+    if (lossyEdges.has(e.id)) plan.lossyJson.push({ table: 'edges', id: e.id, memoryId: e.memoryId, loc: edgeRows.get(e.id)!.loc });
+    else plan.edges.push(e);
   }
 
   const changing = plan.nodes.filter((n) => n.hashedFieldsChange).map((n) => n.id);
@@ -510,8 +559,8 @@ export async function applyMove(
           const s = n.set;
           const written = await tx.$executeRaw`
             UPDATE nodes SET name = ${s.name}, abstract = ${s.abstract}, content = ${s.content}, description = ${s.description},
-              tags = ${s.tags}, properties = ${s.properties === null ? null : JSON.stringify(s.properties)}::jsonb,
-              data = ${s.data === null ? null : JSON.stringify(s.data)}::jsonb, abstract_origin_hash = ${s.abstractOriginHash},
+              tags = ${s.tags}, properties = CASE WHEN properties IS NULL THEN NULL ELSE ${jsonValue(s.properties)}::jsonb END,
+              data = CASE WHEN data IS NULL THEN NULL ELSE ${jsonValue(s.data)}::jsonb END, abstract_origin_hash = ${s.abstractOriginHash},
               rev_seq = rev_seq + 1, revision_content_hash = 'refresh', updated_at = now()
             WHERE id = ${n.id} AND rev_seq = ${n.revSeq}`;
           if (written === 1) result.nodesWritten += 1;
@@ -521,11 +570,11 @@ export async function applyMove(
       await interrupt?.('nodes');
     }
   }
-  const json = (v: unknown) => (v === null || v === undefined ? null : JSON.stringify(v));
   for (const e of plan.edges) {
     const written = await db.$executeRaw`
-      UPDATE edges SET data = ${json(e.data)}::jsonb, condition = ${json(e.condition)}::jsonb
-      WHERE id = ${e.id} AND data IS NOT DISTINCT FROM ${json(e.before.data)}::jsonb AND condition IS NOT DISTINCT FROM ${json(e.before.condition)}::jsonb`;
+      UPDATE edges SET data = ${e.before.data === null ? null : jsonValue(e.data)}::jsonb,
+        condition = ${e.before.condition === null ? null : jsonValue(e.condition)}::jsonb
+      WHERE id = ${e.id} AND data::text IS NOT DISTINCT FROM ${e.before.data} AND condition::text IS NOT DISTINCT FROM ${e.before.condition}`;
     if (written === 1) result.edgesWritten += 1;
     else result.edgesSkipped += 1;
   }

@@ -327,6 +327,39 @@ describe('#8229 move-org-root', { timeout: 60_000 }, () => {
     expect((await db.edge.findUniqueOrThrow({ where: { id: ids.edge }, select: { data: true } })).data).toEqual({ see: `hrn:node:${NEW}:${ids.slug}:notes:signed` });
   });
 
+  // BLIND P3 on amalit-server#9448: the driver reads a JSON null and an SQL NULL alike. An edge holding a JSON null
+  // beside a token is still written (not skipped by every run), and each column keeps the null it held.
+  it('a JSON null and an SQL NULL are both kept, and an edge holding a JSON null is written', async () => {
+    await db.$executeRaw`UPDATE edges SET condition = 'null'::jsonb WHERE id = ${ids.edge}`;
+    await db.$executeRaw`UPDATE nodes SET properties = 'null'::jsonb, data = NULL WHERE id = ${ids.plain}`;
+    const done = await run('apply');
+    expect(done).toMatchObject({ edgesWritten: 1, edgesSkipped: 0, nodesSkipped: 0 });
+    const [edge] = await db.$queryRaw<{ data: unknown; condition: string | null }[]>`SELECT data, condition::text AS condition FROM edges WHERE id = ${ids.edge}`;
+    expect(edge).toEqual({ data: { see: `hrn:node:${NEW}:${ids.slug}:notes:signed` }, condition: 'null' });
+    const [node] = await db.$queryRaw<{ properties: string | null; data: string | null; content: string }[]>`
+      SELECT properties::text AS properties, data::text AS data, content FROM nodes WHERE id = ${ids.plain}`;
+    expect(node).toMatchObject({ properties: 'null', data: null });
+    expect(node!.content).toContain(`hrn:node:${NEW}:${ids.slug}:notes:signed`);
+  });
+
+  // SECURITY P3 and LOCAL F1 on amalit-server#9448: JSON that a read and write would change (a number beyond double
+  // precision) is set aside and listed, never rounded and never retried forever.
+  it('a node or edge whose JSON would not survive the write is listed and left as written', async () => {
+    const big = '12345678901234567890';
+    await db.$executeRawUnsafe(`UPDATE edges SET data = jsonb_set(data, '{n}', '${big}'::jsonb) WHERE id = $1`, ids.edge);
+    await db.$executeRawUnsafe(`UPDATE nodes SET properties = '{"n": ${big}}'::jsonb WHERE id = $1`, ids.plain);
+    const plan = await planMove(db);
+    expect(plan.lossyJson.map((r) => [r.table, r.id]).sort()).toEqual([['edges', ids.edge], ['nodes', ids.plain]].sort());
+    expect(plan.edges).toEqual([]);
+    expect(plan.nodes.map((n) => n.id)).not.toContain(ids.plain);
+    const before = await db.$queryRaw<{ t: string }[]>`SELECT data::text AS t FROM edges WHERE id = ${ids.edge}
+      UNION ALL SELECT properties::text || content FROM nodes WHERE id = ${ids.plain}`;
+    const done = await run('apply');
+    expect(done).toMatchObject({ edgesWritten: 0, edgesSkipped: 0, nodesSkipped: 0 });
+    expect(await db.$queryRaw`SELECT data::text AS t FROM edges WHERE id = ${ids.edge}
+      UNION ALL SELECT properties::text || content FROM nodes WHERE id = ${ids.plain}`).toEqual(before);
+  });
+
   // #8290 item 13: every other text or JSON column that still holds the former root is listed.
   it('the dry run lists residue outside the rewritten columns', async () => {
     await db.$executeRaw`UPDATE agents SET description = ${`Was ${OLD}`} WHERE id = ${ids.agent}`;

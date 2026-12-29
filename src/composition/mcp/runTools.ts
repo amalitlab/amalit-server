@@ -34,6 +34,19 @@ import { edgeRunOrder } from '../../modules/core/lib/edgeOrder.js';
 import { Prisma } from '../../generated/prisma/index.js';
 import { refusalText } from '../../shared/lib/refEcho.js';
 import { memoizedMemoryUrnLookup, nodeUrn, resolveReadableMemoryByUrn } from '../../modules/core/mcp/urnResolution.js';
+/**
+ * #8290 item 11: a run-task hint with a former root, in the current form, with the whitespace around it kept. The lead
+ * and trail are taken off by length (`trimStart`/`trimEnd`), never by a regex: an anchored lazy pattern backtracks
+ * quadratically on a long whitespace run inside the hint (BLIND on amalit-server#9448).
+ */
+export function hintInCurrentForm(hint: string): string {
+  const ref = hint.trim();
+  if (ref === '') return hint;
+  const lead = hint.slice(0, hint.length - hint.trimStart().length);
+  const trail = hint.slice(hint.trimEnd().length);
+  return `${lead}${inCurrentForm(ref)}${trail}`;
+}
+
 type RunToolsDeps = {
   auth: AuthContext;
   sessionless: boolean;
@@ -593,7 +606,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       // #8229 (cor:urn:030:01): a bare `<former root>:<memory>` is not typed, so the parser above passes it on; rank it
       // in the current form, or it would be compared, as written, with URNs that carry the current root. Only the root
       // changes: the whitespace around the hint is kept, so the ranking reads it as it did before (#8290 item 11).
-      const matches = rankByHint(mems.map(asRankable), hint.replace(/^(\s*)([\s\S]*?)(\s*)$/, (_m, lead: string, ref: string, trail: string) => `${lead}${inCurrentForm(ref)}${trail}`));
+      const matches = rankByHint(mems.map(asRankable), hintInCurrentForm(hint));
       if (matches.length === 1) return { memory: matches[0] };
       if (matches.length === 0) {
         return {
