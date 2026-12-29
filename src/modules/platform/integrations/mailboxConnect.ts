@@ -30,7 +30,8 @@ import { getCurrentUserRoles } from '../../auth/middleware/auth.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
+import { createToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
+import { dispatchChatToolTeardown, mailboxToolKind, recordMailboxTeardown, teardownRefusedCreate } from '../lib/chatToolTeardown.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { faultRequestId, logInternalFault, respondInternalFault } from '../../../shared/lib/internalFault.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
@@ -802,6 +803,12 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           pending.orgId,
           'ADMIN',
         );
+        // #6917: two FIRST connects of one mailbox at once. With no row yet the FOR UPDATE below locks nothing, so both
+        // would upsert and the second would replace the first's tool connection with nothing left to tear it down.
+        // Serialize them on the row's own key, after the anchors and before the row lock (the order every connect takes):
+        // the second then finds the first's row, and the tool connection it supersedes is recorded below.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('mailbox-connect'),
+          hashtext(${pending.orgId} || '/' || ${cfg.provider} || '/' || ${minted.mailboxEmail}))`;
         // Lock the connection after the complete ordered anchor set. The query
         // includes tombstones: reconnect can revive a row deleted while it waited.
         await tx.$queryRaw`SELECT id FROM exchange_connections
@@ -856,12 +863,18 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
             updatedBy: pending.userId,
           },
         });
+        // #6917 (cor:int:030:03 clause 2): the tool connection this upsert replaced is recorded for teardown with the
+        // write that let go of it. Never the one the row now holds: the record refuses an id a live row holds.
+        const torn = superseded
+          ? await recordMailboxTeardown(tx, { connectionId: row.id, provider: superseded.provider, toolConnectionId: superseded.id })
+          : null;
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
-        return { connection: row, superseded };
+        return { connection: row, superseded: torn };
       }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
-      if (superseded) void deleteToolConnection(superseded.provider, superseded.id);
+      // The first attempt after the commit; the sweep retries an unconfirmed one.
+      if (superseded) dispatchChatToolTeardown([superseded]);
 
       // Subscribe the inbox to provider change notifications (the event
       // plane). Best-effort: until the tool's public ingress route is
@@ -916,8 +929,13 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // refresh token + auto-renewing subscriptions with no core record. This
       // is also the FIT's "discard the exchanged token" arm for an initiator
       // deleted during the exchange (#5580).
-      if (identity) {
-        void deleteToolConnection(identity.provider, identity.id);
+      // #6917: recorded and retried, not one request. No row was written (or, if one was, a live row holds the id and
+      // nothing is recorded: teardownRefusedCreate judges that atomically with the record).
+      const mintedKind = identity ? mailboxToolKind(identity.provider) : null;
+      if (identity && mintedKind) {
+        await teardownRefusedCreate(db, { kind: mintedKind, provider: identity.provider, toolConnectionId: identity.id });
+      } else if (identity) {
+        console.error(`[${cfg.logPrefix}] no teardown recorded for ${identity.provider}/${identity.id}: no tool serves that provider`);
       }
       if (pending.origin === 'graphql') {
         // The existing generic authority failure code, not a new one.
