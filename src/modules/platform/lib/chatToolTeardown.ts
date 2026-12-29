@@ -183,7 +183,7 @@ export async function recordMailboxTeardown(
   if (!row.toolConnectionId) return null;
   const kind = mailboxToolKind(row.provider);
   if (!kind) {
-    console.error(`[chatToolTeardown] no teardown recorded for ${row.provider}/${row.toolConnectionId}: no tool serves provider "${row.provider}"`);
+    reportUnservedProviderTeardown(row.provider, row.toolConnectionId);
     return null;
   }
   const rows = await tx.$queryRaw<IntentRow[]>(Prisma.sql`
@@ -196,6 +196,9 @@ export async function recordMailboxTeardown(
 }
 
 /**
+ * (Two names, two jobs, #9351: THIS one is the single INSERT and returns the intent, or null; {@link teardownRefusedCreate} is the
+ * door-facing call that records through it, alarms on a fault and dispatches the first attempt. Doors call the latter.)
+ *
  * The teardown intent for a registration NO live core row points at, because the create that minted it will never
  * complete: the authority re-judge refused it (#5610/#5616), the write of the core row failed (#5618 — a P2002
  * duplicate race or any fault), or the tool answered an identity core cannot use (#5618). Nothing was written, so
@@ -223,6 +226,8 @@ export async function recordRefusedCreateTeardown(
 }
 
 /**
+ * (Not {@link recordRefusedCreateTeardown}, #9351: that is the bare INSERT this composes; call THIS from a door.)
+ *
  * #5618 — the ONE teardown every create-that-will-never-complete runs: record ONE intent through
  * {@link recordRefusedCreateTeardown} (atomically with the liveness judgment — a registration whose tool id a live
  * core row holds records nothing, so the race's winner or a #4829 idempotent re-issue keeps its registration), then
@@ -295,6 +300,23 @@ function reportCapped(c: { intentId: string; kind: string; provider: string; too
       extra: { intentId: c.intentId, provider: c.provider, toolConnectionId: c.toolConnectionId, attempts: c.attempts },
     });
   } catch { /* an alarm must not break the sweep */ }
+}
+
+/**
+ * #9351 — a connection to tear down at a provider no tool serves (a fifth provider added to `ExchangeConnection` before its tool and
+ * its intent kind): nothing can be recorded, so nothing would ever retry it. Raised on the same UNRECORDED tag as
+ * {@link reportUnrecordedRefusedCreate}, so the one alarm covers both ways a tool registration can be left with no intent. Ids only.
+ */
+export function reportUnservedProviderTeardown(provider: string, toolConnectionId: string): void {
+  console.error(`[chatToolTeardown] no teardown recorded for ${provider}/${toolConnectionId}: no tool serves provider "${provider}"`);
+  try {
+    Sentry.captureMessage('Teardown intent not recorded: no tool serves the provider, so nothing can retry it', {
+      level: 'error',
+      tags: { [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG]: 'true', kind: 'unserved-provider' },
+      fingerprint: [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG, toolConnectionId],
+      extra: { provider, toolConnectionId },
+    });
+  } catch { /* an alarm must not break the caller */ }
 }
 
 /**
