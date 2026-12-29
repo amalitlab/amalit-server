@@ -144,17 +144,25 @@ describe('hadron-internal#130 a Worker\'s working memory is read by its holder a
     const memories = async () => (await db.memory.findMany({ select: { id: true } })).length;
     const before = await memories();
     const urn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
-    // The copy and merge doors refuse an `app` memory outright; each is asserted to REFUSE, never swallowed.
-    await expect(M.cloneMemory({}, { ref: memoryId, targetUrn: `w130-clone-${generateId().toLowerCase()}` }, admin)).rejects.toThrow();
-    await expect(M.mergeMemories({}, { input: { source: memoryId, target: other.id } }, admin)).rejects.toThrow();
-    await expect(M.mergeMemories({}, { input: { source: other.id, target: memoryId } }, admin)).rejects.toThrow();
-    // An update may be refused or may land (the ADMIN manages the memory); what it must not do is change who reads it.
-    const visibility = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).visibility;
-    for (const input of [{ visibility: 'PUBLIC' }, { description: 'changed by an admin', orgRef: orgId }]) {
-      await M.updateMemory({}, { ref: memoryId, ...input }, admin).catch((e: any) => expect(e?.extensions?.code ?? e?.message).toBeTruthy());
-    }
-    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).visibility).toBe(visibility);
-    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).ownerUserId).toBeNull();
+    // An ADMIN who owns ANOTHER organization too: the routes that would carry the memory, or its contents, to one they own.
+    const away = await db.organization.create({ data: { id: generateId(), name: 'w130-owned', urn: `w130-owned-${generateId().toLowerCase()}.com` } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: away.id, userId: who.admin, role: 'OWNER' } });
+    const refused = async (label: string, attempt: Promise<unknown>, code: string) => {
+      const error = await attempt.then(() => null, (e: any) => e);
+      expect(error, `${label}: refused`).not.toBeNull();
+      expect(error?.extensions?.code, `${label}: the refusal`).toBe(code);
+    };
+    await refused('clone', M.cloneMemory({}, { ref: memoryId, targetUrn: `w130-clone-${generateId().toLowerCase()}` }, admin), 'UNSUPPORTED_MEMORY_CLASS');
+    await refused('merge as source', M.mergeMemories({}, { input: { source: memoryId, target: other.id } }, admin), 'UNSUPPORTED_MEMORY_CLASS');
+    await refused('merge as target', M.mergeMemories({}, { input: { source: other.id, target: memoryId } }, admin), 'UNSUPPORTED_MEMORY_CLASS');
+    await refused('visibility', M.updateMemory({}, { ref: memoryId, visibility: 'PUBLIC' }, admin), 'BAD_USER_INPUT');
+    await refused('move by update', M.updateMemory({}, { ref: memoryId, orgRef: away.id }, admin), 'USE_TRANSFER_MEMORY_OWNERSHIP');
+    await refused('transfer', M.transferMemoryOwnership({}, { memoryRef: memoryId, orgRef: away.id, targetClass: 'knowledge' }, admin), 'UNSUPPORTED_MEMORY_CLASS');
+    // The act the ADMIN keeps lands, and opens nothing.
+    await M.updateMemory({}, { ref: memoryId, description: 'changed by an admin' }, admin);
+    const after = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    expect(after.description).toBe('changed by an admin');
+    expect([after.organizationId, after.visibility, after.ownerUserId]).toEqual([orgId, null, null]);
     expect(await memories()).toBe(before);
     expect(await db.node.count({ where: { memoryId: { not: memoryId }, content: 'private working note' } })).toBe(0);
     expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).memoryId).toBe(memoryId);
