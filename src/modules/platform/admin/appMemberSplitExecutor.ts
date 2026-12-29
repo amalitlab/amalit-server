@@ -249,7 +249,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     const creating=input.proofs.find(p=>p.sourceMemoryId===s.memoryId)?.provenance.creatingApp;
     const keptOnAppId=creating?.appId && creating.evidenceRef?creating.appId:undefined;
     if(!keptOnAppId)continue; // CREATING_APP_DISPOSITION_REQUIRED already blocks this group
-    manifest.shares.push({sourceMemoryId:s.memoryId,granteeId:s.granteeId,role:s.role,endsAt:s.endsAt?s.endsAt.toISOString():null,keptOnAppId,droppedAppIds:manifest.appIds.filter(x=>x!==keptOnAppId).sort()});
+    manifest.shares.push({sourceMemoryId:s.memoryId,granteeId:s.granteeId,role:s.role,endsAt:s.endsAt?s.endsAt.toISOString():null,keptOnAppId,droppedAppIds:[...new Set(manifest.nodes.filter(n=>n.sourceMemoryId===s.memoryId && n.appId!==keptOnAppId).map(n=>n.appId))].sort()});
     const key=`${keptOnAppId}:${s.granteeId}`,seen=landed.get(key);
     if(seen){
       if(!sameShareTerms(seen.share,s))block('SOURCE_SHARE_CONFLICT',[...seen.sourceIds,s.memoryId]);

@@ -207,8 +207,8 @@ caller read another tenant's data.
   the old terms (the grantor, the role, the end time, who created it); every other App's new
   memory starts unshared, so the person it was shared with no longer reaches those chats. A
   share whose end time has passed is copied with that time and stays ended. The preview's
-  `shares` lists each share, the App that keeps it and the Apps whose memory the person no
-  longer reaches: read it with the owner before you apply, because those chats vanish for
+  `shares` lists each share, the App that keeps it and the Apps that take that memory's
+  nodes and whose new memory the person no longer reaches: read it with the owner before you apply, because those chats vanish for
   the grantee. The old memory's own share rows stay on the retired memory. A new holding
   inherits no subscriptions, integrations or licence grants. `SOURCE_SHARE_CONFLICT` means the share cannot be carried safely (the final rule is Holger's, QANW).
   An App has one new memory per person, so a live share is carried only when everything that

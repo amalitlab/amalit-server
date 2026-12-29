@@ -245,6 +245,44 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
   });
 
+  it('an existing empty App memory that already holds a different share for the person: refused', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
+    await share(h.id, ben, 'writer', NEXT_YEAR);
+    await refused();
+  });
+
+  it('two old memories shared with one person differing only in the grantor are refused', async () => {
+    const s2 = await secondSource(a);
+    const other = await user();
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await db.memoryShare.create({ data: { memoryId: s2, granteeId: ben, grantorId: other, role: 'reader', endsAt: NEXT_YEAR, createdBy: owner } });
+    await refused();
+  });
+
+  it('two old memories shared with one person differing only in the end time (none against a date) are refused', async () => {
+    const s2 = await secondSource(a);
+    await share(source, ben, 'reader', null);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    await refused();
+  });
+
+  it('a share added to, or changed on, an existing App memory after the preview makes the proof stale', async () => {
+    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    await share(h.id, ben, 'reader', NEXT_YEAR);
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('STALE_SPLIT_PROOF');
+  });
+
+  it('the preview names only the Apps that take this memory\'s nodes as the ones the grantee no longer reaches', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await secondSource(b);
+    await share((await db.memory.findFirstOrThrow({ where: { name: 'legacy2' } })).id, ben, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.shares.find(s => s.sourceMemoryId === source)).toMatchObject({ keptOnAppId: a, droppedAppIds: [b] });
+    expect(p.manifest.shares.find(s => s.sourceMemoryId !== source)).toMatchObject({ keptOnAppId: b, droppedAppIds: [] });
+  });
+
   it('memory configuration rows still refuse, naming the code', async () => {
     await db.memoryConfig.create({ data: { memoryId: source } });
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });

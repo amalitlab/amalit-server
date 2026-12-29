@@ -38,7 +38,7 @@ export interface SplitManifest {
   revisions: Array<{sourceMemoryId: string; revisionId: string; nodeId: string; appId: string; captureMemoryId: string}>;
   assets: Array<{sourceMemoryId: string; assetId: string; appId: string}>;
   assetCopies:Array<{sourceMemoryId:string;sourceAssetId:string;appId:string;destinationAssetId:string;sourceSha256?:string;size?:number}>;
-  /** Each share of an old memory: the App whose new memory keeps it (the creating App) and the Apps whose new memory the grantee no longer reaches. */
+  /** Each share of an old memory: the App whose new memory keeps it (the creating App) and the Apps that take this memory's nodes and whose new memory the grantee no longer reaches. */
   shares:Array<{sourceMemoryId:string;granteeId:string;role:string;endsAt:string|null;keptOnAppId:string;droppedAppIds:string[]}>;
 }
 
