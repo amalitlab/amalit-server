@@ -80,7 +80,7 @@ beforeEach(async () => {
     data: { name: 'sealed', urn: 'wa.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
   });
   sealedUrn = sealed.urn;
-  sessionKeyCache.set('wa-seed', sealed.id, generateDataKey());
+  sessionKeyCache.set('wa-seed', sealed.id, generateDataKey(), { memoryClass: 'private' });
   await seed('vault', encryptNodeFields({ content: 'SEALED' }, { id: sealed.id, isEncrypted: true }).content!, sealed.id);
   sessionKeyCache.clear();
 });
@@ -206,7 +206,7 @@ describe('only added or changed tags are checked (R110)', () => {
 
   it('on an encrypted includer the comparison is on plaintext: an unchanged tag saves, a changed one refuses', async () => {
     const encMem = await db.memory.findFirstOrThrow({ where: { urn: sealedUrn } });
-    sessionKeyCache.set('wa-enc', encMem.id, generateDataKey());
+    sessionKeyCache.set('wa-enc', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const info = { id: encMem.id, isEncrypted: true };
     await db.node.create({ data: {
       id: generateId(), memoryId: encMem.id, loc: 'inc', name: 'inc', content: encryptNodeFields({ content: `E ${secret()}` }, info).content,

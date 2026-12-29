@@ -94,7 +94,8 @@ import { Prisma, SessionType } from '../../../../../generated/prisma/index.js';
 
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
 import { serializeJson } from '../../../../../shared/integrations/db/provider.js';
-import { deleteToolConnection, runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { dispatchChatToolTeardown, recordMailboxTeardown } from '../../../lib/chatToolTeardown.js';
 import {
   loadLastEventBySession,
   mostRecentlyActive,
@@ -2728,7 +2729,7 @@ export const sessionMutations = {
       const hasSuppliedKey = hasRequestOperationKey();
       // Lock the App before provisioning any dependent row. The lock and all
       // writes commit together, so uninstall cannot pass the check mid-flight.
-      const { session, memoryId, parsedKey } = await ctx.db.$transaction(async (tx) => {
+      const { session, memoryId, parsedKey, memoryIsEncrypted } = await ctx.db.$transaction(async (tx) => {
         await lockSessionAppActive(tx, appId);
         const app = await tx.app.findUniqueOrThrow({ where: { id: appId } });
 
@@ -2829,6 +2830,16 @@ export const sessionMutations = {
             appId, userId, agentId, encrypted: app.identifyUserMethod === 'SECRET' && parsedKey !== null,
             keyVerifier: app.identifyUserMethod === 'SECRET' && parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
+          // #6909 (cor:sec:040:02): a `personal` memory its owner encrypted is opened by its owner only. An App session
+          // is not its owner acting as themselves, so its key is never held from this door: holding it as `private`
+          // would serve it to the App, and holding it as `personal` would serve the owner a key the App supplied.
+          // Refused before the verifier is consulted, so the refusal says nothing about the key. A holding this door
+          // creates is never one (an encrypted one is born `private`), so only an existing holding meets it.
+          if (holding.isEncrypted && holding.class === 'personal') {
+            throw new GraphQLError('This user memory is an encrypted personal memory; only its owner opens it, not an App session.', {
+              extensions: { code: 'PERSONAL_MEMORY_ENCRYPTED', memoryId: holding.id },
+            });
+          }
           memoryId = holding.id;
           memoryIsEncrypted = holding.isEncrypted;
         } else {
@@ -2934,11 +2945,14 @@ export const sessionMutations = {
           },
         });
 
-        return { session, memoryId, parsedKey };
+        return { session, memoryId, parsedKey, memoryIsEncrypted };
       });
 
       // The cache must only observe a committed session.
-      if (parsedKey) sessionKeyCache.set(session.id, memoryId, parsedKey);
+      // #6909: a key is held only for an encrypted memory, after its verifier passed. Such a memory is `private` here:
+      // one born under a supplied key is born `private` (above), and an encrypted `personal` one was refused (above).
+      // A key supplied for a plaintext memory is not held.
+      if (parsedKey && memoryIsEncrypted) sessionKeyCache.set(session.id, memoryId, parsedKey, { memoryClass: 'private' });
       return session;
     },
 
@@ -3526,7 +3540,8 @@ export const sessionMutations = {
             data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
           });
           if (count === 0) throw authorizationDenied();
-          return locked;
+          // #6917 (cor:int:030:03 clause 2): the teardown is recorded with the delete, in this transaction.
+          return recordMailboxTeardown(tx, { connectionId: id, provider: locked.provider, toolConnectionId: locked.toolConnectionId });
         },
         {
           lockMode: 'exclusive',
@@ -3535,12 +3550,9 @@ export const sessionMutations = {
           },
         },
       );
-      // Tear down the provider tool's side (token + Graph subscriptions) —
-      // best-effort fire-and-forget (deleteToolConnection never throws); the
-      // soft-delete above already committed and must not wait on the tool.
-      if (deleted.toolConnectionId) {
-        void deleteToolConnection(deleted.provider, deleted.toolConnectionId);
-      }
+      // The first attempt on the provider tool's side (token + subscriptions), after the commit; the sweep retries an
+      // unconfirmed one (#6917). The delete never waits on the tool.
+      if (deleted) dispatchChatToolTeardown([deleted]);
       return true;
     },
 

@@ -144,8 +144,8 @@ describe('endSession gate (#931 — previously ungated)', () => {
     const s = await startAs(creator.id);
     const memoryA = generateId();
     const memoryB = generateId();
-    sessionKeyCache.set(s.id, memoryA, generateDataKey());
-    sessionKeyCache.set(s.id, memoryB, generateDataKey());
+    sessionKeyCache.set(s.id, memoryA, generateDataKey(), { memoryClass: 'private' });
+    sessionKeyCache.set(s.id, memoryB, generateDataKey(), { memoryClass: 'private' });
 
     await M.endSession({}, { id: s.id }, ctx({ userId: creator.id }));
 
@@ -160,8 +160,8 @@ describe('endSession gate (#931 — previously ungated)', () => {
     const active = await startAs(creator.id);
     const memoryId = generateId();
     const key = generateDataKey();
-    sessionKeyCache.set(ending.id, memoryId, key);
-    sessionKeyCache.set(active.id, memoryId, key);
+    sessionKeyCache.set(ending.id, memoryId, key, { memoryClass: 'private' });
+    sessionKeyCache.set(active.id, memoryId, key, { memoryClass: 'private' });
 
     await M.endSession({}, { id: ending.id }, ctx({ userId: creator.id }));
     expect(sessionKeyCache.refCount(memoryId)).toBe(1);

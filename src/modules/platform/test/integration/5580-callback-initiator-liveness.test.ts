@@ -55,6 +55,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { signJwt } from '../../../auth/auth/index.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../../lib/emailClient.js';
+import { chatToolTeardownIdle } from '../../lib/chatToolTeardown.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
 import { holdInTransaction } from '../../../../shared/test/lockHold.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
@@ -186,6 +187,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     // Refused BEFORE the code exchange (FIT: the flow allows judging here) — the tool was never called, so no
     // token was exchanged or kept, nothing minted to discard, and no subscription was created.
     expect(vi.mocked(createToolConnection)).not.toHaveBeenCalled();
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     // Nothing persisted: no ExchangeConnection row for the org.
@@ -224,6 +226,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(await cb.text()).toContain('not_authorized');
     // Refused BEFORE the exchange: no tool call, nothing minted to discard, no subscription, no row.
     expect(vi.mocked(createToolConnection)).not.toHaveBeenCalled();
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
@@ -262,6 +265,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     expect(await cb.text()).toContain('not_authorized');
     // The FIT's "discard the exchanged token" arm: the minted tool connection is torn down (exactly once —
     // the deletion's own sweep found no rows to tear down).
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-raced-${route}`);
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
@@ -307,6 +311,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     // The hold committed the soft-delete while the write waited; the re-judge under the anchors refuses.
     expect(cb.status).toBe(200);
     expect(await cb.text()).toContain('not_authorized');
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-wait-${route}`);
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
@@ -356,6 +361,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
     // The revocation committed while the write waited; the in-tx membership re-judge refuses.
     expect(cb.status).toBe(200);
     expect(await cb.text()).toContain('not_authorized');
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, `tool-revoked-${route}`);
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
@@ -384,6 +390,7 @@ describe.each(PROVIDERS)('#5580 callback initiator liveness ($enum)', ({ enum: p
       // An operational fault is logged, never silenced by the authority-refusal arm.
       expect(errSpy).toHaveBeenCalled();
       // Nothing was minted, so nothing is torn down; no row, and the flow keeps its generic fault code.
+      await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
       expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
       expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
       expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);
@@ -466,6 +473,7 @@ describe('#5580 callback initiator liveness (portal origin, ms-exchange)', () =>
     const loc = new URL(cb.headers.get('location')!);
     expect(loc.searchParams.get('exchangeError')).toBe('not_authorized');
     expect(loc.searchParams.get('provider')).toBe(provider);
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith(provider, 'tool-portal');
     expect(vi.mocked(subscribeToolFolder)).not.toHaveBeenCalled();
     expect(await db.exchangeConnection.count({ where: { organizationId: orgId } })).toBe(0);

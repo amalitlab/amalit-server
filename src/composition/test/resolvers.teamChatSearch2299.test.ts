@@ -298,7 +298,7 @@ describe('an encrypted host memory is refused, never answered as "no matches"', 
   it.each(both)('%s: typed refusal, with or without a cached key, after the read gate', async (_n, search) => {
     await say(manager.id, 'secret needle');
     const key = generateDataKey();
-    sessionKeyCache.set('cs-2299', memory.id, key);
+    sessionKeyCache.set('cs-2299', memory.id, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
     for (const m of await db.node.findMany({ where: { memoryId: memory.id, nodeType: 'chat-message' } })) {
       const enc = encryptNodeFieldsWithKey({ content: m.content ?? null, data: (m.data ?? null) as unknown }, key);

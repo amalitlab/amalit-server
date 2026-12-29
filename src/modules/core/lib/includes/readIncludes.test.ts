@@ -268,7 +268,7 @@ describe('genuinely sealed targets and the search index (#2041)', () => {
     const encMem = await db.memory.create({
       data: { name: 'sealed', urn: 'rd.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
-    sessionKeyCache.set('rd-session', encMem.id, generateDataKey());
+    sessionKeyCache.set('rd-session', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ content: 'SEALED_TEXT' }, { id: encMem.id, isEncrypted: true });
     const row = await db.node.create({ data: { id: generateId(), memoryId: encMem.id, loc: 'vault', name: 'vault', content: sealed.content } });
     expect(row.content).not.toContain('SEALED_TEXT');
@@ -317,7 +317,7 @@ describe('pinned revisions: the live revision and sealed history (Atilla P2-1/P2
       data: { name: 'sealed2', urn: 'rd.example:sealed2', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
     const info = { id: encMem.id, isEncrypted: true };
-    sessionKeyCache.set('rd-s', encMem.id, generateDataKey());
+    sessionKeyCache.set('rd-s', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const live = await db.node.create({
       data: { id: generateId(), memoryId: encMem.id, loc: 'vault', name: 'vault', content: encryptNodeFields({ content: 'LIVE-SEALED' }, info).content },
     });
@@ -330,7 +330,7 @@ describe('pinned revisions: the live revision and sealed history (Atilla P2-1/P2
     expect((await run(NODE_Q, as(reader), { ref: urn('a') })).data).toEqual({ node: { content: 'PAST-SEALED|LIVE-SEALED' } });
     sessionKeyCache.clear();
     expect((await run(NODE_Q, as(reader), { ref: urn('a') })).data).toEqual({ node: { content: `${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}` } });
-    sessionKeyCache.set('rd-s2', encMem.id, generateDataKey()); // a different key: decrypt fails
+    sessionKeyCache.set('rd-s2', encMem.id, generateDataKey(), { memoryClass: 'private' }); // a different key: decrypt fails
     const wrong = await run(NODE_Q, as(reader), { ref: urn('a') });
     expect(wrong.errors).toBeUndefined();
     expect(wrong.data).toEqual({ node: { content: `${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}` } });

@@ -315,7 +315,7 @@ describe('#340 acceptance 5 — refusals write nothing', () => {
     };
     const before = await raw();
     const client = createTestableMcpServer({ workerCredential: null, userId: owner, roles: ['READER'], clientId: `user:${owner}` });
-    sessionKeyCache.set('app340', enc.id, key);
+    sessionKeyCache.set('app340', enc.id, key, { memoryClass: 'private' });
     for (const args of [{ appendContent: 'TAIL' }, { prependContent: 'HEAD' }]) {
       const text = await client.callToolText('amalit_update_node', { urn: urnFor('secret', enc), ...args });
       expect(text).toMatch(/\[append_unsupported_encrypted\]/);
