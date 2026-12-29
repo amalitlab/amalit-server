@@ -56,7 +56,7 @@ CREATE TRIGGER trg_context_resets_same_app
 -- What was requested never changes, a phase only moves forward, and an ended reset stays ended. The epoch never moves
 -- back. Rows are removed only with their App or worker (the cascades).
 CREATE OR REPLACE FUNCTION context_reset_forward_only() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   rank_old int;
   rank_new int;

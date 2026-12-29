@@ -10434,7 +10434,7 @@ const restTypeDefs = `#graphql
     "#2162 / #3255 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): the old agent stopped; its resetting mark now lasts until the relaunched agent's first activity. Optional lateStopMs records the host's late signal once. For an ended reset, a positive annotation from the collected host holding its stop-grant epoch records telemetry only and changes no reset, task, outcome, availability or alarm state."
     reportContextResetAgentStopped(input: ContextResetStepInput!): ContextResetStep!
     """
-    #9333 (amalit-server; cor:agt:050:27 part 3) — the host cleared the worker's conversation in the same process: nothing was
+    #9333 (amalit-server; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 3) — the host cleared the worker's conversation in the same process: nothing was
     stopped and nothing relaunched, so process is the claim's own. Taken after the claim (with or without a registered
     recovery) while the claim lease runs and the worker has not acted since. Report it BEFORE typing the recovery line. The
     operation's SUCCEEDED needs only this. Refused with the claim's usual typed reasons (CLAIM_LAPSED, NOT_IDLE,

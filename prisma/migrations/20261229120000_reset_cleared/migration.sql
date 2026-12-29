@@ -39,7 +39,7 @@ ALTER TABLE context_resets ADD CONSTRAINT chk_context_resets_shape CHECK (
 );
 
 CREATE OR REPLACE FUNCTION context_reset_forward_only() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   rank_old int;
   rank_new int;
