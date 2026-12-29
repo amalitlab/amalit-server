@@ -32,6 +32,7 @@ import { formatGraphQLError } from '../../core/api/graphql/formatError.js';
 import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
 import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, type ListedNode } from '../lib/agentDefinitionLists.js';
+import { cutLineOf, listOffsetRefusal, MCP_LIST_PAGE_SHAPE, pageOfList, pastEndLine } from '../../core/lib/mcpListPage.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
 import { MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
@@ -150,21 +151,32 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
     'amalit_agent_tasks',
     "List an Agent's tasks (cor:dmo:050:15): every runnable node in its effective system memory, across its base chain, and every task the tasks index (Agent.tasksIndexRef) of an Agent in the chain lists, each once. A task an index lists carries that edge's name as its Trigger; a task no index lists has none. A base's task keeps its own URN and says which Agent it is inherited from. Readable by whoever may read the Agent's system memory. Returns the same list as GraphQL agentTaskList. To act on a task, follow the Trigger that matches your situation and read the task by its URN; for an inherited one, read it at its 'Read through' address (the same loc in this Agent's own system memory), since you may be able to read the Agent and not its base.",
     SHAPE_HADRON_AGENT_TASKS,
-    async ({ agentRef: ref, phrase, limit }) => {
+    async ({ agentRef: ref, phrase, limit, offset }) => {
       try {
         // #5360 B7: the argument check runs BEFORE the ref is resolved (and the gate read), so bad input is
         // refused as [bad_user_input] even for an unknown Agent; listAgentTasks re-asserts it for its own callers.
         assertAgentTaskSearch({ phrase, limit });
+        // #9340: a phrase asks for a ranked search (its own cap and default), which has no pages: an offset with it is bad input.
+        if (phrase != null && offset != null) {
+          throw new GraphQLError('offset cannot be combined with a phrase: a ranked search shows its best matches (limit 1 to 10) and has no pages.', { extensions: { code: 'BAD_USER_INPUT' } });
+        }
+        const pastBound = phrase == null ? listOffsetRefusal(offset) : null;
+        if (pastBound) throw new GraphQLError(pastBound, { extensions: { code: 'BAD_USER_INPUT' } });
         const { id } = await resolveAgentRef(db, ref);
-        const entries = await listAgentTasks(db, auth, id, ref, { phrase, limit });
-        if (entries.length === 0) return textResult(`No tasks for Agent ${ref}.`);
+        const all = await listAgentTasks(db, auth, id, ref, { phrase, limit: phrase == null ? undefined : limit });
+        if (all.length === 0) return textResult(`No tasks for Agent ${ref}.`);
+        // Without a phrase the list (already gated, ordered by loc then memory id) is paged; a ranked answer is shown whole.
+        const page = pageOfList(all, phrase == null ? limit : all.length, phrase == null ? offset : 0);
+        if (page.pastEnd) return textResult(pastEndLine(page, 'tasks'));
+        const entries = page.rows;
         const urns = await nodeUrns(db, entries.map((e) => e.node));
         const child = await systemMemoryUrn(db, id);
-        const lines = [`${entries.length} task(s) for Agent ${ref}:`];
+        const lines = [`${page.total} task(s) for Agent ${ref}:`];
         for (const e of entries) {
           lines.push(...entryLines(e.node, urns.get(e.node.id)!, [...(e.trigger ? [`Trigger: ${e.trigger}`] : []), ...(e.matchedBy ? [`Abstract: ${e.node.abstract}`, `Matched by: ${e.matchedBy}`, ...(e.score != null ? [`Score: ${e.score.toFixed(2)}`] : [])] : [])], child));
         }
-        return textResult(lines.join('\n'));
+        const note = phrase == null ? cutLineOf(page) : '';
+        return textResult(`${lines.join('\n')}${note ? `\n${note}` : ''}`);
       } catch (e) {
         return errorResult(e);
       }
@@ -235,20 +247,27 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
     'amalit_agent_processes',
     "List an Agent's processes (cor:dmo:050:16): the ones it starts or owns, listed in its processes index (Agent.processesIndexRef) with each edge's Trigger, then the ones it's involved in, derived from stage edges (named 'stage …') to one of its tasks, which carry no trigger. Each is listed once, with its Kind. Same gate as amalit_agent_tasks; returns the same list as GraphQL agentProcessList. A base's process the Agent inherits says 'Inherited from' and gives a 'Read through' address in this Agent's own system memory.",
     SHAPE_HADRON_AGENT_PROCESSES,
-    async ({ agentRef: ref }) => {
+    async ({ agentRef: ref, limit, offset }) => {
       try {
+        const pastBound = listOffsetRefusal(offset);
+        if (pastBound) throw new GraphQLError(pastBound, { extensions: { code: 'BAD_USER_INPUT' } });
         const { id } = await resolveAgentRef(db, ref);
-        const entries = await listAgentProcesses(db, auth, id, ref);
-        if (entries.length === 0) return textResult(`No processes for Agent ${ref}.`);
+        const all = await listAgentProcesses(db, auth, id, ref);
+        if (all.length === 0) return textResult(`No processes for Agent ${ref}.`);
+        // #9340: the list (gated; owned then involved, each by loc then memory id) is paged.
+        const page = pageOfList(all, limit, offset);
+        if (page.pastEnd) return textResult(pastEndLine(page, 'processes'));
+        const entries = page.rows;
         const urns = await nodeUrns(db, entries.map((e) => e.node));
         const child = await systemMemoryUrn(db, id);
-        const lines = [`${entries.length} process(es) for Agent ${ref}:`];
+        const lines = [`${page.total} process(es) for Agent ${ref}:`];
         for (const e of entries) {
           const extra = [`Kind: ${e.kind === 'STARTS' ? 'starts or owns' : 'involved'}`];
           if (e.trigger) extra.push(`Trigger: ${e.trigger}`);
           lines.push(...entryLines(e.node, urns.get(e.node.id)!, extra, child));
         }
-        return textResult(lines.join('\n'));
+        const note = cutLineOf(page);
+        return textResult(`${lines.join('\n')}${note ? `\n${note}` : ''}`);
       } catch (e) {
         return errorResult(e);
       }
@@ -341,7 +360,7 @@ const indexRef = (which: 'tasks' | 'processes', spec: string) => z.string().min(
 // per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
 
 const SHAPE_HADRON_AGENT_TASK_LINT = { agentRef };
-const SHAPE_HADRON_AGENT_TASKS = { agentRef, phrase: z.string().optional().describe('A phrase describing your situation, matched against the abstracts of the runnable effective-chain tasks; each result carries its Score. Omit it for the unchanged full list.'), limit: z.number().int().positive().optional().describe('How many ranked tasks to return: default 3, at most 10 (11 or more is refused). Ignored without a phrase.') };
+const SHAPE_HADRON_AGENT_TASKS = { agentRef, phrase: z.string().optional().describe('A phrase describing your situation, matched against the abstracts of the runnable effective-chain tasks; each result carries its Score. Omit it for the unchanged full list.'), limit: z.number().int().optional().describe('With a phrase: how many ranked tasks to return, default 3, at most 10 (11 or more is refused). Without one: the page size of the list, 1 to 200 (default 20), and offset is the page; a list that is cut ends with a [cut] line naming the next offset. A phrase cannot take an offset.'), offset: MCP_LIST_PAGE_SHAPE.offset };
 
 const SHAPE_HADRON_GET_INSTRUCTIONS = {
   agentRef: z.string().min(1).optional().describe('The Agent: its ID or fully-qualified URN (hrn:agent:<root>:<slug>). Omit it to use your own Agent (a bound worker\'s).'),
@@ -350,7 +369,7 @@ const SHAPE_HADRON_GET_INSTRUCTIONS = {
   eventCode: z.string().optional().describe(`An event code (cor:agt:110:01) for the App's event code register to answer first; trimmed, 1 to ${MAX_ATOM_LEN} characters (the register loc atom bound); needs appRef.`),
 };
 
-const SHAPE_HADRON_AGENT_PROCESSES = { agentRef };
+const SHAPE_HADRON_AGENT_PROCESSES = { agentRef, ...MCP_LIST_PAGE_SHAPE };
 
 const SHAPE_HADRON_AGENT_BOOT_PROMPT = {
   agentRef,

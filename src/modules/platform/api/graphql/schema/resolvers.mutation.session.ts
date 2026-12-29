@@ -148,6 +148,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../lib/family.js';
+import { modelFamilyRefresh } from '../../../lib/agentTasks/modelReport.js';
 import { accountLabelOrThrow } from '../../../lib/accountLabel.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
@@ -889,24 +890,6 @@ function explicitFamilyOrThrow(family: string | null | undefined): string | null
     throw new GraphQLError('family must be a valid model-family token.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
   return explicit;
-}
-
-/**
- * What a binding-preserving flow writes back: an explicit family wins, otherwise a supplied model is read against
- * the session's STORED tool (never a transport's). Null/omitted input never clears, and a model nothing classifies
- * keeps the existing family rather than guessing one. Shared by updateSession and the resume of an open session,
- * so the two cannot drift.
- */
-function modelFamilyRefresh(
-  explicitFamily: string | null,
-  llmModel: string | null | undefined,
-  storedTool: string | null,
-  /** #4291: the effort the session reports, written beside the model and family; null or omitted never clears. */
-  effort: EffortLevel | null = null,
-): { llmModel?: string; modelReportedAt?: Date; family?: string; effort?: EffortLevel } {
-  const family = explicitFamily ?? (llmModel != null ? deriveFamily({ llmModel, tool: storedTool }) : null);
-  // #2252: a supplied model IS a report, so it stamps the time (a repeat of the same model refreshes it).
-  return { ...(llmModel != null ? { llmModel, modelReportedAt: new Date() } : {}), ...(family != null ? { family } : {}), ...(effort != null ? { effort } : {}) };
 }
 
 /** #4291: a supplied effort must be one of the generic scale; checked before any write (and, on a resume, before the claim is spent). */
@@ -2071,6 +2054,8 @@ export const sessionMutations = {
           llmModel: boundModel,
           // #2252: a model given at bind is a report (one taken from the start's args is not self-reported).
           modelReportedAt: input.llmModel != null ? new Date() : null,
+          // #9336: a start that reports a model or a family is the session's first report.
+          modelReportVersion: input.llmModel != null || (input.family != null && input.family.trim() !== '') ? generateId() : null,
           effort,
           parentSessionId: input.parentSessionId,
           prevSessionId: input.prevSessionId ?? supersedes[0]?.id ?? derivedPrevSessionId,

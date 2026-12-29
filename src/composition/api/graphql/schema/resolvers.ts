@@ -96,6 +96,7 @@ import { deliveryBatchMutations, deliveryBatchQueries } from '../../../../module
 import { appKeyScopeMutations, appKeyScopeFieldResolvers, appKeyScopeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.appKeyScope.js';
 import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostOperation.js';
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
+import { hostModelReportMutations } from '../../../../modules/team/api/graphql/schema/resolvers.hostModelReport.js';
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
 import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
@@ -316,6 +317,7 @@ const ownResolvers = {
     ...sessionRestartMutations,
     ...desiredStateMutations,
     ...hostSweepRunMutations,
+    ...hostModelReportMutations,
     ...hostAssignmentMutations,
     ...accountLoginMutations,
     ...agentTeamHostMutations,

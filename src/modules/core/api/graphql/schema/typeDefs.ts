@@ -435,6 +435,20 @@ export const coreTypeDefs = `#graphql
     total: Int!
   }
 
+  "#9342 — one page of a node's edges (Node.outgoingEdgesPage, Node.incomingEdgesPage). 'total' is the whole list the old field answers; 'hasMore' is whether rows remain past this page."
+  type NodeEdgesPage {
+    items: [Edge!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of a comment thread's replies (CommentThread.repliesPage). 'total' equals replyCount; 'hasMore' is whether rows remain past this page."
+  type CommentRepliesPage {
+    items: [Comment!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   # ── Spec 049 Phase 2 — named search scopes ("lenses"), D-2026-09-13-001 ──
 
   "Which entity owns a Scope. Exactly one per scope (DB-enforced, the AiServiceConfig pattern)."
@@ -949,6 +963,17 @@ export const coreTypeDefs = `#graphql
     outgoingEdges: [Edge!]!
     incomingEdges: [Edge!]!
     """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of this node's outgoing edges: exactly the edges
+    outgoingEdges lists, in its order (loc, then id), with 'total' the length of that whole list. limit defaults to 20 (0
+    counts only, over 200 is served as 200); offset defaults to 0. A node that lists no edges (an install the reader may not
+    read, a node read only through a branch grant, an inherited node read without its child) answers an empty page with
+    total 0. In a nodeBatch the rows of a page count toward its edge budget and the total does not; over the budget the
+    answer is the refusal outgoingEdges gives. Never changes what outgoingEdges answers.
+    """
+    outgoingEdgesPage(limit: Int, offset: Int): NodeEdgesPage!
+    "#9342: one page of this node's incoming edges; see outgoingEdgesPage."
+    incomingEdgesPage(limit: Int, offset: Int): NodeEdgesPage!
+    """
     The asset this node references, for a reference node created by
     createAssetReferenceNode or amalit_store_file (its data.asset
     points at one). Null for every ordinary node.
@@ -1408,6 +1433,13 @@ export const coreTypeDefs = `#graphql
     replies: [Comment!]!
     "Every live reply, including any beyond the returned 200."
     replyCount: Int!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of this thread's replies, oldest first (then by id),
+    read to the last reply. 'total' equals replyCount. limit defaults to 20 (0 counts only, over 200 is served as 200); offset
+    defaults to 0. The first 200 rows equal replies. A caller who may not read the thread's target gets an empty page with
+    total 0.
+    """
+    repliesPage(limit: Int, offset: Int): CommentRepliesPage!
   }
 
   type CommentThreadPage {
@@ -4926,7 +4958,7 @@ export const coreTypeDefs = `#graphql
     """
     Create a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     createMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -4939,7 +4971,7 @@ export const coreTypeDefs = `#graphql
     """
     Update a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     updateMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -4952,7 +4984,7 @@ export const coreTypeDefs = `#graphql
     """
     Delete a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     deleteMemorySubscription(
       "#764 — the memory as an id or URN."

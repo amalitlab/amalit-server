@@ -4343,7 +4343,7 @@ const restTypeDefs = `#graphql
     """
     model: String
     """
-    #2252 — when model was self-reported (a bind, a resume or an updateSession carrying a model; a repeat of the
+    #2252 — when model was reported (by the session: a bind, a resume or an updateSession carrying a model; or, #9336, by its host; a repeat of the
     same model counts). Null when the session never reported one. A report time, not verified detection.
     """
     modelReportedAt: DateTime
@@ -8379,7 +8379,7 @@ const restTypeDefs = `#graphql
     """
     Exchange connections for an org.
 
-    Accepts the entity's ID or URN.
+    Accepts the organization's ID, slug or URN.
     """
     exchangeConnections(orgRef: ID!): [ExchangeConnection!]!
 
@@ -10332,6 +10332,15 @@ const restTypeDefs = `#graphql
     """
     reportHostOperation(input: ReportHostOperationInput!): HostOperation!
     """
+    #9336 — a host says which model a session it runs really uses (hrn:node:hadronmemory.com:specs:cor:agt:070:04, hrn:node:hadronmemory.com:specs:cor:agt:060:04).
+    An App key's host:operate scope only. The session must be open, of the key's App and either started by this host for the
+    platform or of a worker the platform placed on it (while hostSetupSource is SERVER); a host's own registration is no
+    proof. Every other session answers SESSION_NOT_FOUND. The newest information counts, whoever reports it: see applied.
+    An applied report sets the session's model, family and modelReportedAt and the worker's last-used model and family,
+    never the effort, and is not session activity. Every call is a recorded use of the key (hrn:node:hadronmemory.com:specs:cor:agt:070:07).
+    """
+    reportHostSessionModel(input: ReportHostSessionModelInput!): HostSessionModelReport!
+    """
     #4292 — a host ends an open session of a SHORT_LIVED worker it runs (#6211: the worker's effective lifecycle, its own
     when set, else that of the Agent its session was bound under), after proving that no agent runs in the
     worker's worktree (reason AGENT_ABSENT); the backstop when the platform's worker.end never came or already failed
@@ -11617,7 +11626,7 @@ const restTypeDefs = `#graphql
     """
     Subscribe an organization to a PUBLIC Agent without creating an App.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     createAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
     "Subscribe an organization and report visible install grant requests (#5525)."
@@ -11626,7 +11635,7 @@ const restTypeDefs = `#graphql
     """
     Revoke an organization's Agent subscription without deleting install state.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     revokeAgentOrgGrant(agentRef: ID!, orgRef: ID!): AgentOrgGrant!
 
@@ -12548,14 +12557,14 @@ const restTypeDefs = `#graphql
     Selected dependencies must also be licensed before any App is created.
     The server enforces this even when a caller bypasses the portal.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; when orgRef is given it also takes the organization's slug.
     """
     createApp(
       """
       Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
       USER-OWNED App owned by the caller — rooted on the caller's bare handle
       (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
-      org's ID or URN.
+      org's ID, slug or URN.
       """
       orgRef: ID
       """
@@ -14876,6 +14885,12 @@ const restTypeDefs = `#graphql
     wouldBeReason: DesiredStateReason
     "The worker's open session (not ended), or null. Open, not live: a quiet session is still open."
     openSessionId: ID
+    """
+    #9336: the version of openSessionId's model report, for reportHostSessionModel's observedVersion. Take it BEFORE reading
+    the session's file. Given only to the host's own key, and only for a session it may report on (hrn:node:hadronmemory.com:specs:cor:agt:070:04);
+    null for every other reader and session, and until something reported a model or family.
+    """
+    modelReportVersion: String
     "The model family the host registered the worker to run as."
     family: String!
     "The worker's existing worktrees on this host, as the host names them; empty when it has none."
@@ -16257,6 +16272,28 @@ const restTypeDefs = `#graphql
     refused: String
     "The step had already been made: the recorded answer is returned, nothing changed."
     replayed: Boolean!
+  }
+
+  "#9336: what a host saw a session run: its model, family and when."
+  input ReportHostSessionModelInput {
+    appRef: String!
+    sessionId: ID!
+    "Not blank, at most 200 characters."
+    llmModel: String!
+    "Optional. Given, it wins; otherwise it is worked out from the model, and a model no family is known for leaves the recorded one."
+    family: String
+    "When the host saw the model. A time ahead of the server counts as now. It is compared with the server time of a report by the session, so a host whose clock runs behind has its report refused until its clock passes that time."
+    observedAt: DateTime!
+    "The modelReportVersion the host held BEFORE it read the session's file; omit it when that was null."
+    observedVersion: String
+  }
+
+  "#9336: whether a host's model report was applied."
+  type HostSessionModelReport {
+    "False when the report was outdated: a newer one had arrived, or it is about an earlier moment. Nothing was written."
+    applied: Boolean!
+    "The session's version now: the one to send with the next report."
+    modelReportVersion: String
   }
 
   input ReportHostOperationInput {
