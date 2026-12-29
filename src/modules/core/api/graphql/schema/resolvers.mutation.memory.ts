@@ -2534,6 +2534,11 @@ export const memoryMutations = {
           if (!isEncryptableClass(current.class)) {
             throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class } });
           }
+          // #6909: the first gate judged the class read before this lock; a transfer that made the memory `personal` since
+          // is seen here, so only the owner acting as themselves sets a personal memory's key.
+          if (current.class === 'personal' && !actsAsThemselves(ctx)) {
+            throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+          }
           // #6909 part 1 (QAMG, confirmed 2026-12-28): no share reaches an encrypted memory until the first kind of
           // encrypted share is built. Judged under this row's FOR UPDATE, which conflicts with the FOR SHARE the share doors
           // hold while they write, so a share and an encryption never both succeed, in either order. Any share row counts,
@@ -2587,6 +2592,7 @@ export const memoryMutations = {
                 current.class === 'private' && current.isEncrypted))) {
             throw new GraphQLError('Only the memory owner may encrypt it.', { extensions: { code: 'FORBIDDEN' } });
           }
+          // #6909: a completion of a memory encrypted while `private` converts nothing once a transfer made it `personal`.
           if (current.class === 'personal' && !actsAsThemselves(ctx)) {
             throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
           }

@@ -163,6 +163,44 @@ describe('#6909 part 1: a personal memory may be encrypted', () => {
     await expect(encryptWithSecret({}, { memoryRef: personal.id, dataKey: DATA_KEY }, ownerCtx())).resolves.toMatchObject({ isEncrypted: true });
   });
 
+  describe('a memory that becomes personal after the first gate (a transfer between the read and the row lock)', () => {
+    /** The caller's client, which reclasses the memory just before each transaction the resolver opens takes its lock. */
+    const reclassedBeforeLock = (memoryId: string, ctx: Context): Context => ({
+      ...ctx,
+      db: new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop !== '$transaction') return Reflect.get(target, prop, receiver);
+          return async (...args: Parameters<typeof db.$transaction>) => {
+            await db.memory.update({ where: { id: memoryId }, data: { class: 'personal' } });
+            return (db.$transaction as (...a: unknown[]) => unknown)(...args);
+          };
+        },
+      }),
+    }) as Context;
+    const appCarryingOwner = (): Context => ({ ...ownerCtx(), signInCredential: undefined, appId: app.id, appKeyId: generateId() }) as Context;
+
+    it('the flip under the row lock refuses it: nothing is encrypted', async () => {
+      const row = await newMemory('private', 'reclass-flip');
+      await expect(encryptWithSecret({}, { memoryRef: row.id, dataKey: DATA_KEY }, reclassedBeforeLock(row.id, appCarryingOwner())))
+        .rejects.toMatchObject({ message: expect.stringContaining('signed in as themselves'), extensions: { code: 'FORBIDDEN' } });
+      const after = await memoryRow(row.id);
+      expect(after.class).toBe('personal');
+      expect(after.isEncrypted).toBe(false);
+      expect(after.keyVerifier).toBeNull();
+      expect(isCiphertext((await db.node.findFirstOrThrow({ where: { memoryId: row.id, loc: 'probe' } })).content)).toBe(false);
+    });
+
+    it('the completion pass under the row lock refuses it: a plaintext node stays as it was', async () => {
+      const row = await newMemory('private', 'reclass-complete');
+      await encryptWithSecret({}, { memoryRef: row.id, dataKey: DATA_KEY }, ownerCtx());
+      // A node left in plaintext, which a completion would convert.
+      const left = await db.node.create({ data: { id: generateId(), memoryId: row.id, loc: 'left', name: 'Left', content: SENTINEL } });
+      await expect(encryptWithSecret({}, { memoryRef: row.id, dataKey: DATA_KEY }, reclassedBeforeLock(row.id, appCarryingOwner())))
+        .rejects.toMatchObject({ message: expect.stringContaining('signed in as themselves'), extensions: { code: 'FORBIDDEN' } });
+      expect(await db.node.findUniqueOrThrow({ where: { id: left.id } })).toEqual(left);
+    });
+  });
+
   it.each(['knowledge', 'group', 'app', 'system'] as const)('a %s memory is still refused, and nothing is flipped', async (memoryClass) => {
     const org = await db.organization.create({ data: { id: generateId(), name: `org ${memoryClass}`, urn: `org6909-${memoryClass}-${generateId().slice(-6).toLowerCase()}.com` } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
@@ -284,17 +322,20 @@ describe('#6909 part 1: a held key is served only to whom it may be (where the k
     const nodesBefore = await db.node.count({ where: { memoryId: row.id } });
     entryOf(row.id)!.lastUsedAt -= 60_000;
     const clock = entryOf(row.id)!.lastUsedAt;
-    // The owner's own identity in a Worker session: the write gate admits the owner, the key is not served to a session.
-    const workerAuth: AuthContext = { ...ownerAuth(), sessionId: 'sess-worker-6909-write' };
-    const workerCtx = { ...ownerCtx(), sessionId: 'sess-worker-6909-write' } as Context;
+    // The owner's own identity in a live session of theirs: the write gate admits the owner, the key is not served to a session.
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'write agent', urn: `${owner.handle}:agent-write6909`, ownerUserId: owner.id } });
+    const session = await db.session.create({ data: { id: generateId(), type: 'CHATBOT', userId: owner.id, agentId: agent.id, appId: app.id, createdBy: owner.id } });
+    const workerAuth: AuthContext = { ...ownerAuth(), sessionId: session.id };
+    const workerCtx = { ...ownerCtx(), sessionId: session.id } as Context;
     const gqlWrite = await asCaller(workerAuth, () => settle(M.updateNode({}, { input: { ref: probe.id, content: 'worker wrote 6909' } }, workerCtx)));
-    expect('error' in gqlWrite).toBe(true);
+    expect(gqlWrite).toMatchObject({ error: { extensions: { code: 'SESSION_EXPIRED', memoryId: row.id } } });
     const gqlCreate = await asCaller(workerAuth, () => settle(M.createNode({}, { input: { memoryRef: row.id, loc: 'worker-new', name: 'W', content: 'worker wrote 6909' } }, workerCtx)));
-    expect('error' in gqlCreate).toBe(true);
+    expect(gqlCreate).toMatchObject({ error: { extensions: { code: 'SESSION_EXPIRED', memoryId: row.id } } });
     // The owner's App key over MCP.
     const appAuth = { workerCredential: null, appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}` } as AuthContext;
     const mcpWrite = await asCaller(appAuth, () => appMcp().callTool('amalit_create_node', { urn: `hrn:node:${row.urn}:app-new`, name: 'A', content: 'app wrote 6909' }));
-    expect((mcpWrite as { isError?: boolean }).isError).toBe(true);
+    // The App key reads only (#6055), so its own write gate refuses it before any key is asked for.
+    expect(mcpWrite).toMatchObject({ isError: true, content: [{ text: 'Write access denied for this memory.' }] });
     // Nothing written, nothing re-keyed, and the idle clock never moved.
     expect(await db.node.findFirstOrThrow({ where: { id: probe.id } })).toEqual(probe);
     expect(await db.node.count({ where: { memoryId: row.id } })).toBe(nodesBefore);

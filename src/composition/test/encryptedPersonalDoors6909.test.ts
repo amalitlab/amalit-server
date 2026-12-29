@@ -1,16 +1,20 @@
 /**
  * #6909 part 1: the door clears of the caller a held personal key may be served to, each pinned on its own (LOCAL and
- * SECURITY at 6cdf2bb8: each survived its removal). The owner holds the key, and the same call without the session is
- * served, so the refusal is the clear's:
+ * SECURITY at 6cdf2bb8 and 58a9970e: each survived its removal). The owner holds the key, and the same call without the
+ * session is served, so the refusal is the clear's:
  * - an MCP write bound to a session by its own argument (`composition/mcp/server.ts`, writer gate);
- * - a sessionless request whose named session is refused (`bindNamedSession`, after `sessionBindingRefused`).
- * The third clear, an actor-neutral read naming a session in its own argument, has no observable effect today: no
- * neutral tool that takes its own `session` reads a memory's content. It stays as a fail-closed default.
+ * - a sessionless request whose named session is refused (`bindNamedSession`, after `sessionBindingRefused`);
+ * - a sessionless request that binds a live session it names (`bindNamedSession`, after `ctx.sessionId` is set).
+ * The clear on an actor-neutral read naming a session in its own argument is not pinned: no test here shows a read that
+ * differs with and without it. Neutral tools that take their own `session` do read chat messages, so it stays as a
+ * fail-closed default rather than as code proven dead.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+// The schema's resolvers register the hooks the MCP tools reach.
+import '../api/graphql/schema/resolvers.js';
+import type { Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -21,7 +25,6 @@ import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.
 import { bindNamedSession } from '../../modules/platform/lib/requestSessionBinding.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-void resolvers;
 
 const DATA_KEY = Buffer.alloc(32, 70).toString('base64');
 const SENTINEL = 'sentinel 6909 doors';
@@ -72,6 +75,17 @@ describe('#6909: each door clear of the key owner is pinned', () => {
       publishRequestCaller(ownerAuth()); // the request layer's first publish, as the person
       expect(sessionKeyCache.getByMemoryId(row.id)).not.toBeNull();
       await bindNamedSession(db, ownerAuth(), 'no-such-session', { resolution: 'none' });
+      return sessionKeyCache.getByMemoryId(row.id);
+    });
+    expect(key).toBeNull();
+  });
+
+  it('a sessionless request that binds the owner\'s own live session is served no personal key', async () => {
+    const auth = ownerAuth();
+    const key = await requestActorStorage.run(emptyActor(), async () => {
+      publishRequestCaller(auth); // the request layer's first publish, as the person
+      expect(sessionKeyCache.getByMemoryId(row.id)).not.toBeNull();
+      expect(await bindNamedSession(db, auth, sessionId, { resolution: 'id' })).toBe(sessionId);
       return sessionKeyCache.getByMemoryId(row.id);
     });
     expect(key).toBeNull();
