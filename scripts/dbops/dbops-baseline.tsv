@@ -29,8 +29,8 @@
 #   order of their resolved key, hashtext(id), not their id (an id order can take two colliding keys in opposite orders in two
 #   transactions and deadlock). The hashes come from the database in one query, made only when a kind has two or more anchors
 #   in one acquisition. The call is `computeDueWakes` (src/modules/team/lib/tickers/dueWakes.ts), just before its
-#   `lockAuthorityAnchors`: it takes the app, its org, the App owner, the caller and each worker's holder, and its two or more
-#   user anchors take one resolution query. A kind with one anchor sends what it sent before, so no other row moves.
+#   `lockAuthorityAnchors`, only under `if (taskReader)`: there it takes the app, its org, the App owner, the caller and each
+#   worker's holder, and its two or more user anchors take one resolution query. A kind with one anchor sends what it sent before, so no other row moves.
 # #7318 removed what was a repeat: the last-usage-event probe where the session row alone proves the session live
 # (isSessionLiveNow), and ownBatchSession's second read of the session row on its unlocked pass.
 # amalit-server#8887 (#6382 C3b): the register view reads member rows, then the live rules that name them (one read for the members, one for
