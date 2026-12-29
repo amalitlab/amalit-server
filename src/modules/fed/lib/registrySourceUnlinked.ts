@@ -4,7 +4,6 @@
  * answers no (fail closed), and so does a server with no settings, which cannot tell that a receipt is its own.
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import { db } from '../../../shared/integrations/db/client.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 
 async function unlinked(client: Prisma.TransactionClient | PrismaClient, userId: string, identityId: string): Promise<boolean> {
@@ -22,5 +21,8 @@ async function unlinked(client: Prisma.TransactionClient | PrismaClient, userId:
  * before it waited for its locks, so a link asked for during that wait shows only on the fresh read.
  */
 export async function registrySourceUnlinked(tx: Prisma.TransactionClient, userId: string, identityId: string): Promise<boolean> {
-  return (await unlinked(tx, userId, identityId)) && (await unlinked(db, userId, identityId));
+  if (!(await unlinked(tx, userId, identityId))) return false;
+  // Loaded on use: `fed`'s fill is the first import of every script and loads no client (#8004).
+  const { db } = await import('../../../shared/integrations/db/client.js');
+  return unlinked(db, userId, identityId);
 }

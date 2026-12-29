@@ -2320,6 +2320,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_users_clear_email_stamp",
+      "kind": "function",
+      "file": "registry-stamp-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_worker_boot_prompt_source_default",
       "kind": "function",
       "file": "worker-boot-prompt-source-invariants.sql",
@@ -4081,6 +4087,12 @@
       "name": "user_deletion_audits.user_deletion_audits_immutable",
       "kind": "trigger",
       "file": "post-push.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "users.users_clear_email_stamp",
+      "kind": "trigger",
+      "file": "registry-stamp-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
