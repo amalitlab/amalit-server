@@ -8,7 +8,7 @@
  * page is null; where it answers an empty list the page is empty with total 0; where it refuses, the page refuses alike.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { buildSchema, defaultFieldResolver, graphql, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { cleanDb, createDbAgentImport, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
@@ -323,7 +323,7 @@ describe('#9342 admission charges each page for the page it reads', () => {
     expect(pages).toHaveLength(18);
     for (const key of pages) {
       const [type, name] = key.split('.') as [string, string];
-      const f = (schema.getType(type) as { getFields(): Record<string, { args: Array<{ name: string }> }> }).getFields()[name];
+      const f = (schema.getType(type) as GraphQLObjectType).getFields()[name];
       expect(f, key).toBeDefined();
       expect(f!.args.map((x) => x.name).sort(), key).toEqual(['limit', 'offset']);
       expect(PAGE_ARGS_FIELDS.has(key), key).toBe(true);
