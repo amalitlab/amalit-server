@@ -19,7 +19,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { horizonThrottleForTest, logStalledHorizon, readTeamEvents, teamEventHorizonSettled } from './resolvers.agentTask.js';
-import { checkedTeamEventRead, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, describeHorizonHolders, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 useTeamEventHorizonTimeout(); // this file's two-connection pins wait on the horizon
 
@@ -32,6 +32,21 @@ const settle = () => settleTeamEventHorizon(db);
 /** One `team_events.horizon_lag` line per console.log spy call, parsed; other lines are dropped. */
 const lagLines = (spy: { mock: { calls: unknown[][] } }) =>
   spy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('team_events.horizon_lag')).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+/**
+ * #9306 capture: the lag-line COUNT assertions of a test that must stay quiet (or must see exactly one line). When the
+ * count is wrong the failure names the lines and the holders of the instance at that moment (the #5165 diagnostics:
+ * `datname`, `application_name`, `blocked_by`, age), so a red train run says who held the horizon back instead of
+ * only "expected [ {…} ] to deeply equal []". Holders are read after the fact: a transaction of another database
+ * that ended since is not listed (the commit race, #8569), which is itself the tell when the list is empty.
+ */
+const expectLagLineCount = async (spy: { mock: { calls: unknown[][] } }, count: number, what: string): Promise<void> => {
+  const lines = lagLines(spy);
+  if (lines.length === count) return;
+  throw new Error(
+    `${what}: expected ${count} team_events.horizon_lag line(s), got ${lines.length}: ${JSON.stringify(lines)}; holders now: ${await describeHorizonHolders(db)}`,
+  );
+};
 
 /**
  * #4408 item 4: the probe's own fault line, same shape of helper. A silence assertion that reads only
@@ -141,7 +156,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       await settle();
       await resolvers.Query.agentTeamEvents({}, { appRef: afterApp, limit: 10 }, context());
       await teamEventHorizonSettled();
-      expect(lagLines(log)).toHaveLength(1); // nothing held back any more: a short read logs nothing
+      await expectLagLineCount(log, 1, 'a fresh App after the hold ended'); // nothing held back any more: a short read logs nothing
       expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: and never a fault line
     } finally {
       if (open) await pg.query('ROLLBACK');
@@ -185,7 +200,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
       const rows = await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context());
       await teamEventHorizonSettled();
       expect(rows).toHaveLength(1); // the below-horizon row only; the young held row is not served
-      expect(lagLines(log)).toEqual([]); // young lag is not yet worth a line — dropping the floor makes this red
+      await expectLagLineCount(log, 0, 'a held-back event younger than the floor'); // young lag is not yet worth a line — dropping the floor makes this red
       expect(probeErrorLines(log)).toEqual([]); // #4408 item 4: silence is silence on both lines
     } finally {
       if (open) await pg.query('ROLLBACK');
@@ -208,7 +223,7 @@ describe('#4316 item 1: a stalled horizon becomes visible on one log line', () =
     for (let i = 0; i < 3; i++) await resolvers.Query.agentTeamEvents({}, { appRef: appId, limit: 10 }, context({ db: hooked }));
     await teamEventHorizonSettled();
     expect(checks).toBe(1); // the first poll checks; the next two are inside the window and check nothing
-    expect(lagLines(log)).toEqual([]); // and a healthy App never logs
+    await expectLagLineCount(log, 0, 'a caught-up App'); // and a healthy App never logs
     expect(probeErrorLines(log)).toEqual([]); // #4408 item 4
   });
 
