@@ -80,11 +80,14 @@ export async function confirmRootInTx(
 export async function reportRoot(db: PrismaClient, reservation: RootReservation | null): Promise<void> {
   if (!reservation) return;
   const { receipt } = await callRegistry((c) => c.commit(reservation.token));
-  const holderServer = activeRegistryConfig()?.serverId ?? '';
+  const holderServer = activeRegistryConfig()?.serverId;
+  if (!holderServer) throw new Error('the registry settings are gone: the receipt cannot name its holder'); // the claim row stays for S3b
   await db.$transaction(async (tx) => {
     const claim = await tx.registryClaim.findUnique({ where: { reservation: reservation.token } });
     if (!claim) return;
-    if (claim.principalId) await storeReceipt(tx, { principalId: claim.principalId, receipt, hops: [], holderServer });
+    // A claim row made by a sign-up always names its principal; without one the receipt has nowhere to go, so the row stays for S3b.
+    if (!claim.principalId) throw new Error('the open claim names no principal');
+    await storeReceipt(tx, { principalId: claim.principalId, receipt, hops: [], holderServer });
     await tx.registryClaim.delete({ where: { id: claim.id } });
   });
 }

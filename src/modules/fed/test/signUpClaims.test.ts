@@ -2,7 +2,7 @@
  * amalit-server#8924 (S3a) — each of the four sign-up paths claims a name for a NEW user and makes no registry call for a
  * returning one. Lives in `fed` (the highest module the tests need): they run `auth`'s paths with the registry's fake.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -16,6 +16,19 @@ import { fillFedSlots } from '../fill.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
+
+// No sign-up path may lean on the database's own default handle: with it dropped, a path that does not write its handle cannot create a row.
+let handleDefault: string | null = null;
+beforeAll(async () => {
+  const [row] = await db.$queryRawUnsafe<{ column_default: string | null }[]>(
+    "SELECT column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'handle'",
+  );
+  handleDefault = row?.column_default ?? null;
+  await db.$executeRawUnsafe('ALTER TABLE users ALTER COLUMN handle DROP DEFAULT');
+});
+afterAll(async () => {
+  if (handleDefault) await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${handleDefault}`);
+});
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -54,6 +67,7 @@ describe.each(paths)('$label', ({ signUp, again }) => {
     expect(nameCalls()).toEqual(['reserve', 'confirm', 'commit']);
     const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(row.handle).toBeTruthy();
+    expect(fake.nameState(row.handle!)).toBe('active'); // the handle is the name the registry holds
     expect(row.identityId).toBeTruthy();
     expect(await db.registryReceipt.count({ where: { principalId: row.principalId! } })).toBe(1);
     expect(await db.registryClaim.count()).toBe(0);
@@ -73,6 +87,25 @@ describe.each(paths)('$label', ({ signUp, again }) => {
     await expect(signUp()).rejects.toBeInstanceOf(RegistryUnavailable);
     expect(await db.user.count()).toBe(0);
     expect(await db.principal.count()).toBe(0);
+  });
+});
+
+describe('returning users and a taken seed', () => {
+  it('google and apple users sign in again with the registry down, calling nobody', async () => {
+    await resolveGoogleUser(google('gd8924'));
+    await resolveAppleUser(apple('ad8924'), 'Ann Apple');
+    fake.setDown(true);
+    const before = fake.calls().length;
+    await resolveGoogleUser(google('gd8924'));
+    await resolveAppleUser(apple('ad8924'), 'Ann Apple');
+    expect(fake.calls().length).toBe(before);
+  });
+
+  it('a Google name the registry has reserved gets holger-<8 hex> through the site, with no error and the site keeps its retries', async () => {
+    fake.reserveWord('holger');
+    const user = await resolveGoogleUser({ ...google('gh8924'), name: 'Holger', email: null, emailVerified: false });
+    expect(user.handle).toMatch(/^holger-[0-9a-f]{8}$/);
+    expect(fake.nameState(user.handle!)).toBe('active');
   });
 });
 
@@ -100,8 +133,9 @@ describe('an existing user without a principal row, with the registry down', () 
 describe('a provider-id race', () => {
   it('releases the loser reservation (github): two sign-ups of one id make one user, one claim, one release', async () => {
     const results = await Promise.allSettled([resolveGithubUser(db, gh(892420, 'race8924')), resolveGithubUser(db, gh(892420, 'race8924'))]);
-    const ok = results.filter((r) => r.status === 'fulfilled');
-    expect(ok.length).toBeGreaterThanOrEqual(1);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    const ids = results.map((r) => (r as PromiseFulfilledResult<{ id: string }>).value.id);
+    expect(ids[0]).toBe(ids[1]);
     expect(await db.user.count({ where: { githubId: 892420 } })).toBe(1);
     const names = nameCalls();
     expect(names.filter((n) => n === 'confirm')).toHaveLength(1);
@@ -111,7 +145,10 @@ describe('a provider-id race', () => {
   });
 
   it('releases the loser reservation (google)', async () => {
-    await Promise.allSettled([resolveGoogleUser(google('gr8924')), resolveGoogleUser(google('gr8924'))]);
+    const results = await Promise.allSettled([resolveGoogleUser(google('gr8924')), resolveGoogleUser(google('gr8924'))]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    const ids = results.map((r) => (r as PromiseFulfilledResult<{ id: string }>).value.id);
+    expect(ids[0]).toBe(ids[1]);
     expect(await db.user.count({ where: { googleId: 'gr8924' } })).toBe(1);
     const names = nameCalls();
     expect(names.filter((n) => n === 'confirm')).toHaveLength(1);
@@ -135,6 +172,19 @@ describe('the email link', () => {
     const u = await provisionEmailUser(db, 'link8924@example.test', { spend: (d) => useMagicLink('tok8924a', d) });
     expect(u.email).toBe('link8924@example.test');
     expect(await readMagicLink('tok8924a', db)).toBeNull();
+  });
+
+  it('a confirm that fails after the reserve does not spend the link (the use is inside the creating transaction)', async () => {
+    await mint('tok8924c');
+    const inner = fake.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (String(input instanceof Request ? input.url : input).includes('/v1/names/confirm')) throw new Error('network');
+      return inner(input, init);
+    }) as typeof fetch;
+    setRegistryClientForTests(null);
+    await expect(provisionEmailUser(db, 'link8924@example.test', { spend: (d) => useMagicLink('tok8924c', d) })).rejects.toBeDefined();
+    expect(await readMagicLink('tok8924c', db)).not.toBeNull();
+    expect(await db.user.count({ where: { email: 'link8924@example.test' } })).toBe(0);
   });
 
   it('two concurrent uses of one link create one user', async () => {

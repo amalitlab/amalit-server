@@ -50,6 +50,12 @@ describe('#8921 the registry settings and a server', () => {
     await createServer();
     expect(authNeeds.use('registryMode')()).toBe('island');
     expect(getRegistryClient()).toBeNull();
+    // amalit-server#8924: with the database's default handle dropped, a path that does not write its own handle cannot create a row.
+    const [def] = await db.$queryRawUnsafe<{ column_default: string }[]>(
+      "SELECT column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'handle'",
+    );
+    await db.$executeRawUnsafe('ALTER TABLE users ALTER COLUMN handle DROP DEFAULT');
+    try {
     await provisionEmailUser(db, 'island8921@example.test');
     // amalit-server#8924: the four sign-up paths create their users, with a name and a principal, and call nobody.
     await resolveGoogleUser({ sub: 'g8924i', email: 'g8924i@example.test', emailVerified: true, name: 'Ivy Island', picture: null, authTime: null });
@@ -64,6 +70,9 @@ describe('#8921 the registry settings and a server', () => {
     }
     expect(await db.registryClaim.count()).toBe(0);
     expect(outbound).toEqual([]);
+    } finally {
+      await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${def!.column_default}`);
+    }
   });
 
   it('with the three set, registryMode answers registry and the client signs with the first key', async () => {

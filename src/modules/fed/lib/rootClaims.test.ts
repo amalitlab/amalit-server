@@ -75,7 +75,31 @@ describe('a new account claims its name', () => {
     }) as typeof fetch;
     setRegistryClientForTests(null);
     const claim = await reserveRootClaim('order8924');
-    await withClaimedRoot(db, claim, async (tx, c) => {
+    const statements: string[] = [];
+    let seen = 0;
+    const recording = new Proxy(db, {
+      get(t, p) {
+        if (p !== '$transaction') {
+          const v = Reflect.get(t, p, t);
+          return typeof v === 'function' ? v.bind(t) : v;
+        }
+        return (cb: (tx: never) => Promise<unknown>) =>
+          t.$transaction((tx) => {
+            if (seen++ > 0) return cb(tx as never); // the report's own transaction, after the commit, is not the creating one
+            const wrap = (target: any, path: string): any =>
+              new Proxy(target, {
+                get(o, k) {
+                  const v = Reflect.get(o, k, o);
+                  const name = `${path}${String(k)}`;
+                  if (typeof v === 'function') return (...a: unknown[]) => { statements.push(order.includes('confirm') ? `after:${name}` : name); return v.apply(o, a); };
+                  return v && typeof v === 'object' ? wrap(v, `${name}.`) : v;
+                },
+              });
+            return cb(wrap(tx, '') as never);
+          });
+      },
+    }) as typeof db;
+    await withClaimedRoot(recording, claim, async (tx, c) => {
       const u = await tx.user.create({ data: { email: 'o8924@example.test', handle: c.name, identityProvider: 'EMAIL', roles: ['READER'] } });
       const p = await tx.principal.create({ data: { kind: 'user', name: c.name, status: 'active' } as never });
       await tx.user.update({ where: { id: u.id }, data: { principalId: p.id } });
@@ -84,6 +108,8 @@ describe('a new account claims its name', () => {
     });
     expect(order).toEqual(['body-end', 'confirm']);
     expect(seen.usersAtConfirm).toBe(0);
+    // After the confirm only the claim row and the identity id are written.
+    expect(statements.filter((s) => s.startsWith('after:'))).toEqual(['after:registryClaim.create', expect.stringMatching(/^after:(user\.update|\$executeRaw|\$queryRaw)/)]);
     const row = await db.user.findUniqueOrThrow({ where: { email: 'o8924@example.test' } });
     expect(row.identityId).toBeTruthy(); // set after the confirm, in the same transaction
   });
@@ -135,6 +161,21 @@ describe('a new account claims its name', () => {
     expect(again.email).toBe('drop8924@example.test');
   });
 
+  it('a lost confirm answer for a known name: nothing local, and that name is free after the window', async () => {
+    const claim = await reserveRootClaim('lost8924');
+    fake.failNext('/v1/names/confirm', 'drop-answer');
+    await expect(
+      withClaimedRoot(db, claim, async (tx, c) => {
+        const u = await tx.user.create({ data: { email: 'lost8924@example.test', handle: c.name, identityProvider: 'EMAIL', roles: ['READER'] } });
+        const p = await tx.principal.create({ data: { kind: 'user', name: c.name, status: 'active' } as never });
+        return { value: u, minted: { kind: 'user' as const, userId: u.id, principalId: p.id } };
+      }),
+    ).rejects.toBeDefined();
+    expect(await db.user.findUnique({ where: { email: 'lost8924@example.test' } })).toBeNull();
+    fake.advance(901);
+    expect(fake.nameState('lost8924')).toBe('free');
+  });
+
   it('registry down: the sign-up fails REGISTRY_UNAVAILABLE and leaves no user or principal row; sign-in of an existing user works', async () => {
     const existing = await provisionEmailUser(db, 'there8924@example.test');
     fake.setDown(true);
@@ -169,6 +210,35 @@ describe('a new account claims its name', () => {
     await expect(withClaimedRoot(db, claim, async () => { throw new Error('boom'); })).rejects.toThrow('boom');
     expect(routes().some((r) => r.includes('/v1/names/release'))).toBe(true);
     expect(await claims()).toEqual([]);
+    expect(fake.nameState('abandon8924')).toBe('free');
+  });
+
+  it('a body that mints nothing releases the reservation once and confirms nothing (an existing user took the update branch)', async () => {
+    const claim = await reserveRootClaim('nomint8924');
+    await withClaimedRoot(db, claim, async () => ({ value: 1, minted: null }));
+    expect(routes().filter((r) => r.includes('/v1/names/release'))).toHaveLength(1);
+    expect(routes().some((r) => r.includes('/v1/names/confirm'))).toBe(false);
+    expect(fake.nameState('nomint8924')).toBe('free');
+  });
+
+  it('a sign-up of 61 minutes whose generated name was taken meanwhile takes the next candidate, with no error', async () => {
+    const claim = await reserveGeneratedHandle(db, { seeds: ['sloth8924'] });
+    expect(claim.name).toBe('sloth8924');
+    fake.advance(3660);
+    const { client } = await fake.addServer({ id: 'us' });
+    await client.reserve('sloth8924'); // another server takes the name the person's reservation lost
+    const user = await withClaimedRoot(
+      db,
+      claim,
+      async (tx, c) => {
+        const u = await tx.user.create({ data: { email: 'sloth8924@example.test', handle: c.name, identityProvider: 'EMAIL', roles: ['READER'] } });
+        const p = await tx.principal.create({ data: { kind: 'user', name: c.name, status: 'active' } as never });
+        return { value: u, minted: { kind: 'user' as const, userId: u.id, principalId: p.id } };
+      },
+      { regenerate: () => reserveGeneratedHandle(db, { seeds: ['sloth8924'] }) },
+    );
+    expect(user.handle).toMatch(/^sloth8924-[0-9a-f]{8}$/);
+    expect(fake.nameState(user.handle!)).toBe('active');
   });
 
   it('a sign-up that took 61 minutes reserves once more and succeeds', async () => {

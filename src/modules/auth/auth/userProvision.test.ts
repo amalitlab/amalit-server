@@ -102,7 +102,7 @@ describe('provisionEmailUser', () => {
       winnerId = (await db.user.create({ data: { email: 'lost@442.test', handle: 'lostwin442', identityProvider: 'EMAIL' } })).id;
     });
     const u = await provisionEmailUser(wrapped, 'lost@442.test');
-    expect(calls.n).toBe(1); // the retry is a read of the winner, no second create
+    expect(calls.n).toBe(2); // the failed create, then the retry reads the winner and gives it its principal in one transaction
     const winner = { id: winnerId };
     expect(u.id).toBe(winner.id);
     const row = await db.user.findUniqueOrThrow({ where: { id: winner.id } });
@@ -114,7 +114,7 @@ describe('provisionEmailUser', () => {
       await db.user.create({ data: { email: 'snake@442.test', handle: 'snakewin442', identityProvider: 'EMAIL' } });
     });
     const u = await provisionEmailUser(wrapped, 'snake@442.test');
-    expect(calls.n).toBe(1);
+    expect(calls.n).toBe(2);
     expect(u.email).toBe('snake@442.test');
   });
 

@@ -71,13 +71,14 @@ export async function provisionEmailUser(
   opts: { spend?: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean> } = {},
 ) {
   let retriedHandle = false;
-  for (let attempt = 0; ; attempt++) {
+  let retriedEmail = false;
+  for (;;) {
     try {
       const existing = await db.user.findUnique({ where: { email } });
       if (existing) {
         if (opts.spend && !(await opts.spend(db))) throw new MagicLinkSpentError();
         // #692: an island gives a user that has none its principal; a joined server leaves that to the backfill (S3c, S6).
-        if (isIsland()) await ensureUserPrincipal(db, existing);
+        if (isIsland()) await db.$transaction((tx) => ensureUserPrincipal(tx, existing));
         return existing;
       }
       const claim = await reserveGeneratedHandle(db);
@@ -88,7 +89,10 @@ export async function provisionEmailUser(
         return { value: u, minted: principalId ? { kind: 'user' as const, userId: u.id, principalId } : null };
       }, { regenerate: () => reserveGeneratedHandle(db) });
     } catch (err) {
-      if (attempt < 1 && isUniqueViolationOn(err, EMAIL_TARGETS)) continue;
+      if (!retriedEmail && isUniqueViolationOn(err, EMAIL_TARGETS)) {
+        retriedEmail = true;
+        continue;
+      }
       if (!retriedHandle && (err instanceof RootNameTakenError || isUniqueViolationOn(err, HANDLE_TARGETS))) {
         retriedHandle = true;
         continue;
@@ -139,6 +143,7 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
   let retriedPool = false;
   let retriedHandle = false;
   let retriedGithubId = false;
+  let retriedClaimRace = false;
   for (;;) {
     // amalit-server#8924: only case 3 claims a name. Cases 1 and 2 (an existing account) are read first, outside the transaction, so
     // they reserve nothing and call nobody (they sign in with the registry down). A row that appears between this read and the
@@ -189,7 +194,10 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
         return { value: user, minted };
       }, { regenerate: () => reserveGeneratedHandle(db, { seeds: [ghUser.login, ghUser.name] }) });
     } catch (err: any) {
-      if (err instanceof ClaimRaceError) continue;
+      if (err instanceof ClaimRaceError && !retriedClaimRace) {
+        retriedClaimRace = true;
+        continue;
+      }
       if (err instanceof RootNameTakenError && !retriedPool) {
         retriedPool = true;
         continue;

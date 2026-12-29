@@ -309,7 +309,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
       failLoginCallback(res, 'github', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
@@ -465,7 +465,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
       failLoginCallback(res, 'google', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
@@ -637,7 +637,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
       failLoginCallback(res, 'apple', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });

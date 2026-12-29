@@ -65,8 +65,8 @@ export async function releaseClaim(claim: RootClaim): Promise<void> {
   if (!claim.reservation) return;
   try {
     await authNeeds.use('releaseRoot')(claim.reservation);
-  } catch {
-    log.debug({ event: 'auth.registry.release_failed' });
+  } catch (err) {
+    log.debug({ event: 'auth.registry.release_failed', error: (err as Error)?.name });
   }
 }
 
@@ -79,8 +79,8 @@ export async function reportClaim(db: PrismaClient, claim: RootClaim): Promise<v
   if (!claim.reservation) return;
   try {
     await authNeeds.use('reportRoot')(db, claim.reservation);
-  } catch {
-    log.warn({ event: 'auth.registry.report_failed' });
+  } catch (err) {
+    log.warn({ event: 'auth.registry.report_failed', error: (err as Error)?.name });
   }
 }
 
