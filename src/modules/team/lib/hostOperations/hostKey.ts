@@ -11,7 +11,6 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
 import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
@@ -297,7 +296,7 @@ async function centralUses(db: PrismaClient, answer: AnsweredRoots, held: HeldHo
       action: 'call', operationId: null, count: null, refusedCode: null, xid: null,
     }));
   } catch (err) {
-    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', err);
+    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', ...hostKeyErrorDiagnostic(err));
     return [];
   }
 }
@@ -323,7 +322,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
   try {
     standingIds = await standingXids(db, xids);
   } catch (err) {
-    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', err);
+    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', ...hostKeyErrorDiagnostic(err));
     standingIds = new Set(xids);
   }
   // #7866: a root is covered only by a use that STANDS (a rolled-back door's use records nothing, so its root is not covered).
@@ -354,7 +353,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
         },
       });
     } catch (err) {
-      console.error('[host-key] recording a request\'s use failed:', actions.join(','), err);
+      console.error('[host-key] recording a request\'s use failed:', actions.join(','), ...hostKeyErrorDiagnostic(err));
       // #7479 item 5: one use the table refuses must not take the others with it. The request's one row is refused as a whole,
       // so each use is written as a row of its own (the same shape a one-action request leaves), and the one that cannot be
       // stored alone is logged and left out. A request then leaves several rows only when its one row could not be written.
@@ -374,7 +373,7 @@ async function recordOneUse(db: PrismaClient, u: HeldHostKeyUse): Promise<void> 
       },
     });
   } catch (err) {
-    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, err);
+    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, ...hostKeyErrorDiagnostic(err));
   }
 }
 

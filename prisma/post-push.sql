@@ -1311,6 +1311,10 @@ COMMIT;
 -- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
 \ir channel-member-marks-invariants.sql
 
+-- amalit-server#8887 (#6382 C3b): the register's rules as member rows (and the mark function's replacement: a mark-made row is a left row).
+-- One source, shared verbatim with migration 20261228180000_channel_member_register. After channel-member-marks-invariants.sql.
+\ir channel-member-register-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql
