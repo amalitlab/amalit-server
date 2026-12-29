@@ -15,7 +15,9 @@
  *    renamed args accept both the PK and the URN on every renamed field.
  * 3. `cor:api:140:03` parity: a gate refusal is byte-identical whether the
  *    caller passed the PK or the URN — the refusal surface must not vary with
- *    the input form (one pin per gate-helper family).
+ *    the input form (one pin per gate-helper family, on the four families it
+ *    names). The org and App gates refuse before the user ref is resolved, so
+ *    a user-ref form is varied there but never looked up (#4417 item 9).
  * 4. Chunk F blank refs: `''` / whitespace refuse BAD_USER_INPUT naming only
  *    the ref, BEFORE any gate fires.
  * 5. Resource-before-counterparty resolve order (unchanged by the rename):
@@ -251,29 +253,38 @@ describe('#4142 S6 chunk B — memory writes', () => {
     // Only orgRef == null (omitted) takes the user-owned branch. A blank is
     // caller input and must refuse before anything is written, so a mutant
     // that treated '' as omitted cannot silently mint a user-owned memory.
-    // #4493: blank chosen refs refuse with BAD_USER_INPUT before resolution;
-    // a nonblank unknown ref still takes the organization resolver path.
+    // #4493: blank chosen refs refuse before resolution; a nonblank unknown ref still takes the organization resolver path.
+    // #4417 item 1 (gate ruling): pin only that BOTH blanks refuse, not which code or wording they answer with, so a later
+    // normalisation of blank refs does not read as a regression. The refusal text itself is no longer pinned here.
     const empty = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-empty", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: '' },
     ));
-    expect(empty).toEqual({
-      message: 'orgRef must not be blank; omit it for a user-owned memory.',
-      code: 'BAD_USER_INPUT',
-    });
     const spaces = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-spaces", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: '   ' },
     ));
+    expect(empty.code, 'an empty orgRef refuses').toBeTruthy();
+    expect(spaces.code, 'a whitespace orgRef refuses').toBeTruthy();
     const unknown = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-miss", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: generateId() },
     ));
-    expect(spaces).toEqual(empty);
     expect(unknown.code).toBe('ORGANIZATION_NOT_FOUND');
+    // #9378: the cases above use class knowledge, which an omitted orgRef refuses anyway for this caller, so a blank-as-omitted mutant
+    // would still refuse them. A personal memory is one this caller IS allowed to mint with no orgRef (the "mine" case above): only
+    // the blank refusal stands between a blank and a user-owned memory here.
+    for (const [label, o] of [['empty', ''], ['spaces', '   ']] as const) {
+      const blankPersonal = await refusal(ask(
+        readerCtx(),
+        `mutation($o: ID!) { createMemory(name: "blank-personal-${label}", orgRef: $o, memoryClass: personal) { id } }`,
+        { o },
+      ));
+      expect(blankPersonal.code, `a ${label} orgRef refuses even for a caller allowed to mint a user-owned memory`).toBeTruthy();
+    }
     expect(await db.memory.count({ where: { name: { startsWith: 'blank' } } })).toBe(0);
   });
 
@@ -680,6 +691,7 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
   let subscriberOrg: { id: string; urn: string };
   let publicMemory: { id: string; urn: string };
   let targetUser: string;
+  let targetUserUrn: string;
   let agent: { id: string; urn: string };
 
   beforeEach(async () => {
@@ -693,9 +705,11 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
         class: 'knowledge', visibility: 'PUBLIC',
       },
     });
-    targetUser = (await db.user.create({
-      data: { id: generateId(), githubId: 41423, githubUsername: 's6-target', roles: ['READER'] },
-    })).id;
+    const target = await db.user.create({
+      data: { id: generateId(), githubId: 41423, githubUsername: 's6-target', handle: 's6-target', roles: ['READER'] },
+    });
+    targetUser = target.id;
+    targetUserUrn = `hrn:user:${target.handle}`;
     agent = await db.agent.create({
       data: {
         id: generateId(), organizationId: org.id, urn: `${org.urn}:s6-f-agent`, name: 's6-f-agent',
@@ -781,6 +795,23 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
       { m: `  ${hidden.id}  `, o: `  ${missing}  ` },
     ));
     expect(paddedHiddenDelete).toEqual(paddedHidden);
+  });
+
+  it('deleteMemorySubscription: with the org resolving, a hidden memory refuses as the memory miss, the same as a missing one (#4417 item 3)', async () => {
+    // The org ref resolves here, so the answer comes from concealUnreadableDenial rather than from the org-error conversion the test
+    // above covers. A hidden memory and a missing one give the same answer (the refs are padded, as above, but since #5168 the miss
+    // never quotes the ref, so the padding is not observable and a no-trim mutant is equivalent): this pins the concealment, not the trim.
+    const hidden = await db.memory.create({
+      data: {
+        id: generateId(), organizationId: subscriberOrg.id, urn: `${subscriberOrg.urn}:s6-hidden-delete`,
+        name: 's6-hidden-delete', class: 'knowledge', visibility: 'ORGANIZATION',
+      },
+    });
+    const del = `mutation($m: ID!, $o: ID!) { deleteMemorySubscription(memoryRef: $m, orgRef: $o) }`;
+    const paddedHidden = await refusal(ask(readerCtx(), del, { m: `  ${hidden.id}  `, o: subscriberOrg.id }));
+    const paddedMissing = await refusal(ask(readerCtx(), del, { m: `  ${generateId()}  `, o: subscriberOrg.id }));
+    expect(paddedHidden).toEqual({ message: 'No match for memoryRef.', code: 'NOT_FOUND' });
+    expect(paddedHidden).toEqual(paddedMissing);
   });
 
   // -- app membership ---------------------------------------------------
@@ -913,12 +944,12 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
     ['createMemorySubscription (org gate)', `mutation($m: ID!, $o: ID!) { createMemorySubscription(memoryRef: $m, orgRef: $o, role: READER) { role } }`,
       () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { m: publicMemory.id, o: subscriberOrg.id }, urn: { m: publicMemory.urn, o: subscriberOrg.urn } })],
     // App-member family: an unrelated caller removing someone else (self-removal
-    // is legitimately allowed, so the caller must differ from the target).
+    // is legitimately allowed, so the caller must differ from the target). Both refs vary: App by id / URN, user by id / URN (#4417 item 10).
     ['removeAppMember (app gate)', `mutation($a: ID!, $u: ID!) { removeAppMember(appRef: $a, userRef: $u) }`,
-      () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { a: app.id, u: targetUser }, urn: { a: app.urn, u: targetUser } })],
+      () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { a: app.id, u: targetUser }, urn: { a: app.urn, u: targetUserUrn } })],
     // Org-member family: a non-admin caller.
     ['addOrgMember (org gate)', `mutation($o: ID!, $u: ID!) { addOrgMember(orgRef: $o, userRef: $u, role: CONTRIBUTOR) { id } }`,
-      () => ({ ctx: readerCtx(), pk: { o: org.id, u: targetUser }, urn: { o: org.urn, u: targetUser } })],
+      () => ({ ctx: readerCtx(), pk: { o: org.id, u: targetUser }, urn: { o: org.urn, u: targetUserUrn } })],
   ])('%s: refused by PK and refused by URN are byte-identical (cor:api:140:03)', async (_label, query, make) => {
     const { ctx, pk, urn } = make();
     const byPk = await refusal(ask(ctx, query, pk));

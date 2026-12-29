@@ -35,7 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
+import { adminCandidateWhere, memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
@@ -1805,15 +1805,11 @@ async function accessibleMemoryIdsBeforeSession(
     const memberArm = memberAppSpaceWhere(ctx);
     const foreign = foreignIdentityScopedMemoryFilter(ctx.userId);
     const all = await ctx.db.memory.findMany({
-      where: {
-        ...scope,
-        deletedAt: null,
-        // #1217 — one predicate shared with MCP browse/task discovery and both
-        // global-search slices. The strict owner of personal/private is userId;
-        // ownerUserId is only authoritative for the other classes.
-        // #9051: inside `AND`, so an `OR` that `scope` may one day carry is narrowed by this arm, not overwritten.
-        AND: [memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }],
-      },
+      // #1217 — one predicate shared with MCP browse/task discovery and both global-search slices. The strict owner of
+      // personal/private is userId; ownerUserId is only authoritative for the other classes.
+      // #9051, #9307: the exclusion is a member of `AND`, next to any `AND` that `scope` carries, so a clause of `scope`'s
+      // (an `OR` or an `AND`) is narrowed by this arm, never overwritten.
+      where: adminCandidateWhere(scope, memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }),
       select: { id: true },
     });
     const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx, onlyIds: asked }))

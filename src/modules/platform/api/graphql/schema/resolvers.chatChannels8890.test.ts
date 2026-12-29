@@ -152,7 +152,7 @@ describe('#8890 the script state lives on the seated Worker', () => {
   it('in an encrypted memory: sealed, and it round-trips through a turn', async () => {
     const personal = await personalHome();
     await db.memory.update({ where: { id: personal }, data: { isEncrypted: true } });
-    sessionKeyCache.set(generateId(), personal, generateDataKey());
+    sessionKeyCache.set(generateId(), personal, generateDataKey(), { memoryClass: 'private' });
     const { chatId } = await start(as(ann), { memoryRef: personal });
     const root = await chatNodeByLocOrThrow(db, chatId);
     const member = await db.channelMember.findFirstOrThrow({ where: { workerId: worker, channel: { chatRootNodeId: root.id } } });
@@ -174,7 +174,7 @@ describe('#8890 the script state lives on the seated Worker', () => {
       expect(Object.keys(state as object)).toEqual(['__enc']);
       expect(JSON.stringify(state)).not.toContain('flow');
     }
-    sessionKeyCache.set(generateId(), personal, dataKey);
+    sessionKeyCache.set(generateId(), personal, dataKey, { memoryClass: 'private' });
     expect((await send(as(ann), chatId)).systemMessage).toContain('CHANNEL STAGE');
   });
 
@@ -252,7 +252,7 @@ describe('#8890 a chat started before its Channel existed is adopted on its next
   it('with its encrypted memory closed, the turn refuses and adopts nothing', async () => {
     const personal = await personalHome();
     await db.memory.update({ where: { id: personal }, data: { isEncrypted: true } });
-    sessionKeyCache.set(generateId(), personal, generateDataKey());
+    sessionKeyCache.set(generateId(), personal, generateDataKey(), { memoryClass: 'private' });
     const { chatId } = await start(as(ann), { memoryRef: personal });
     await unChannel(chatId);
     sessionKeyCache.clear();

@@ -14,6 +14,8 @@ import { textResult } from '../../../shared/mcp/textResult.js';
 import { refusalResult } from './toolError.js';
 import { OwnerKindMissingError, ownerKindByColumn } from '../lib/ownerKinds.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
+import { cutLineOf, listOffsetRefusal } from '../lib/mcpListPage.js';
+import { normalizeFindNodesPaging } from '../lib/findNodesPaging.js';
 import { log } from '../../../shared/lib/log/index.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,
@@ -149,19 +151,25 @@ export function registerScopeTools(
     SHAPE_HADRON_LIST_SCOPES,
     async ({ app, ownerType, ownerRef, name, limit, offset }) => {
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
+      // #9340 (cor:api:120:04): the one paging rule of the MCP list tools: an offset past the Int bound is refused, a limit below 1
+      // is served as 1 (the GraphQL field's `limit: 0` count-only page is not offered here), above 200 as 200.
+      const pastBound = listOffsetRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
+      const paging = normalizeFindNodesPaging(limit, offset);
       try {
         const ctx = scopeCtx();
         const appRef = app ?? (ownerRef ? undefined : auth.appId);
-        const page = await scopeQueries.scopes({}, { filter: { appRef, ownerType, ownerRef, name }, limit, offset }, ctx);
+        const page = await scopeQueries.scopes({}, { filter: { appRef, ownerType, ownerRef, name }, limit: paging.limit, offset: paging.offset }, ctx);
         if (page.items.length === 0) {
           return textResult(
             page.total === 0
               ? `No scopes${appRef ? ' in this App\'s context' : ''}. Create one with amalit_create_scope; \`app\` and \`global\` are always available as the ladder\'s built-in views.`
-              : `${page.total} scope(s), none on this page.`,
+              : `offset ${paging.offset} is past the end of this list (${page.total} scopes); send an offset below ${page.total}.`,
           );
         }
         const rendered = await renderScopes(ctx, page.items);
-        return textResult(`${page.total} scope(s)${appRef ? ' in this App\'s context' : ''}:\n\n${rendered.join('\n\n')}`);
+        const note = cutLineOf({ rows: page.items, total: page.total, limit: paging.limit, offset: paging.offset, first: paging.offset + 1, last: paging.offset + page.items.length, pastEnd: false });
+        return textResult(`${page.total} scope(s)${appRef ? ' in this App\'s context' : ''}:\n\n${rendered.join('\n\n')}${note ? `\n\n${note}` : ''}`);
       } catch (e) {
         return scopeErrorResult(e);
       }

@@ -208,7 +208,7 @@ describe('(c) chatEffectiveToolChoice(chatId)', () => {
     await cfg({ appId: app.id }, 'default', 'openai', 'gpt-x');
     const { chatId } = await start({ aiConfigChoice: auto.id });
     const node = await chatNodeByLocOrThrow(db, chatId);
-    sessionKeyCache.set(generateId(), node.memoryId, generateDataKey());
+    sessionKeyCache.set(generateId(), node.memoryId, generateDataKey(), { memoryClass: 'private' });
     await db.memory.update({ where: { id: node.memoryId }, data: { isEncrypted: true } });
     await db.node.update({ where: { id: node.id }, data: { data: encryptNodeFields({ data: node.data }, { id: node.memoryId, isEncrypted: true }).data! as never } });
     expect(JSON.stringify((await chatNodeByLocOrThrow(db, chatId)).data)).not.toContain(auto.id); // really ciphertext at rest

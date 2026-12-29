@@ -94,7 +94,7 @@ let sealKey: ReturnType<typeof generateDataKey>;
 async function seal(): Promise<void> {
   const key = generateDataKey();
   sealKey = key;
-  sessionKeyCache.set('thr-3782', memory.id, key);
+  sessionKeyCache.set('thr-3782', memory.id, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
   for (const m of await db.node.findMany({ where: { memoryId: memory.id, nodeType: 'chat-message' } })) {
     const enc = encryptNodeFieldsWithKey({ content: m.content ?? null, data: (m.data ?? null) as unknown }, key);

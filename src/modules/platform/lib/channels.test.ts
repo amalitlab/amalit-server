@@ -784,7 +784,7 @@ describe('protection (S4)', () => {
     await M.deleteChannel({}, { ref: channel.id }, ctx(admin.id));
 
     const key = generateDataKey();
-    sessionKeyCache.set('reuse-session', privateMem.id, key);
+    sessionKeyCache.set('reuse-session', privateMem.id, key, { memoryClass: 'private' });
     const root = await db.node.findUniqueOrThrow({ where: { id: rootId } });
     const encrypted = encryptNodeFields(
       { abstract: root.abstract, content: root.content, data: root.data },

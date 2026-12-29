@@ -1,0 +1,65 @@
+/**
+ * amalit-server#9262 (QAAI = A, cor:acl:140:02): the READ-ONLY drift check of the stored actions against the code list, which says before
+ * a deploy whether it would refuse. Names each drifted action and its fields and each missing one, exits 3 on drift, prints no URL, writes
+ * nothing; on a fresh seeded database it finds none.
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../src/modules/platform/lib/grants/actions.js';
+
+const exec = (sql: string, ...params: unknown[]) => db.$executeRawUnsafe(sql, ...params);
+const stored = (pattern: string) => db.$queryRawUnsafe<unknown[]>(
+  `SELECT name, xmin::text AS xmin, source, parameters, tool, enforcement, issuer_rule, summary_template, max_uses, lifetime_seconds, updated_at
+     FROM actions WHERE name LIKE $1 ORDER BY name`, pattern);
+async function restore(name: string): Promise<void> {
+  const a = PLATFORM_ACTIONS.find((x) => x.name === name)!;
+  await exec(`UPDATE actions SET parameters = $2::jsonb, tool = $3, enforcement = $4, issuer_rule = $5, summary_template = $6, max_uses = $7::int,
+      lifetime_seconds = $8::int WHERE name = $1`,
+  a.name, JSON.stringify(a.parameters), a.tool, a.enforcement, a.issuerRule, a.summaryTemplate, a.maxUses ?? null, a.lifetimeSeconds ?? null);
+}
+beforeEach(async () => { await cleanDb(db); });
+afterAll(async () => { await restore('prod.read'); await restore('memory.write'); await upsertPlatformActions(db); });
+
+describe('#9262 the read-only drift check', () => {
+  const run = async (env: NodeJS.ProcessEnv) => {
+    const { main } = await import('./check-action-drift.js');
+    const lines: string[] = [];
+    const code = await main(env, (l: string) => lines.push(l));
+    return { code, lines };
+  };
+  afterEach(async () => { await restore('prod.read'); await restore('memory.write'); });
+
+  it('a fresh seeded database: every action checked, none missing, none drifted (exit 0); the output names no URL', async () => {
+    await upsertPlatformActions(db);
+    const before = await stored('%');
+    const { code, lines } = await run({ DATABASE_URL: process.env.DATABASE_URL });
+    expect(code).toBe(0);
+    expect(lines).toEqual([`db.actions_drift checked=${PLATFORM_ACTIONS.length} missing=0 drifted=0`]);
+    expect(lines.join('\n')).not.toContain(process.env.DATABASE_URL!);
+    expect(await stored('%')).toEqual(before);
+  });
+
+  it('names each drifted action and its fields and each missing one, exits 3, and writes nothing', async () => {
+    await upsertPlatformActions(db);
+    await exec(`UPDATE actions SET enforcement = 'SERVER', summary_template = 'Read {target}, {query-shape}' WHERE name = 'prod.read'`);
+    await exec(`UPDATE actions SET lifetime_seconds = 60 WHERE name = 'memory.write'`);
+    await exec(`DELETE FROM actions WHERE name = 'act.described'`);
+    const before = await stored('%');
+    const { code, lines } = await run({ DATABASE_URL: process.env.DATABASE_URL });
+    expect(code).toBe(3);
+    expect(lines).toEqual([
+      'db.actions_drift.changed action=memory.write fields=lifetimeSeconds',
+      'db.actions_drift.changed action=prod.read fields=enforcement,summaryTemplate',
+      'db.actions_drift.missing action=act.described',
+      `db.actions_drift checked=${PLATFORM_ACTIONS.length} missing=1 drifted=2`,
+    ]);
+    expect(await stored('%')).toEqual(before);
+    await restore('prod.read'); await restore('memory.write');
+    await upsertPlatformActions(db); // put act.described back (with the drift left in place the deploy would refuse)
+  });
+
+  it('with no database URL it exits 2 and reads nothing', async () => {
+    expect(await run({})).toEqual({ code: 2, lines: ['db.actions_drift.database_url_missing'] });
+  });
+});

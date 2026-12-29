@@ -16,7 +16,7 @@ describe('SessionKeyCache', () => {
 
   it('stores and retrieves a key for a memory', () => {
     const key = generateDataKey();
-    cache.set('sess-1', 'mem-1', key);
+    cache.set('sess-1', 'mem-1', key, { memoryClass: 'private' });
     expect(cache.getByMemoryId('mem-1')).toBe(key);
     expect(cache.hasMemory('mem-1')).toBe(true);
     expect(cache.refCount('mem-1')).toBe(1);
@@ -24,7 +24,7 @@ describe('SessionKeyCache', () => {
 
   it('evicts the key when the last session ends', () => {
     const key = generateDataKey();
-    cache.set('sess-1', 'mem-1', key);
+    cache.set('sess-1', 'mem-1', key, { memoryClass: 'private' });
     cache.evict('sess-1');
     expect(cache.getByMemoryId('mem-1')).toBeNull();
     expect(cache.refCount('mem-1')).toBe(0);
@@ -32,8 +32,8 @@ describe('SessionKeyCache', () => {
 
   it('keeps the key when a second session is still active', () => {
     const key = generateDataKey();
-    cache.set('sess-1', 'mem-1', key);
-    cache.set('sess-2', 'mem-1', key);
+    cache.set('sess-1', 'mem-1', key, { memoryClass: 'private' });
+    cache.set('sess-2', 'mem-1', key, { memoryClass: 'private' });
     expect(cache.refCount('mem-1')).toBe(2);
     cache.evict('sess-1');
     expect(cache.refCount('mem-1')).toBe(1);
@@ -46,15 +46,15 @@ describe('SessionKeyCache', () => {
   it('rejects mismatched keys for the same memory', () => {
     const k1 = generateDataKey();
     const k2 = generateDataKey();
-    cache.set('sess-1', 'mem-1', k1);
-    expect(() => cache.set('sess-2', 'mem-1', k2)).toThrow(/conflict/);
+    cache.set('sess-1', 'mem-1', k1, { memoryClass: 'private' });
+    expect(() => cache.set('sess-2', 'mem-1', k2, { memoryClass: 'private' })).toThrow(/conflict/);
   });
 
   it('accepts the same key material from different sessions', () => {
     const k1 = generateDataKey();
     const k2 = { raw: Buffer.from(k1.raw) }; // same bytes, different Buffer
-    cache.set('sess-1', 'mem-1', k1);
-    expect(() => cache.set('sess-2', 'mem-1', k2)).not.toThrow();
+    cache.set('sess-1', 'mem-1', k1, { memoryClass: 'private' });
+    expect(() => cache.set('sess-2', 'mem-1', k2, { memoryClass: 'private' })).not.toThrow();
     expect(cache.refCount('mem-1')).toBe(2);
   });
 

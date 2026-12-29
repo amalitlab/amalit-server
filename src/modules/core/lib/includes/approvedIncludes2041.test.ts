@@ -155,7 +155,7 @@ describe('`approved` includes (cor:dmo:150:02)', () => {
     const { encryptNodeFields } = await import('../nodeCrypto.js');
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'ap.example' } });
     const enc = await db.memory.create({ data: { name: 'sealed', urn: 'ap.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true } });
-    sessionKeyCache.set('ap-session', enc.id, generateDataKey());
+    sessionKeyCache.set('ap-session', enc.id, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ content: 'SEALED_APPROVED' }, { id: enc.id, isEncrypted: true });
     await db.node.create({ data: { id: generateId(), memoryId: enc.id, loc: 'vault', name: 'vault', content: sealed.content, revSeq: 1, approvedRevNo: 1, approvedBy: reader.id, approvedAt: new Date(), approvalHash: computeApprovalHash({ title: 'vault', abstract: null, content: 'SEALED_APPROVED' }) } });
     await includer(`{{> hrn:node:${enc.urn}:vault approved}}`);

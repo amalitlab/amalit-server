@@ -106,7 +106,7 @@ describe('R206: encrypted memories never sync to Git', () => {
   });
 
   it('does not export an update made with the request key, nor with only a warm session cache', async () => {
-    sessionKeyCache.set('warm-session', memoryId, key);
+    sessionKeyCache.set('warm-session', memoryId, key, { memoryClass: 'private' });
     await requestKeyStorage.run(new Map([[memoryId, key]]), () => M.updateNode(null, { input: { ref: nodeId, content: 'new plaintext body' } }, ctx()));
     await settle();
     expectUntouched();
@@ -115,7 +115,7 @@ describe('R206: encrypted memories never sync to Git', () => {
   });
 
   it('does not export a metadata-only update (all encrypted fields untouched)', async () => {
-    sessionKeyCache.set('warm-session', memoryId, key);
+    sessionKeyCache.set('warm-session', memoryId, key, { memoryClass: 'private' });
     await M.updateNode(null, { input: { ref: nodeId, tags: ['meta-only'] } }, ctx());
     await settle();
     expectUntouched();
@@ -134,7 +134,7 @@ describe('R206: encrypted memories never sync to Git', () => {
   });
 
   it('does not export an Edge change when the session key is warm', async () => {
-    sessionKeyCache.set('warm-session', memoryId, key);
+    sessionKeyCache.set('warm-session', memoryId, key, { memoryClass: 'private' });
     await M.createEdge(null, { sourceRef: nodeId, targetRef: otherId, name: 'links' }, ctx());
     await settle();
     expectUntouched();

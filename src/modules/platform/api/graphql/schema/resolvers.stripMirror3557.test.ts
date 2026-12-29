@@ -120,7 +120,7 @@ describe('#3557 R1 reads the state row, not the stripped root', () => {
     const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chat = await parkInFallback(start.chatId, {});
     const info = { id: chat.memoryId, isEncrypted: true }, key = generateDataKey();
-    sessionKeyCache.set(generateId(), chat.memoryId, key);
+    sessionKeyCache.set(generateId(), chat.memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
     const fresh = await db.node.findUniqueOrThrow({ where: { id: chat.id } });
     await db.node.update({ where: { id: chat.id }, data: { data: encryptNodeFields({ data: fresh.data }, info).data! } });
