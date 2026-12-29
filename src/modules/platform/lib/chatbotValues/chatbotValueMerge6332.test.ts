@@ -215,8 +215,7 @@ describe('#6332 B a value written while the merge waits at an account anchor', (
 
 /**
  * Q2 as re-ruled on #6332 (Xenophon, 2026-12-29 19:35Z, after Victor's check 8197438717): the same shape with another share
- * setting keeps every value the decided rule keeps; a list or log that mixes settings becomes not shared. Two shapes under one
- * name is Holger's QAOV: until it is answered the merge refuses, deletes nothing, and names only a count.
+ * setting keeps every value the decided rule keeps; a list or log that mixes settings becomes not shared.
  */
 describe('#6332 B Q2 the same name with another share setting', () => {
   it.each([['the source', true, false], ['the survivor', false, true]])('a single value keeps the later write and its own setting (shared on %s)', async (_, sShared, tShared) => {
@@ -257,19 +256,72 @@ describe('#6332 B Q2 the same name with another share setting', () => {
   });
 });
 
-describe('#6332 B QAOV two shapes under one name: refused until Holger rules', () => {
-  it.each([['SINGLE against LIST_ITEM', 'SINGLE', 'LIST_ITEM'], ['LIST_ITEM against SINGLE', 'LIST_ITEM', 'SINGLE'], ['LOG against SINGLE', 'LOG', 'SINGLE']] as const)('%s: the merge refuses, deletes nothing and names no key or value', async (_, sShape, tShape) => {
-    const shaped = (shape: string) => (shape === 'LIST_ITEM' ? { shape: 'LIST_ITEM' as const, itemKey: 'secretitem' }
-      : shape === 'LOG' ? { shape: 'LOG' as const, logNextSeq: 2, value: { entries: [{ seq: 1, at: at(1), value: 'secretvalue' }] } } : {});
+/**
+ * Holger's QAOV, answered A (2026-12-29; Xenophon's ruling on #6332): two shapes under one name keep the shape written last,
+ * judged by each side's latest write under that name (a tie keeps the survivor's); the other side's values under that name are
+ * deleted, and the merge reports only how many.
+ */
+describe('#6332 B QAOV two shapes under one name: the shape written last stays', () => {
+  const shaped = (shape: string, itemKey = 'secretitem') => (shape === 'LIST_ITEM' ? { shape: 'LIST_ITEM' as const, itemKey }
+    : shape === 'LOG' ? { shape: 'LOG' as const, logNextSeq: 2, value: { entries: [{ seq: 1, at: at(1), value: 'secretvalue' }] } } : {});
+  const shapes = [['SINGLE', 'LIST_ITEM'], ['LIST_ITEM', 'SINGLE'], ['LOG', 'SINGLE'], ['LIST_ITEM', 'LOG']] as const;
+
+  it.each(shapes)('%s on the source written later than %s on the survivor: the source side stays, the survivor side goes', async (sShape, tShape) => {
     const s = await value(source, T1, { key: 'secretkey', ...shaped(sShape) });
     const t = await value(target, T0, { key: 'secretkey', ...shaped(tShape) });
-    const error = await merge().then(() => null, (e: Error) => e);
-    expect(error?.name).toBe('ChatbotValueMergeRefused');
-    expect(error?.message).toContain('SHAPE_CLASH');
-    expect(error?.message).not.toMatch(/secret|from-|\{|01[0-9a-f]{20}/);
-    expect((await get(s))?.userId).toBe(source);
+    await merge();
+    expect(await get(t)).toBeNull();
+    expect((await get(s))?.userId).toBe(target);
+    expect((await get(s))?.shape).toBe(sShape);
+    expect(await namingSource()).toBe(0);
+  });
+
+  it.each(shapes)('%s on the source written earlier than %s on the survivor: the survivor side stays, the source side goes', async (sShape, tShape) => {
+    const s = await value(source, T0, { key: 'secretkey', ...shaped(sShape) });
+    const t = await value(target, T1, { key: 'secretkey', ...shaped(tShape) });
+    await merge();
+    expect(await get(s)).toBeNull();
+    expect((await get(t))?.shape).toBe(tShape);
+    expect(await namingSource()).toBe(0);
+  });
+
+  it('a tie keeps the survivor side', async () => {
+    const s = await value(source, T0, { key: 'secretkey' });
+    const t = await value(target, T0, { key: 'secretkey', ...shaped('LIST_ITEM') });
+    await merge();
+    expect(await get(s)).toBeNull();
     expect((await get(t))?.userId).toBe(target);
-    expect((await db.user.findUnique({ where: { id: source } }))?.deletedAt).toBeNull();
+  });
+
+  it('a list side is judged by its latest item: one newer item keeps every item, older ones too, and they keep their setting', async () => {
+    const T2 = new Date('2026-12-03T10:00:00.000Z');
+    const items = [await value(source, T0, { key: 'goals', ...shaped('LIST_ITEM', 'g1'), shared: true }),
+      await value(source, T2, { key: 'goals', ...shaped('LIST_ITEM', 'g2'), shared: true })];
+    const t = await value(target, T1, { key: 'goals', shared: false });
+    await merge();
+    expect(await get(t)).toBeNull();
+    for (const id of items) expect(await get(id)).toMatchObject({ userId: target, shared: true });
+  });
+
+  it('only the clashing name is settled: another name of either account is untouched, and the report is a count only', async () => {
+    const logs: string[] = [];
+    const info = console.info;
+    console.info = (line: string) => { logs.push(line); };
+    try {
+      await value(source, T1, { key: 'secretkey' });
+      await value(target, T0, { key: 'secretkey', ...shaped('LIST_ITEM', 'a1') });
+      await value(target, T0, { key: 'secretkey', ...shaped('LIST_ITEM', 'a2') });
+      const other = await value(target, T1, { key: 'weight' });
+      const otherSource = await value(source, T0, { key: 'height' });
+      await merge();
+      expect((await get(other))?.value).toEqual({ v: 'from-target' });
+      expect((await get(otherSource))?.userId).toBe(target);
+      expect(await db.chatbotValue.count({ where: { key: 'secretkey' } })).toBe(1);
+    } finally {
+      console.info = info;
+    }
+    const report = logs.filter((l) => l.includes('merge.chatbot_values_shape_settled'));
+    expect(report).toEqual([JSON.stringify({ event: 'merge.chatbot_values_shape_settled', deleted: 2 })]);
   });
 });
 
