@@ -4951,6 +4951,13 @@ const restTypeDefs = `#graphql
     inputSchema: JSON
   }
 
+  "#9341 (#2213 S5) - one page of the caller's own open secret change requests."
+  type SecretChangeRequestsPage {
+    items: [SecretChangeRequest!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   """Requester-only state, never the value or ciphertext. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
   type SecretChangeRequest {
     """The change request id."""
@@ -6852,6 +6859,13 @@ const restTypeDefs = `#graphql
     config: JSON
   }
 
+  "#9341 (#2213 S5) - one page of the data of the caller's placed widgets."
+  type DashboardWidgetDataPage {
+    items: [DashboardWidgetData!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   "Data for ONE placed widget — the portal fans this out by widgetId (#797)."
   type DashboardWidgetData {
     "The placement this payload belongs to — fan out by this, not by type (#797)."
@@ -7480,6 +7494,14 @@ const restTypeDefs = `#graphql
     """
     hostSweepRuns(appRef: String!, hostId: String!, limit: Int): [HostSweepRun!]!
     """
+    #9341 (#2213 S5) - \`hostSweepRuns\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same access
+    refusals (APP_NOT_FOUND, HOST_NOT_FOUND, and a host key reads only its own host), the same rows in the same order (newest recorded
+    first, id last). The size is clamped, never refused, which \`hostSweepRuns\` does not do: \`limit\` defaults to 20 (as there), 0 returns
+    the count only, a negative limit is 0 and a limit over 200 is served as 200 (\`hostSweepRuns\` refuses a limit outside 1 to 100 with
+    BAD_USER_INPUT). \`offset\` below 0 is 0. A host key's read is recorded as one use counting the rows on this page.
+    """
+    hostSweepRunsPage(appRef: String!, hostId: String!, limit: Int, offset: Int): HostSweepRunPage!
+    """
     #4222 — what the platform says the App's hosts run (hrn:node:hadronmemory.com:specs:cor:agt:070:01, the change Proposed):
     the hostSetupSource switch and the assignments in effect, of one host when hostId is given. Whoever reads the
     App's tasks and events, the App's own key included. A host key (an App key holding host:operate) reads only its
@@ -7497,11 +7519,26 @@ const restTypeDefs = `#graphql
     """
     agentTeamHosts(appRef: String!): [AgentTeamHost!]!
     """
+    #9341 (#2213 S5) - \`agentTeamHosts\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same App gate,
+    the same host-key narrowing (a host key reads only its own host's record, so its total is 1 or 0; a key whose host:operate was revoked
+    is refused FORBIDDEN) and the same rows in host id order. A host key's read is recorded as one use counting the items on this page.
+    \`limit\` defaults to 20, 0 returns the count only (recorded as count 0), a negative limit is 0 and a limit over 200 is served as 200
+    (never refused). \`offset\` below 0 is 0.
+    """
+    agentTeamHostsPage(appRef: String!, limit: Int, offset: Int): AgentTeamHostPage!
+    """
     amalit-server#8996 — the caller's own host launch permissions, given and withdrawn, newest first (limit: default 100,
     at most 500; 0 returns none). Anyone not a person acting as themselves (a worker session, a run, an impersonation, an
     App key, no credential) reads an empty list.
     """
     myHostLaunchConsents(limit: Int): [HostLaunchConsent!]!
+    """
+    #9341 (#2213 S5) - \`myHostLaunchConsents\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same
+    gate (anyone not a person acting as themselves reads an empty page with total 0), the same rows in the same order, withdrawn ones
+    included. \`limit\` defaults to 20 (\`myHostLaunchConsents\` defaults to 100), 0 returns the count only, a negative limit is 0 and a
+    limit over 200 is served as 200 (\`myHostLaunchConsents\` allows 500, and 0 there returns none). \`offset\` below 0 is 0.
+    """
+    myHostLaunchConsentsPage(limit: Int, offset: Int): HostLaunchConsentPage!
     """
     #5259 — one live host of the App and its settings. HOST_NOT_FOUND for a host the App does not have or has removed. A
     host key reads only its own host: another host's id answers exactly as an unknown one, decided before any lookup
@@ -7695,6 +7732,14 @@ const restTypeDefs = `#graphql
     creation. Null when the root is missing or unreadable. Bounded at 1000 rows.
     """
     agentTaskTree(root: ID!): [AgentTask!]
+    """
+    #9341 (#2213 S5) - \`agentTaskTree\` as a page with the real total, so a tree of more than 1000 tasks is read to the end
+    (hrn:node:hadronmemory.com:specs:cor:api:120:04). The same gate (null for a missing or unreadable root), each task once,
+    the root first, then by depth, creation time and id (code-unit order). That is \`agentTaskTree\`'s order for a tree of at most
+    1000 tasks; above that \`agentTaskTree\` keeps an arbitrary 1000 and this reaches every task. \`limit\` defaults to 20, 0 returns
+    the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    agentTaskTreePage(root: ID!, limit: Int, offset: Int): AgentTaskTreePage
 
     """
     #6431 (hrn:node:hadronmemory.com:specs:cor:agt:060:10, a preview of the match; Proposed): who createAgentTask(match: true), or a
@@ -8223,6 +8268,13 @@ const restTypeDefs = `#graphql
     ): QuestionPage!
     "#4428 — the question logs in the memories of this App the caller can read, or in this memory. Give exactly one of appRef and memoryRef; an unknown or unreadable one is an empty list. At most 200 logs: more refuses with QUESTION_LOG_TOO_LARGE_FOR_FILTER, never truncates."
     questionLogs(appRef: ID, memoryRef: ID): [QuestionLog!]!
+    """
+    #9341 (#2213 S5) - \`questionLogs\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same scope rules (exactly one of
+    appRef and memoryRef; an unknown or unreadable one is an empty page) and the same logs in the same order, without the cap of 200:
+    a scope with 201 logs answers total 201 where \`questionLogs\` refuses. \`limit\` defaults to 20, 0 returns the count only, a negative limit is
+    0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    questionLogsPage(appRef: ID, memoryRef: ID, limit: Int, offset: Int): QuestionLogPage!
     "#1641 — re-render a question from its payload and check it against its content, data and approval: the findings behind its state."
     verifyQuestion(ref: ID!): QuestionVerification!
 
@@ -8345,6 +8397,14 @@ const restTypeDefs = `#graphql
     dashboardWidgetsPage(limit: Int, offset: Int): DashboardWidgetPage!
     "#797 — data for each of the caller's PLACED widgets, in position order, one entry per placement built from its own config. Empty for a non-user caller."
     dashboardWidgetData: [DashboardWidgetData!]!
+    """
+    #9341 (#2213 S5) - \`dashboardWidgetData\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04). The caller's placed
+    widgets that have a data provider are paged first, in position order, and only the providers of the page's widgets run (once per
+    distinct type and configuration on the page), so a page bounds the work. A placement with no provider is in neither the rows nor
+    the total. Empty page for a non-user or impersonated caller. \`limit\` defaults to 20, 0 returns the count only and runs no provider, a
+    negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    dashboardWidgetDataPage(limit: Int, offset: Int): DashboardWidgetDataPage!
 
     """
     #806 — the caller's saved widget configurations, name-ordered (id tiebreak),
@@ -8480,6 +8540,14 @@ const restTypeDefs = `#graphql
     returns. Absent where signing is off. hrn:node:hadronmemory.com:specs:cor:sec:070:02
     """
     secretChangeRequests: [SecretChangeRequest!]!
+    """
+    #9341 (#2213 S5) - \`secretChangeRequests\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same gate
+    (every caller who is not a person acting as themselves gets an empty page with total 0, never an error), the same open-only judgement
+    on one server clock, the same order (newest first, id last), without the cut at 100: the pages reach every open request. \`limit\`
+    defaults to 20 (\`secretChangeRequests\` returns up to 100), 0 returns the count only, a negative limit is 0 and a limit over 200 is
+    served as 200 (never refused). \`offset\` below 0 is 0. Absent where signing is off.
+    """
+    secretChangeRequestsPage(limit: Int, offset: Int): SecretChangeRequestsPage!
     """
     Fetch one secret's inspectable half (never the value). Null when the
     row does not exist OR the caller is not entitled to its owner scope —
@@ -8742,6 +8810,14 @@ const restTypeDefs = `#graphql
     """
     agentTaskList(ref: ID!, phrase: String, limit: Int): [AgentListedTask!]!
     """
+    #9341 (#2213 S5) - \`agentTaskList\` without a phrase, as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04):
+    the same gate and the same tasks in the same order (loc, then memory id). \`limit\` defaults to 20, 0 returns the count only, a
+    negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0. The list is put together in
+    memory as \`agentTaskList\`'s is: a page bounds the answer, not the work. A task made unreadable between the list and the page is
+    left out of its page and still counted.
+    """
+    agentTaskListPage(ref: ID!, limit: Int, offset: Int): AgentListedTaskPage!
+    """
     #5170 - lint an Agent's role tasks as a set: the same tasks agentTaskList returns (hrn:node:hadronmemory.com:specs:cor:dmo:050:15),
     read through the same gate, so a task or link target the caller cannot read is never named: a link into an
     unreadable memory answers byte-identically to a link to a missing node (hrn:node:hadronmemory.com:specs:cor:api:140:03).
@@ -8778,6 +8854,13 @@ const restTypeDefs = `#graphql
     amalit_agent_processes returns the same list. Accepts the Agent's ID or URN.
     """
     agentProcessList(ref: ID!): [AgentListedProcess!]!
+    """
+    #9341 (#2213 S5) - \`agentProcessList\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same gate and
+    the same processes in the same order (those the Agent starts, then those it is involved in, each by loc). \`limit\` defaults to 20, 0
+    returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0. Put
+    together in memory as \`agentProcessList\`'s is: a page bounds the answer, not the work.
+    """
+    agentProcessListPage(ref: ID!, limit: Int, offset: Int): AgentListedProcessPage!
     """
     #3843 (hrn:node:hadronmemory.com:specs:cor:agt:040:05, hrn:node:hadronmemory.com:specs:cor:agt:040:10) - the
     boot prompt an Agent would be served now, rendered, for a caller that binds no worker (an MCP-only agent; the MCP
@@ -9062,6 +9145,14 @@ const restTypeDefs = `#graphql
     as the Worker's briefing); a foreign or nonexistent attendee is an empty list.
     """
     attendeeRegister(workerRef: ID, agentRef: ID, appRef: ID): [RegisterViewRow!]!
+    """
+    #9341 (#2213 S5) - \`attendeeRegister\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same gate (a
+    foreign or nonexistent attendee is an empty page, never an oracle) and the same rows in the same order, one per Channel. The register
+    is put together in memory as \`attendeeRegister\`'s is: a page bounds the answer and the per-row resolution, not the collection.
+    \`limit\` defaults to 20, 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused).
+    \`offset\` below 0 is 0.
+    """
+    attendeeRegisterPage(workerRef: ID, agentRef: ID, appRef: ID, limit: Int, offset: Int): RegisterViewRowPage!
 
     """
     Spec 049 Phase 7 — an attendee's cursor on a Channel (attendeeRef: a Worker,
@@ -9160,6 +9251,13 @@ const restTypeDefs = `#graphql
     the same APP_NOT_FOUND answer.
     """
     chatAiConfigChoices(appRef: ID!): [ChatAiConfigChoice!]!
+    """
+    #9341 (#2213 S5) - \`chatAiConfigChoices\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same gate (the
+    same APP_NOT_FOUND for a missing App, a non-member and a request that is not a signed-in person) and the same rows in the same order:
+    the built-in \`default\` choice first (it is a row and counts in \`total\`), then the App's own enabled configs by name and id. \`limit\`
+    defaults to 20, 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    chatAiConfigChoicesPage(appRef: ID!, limit: Int, offset: Int): ChatAiConfigChoicePage!
 
     """
     #4042 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10, hrn:node:hadronmemory.com:specs:cor:acl:030:01): the tool-choice decision the chat turn will use for this chat's
@@ -9533,6 +9631,12 @@ const restTypeDefs = `#graphql
     agentTickerTemplates(agentRef: String!): [AgentTickerTemplate!]!
     "Ticker names configured by an Agent; names resolve separately in each installed App."
     agentTickerSubscriptions(agentRef: String!): [AgentTickerSubscription!]!
+    """
+    #9341 (#2213 S5) - \`agentTickerSubscriptions\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same read
+    gate (an Agent the caller cannot read answers as absent) and the same rows in the same order (the folded name). \`limit\` defaults to 20,
+    0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    agentTickerSubscriptionsPage(agentRef: String!, limit: Int, offset: Int): AgentTickerSubscriptionPage!
 
     """
     #2831 S1 (hrn:node:hadronmemory.com:specs:cor:agt:060:12) - the model groups an Agent declares, by name. Whoever manages
@@ -9541,6 +9645,12 @@ const restTypeDefs = `#graphql
     gets FORBIDDEN.
     """
     agentModelGroups(agentRef: ID!): [ModelGroup!]!
+    """
+    #9341 (#2213 S5) - \`agentModelGroups\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same gate (an Agent the
+    caller cannot read answers as absent, a reader who does not manage it gets FORBIDDEN) and the same rows in name order. \`limit\` defaults to
+    20, 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    agentModelGroupsPage(agentRef: ID!, limit: Int, offset: Int): ModelGroupPage!
 
     """
     #2831 S1 (hrn:node:hadronmemory.com:specs:cor:agt:060:12) - the model groups in force in an App, resolved live: the Team Agent's groups with the App's
@@ -9548,6 +9658,13 @@ const restTypeDefs = `#graphql
     them. An App with no Team Agent has only its own. Refusals: APP_NOT_FOUND, TEAM_AGENT_AMBIGUOUS, SESSION_NOT_BOUND.
     """
     effectiveModelGroups(appRef: ID!): [EffectiveModelGroup!]!
+    """
+    #9341 (#2213 S5) - \`effectiveModelGroups\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same gate and
+    refusals (APP_NOT_FOUND, TEAM_AGENT_AMBIGUOUS, SESSION_NOT_BOUND) and the same rows in name order. The effective set is put together in
+    memory as \`effectiveModelGroups\`'s is (at most 50 per owner): a page bounds the answer, not the work. \`limit\` defaults to 20, 0 returns
+    the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    """
+    effectiveModelGroupsPage(appRef: ID!, limit: Int, offset: Int): EffectiveModelGroupPage!
 
     """
     #3599: preview deleteWorker without deleting anything: the same act gate and typed refusals
@@ -9803,6 +9920,14 @@ const restTypeDefs = `#graphql
     its holder. Empty for an App key, a run and an impersonation. Revoke one with revokeGrant on its grantId.
     """
     mySecretReadClients(limit: Int, offset: Int): [SecretReadClient!]!
+    """
+    #9341 (#2213 S5) - \`mySecretReadClients\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same
+    audience, liveness and order (newest first, id last); a caller who can never be a person (an App key, a run, an impersonation,
+    no user) gets an empty page with total 0 and spends no rate admission; any other call spends it once. \`limit\` defaults to 20
+    (the same as \`mySecretReadClients\`), 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200
+    (never refused). \`offset\` below 0 is 0.
+    """
+    mySecretReadClientsPage(limit: Int, offset: Int): SecretReadClientsPage!
     """
     #3711 (hrn:node:hadronmemory.com:specs:cor:acl:140:05): every grant of one App, in every state (pending, active, expired, spent, revoked, holder departed), newest first, for whoever manages the App as a person. It shows the whole record, including who revoked a grant, when its holder went and each signature's signer and passkey label, never a credential id or public key. Anyone else (a member who does not manage, an outsider, a worker session, an App key, a run, an impersonated session) and an unknown App get an empty page, never an error. limit 0 returns the count only.
     """
@@ -14558,6 +14683,90 @@ const restTypeDefs = `#graphql
   "#2213 — one page of an org's exchange connections."
   type ExchangeConnectionPage {
     items: [ExchangeConnection!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of the caller's own host launch permissions."
+  type HostLaunchConsentPage {
+    items: [HostLaunchConsent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an App's live team hosts."
+  type AgentTeamHostPage {
+    items: [AgentTeamHost!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of a host's recorded sweep runs."
+  type HostSweepRunPage {
+    items: [HostSweepRun!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of a task tree."
+  type AgentTaskTreePage {
+    items: [AgentTask!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an Agent's tasks."
+  type AgentListedTaskPage {
+    items: [AgentListedTask!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an Agent's processes."
+  type AgentListedProcessPage {
+    items: [AgentListedProcess!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an attendee's resolved register."
+  type RegisterViewRowPage {
+    items: [RegisterViewRow!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of the AI configuration choices of an App's chats."
+  type ChatAiConfigChoicePage {
+    items: [ChatAiConfigChoice!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an Agent's ticker subscriptions."
+  type AgentTickerSubscriptionPage {
+    items: [AgentTickerSubscription!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an Agent's own model groups."
+  type ModelGroupPage {
+    items: [ModelGroup!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of an App's effective model groups."
+  type EffectiveModelGroupPage {
+    items: [EffectiveModelGroup!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9341 (#2213 S5) - one page of question logs."
+  type QuestionLogPage {
+    items: [QuestionLog!]!
     total: Int!
     hasMore: Boolean!
   }

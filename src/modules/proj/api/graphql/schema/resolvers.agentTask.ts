@@ -3786,6 +3786,39 @@ export const agentTaskQueries = {
     }, true),
 
   /**
+   * #9341 (#2213 S5, cor:api:120:04): `agentTaskTree` as a page, reading a tree of any size to the end. The same gate
+   * (`withReadableTask`, null for a missing or unreadable root and for the AT0 bucket), each task once, the root first.
+   * The order is its own, in SQL, so a page boundary is stable: depth, then `created_at`, then `id` in code-unit order
+   * (`COLLATE "C"`). It equals the old field's order for a tree of at most TASK_TREE_MAX tasks; above that the old field's
+   * rows are arbitrary (its LIMIT has no ORDER BY). The `depth < 64` guard against a loop stays: a create below
+   * MAX_HANDLE_DEPTH levels is refused, so it cuts nothing real. The count and the rows are one statement.
+   */
+  agentTaskTreePage: async (_: unknown, a: { root: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
+    withReadableTask(ctx, a.root, async (c, readable) => {
+    if (readable.task.handle === PROJECT_ZERO_HANDLE) return null;
+    const { take, skip } = pageArgs(a);
+    const rows = await c.db.$queryRaw<{ total: number; id: string | null }[]>`
+      WITH RECURSIVE tree AS (
+        SELECT id, 0 AS depth, created_at FROM agent_tasks WHERE id = ${readable.task.id}
+        UNION ALL
+        SELECT t.id, tree.depth + 1, t.created_at FROM agent_tasks t
+        JOIN tree ON t.parent_task_id = tree.id
+        WHERE t.app_id = ${readable.app.id} AND tree.depth < 64
+      )
+      SELECT c.total, p.id FROM (SELECT count(*)::int AS total FROM tree) c
+      LEFT JOIN LATERAL (SELECT id, depth, created_at FROM tree ORDER BY depth, created_at, id COLLATE "C" LIMIT ${take} OFFSET ${skip}) p ON true
+      ORDER BY p.depth, p.created_at, p.id COLLATE "C"`;
+    const total = rows[0]?.total ?? 0;
+    const ids = rows.flatMap((r) => (r.id === null ? [] : [r.id]));
+    const found = ids.length
+      ? await c.db.agentTask.findMany({ omit: { resultFindings: true }, where: { id: { in: ids }, appId: readable.app.id } })
+      : [];
+    const byId = new Map(found.map((t) => [t.id, t]));
+    // The SQL order is kept: the ids are already in it.
+    return pageEnvelope(ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), total, skip);
+    }, true, (page) => page?.items.length ?? 0),
+
+  /**
    * An App's team event stream (cor:agt:050:11, :21). #4098: oldest-first pages use the sealed
    * (tx_id,created_at,id) order from #4089; after remains an event id. A poll may lag behind an older
    * open transaction, but cannot skip its late commit or a later transaction's backdated stamp.
