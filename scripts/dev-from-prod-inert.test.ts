@@ -234,7 +234,7 @@ describe('the inert step', () => {
     });
 
   it.each([['mcp_servers', 'url'], ['ai_service_configs', 'endpoint']])('reads an @ after a ? or # that the authority cannot hold as ambiguous, and writes an inert address (%s.%s)', async (table, column) => {
-    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b'];
+    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b', 'https://u:p/ss@host.test/x', '//u:p/ss@host.test/x'];
     for (const input of ambiguous) await seed(table!, { [column!]: input });
     expect(runInert().status).toBe(0);
     const rows = await db.$queryRawUnsafe<Array<{ v: string }>>(`SELECT "${column}" AS v FROM ${table}`);

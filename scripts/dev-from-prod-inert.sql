@@ -76,9 +76,11 @@ BEGIN
     ELSIF r.a IN ('strip-url', 'strip-url-path') THEN
       -- An address keeps its scheme, host and port (strip-url-path) or its path too (strip-url); the user-info part, the query and the
       -- fragment go. A user-info part is read up to the end of the authority, which a /, ? or # ends. A value whose @ could be read either
-      -- way (an @ after a ? or # and before the first /) is not guessed at: it becomes https://inert.invalid/.
+      -- way (an @ after a ? or # and before the first /, or an @ in the path after an authority that has none: a user-info part with an
+      -- unencoded /) is not guessed at: it becomes https://inert.invalid/.
       EXECUTE format($f$UPDATE public.%1$I SET %2$I = CASE
           WHEN %2$I ~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/]*@' AND %2$I !~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@' THEN 'https://inert.invalid/'
+          WHEN %2$I ~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)[^?#@/]*/[^?#]*@' THEN 'https://inert.invalid/'
           ELSE %3$s END WHERE %2$I IS NOT NULL$f$, r.t, r.c,
         CASE WHEN r.a = 'strip-url-path'
           THEN format($g$regexp_replace(regexp_replace(%1$I, '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@', '\1'), '^((([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*).*$', '\1')$g$, r.c)
