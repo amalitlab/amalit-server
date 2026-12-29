@@ -257,6 +257,30 @@ describe('startAgentSession (an implicit end user)', () => {
     expect(await db.registryClaim.count()).toBe(0);
   });
 
+  it('a user that was there at the read but is gone in the transaction is a CONFLICT in registry mode: no unclaimed create', async () => {
+    const before = await counts();
+    let first = true;
+    const racing = new Proxy(db, {
+      get(t, p) {
+        if (p === 'user') {
+          return new Proxy(t.user, {
+            get(u, m) {
+              if (m === 'findFirst') return (...a: unknown[]) => { if (first) { first = false; return Promise.resolve({ id: 'was-there' }); } return (u.findFirst as any)(...a); };
+              const v = Reflect.get(u, m, u);
+              return typeof v === 'function' ? v.bind(u) : v;
+            },
+          });
+        }
+        const v = Reflect.get(t, p, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    }) as typeof db;
+    const error = await start('ext-s6', { ...key, db: racing } as Context).catch((e) => e);
+    expect(error.extensions?.code).toBe('CONFLICT');
+    await noRows(before);
+    expect(nameCalls()).toEqual([]);
+  });
+
   it('an existing implicit user starts a session with no registry call, also while the registry is down', async () => {
     await start('ext-s4');
     const before = registryCalls();
@@ -290,5 +314,35 @@ describe('linkMemoryToUser', () => {
     down();
     await expect(link(memoryRef, 'ext-l2')).rejects.toBeInstanceOf(RegistryUnavailable);
     await noRows(before);
+  });
+});
+
+describe('an island (no registry settings): no outbound call, the three sites behave as before', () => {
+  beforeEach(() => {
+    settings(fake, false, '');
+    setRegistryClientForTests(null);
+    fillFedSlots();
+  });
+  const outbound = () => registryCalls();
+
+  it('createAppUser, startAgentSession and linkMemoryToUser create their end users with a principal and call nobody', async () => {
+    const created = await M.createAppUser({}, { externalId: 'isl-1', handle: 'islapp8925' }, key);
+    expect(created.handle).toBe('islapp8925');
+    const session = await M.startAgentSession(null, { agentRef: agentId, externalUserId: 'isl-2' }, key);
+    const started = await db.user.findUniqueOrThrow({ where: { id: session.userId } });
+    expect(started.principalId).toBeTruthy();
+    const anonymous = await M.startAgentSession(null, { agentRef: agentId }, key);
+    await M.linkMemoryToUser(null, { memoryRef: anonymous.memoryId, externalUserId: 'isl-3' }, key);
+    const linked = await db.user.findFirstOrThrow({ where: { externalAppId: appId, externalId: 'isl-3' } });
+    expect(linked.principalId).toBeTruthy();
+    expect((await db.user.findUniqueOrThrow({ where: { id: created.id } })).principalId).toBeTruthy();
+    expect(outbound()).toBe(0);
+  });
+});
+
+describe('an anonymous session in registry mode makes no registry call', () => {
+  it('startAgentSession without an external user id', async () => {
+    await M.startAgentSession(null, { agentRef: agentId }, key);
+    expect(registryCalls()).toBe(0);
   });
 });
