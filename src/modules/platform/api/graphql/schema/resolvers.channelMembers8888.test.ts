@@ -69,10 +69,12 @@ function racedDb(hooks: RestoreHooks): typeof db {
                 return result;
               };
             }
-            if (dProp === 'create') {
+            // #9401: the add writes with createMany (ON CONFLICT DO NOTHING) inside its transaction; `create` stays hooked for
+            // any path that still uses it.
+            if (dProp === 'create' || dProp === 'createMany') {
               return async (args: unknown) => {
                 await hooks.beforeCreate?.();
-                return dTarget.create(args);
+                return dTarget[dProp](args);
               };
             }
             const v = dTarget[dProp];
