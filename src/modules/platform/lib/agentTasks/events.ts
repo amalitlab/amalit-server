@@ -589,7 +589,7 @@ export type TeamHostEventType = (typeof TEAM_HOST_EVENT_TYPES)[number];
  */
 export async function appendTeamHostEvent(
   tx: Prisma.TransactionClient,
-  args: { appId: string; type: TeamHostEventType; hostId: string; actorUserId: string | null; actorWorkerId?: string | null; replaced?: boolean; createdAt: Date },
+  args: { appId: string; type: TeamHostEventType; hostId: string; actorUserId: string | null; actorWorkerId?: string | null; replaced?: boolean; changes?: Record<string, { old: boolean | number | null; new: boolean | number | null }>; createdAt: Date },
 ): Promise<void> {
   await tx.agentTeamEvent.create({
     data: {
@@ -598,7 +598,7 @@ export async function appendTeamHostEvent(
       actorUserId: args.actorUserId,
       actorWorkerId: args.actorWorkerId ?? null,
       actorAgentId: null,
-      payload: { hostId: args.hostId, ...(args.replaced === undefined ? {} : { replaced: args.replaced }) },
+      payload: { hostId: args.hostId, ...(args.replaced === undefined ? {} : { replaced: args.replaced }), ...(args.changes === undefined ? {} : { changes: args.changes }) },
       createdAt: args.createdAt,
     },
   });
