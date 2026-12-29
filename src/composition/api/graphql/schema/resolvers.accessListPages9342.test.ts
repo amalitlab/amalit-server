@@ -18,6 +18,7 @@ import { closeOrganization } from '../../../../modules/auth/lib/auth/closedOrgan
 import { ORG_INCLUDE, MEMORY_INCLUDE } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
+import { PAGE_ARGS_FIELDS } from '../admissionComplexity.js';
 
 const schema = buildSchema(typeDefs);
 async function run(source: string, ctx: Context) {
@@ -306,6 +307,27 @@ describe('#9342 access-list pages give the old field\'s answer, caller by caller
     // The same Agent's grants are listed to its owning organization's member, so the empty answer above says something.
     const vendor = (await field('Agent', 'orgGrantsPage')(await agentRow(va1), { limit: 0 }, as(vendorMember), infoOf('orgGrantsPage'))) as Page;
     expect(vendor!.total).toBe(2);
+  });
+});
+
+describe('#9342 admission charges each page for the page it reads', () => {
+  // Security P2 on #9402: a page field left out of PAGE_ARGS_FIELDS is charged as a raw list size, not as its clamped page.
+  it('all eighteen page fields of this PR are in PAGE_ARGS_FIELDS, and each is a real field with limit and offset', () => {
+    const pages = [
+      ...['members', 'memories', 'subscriptions', 'agents', 'apps', 'agentOrgGrants'].map((f) => `Organization.${f}Page`),
+      ...['members', 'appAgents', 'agents', 'attachedMemories'].map((f) => `App.${f}Page`),
+      ...['shares', 'subscriptions'].map((f) => `Memory.${f}Page`),
+      ...['orgGrants', 'imports', 'importedBy', 'appAgents', 'memoryItems'].map((f) => `Agent.${f}Page`),
+      'Session.eventsPage',
+    ];
+    expect(pages).toHaveLength(18);
+    for (const key of pages) {
+      const [type, name] = key.split('.') as [string, string];
+      const f = (schema.getType(type) as { getFields(): Record<string, { args: Array<{ name: string }> }> }).getFields()[name];
+      expect(f, key).toBeDefined();
+      expect(f!.args.map((x) => x.name).sort(), key).toEqual(['limit', 'offset']);
+      expect(PAGE_ARGS_FIELDS.has(key), key).toBe(true);
+    }
   });
 });
 
