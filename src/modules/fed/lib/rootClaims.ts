@@ -12,6 +12,7 @@ import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { authNeeds, type RootReservation } from '../../auth/needs.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { ReservationExpired } from '../../auth/lib/registry/reservationExpired.js';
+import { ensureFeedCursor } from './feedCursor.js';
 import { callRegistry } from './registryClient.js';
 import { storeReceipt } from './receiptStore.js';
 
@@ -22,6 +23,10 @@ import { storeReceipt } from './receiptStore.js';
 export const CONFIRM_TIMEOUT_MS = 3_000;
 
 export async function reserveRoot(name: string): Promise<RootReservation> {
+  // amalit-server#8929: the cursor is set from the feed's `last` before this server's first claim.
+  // Loaded here, not at the top: `fill.ts` runs before the database client is wanted (`composition/hooks.ts` is every script's first import).
+  const { db } = await import('../../../shared/integrations/db/client.js');
+  await ensureFeedCursor(db);
   try {
     const { reservation } = await callRegistry((c) => c.reserve(name));
     return { name, token: reservation };

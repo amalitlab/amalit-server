@@ -32,3 +32,27 @@ export async function touchRegistryWord(db: Db): Promise<void> {
     INSERT INTO registry_state (id, last_registry_word_at) VALUES (1, clock_timestamp() AT TIME ZONE 'UTC')
     ON CONFLICT (id) DO UPDATE SET last_registry_word_at = EXCLUDED.last_registry_word_at`;
 }
+
+/** A 304 answer to the directory request: the copy stands and is as fresh as the fetch. */
+export async function touchDirectoryFetched(db: Db): Promise<void> {
+  await db.$executeRaw`
+    UPDATE registry_state SET directory_fetched_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE id = 1 AND directory IS NOT NULL`;
+}
+
+/**
+ * How old the directory copy and the registry's last word are, by the database's own clock (the one that stamped them), in
+ * seconds; null for one never stored.
+ */
+export async function registryStateAges(db: Db): Promise<{ directoryAgeSeconds: number | null; wordAgeSeconds: number | null }> {
+  const [row] = await db.$queryRaw<Array<{ directory_age: number | null; word_age: number | null }>>`
+    SELECT EXTRACT(EPOCH FROM (clock_timestamp() AT TIME ZONE 'UTC' - directory_fetched_at))::float8 AS directory_age,
+           EXTRACT(EPOCH FROM (clock_timestamp() AT TIME ZONE 'UTC' - last_registry_word_at))::float8 AS word_age
+    FROM registry_state WHERE id = 1`;
+  return { directoryAgeSeconds: row?.directory_age ?? null, wordAgeSeconds: row?.word_age ?? null };
+}
+
+export async function setPrefixLength(db: Db, length: number): Promise<void> {
+  await db.$executeRaw`
+    INSERT INTO registry_state (id, prefix_length) VALUES (1, ${length})
+    ON CONFLICT (id) DO UPDATE SET prefix_length = EXCLUDED.prefix_length`;
+}
