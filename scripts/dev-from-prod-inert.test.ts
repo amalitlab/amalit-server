@@ -22,6 +22,8 @@ const RULE = {
   no: /a\.attname !~\* '([^']+)'/.exec(SQL)![1]!,
 };
 const PROD_VALUE = 'PROD-VALUE-THAT-OPENS-ANOTHER-SYSTEM';
+const KEYED_URL = 'https://user:pw@example.test/path/x?key=SECRET#frag';
+const CLEAN_URL = 'https://example.test/path/x';
 
 /** The test URL without the parameters only Prisma reads (psql refuses them). */
 function psqlUrl(): string {
@@ -77,7 +79,7 @@ async function seed(table: string, values: Record<string, unknown>): Promise<voi
         : c.data_type.startsWith('timestamp') ? 'now()' : c.data_type === 'jsonb' || c.data_type === 'json' ? "'{}'" : c.data_type === 'bytea' ? "'\\x00'::bytea"
         : c.data_type === 'uuid' ? 'gen_random_uuid()' : `'${table}-${c.column_name}-${n}-${Math.random().toString(36).slice(2)}'`;
     }
-    for (const [k, v] of Object.entries({ ...SHAPE[table], ...values })) row[k] = v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`;
+    for (const [k, v] of Object.entries({ ...SHAPE[table], ...('organization_id' in row && !SHAPE[table]?.organization_id ? { organization_id: realOrgId } : {}), ...values })) row[k] = v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`;
     const names = Object.keys(row);
     await tx.$executeRawUnsafe(`INSERT INTO ${table} (${names.map((x) => `"${x}"`).join(', ')}) VALUES (${names.map((x) => row[x]).join(', ')})`);
   });
@@ -102,20 +104,25 @@ const SEEDS: Record<string, Record<string, unknown>> = {
   stamp_signing_keys: { key_material: PROD_VALUE },
   user_invitations: { slug: PROD_VALUE },
   pending_login_states: { state: PROD_VALUE },
+  memory_licenses: { license_keys: '{key-one,key-two}' },
 };
 
+let realOrgId = '';
 const LEFT_OUT = ['secret_versions', 'secret_app_keys', 'secret_change_requests', 'secret_root_check'];
 /** The rows the seeds leave, in the tables `cleanDb` may not clear. */
 const clean = async () => {
   await cleanDb(db);
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-    for (const t of [...LEFT_OUT, 'agent_webhooks', 'email_verification_tokens', 'stamp_signing_keys', 'home_assistant_instances', 'pending_setups', 'resend_senders', 'passkey_registration_notices', 'exchange_connections', 'mcp_servers', 'ai_service_configs', 'secrets', 'memories', 'user_invitations', 'pending_login_states']) {
+    for (const t of [...LEFT_OUT, 'agent_webhooks', 'email_verification_tokens', 'stamp_signing_keys', 'home_assistant_instances', 'pending_setups', 'resend_senders', 'passkey_registration_notices', 'exchange_connections', 'mcp_servers', 'ai_service_configs', 'secrets', 'memories', 'user_invitations', 'pending_login_states', 'memory_licenses', 'mcp_servers', 'webfetch_poll_bindings', 'hadron_server', 'home_assistant_instances']) {
       await tx.$executeRawUnsafe(`DELETE FROM ${t}`);
     }
   });
 };
-beforeEach(clean);
+beforeEach(async () => {
+  await clean();
+  realOrgId = (await db.organization.create({ data: { name: 'Inert 8364', urn: `inert-${Math.random().toString(36).slice(2)}.example` } })).id;
+});
 afterEach(clean);
 
 describe('the credential column list', () => {
@@ -124,7 +131,7 @@ describe('the credential column list', () => {
     const have = new Set(rows.map((r) => `${r.t}.${r.c}`));
     for (const e of LIST) {
       expect(have.has(`${e.table}.${e.column}`), `${e.table}.${e.column} is not a column of the schema: remove it from the list`).toBe(true);
-      expect(['null', 'value', 'random', 'delete-rows', 'left']).toContain(e.action);
+      expect(['null', 'value', 'random', 'strip-url', 'empty-array', 'delete-rows', 'left']).toContain(e.action);
       expect(e.why.length, `${e.table}.${e.column} needs a reason`).toBeGreaterThan(5);
     }
   });
@@ -154,12 +161,13 @@ describe('the inert step', () => {
     const r = runInert();
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    for (const e of LIST.filter((x) => x.action !== 'left' && SEEDS[x.table])) {
+    for (const e of LIST.filter((x) => x.action !== 'left' && x.action !== 'strip-url' && SEEDS[x.table])) {
       const v = await one(e.table, e.column);
       expect(v, `${e.table}.${e.column} after the run`).not.toBe(PROD_VALUE);
       if (e.action === 'null') expect(v).toBeNull();
       if (e.action === 'value') expect(v).toBe('inert-restored-copy');
       if (e.action === 'random') expect(v).toMatch(/^[0-9a-f]{64}$/);
+      if (e.action === 'empty-array') expect(v).toEqual([]);
       if (e.action === 'delete-rows') expect(await db.$queryRawUnsafe(`SELECT 1 FROM ${e.table}`)).toEqual([]);
     }
     // The left columns are as restored: an encrypted memory keeps its flag and its key parameters.
@@ -211,6 +219,29 @@ describe('the inert step', () => {
     const r = runInert(listFile(own.trimEnd(), 'memories\tis_encrypted\tvalue\ta boolean cannot hold text'));
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain('memories.is_encrypted');
+  });
+
+  it.each(LIST.filter((e) => e.action === 'strip-url').map((e) => [`${e.table}.${e.column}`, e.table, e.column]))(
+    'strips the user-info, query and fragment of an address in %s and leaves a plain address as it is', async (_name, table, column) => {
+      await seed(table!, { [column!]: KEYED_URL });
+      await seed(table!, { [column!]: 'https://plain.test/a/b' });
+      expect(runInert().status).toBe(0);
+      const rows = await db.$queryRawUnsafe<Array<{ v: string }>>(`SELECT "${column}" AS v FROM ${table} ORDER BY 1`);
+      expect(rows.map((r) => r.v).sort()).toEqual([CLEAN_URL, 'https://plain.test/a/b']);
+    });
+
+  it('strips a user-info part that holds odd characters, and a query or fragment on a bare host', async () => {
+    const odd: Array<[string, string]> = [
+      ['https://u:p#x@host.test/p', 'https://host.test/p'],
+      ['http://tok@host.test:8080/a@b?k=v', 'http://host.test:8080/a@b'],
+      ['https://host.test?key=SECRET', 'https://host.test'],
+      ['https://host.test#frag', 'https://host.test'],
+      ['host.test/path?key=SECRET', 'host.test/path'],
+    ];
+    for (const [input] of odd) await seed('mcp_servers', { url: input });
+    expect(runInert().status).toBe(0);
+    const rows = await db.$queryRawUnsafe<Array<{ v: string }>>('SELECT url AS v FROM mcp_servers');
+    expect(rows.map((r) => r.v).sort()).toEqual(odd.map(([, out]) => out).sort());
   });
 
   it('leaves a NULL column NULL and does not turn an App secret into a value', async () => {

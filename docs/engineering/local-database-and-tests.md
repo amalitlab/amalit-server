@@ -246,9 +246,12 @@ pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--
 its name rule reach.
 
 - **Made inert.** Every column on `scripts/dev-from-prod-credential-columns.tsv` with an action: `null`; `value`, a fixed text, where a
-  constraint demands a value; `random`, a new unique value (the rows stay); `delete-rows`.
+  constraint demands a value; `random`, a new unique value (the rows stay); `strip-url`, an address a person typed keeps its scheme, host and path and loses its
+  user-info, query and fragment (a key can ride in any of them); `empty-array`; `delete-rows`.
 - **Left, with the reason.** A column that holds a name, a flag, a count or data stays and says why on its line. The content and asset
-  bytes of an `is_encrypted` memory are data and stay as restored.
+  bytes of an `is_encrypted` memory are data and stay as restored, and so does free-form Json (`ai_service_configs.params`, `secrets.metadata`,
+  `secret_change_requests.metadata`, `auth_handoff_codes.login_evidence`): no rule reads Json content, so a person who knows of a credential
+  there clears it by hand.
 - **The check.** A column whose name has `encrypt`, `_enc`, `cipher`, `secret`, `token`, `passw`, `private_key`, `key_material`,
   `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier`, `credential` or `slug` (and is not a `_hash`, `_id`, `_ids`, `_preview`,
   `_at` or a token count; the exact rule is in the SQL) must be on the list, or the run stops and the copy is dropped. A migration that

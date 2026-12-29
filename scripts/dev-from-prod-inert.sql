@@ -8,7 +8,8 @@
 --      scripts/dev-from-prod-credential-columns.tsv, as "made inert" or "left, because ...". A column on neither list stops the run.
 --      So does a listed column that has an unknown action or no reason.
 --   3. Each "made inert" column is made inert, by its action: null | value (a fixed text that opens nothing; only rows that hold a
---      value) | random (a new random value per row) | delete-rows. The copy can be older than this checkout: a table or column the
+--      value) | random (a new random value per row) | strip-url (an address loses its user-info, query and fragment) |
+--      empty-array | delete-rows. The copy can be older than this checkout: a table or column the
 --      copy does not have is skipped (it holds nothing to make inert).
 -- The rule is a NAME rule. A credential kept under a name it does not match is not found; the schema check in
 -- scripts/dev-from-prod-inert.test.ts runs this file, and a reviewer adding a column reads the rule here.
@@ -36,14 +37,14 @@ BEGIN
 
   -- 2a. The list itself: a known action, and a reason for every entry.
   SELECT string_agg(table_name || '.' || column_name, ', ') INTO bad FROM credential_columns
-   WHERE action NOT IN ('null', 'value', 'random', 'delete-rows', 'left') OR coalesce(btrim(why), '') = '';
+   WHERE action NOT IN ('null', 'value', 'random', 'strip-url', 'empty-array', 'delete-rows', 'left') OR coalesce(btrim(why), '') = '';
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'dev-from-prod: credential list entries with an unknown action or no reason: %', bad; END IF;
 
-  -- 2a'. The text actions (value, random) need a text column in the copy; null and delete-rows fit any type.
+  -- 2a'. The text actions (value, random, strip-url) need a text column in the copy, empty-array an array; null and delete-rows fit any type.
   SELECT string_agg(l.table_name || '.' || l.column_name, ', ') INTO bad FROM credential_columns l
     JOIN information_schema.columns i ON i.table_schema = 'public' AND i.table_name = l.table_name AND i.column_name = l.column_name
-   WHERE l.action IN ('value', 'random') AND i.data_type <> 'text';
-  IF bad IS NOT NULL THEN RAISE EXCEPTION 'dev-from-prod: value and random need a text column: %', bad; END IF;
+   WHERE (l.action IN ('value', 'random', 'strip-url') AND i.data_type <> 'text') OR (l.action = 'empty-array' AND i.data_type <> 'ARRAY');
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'dev-from-prod: value, random and strip-url need a text column, empty-array an array column: %', bad; END IF;
 
   -- 2b. Every credential-like column of the copy is on the list. The rule: the name holds encrypt, _enc at its end, cipher, secret,
   --     token, passw, private_key, key_material, wrapped_key, api_key, signing_key, salt, verifier, credential or slug, and is not a count of tokens (tokens, tokens_in,
@@ -71,6 +72,11 @@ BEGIN
       EXECUTE format('UPDATE public.%I SET %I = %L WHERE %I IS NOT NULL', r.t, r.c, 'inert-restored-copy', r.c);
     ELSIF r.a = 'random' THEN
       EXECUTE format('UPDATE public.%I SET %I = replace(gen_random_uuid()::text || gen_random_uuid()::text, ''-'', '''') WHERE %I IS NOT NULL', r.t, r.c, r.c);
+    ELSIF r.a = 'strip-url' THEN
+      -- An address keeps its scheme, host and path: the user-info part (up to the last @ of the authority), the query and the fragment go.
+      EXECUTE format('UPDATE public.%I SET %I = regexp_replace(regexp_replace(%I, ''^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@'', ''\1''), ''[?#].*$'', '''') WHERE %I IS NOT NULL', r.t, r.c, r.c, r.c);
+    ELSIF r.a = 'empty-array' THEN
+      EXECUTE format('UPDATE public.%I SET %I = ''{}'' WHERE %I IS NOT NULL', r.t, r.c, r.c);
     ELSE
       EXECUTE format('DELETE FROM public.%I', r.t);
     END IF;
