@@ -31,7 +31,8 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { createHash } from 'crypto';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { GraphQLError } from 'graphql';
-import type { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   canReadApp,
@@ -1886,6 +1887,24 @@ export const questionQueries = {
       throw questionError('QUESTION_LOG_TOO_LARGE_FOR_FILTER', `More than ${logCap} question logs; narrow the scope.`, { cap: logCap });
     }
     return rows.map((row) => ({ row, data: parseLogData(row) }));
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `questionLogs` as a page. The same scope rules (exactly one of appRef and memoryRef; an
+   * unknown or unreadable scope is the empty page) and the same logs in the same order (memory id, then loc: unique per memory;
+   * row id last), with the real total. It has no cap of 200: a scope with 201 logs answers `total` 201 where `questionLogs` refuses
+   * QUESTION_LOG_TOO_LARGE_FOR_FILTER, and the pages reach every log.
+   */
+  questionLogsPage: async (_: unknown, args: { appRef?: string | null; memoryRef?: string | null; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const memoryIds = await questionLogScopeMemoryIds(args, ctx);
+    const { take, skip } = pageArgs(args);
+    if (memoryIds.length === 0) return pageEnvelope([] as QuestionLogView[], 0, skip);
+    const where = { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } };
+    const [total, rows] = await ctx.db.$transaction([
+      ctx.db.node.count({ where }),
+      ctx.db.node.findMany({ where, select: LOG_ROW_SELECT, orderBy: [{ memoryId: 'asc' }, { loc: 'asc' }, { id: 'asc' }], take, skip }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return pageEnvelope(rows.map((row) => ({ row, data: parseLogData(row) })), total, skip);
   },
 
   /** §8.1 — the integrity and evidence check, through the one evaluation. */

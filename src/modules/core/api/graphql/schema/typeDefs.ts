@@ -3169,6 +3169,13 @@ export const coreTypeDefs = `#graphql
     deleteSourceMem: Boolean = false
   }
 
+  "#9341 (#2213 S5) - one page of a memory's usage summary."
+  type UsageSummaryEntryPage {
+    items: [UsageSummaryEntry!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   type UsageSummaryEntry {
     nodeLoc: String!
     type: String!
@@ -3823,6 +3830,13 @@ export const coreTypeDefs = `#graphql
     reads are folded.
     """
     memoryUsageSummary(memoryRef: ID!): [UsageSummaryEntry!]!
+    """
+    #9341 (#2213 S5) - \`memoryUsageSummary\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): one row per node and
+    event type, the same gate (a denied and a missing memory throw the same error) and the same rows in the same order (node loc, then event
+    type). \`limit\` defaults to 20, 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused).
+    \`offset\` below 0 is 0.
+    """
+    memoryUsageSummaryPage(memoryRef: ID!, limit: Int, offset: Int): UsageSummaryEntryPage!
 
 
     """
