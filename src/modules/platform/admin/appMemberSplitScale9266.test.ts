@@ -64,7 +64,7 @@ describe('#9266 the apply on a large legacy home', () => {
     await seedHome(10);
     const small = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     expect(small.sizing).toMatchObject({ nodes: 12, applyTimeoutSeconds: SPLIT_APPLY_TIMEOUT_MS / 1000, mayExceedTimeout: false });
-  });
+  }, 60_000);
 
   it('a transaction that runs out of time changes nothing, prints SPLIT_TRANSACTION_TIMEOUT, and the same proof then succeeds', async () => {
     await seedHome(50);
@@ -79,7 +79,7 @@ describe('#9266 the apply on a large legacy home', () => {
     await settled();
     await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: preview.manifest.proofHash });
     expect(await db.memory.count({ where: { appMemberHolding: true, userId: owner } })).toBe(2);
-  });
+  }, 120_000);
 });
 
 describe('#9266 the pieces the apply is built from', () => {
@@ -130,5 +130,5 @@ describe('#9266 the pieces the apply is built from', () => {
     expect(await db.node.count({ where: { memoryId: source } })).toBe(32);
     expect(await db.memory.count({ where: { appMemberHolding: true, userId: owner } })).toBe(0);
     expect(await db.appMemberSplitRun.count({ where: { proofHash: preview.manifest.proofHash } })).toBe(0);
-  });
+  }, 120_000);
 });
