@@ -60,6 +60,18 @@ export const inEmittedScheme = (urn: string): string => {
   return other === undefined ? urn : `${EMITTED_SCHEME}${urn.slice(other.length)}`;
 };
 
+/**
+ * The scheme an automation pin keeps inside its hash (hadron-server#4534 plan, PR 2; #7852): a pin hashed under `hrn:`
+ * must keep verifying, so the server writes `ama:` everywhere except here. A pin's URNs are not rewritten when read.
+ */
+export const PIN_SCHEME: string = PRE_RENAME_SCHEME;
+
+/** `urn` under the scheme a pin keeps, when it starts with another current scheme (`ama:node:x` → `hrn:node:x`); other text as it is. */
+export const inPinScheme = (urn: string): string => {
+  const other = CURRENT_SCHEMES.find((scheme) => scheme !== PIN_SCHEME && urn.startsWith(`${scheme}:`));
+  return other === undefined ? urn : `${PIN_SCHEME}${urn.slice(other.length)}`;
+};
+
 /** What a URN of `type` that the server writes starts with, both colons included. */
 export const urnPrefix = (type: string): string => `${EMITTED_SCHEME}:${type}:`;
 

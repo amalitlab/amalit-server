@@ -11,6 +11,7 @@ import { materializeHaRunTools } from '../lib/runner/tools/haTools.js';
 import { ToolExecutionError } from '../lib/llm/index.js';
 import { captureAutomationPin, storedAutomationPin } from '../lib/automation/pins.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { inPinScheme } from '../../../shared/lib/urnScheme.js';
 import { makeProdRunDeps } from './appRunDeps.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -39,7 +40,7 @@ async function fixture() {
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
   const ctx = { workerCredential: null, db, userId: user.id, roles: [] };
-  const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Pinned', cron: '* * * * *', entryNodeUrn: 'ama:node:pin.test:flow:entry', runAsSelf: true, agentRef: agent.id } }, ctx);
+  const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Pinned', cron: '* * * * *', entryNodeUrn: 'hrn:node:pin.test:flow:entry', runAsSelf: true, agentRef: agent.id } }, ctx);
   const run = () => mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, userId: user.id, agentId: agent.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
   const llm = vi.fn(async () => ({ text: 'ok', tokensIn: 1, tokensOut: 1, provider: 'test', model: 'test' }));
   const writeOutput = vi.fn(async () => null);
@@ -101,7 +102,7 @@ it('a child outside the setup graph is refused, while a pinned child is admitted
   const f = await fixture(); const parent = await f.run();
   const outside = await db.node.create({ data: { memoryId: f.memory.id, loc: 'outside', name: 'Outside', isRunnable: true, content: 'unapproved child' } });
   for (const [loc, outcome] of [['outside', 'failed'], ['next', 'completed']] as const) {
-    const child = await mintAppRun(db, { appId: f.app.id, owner: { organizationId: f.org.id }, agentId: f.agent.id, userId: f.user.id, triggerKind: 'SPAWN', parentRunId: parent.id, entryNodeUrn: `ama:node:pin.test:flow:${loc}` });
+    const child = await mintAppRun(db, { appId: f.app.id, owner: { organizationId: f.org.id }, agentId: f.agent.id, userId: f.user.id, triggerKind: 'SPAWN', parentRunId: parent.id, entryNodeUrn: `hrn:node:pin.test:flow:${loc}` });
     f.llm.mockClear();
     expect(await executeAppRun(db, child.id, f.deps)).toBe(outcome);
     if (outcome === 'failed') {
@@ -256,7 +257,7 @@ it('drift messages expose counts rather than dependency locs or IDs to run reade
 it.each(['entry', 'runAsSelf'] as const)('an authorized owner %s edit re-captures consent in its transaction', async field => {
   const f = await fixture();
   if (field === 'runAsSelf') await db.memory.update({ where: { id: f.memory.id }, data: { class: 'app', appId: f.app.id } });
-  const row = await appRunMutations.updateAgentSchedule({}, { id: f.schedule.id, input: field === 'entry' ? { entryNodeUrn: 'ama:node:pin.test:flow:next' } : { runAsSelf: false } }, f.ctx);
+  const row = await appRunMutations.updateAgentSchedule({}, { id: f.schedule.id, input: field === 'entry' ? { entryNodeUrn: 'hrn:node:pin.test:flow:next' } : { runAsSelf: false } }, f.ctx);
   // #2438: v4 keys the consent by the stable entry id (stamped with the
   // re-capture) instead of the literal URN.
   expect((row.automationPin as any).entryId).toBe(row.entryNodeId);
@@ -359,7 +360,7 @@ it.each(['template-data'] as const)('%s creation and edits stay mutable data', a
 it('real output writes to a document in the prompt do not invalidate later unattended runs', async () => {
   const f = await fixture();
   await db.memory.update({ where: { id: f.memory.id }, data: { class: 'app', appId: f.app.id } });
-  await db.node.update({ where: { id: f.entry.id }, data: { data: { output: { writeTo: 'ama:node:pin.test:flow:doc', mode: 'append' } } } });
+  await db.node.update({ where: { id: f.entry.id }, data: { data: { output: { writeTo: 'hrn:node:pin.test:flow:doc', mode: 'append' } } } });
   await adopt(f);
   f.deps.writeOutput = makeProdRunDeps(db).writeOutput;
   expect(await executeAppRun(db, (await f.run()).id, f.deps)).toBe('completed');
@@ -556,7 +557,7 @@ it('a missing partial is explicitly pinned absent and cyclic references terminat
   const loop = await db.node.create({ data: { memoryId: f.memory.id, loc: 'loop', name: 'Loop', content: '{{> loop}}' } });
   const pin = await adopt(f);
   expect(pin.nodes).toHaveProperty(loop.id);
-  expect(pin.absentPartials).toEqual([{ urn: 'ama:node:pin.test:flow:missing', memoryId: f.memory.id, loc: 'missing' }]);
+  expect(pin.absentPartials).toEqual([{ urn: 'hrn:node:pin.test:flow:missing', memoryId: f.memory.id, loc: 'missing' }]);
 });
 it('a definition partial does not grant a spawned child permission to execute it as a flow', async () => {
   const f = await fixture();
@@ -567,7 +568,7 @@ it('a definition partial does not grant a spawned child permission to execute it
   expect(pin.flows).not.toContain(partial.id);
   expect(pin.resources.tools).not.toContain('mcp__unused__tool');
   const parent = await f.run();
-  const child = await mintAppRun(db, { appId: f.app.id, owner: { organizationId: f.org.id }, agentId: f.agent.id, userId: f.user.id, triggerKind: 'SPAWN', parentRunId: parent.id, entryNodeUrn: 'ama:node:pin.test:flow:snippet' });
+  const child = await mintAppRun(db, { appId: f.app.id, owner: { organizationId: f.org.id }, agentId: f.agent.id, userId: f.user.id, triggerKind: 'SPAWN', parentRunId: parent.id, entryNodeUrn: 'hrn:node:pin.test:flow:snippet' });
   expect(await executeAppRun(db, child.id, f.deps)).toBe('failed');
   expect(f.llm).not.toHaveBeenCalled();
   expect((await db.appRun.findUniqueOrThrow({ where: { id: child.id } })).failure).toMatchObject({ code: 'AUTOMATION_CHANGED' });
@@ -601,24 +602,26 @@ it('a URN tag pins a readable same-organization target and records an unreadable
   const pin = await adopt(f);
   expect(pin.nodes).toHaveProperty(shared.id);
   expect(JSON.stringify(pin)).not.toContain('SECRET');
-  expect(pin.absentPartials.map((p) => p.urn)).toEqual(['ama:node:foreign.test:f:secret']);
+  expect(pin.absentPartials.map((p) => p.urn)).toEqual(['hrn:node:foreign.test:f:secret']);
 });
 
-// hadron-server#4534, PR 2: the server reads `ama:` and still writes `ama:`. A stored pin hashed node URNs under `ama:`, so
+// hadron-server#4534, PR 2: the server reads `ama:`; since #7852 it writes `ama:` everywhere except a pin. A stored pin hashed node URNs under `hrn:`, so
 // an `ama:` include tag must key the same entry, or every such automation would read as changed and stop.
 describe('#4534 pins keep the hrn: scheme while ama: is read', () => {
-  it('the server still writes hrn:', () => {
+  // The one test here whose meaning moved with #7852: the server's own emission is `ama:` now, and a pin keeps `hrn:`.
+  it('the server writes ama:, and a pin keeps hrn:', () => {
     expect(emitNodeUrnV2('pin.test:flow', 'entry')).toBe('ama:node:pin.test:flow:entry');
+    expect(inPinScheme(emitNodeUrnV2('pin.test:flow', 'entry'))).toBe('hrn:node:pin.test:flow:entry');
   });
   it('a v3 pin records every node and missing partial under hrn: and still verifies on a run', async () => {
     const f = await fixture();
     await db.node.update({ where: { id: f.entry.id }, data: { content: 'approved {{> missing}}' } });
     const v3 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id,
-      'ama:node:pin.test:flow:entry', { organizationId: f.org.id }, f.ctx, {}, { format: 'hadron-automation-pin-v3' }));
+      'hrn:node:pin.test:flow:entry', { organizationId: f.org.id }, f.ctx, {}, { format: 'hadron-automation-pin-v3' }));
     if (v3.format !== 'hadron-automation-pin-v3') throw new Error('expected a v3 pin');
     // The routed graph (entry, next); `doc` hangs on a data edge and is not a pinned node.
-    expect(Object.values(v3.nodes).map((node) => node.urn).sort()).toEqual(['ama:node:pin.test:flow:entry', 'ama:node:pin.test:flow:next']);
-    expect(v3.absentPartials.map((p) => p.urn)).toEqual(['ama:node:pin.test:flow:missing']);
+    expect(Object.values(v3.nodes).map((node) => node.urn).sort()).toEqual(['hrn:node:pin.test:flow:entry', 'hrn:node:pin.test:flow:next']);
+    expect(v3.absentPartials.map((p) => p.urn)).toEqual(['hrn:node:pin.test:flow:missing']);
     // A legacy trigger, as #2438's v3 row stores it: the pin and no stamped entry id.
     await db.agentSchedule.update({ where: { id: f.schedule.id }, data: { automationPin: v3 as never, entryNodeId: null } });
     expect((await automationPinQueries.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: f.schedule.id }, f.ctx)).state).toBe('ADOPTED');
@@ -630,7 +633,7 @@ describe('#4534 pins keep the hrn: scheme while ama: is read', () => {
       data: { content: '{{> missing}} {{> hrn:node:pin.test:flow:missing}} {{> ama:node:pin.test:flow:missing}}' } });
     const pin = await adopt(f);
     expect(pin.format).toBe('hadron-automation-pin-v4');
-    expect(pin.absentPartials).toEqual([{ urn: 'ama:node:pin.test:flow:missing', memoryId: f.memory.id, loc: 'missing' }]);
+    expect(pin.absentPartials).toEqual([{ urn: 'hrn:node:pin.test:flow:missing', memoryId: f.memory.id, loc: 'missing' }]);
     expect(await executeAppRun(db, (await f.run()).id, f.deps)).toBe('completed');
   });
   it('an ama: tag pins a readable target exactly as its hrn: spelling does', async () => {
