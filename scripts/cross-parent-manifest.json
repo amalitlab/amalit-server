@@ -341,6 +341,7 @@
     "TeamRosterTaskSummary": "value",
     "TeamRosterPerson": "value",
     "TeamRosterPersonTask": "value",
+    "TeamRosterTierCount": "value",
     "RegisterRoleCandidatePage": "envelope",
     "ActionRegisterIndexPage": "envelope",
     "ActionRegisterIndexEntry": "value",
