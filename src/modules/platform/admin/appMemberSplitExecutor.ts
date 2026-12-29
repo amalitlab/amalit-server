@@ -66,6 +66,8 @@ export interface SplitApplyInput extends SplitGroupInput {
   onStage?:(stage:'locked'|'destinations'|'moved'|'promoted',tx:Prisma.TransactionClient)=>void|Promise<void>;
 }
 const fail=(code:string):never=>{throw new Error(code);};
+/** Postgres 55P03 (lock_not_available) as the driver reports it: Prisma's raw-query error carries it in `meta.code` (or `code`); never the message text. */
+const isLockNotAvailable=(e:unknown):boolean=>{const d=e as {code?:unknown;meta?:{code?:unknown}}|null;return d?.code==='55P03'||d?.meta?.code==='55P03';};
 function memoryKey(input:SplitGroupInput,m:{id:string;isEncrypted:boolean;keyVerifier:string|null}):EncryptionKey|undefined {
   if(!m.isEncrypted)return undefined;
   const key=input.keys?.get(m.id);
@@ -287,7 +289,12 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     // Global table fencing is deliberate for this OFFLINE operator operation,
     // not used on runtime provisioning. Fail rather than queue behind writers.
     // This also fences inserts into dependencies that row locks cannot cover.
-    await tx.$executeRawUnsafe(`LOCK TABLE ${SPLIT_LOCKED_TABLES.join(', ')} IN EXCLUSIVE MODE NOWAIT`);
+    // #9361: a held table refuses here as the typed SPLIT_TABLES_BUSY (nothing was changed; retry when the writers are quiet) instead of
+    // the raw 55P03. Only THIS statement is mapped, and the code is read from the driver error, never from its message text; any
+    // other error, and a 55P03 from any later statement, passes through unchanged. Thrown out of the callback, so the transaction
+    // rolls back. The lock stays NOWAIT: no retry and no wait here.
+    try{await tx.$executeRawUnsafe(`LOCK TABLE ${SPLIT_LOCKED_TABLES.join(', ')} IN EXCLUSIVE MODE NOWAIT`);}
+    catch(e){if(isLockNotAvailable(e))return fail('SPLIT_TABLES_BUSY');throw e;}
     const completed=await tx.appMemberSplitRun.findUnique({where:{proofHash:input.expectedProofHash}});
     if(completed){
       if(completed.ownerUserId!==input.ownerUserId)return fail('STALE_SPLIT_PROOF');
