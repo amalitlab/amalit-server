@@ -16280,7 +16280,7 @@ const restTypeDefs = `#graphql
     llmModel: String!
     "Optional. Given, it wins; otherwise it is worked out from the model, and a model no family is known for leaves the recorded one."
     family: String
-    "When the host saw the model. A time ahead of the server counts as now."
+    "When the host saw the model. A time ahead of the server counts as now. It is compared with the server time of a report by the session, so a host whose clock runs behind has its report refused until its clock passes that time."
     observedAt: DateTime!
     "The modelReportVersion the host held BEFORE it read the session's file; omit it when that was null."
     observedVersion: String
