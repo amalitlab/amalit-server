@@ -87,6 +87,7 @@ import { loadAvailabilityByFamily, loadFamilyAvailability, type WorkerAvailabili
 import { modelOfFamily, recordIsEmpty, runFamilyOf, taskRunSettingsOf, workerRunRecordOf, type TaskRunSettings, type WorkerRunRecord } from '../../../platform/lib/agentTasks/runSettings.js';
 import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from '../../../platform/lib/agentTasks/events.js';
 import { launchForAssignment } from './taskWriteNeeds.js';
+import { effectiveEscalationWaitMinutes, loadEscalationWaitEnds } from './stall.js';
 import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { effectiveModelGroups, modelGroupsAllowed, normalizeModelGroupName, type EffectiveModelGroup } from './modelGroups.js';
 import { combinationsOf, decisionClock, recordMatchOutcome, type Combination, type DbInstant } from './matchOutcomes.js';
@@ -930,6 +931,32 @@ async function tryAssignInTx(
 export type MatchResult = { taskId: string; workerId: string; family: string };
 
 /**
+ * #9338 (cor:agt:060:06): the {@link tierPreference} of the cheapest worker that could take this task and is merely busy, or
+ * null when there is none (then the task goes up at once). Merely busy: matchable and no stop signal covers it, eligible for the
+ * task by every rule but room (role, family, name, team, tier, model group), and not free for it now (at its open-task limit,
+ * or already given a task in this pass: the pool is the pass's snapshot). It has to be available for work, its own mark and
+ * its family's: a worker that is unavailable, stalled or excluded does not count. Each worker as this task's launch would run it
+ * (`launchedAs`), judged as if it had room. Pure.
+ */
+function cheapestBusyTier(
+  pool: readonly WorkerWorkState[], req: Requirements, team: Set<string> | null, run: TaskRunSettings | null,
+  groups: EffectiveModelGroup[], familyAvailable: (family: string) => boolean,
+): number | null {
+  let best: number | null = null;
+  for (const w of pool) {
+    if (team && !team.has(w.id)) continue;
+    const v = launchedAs({ ...w, freeApartFromFamily: !w.availability.ownInEffect }, run, familyAvailable);
+    const withRoom = v.freeFamilies.length > 0
+      ? v
+      : { ...v, freeFamilies: freeFamiliesOf({ retired: false, openTaskCount: 0, families: v.families, availability: v.availability }) };
+    if (eligibleFor(req, withRoom, groups) === null) continue;
+    const pref = tierPreference(workerTier(withRoom));
+    if (best === null || pref < best) best = pref;
+  }
+  return best;
+}
+
+/**
  * Match one App's queued tasks, oldest first, each to the least recently
  * assigned eligible worker free for work. Returns what it assigned.
  *
@@ -941,6 +968,9 @@ export type MatchResult = { taskId: string; workerId: string; family: string };
 async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: MatcherHooks, anchor: number): Promise<MatchResult[]> {
   const out: MatchResult[] = [];
   let candidates: WorkerWorkState[] | null = null;
+  // #9338: every matchable, uncovered worker as loaded (busy ones included), kept only while the App has an escalation wait.
+  let waitPool: WorkerWorkState[] = [];
+  let waitMinutes = 0;
   let groups: EffectiveModelGroup[] = [];
   let covering: StopCoverage | null = null;
   const { coveringSignals, timeStoppedWorkers } = await stoppedAndHeld();
@@ -977,7 +1007,7 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
           ? { OR: [{ priority: { gt: after.priority } }, { priority: after.priority, createdAt: { gt: after.createdAt } }, { priority: after.priority, createdAt: after.createdAt, id: { gt: after.id } }] }
           : {}),
       },
-      select: { id: true, appId: true, requirements: true, closeSessionWhenDone: true, priority: true, createdAt: true, createdByWorkerId: true, ...RUN_COLUMNS },
+      select: { id: true, appId: true, requirements: true, closeSessionWhenDone: true, priority: true, createdAt: true, releasedAt: true, createdByWorkerId: true, ...RUN_COLUMNS },
       orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       take: QUEUE_PAGE,
     });
@@ -992,10 +1022,16 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
       // #2252 D1: cheapest known tier first, unknown last, then least recently assigned (a snapshot, see `stillFreeAs`).
       // #4291: a worker a launch sets up stays a candidate while only its record's family keeps it from being free: a
       // task that names another family may still take it (`launchedAs`). For every other task it is not free.
-      candidates = (await loadWorkerWorkStates(db, appId, now, { bySession: true }))
+      const states = await loadWorkerWorkStates(db, appId, now, { bySession: true });
+      // #9338: the App's wait before a task goes up a tier, as the alarm window leaves room for it (a row read without a lock).
+      waitMinutes = effectiveEscalationWaitMinutes(await db.agentTaskStallSchedule.findUnique({ where: { appId }, select: { escalationWaitMinutes: true, assignmentMinutes: true } }));
+      if (waitMinutes > 0) waitPool = states.filter((w) => matchable(w) && !covering!.has(w.id));
+      candidates = states
         .filter((w) => (w.free || (w.launchSets && w.freeApartFromFamily)) && matchable(w) && !covering!.has(w.id))
         .sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b));
     }
+    // #9338: when each task's wait ends, on the couldn't-be-assigned alarm's clock; none when the App has no wait.
+    const waitEnds = waitMinutes > 0 ? await loadEscalationWaitEnds(db, appId, page, waitMinutes) : null;
     for (const task of page) {
       // R71: not matched while its creator is under a pause or halt (and so no decision, no outcome: George P2-1).
       if (task.createdByWorkerId && timeStoppedWorkers(covering!).has(task.createdByWorkerId)) continue;
@@ -1017,10 +1053,17 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
       const viewed = run
         ? seen.map((w) => launchedAs(w, run, runFamilies.available)).sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b))
         : seen;
+      // #9338: inside its wait, a task holds out for the cheapest tier a merely busy worker could give it (below).
+      const waitingFor = waitEnds && now.getTime() < (waitEnds.get(task.id) as Date).getTime()
+        ? cheapestBusyTier(waitPool, req, team, run, groups, runFamilies.available)
+        : null;
+      let held = false;
       for (const w of viewed) {
         if (spent.has(w.id) || (team && !team.has(w.id))) continue;
         const family = eligibleFor(req, w, groups);
         if (!family) continue;
+        // #9338: a higher tier than a busy eligible worker's is skipped, not spent: a later task may still take it.
+        if (waitingFor !== null && tierPreference(workerTier(w)) > waitingFor) { held = true; continue; }
         const outcome = await tryAssign(db, task, w.id, family, now, hooks, anchor, false, undefined, lastRead);
         // The candidate's state changed at the in-transaction time its attempt reported, never at a clock read after it.
         if (outcome !== 'task-gone' && lastRead.at) spentAt.set(w.id, lastRead.at);
@@ -1037,7 +1080,8 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
       }
       // #3825: every free candidate was tried or skipped and none took it: a decided no-worker outcome. A task that
       // left the queue under the attempt ('task-gone') is no decision.
-      if (!decided) await recordSweepFailure(task, req, team, lastRead.at);
+      // #9338: a task that is waiting records nothing: somebody is free, only the wait keeps it from them.
+      if (!decided && !held) await recordSweepFailure(task, req, team, lastRead.at);
     }
     if (page.length < QUEUE_PAGE) break;
   }

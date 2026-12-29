@@ -878,6 +878,11 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
 \ir agent-task-waiting-invariants.sql
 
+-- #9338: the App's optional wait before a queued task goes up a model tier (0 to 10080 minutes, null = none). Built validated
+-- here; migration 20261229110000_agent_task_escalation_wait carries the same text with the CHECK NOT VALID, and 20261229110100
+-- validates it (pinned by src/modules/proj/lib/agentTasks/escalationWait9338.test.ts).
+\ir agent-task-escalation-wait-invariants.sql
+
 -- #6834: an edge's type is never blank. Built validated here; migration 20261222120000_edge_type_not_blank carries the same text
 -- with both CHECKs NOT VALID and 20261222120100 validates them (pinned by src/composition/test/edgeTypeCheck6834.test.ts).
 \ir edge-type-invariants.sql
