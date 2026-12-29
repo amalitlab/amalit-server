@@ -221,6 +221,36 @@ describe('#9351: the record, the sweep and the tool client at their edges', () =
     } finally { logged.mockRestore(); }
   });
 
+  it('a refused connection logs no address: the cause of a real refusal names 127.0.0.1:<port>, and none of it is logged', async () => {
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const port = String((closed.address() as AddressInfo).port);
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const saved = process.env.GMAIL_TOOL_URL;
+    process.env.GMAIL_TOOL_URL = `http://127.0.0.1:${port}`;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await deleteToolConnection('gmail', 'refused-tool')).toBe(false);
+      const line = logged.mock.calls.map((c) => inspect(c, { depth: 6 })).join('\n');
+      expect(line).toContain('tool disconnect failed for gmail/refused-tool: ECONNREFUSED');
+      expect(line).not.toContain('127.0.0.1');
+      expect(line).not.toContain(port);
+    } finally { logged.mockRestore(); process.env.GMAIL_TOOL_URL = saved; }
+  });
+
+  it('an error with no code is logged by its name, never its message (which can hold the URL)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new TypeError('Failed to parse URL from http://10.9.8.7:4321/connections/x'); }) as typeof fetch;
+    try {
+      expect(await deleteToolConnection('gmail', 'nocode-tool')).toBe(false);
+      const line = logged.mock.calls.map((c) => inspect(c, { depth: 6 })).join('\n');
+      expect(line).toContain('tool disconnect failed for gmail/nocode-tool: TypeError');
+      expect(line).not.toContain('10.9.8.7');
+      expect(line).not.toContain('4321');
+    } finally { globalThis.fetch = real; logged.mockRestore(); }
+  });
+
   it('the typed not-found is logged at info, a 500 at error, and each non-confirming answer releases its body', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
