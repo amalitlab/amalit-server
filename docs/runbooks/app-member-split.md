@@ -1,9 +1,21 @@
 # Offline App/member holding split
 
-Private implementation for internal#5 option A. This entry point is not exposed
-through GraphQL or MCP. The runtime companion remains paired with access-control
-0.4.0. Publication, neutral landing, deployment and production execution need
-their separately recorded operator authority; a code-review receipt is not it.
+Implementation of internal#5 option A. This entry point is not exposed through
+GraphQL or MCP. Deployment and production execution need their separately
+recorded operator authority; a code-review receipt is not it.
+
+Before a run, stop the application: the executor takes `EXCLUSIVE` locks on its
+dependency tables (it fails fast with no queueing), which stop every writer for
+the run (the transaction timeout is 60 seconds). It refuses to start against a
+production `DATABASE_URL` only by this rule and the register grant, not by code.
+
+A run's record (`app_member_split_runs`) names the person's id and the ids of the
+moved memories, nodes and edges (hashes and ids, no content). It outlives the
+account on purpose: account deletion does not remove it.
+
+The holding's organization is the App's, else the provisioning Agent's: for a
+person-owned App, the organization whose Agent starts first owns the member's
+holding (the behaviour of hadron-internal#99, now one holding per App and user).
 
 ## Proof and preview
 

@@ -166,6 +166,15 @@ describe('atomic boundaries and first-use concurrency',()=>{
   }
   await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
  });
+ it('refuses SPLIT_INCOMPLETE, and keeps the source, when a node is still in a source at the last step',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash,onStage:async(stage,tx)=>{
+   if(stage==='moved')await tx.node.create({data:{memoryId:source,loc:'late',name:'late',content:'written after the manifest',createdBy:owner}});
+  }})).rejects.toThrow('SPLIT_INCOMPLETE');
+  expect((await db.memory.findUniqueOrThrow({where:{id:source}})).deletedAt).toBeNull();
+  expect(await db.node.count({where:{memoryId:source,loc:'late'}})).toBe(0);
+  expect(await db.appMemberSplitRun.count({where:{proofHash:p.manifest.proofHash}})).toBe(0);
+ });
  it('serializes first-use provisioning behind the same user fence',async()=>{
   const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
   const sourceRow=await db.memory.findUniqueOrThrow({where:{id:source}});

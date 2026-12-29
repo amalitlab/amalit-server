@@ -35,7 +35,7 @@ export interface SplitGroupInput {
 export interface SplitApplyInput extends SplitGroupInput {
   expectedProofHash:string;
   /** Fault-injection/observation hook for the offline operator; never a public request input. */
-  onStage?:(stage:'locked'|'destinations'|'moved'|'promoted')=>void|Promise<void>;
+  onStage?:(stage:'locked'|'destinations'|'moved'|'promoted',tx:Prisma.TransactionClient)=>void|Promise<void>;
 }
 const fail=(code:string):never=>{throw new Error(code);};
 function memoryKey(input:SplitGroupInput,m:{id:string;isEncrypted:boolean;keyVerifier:string|null}):EncryptionKey|undefined {
@@ -283,7 +283,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const ordered=await Promise.all(m.appIds.map(async appId=>({appId,key:(await tx.$queryRaw<Array<{key:number}>>`SELECT hashtext(${JSON.stringify([appId,input.ownerUserId])}) AS key`)[0].key})));
     ordered.sort((a,b)=>a.key-b.key);
     for(const p of ordered)await lockAppMemberHolding(tx,p.appId,input.ownerUserId);
-    await input.onStage?.('locked');
+    await input.onStage?.('locked',tx);
     const destinations=new Map<string,typeof state.sources[number]>();
     const historyCapture:Array<{revisionId:string;nodeId:string;appId:string;captureMemoryId:string|null}>=[];
     for(const appId of m.appIds){
@@ -310,7 +310,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       if(target.isEncrypted){const key=input.keys?.get(target.id)??input.keys?.get(`app:${appId}`);if(!key || !target.keyVerifier || !verifyDataKey(target.keyVerifier,key))return fail('SPLIT_DESTINATION_KEY_REQUIRED');}
       destinations.set(appId,target);
     }
-    await input.onStage?.('destinations');
+    await input.onStage?.('destinations',tx);
     // R203: exactly the reviewed cross-App set, in the same rollback boundary.
     const removed=await tx.edge.deleteMany({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}});
     if(removed.count!==m.removedEdges.length)return fail('SPLIT_EDGE_REMOVAL_DRIFT');
@@ -477,7 +477,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       await tx.nodeEmbedding.deleteMany({where:{nodeId:{in:ids}}});
       await resetEmbeddingObligations(tx,ids,memoryIsVectorIndexed(target));
     }
-    await input.onStage?.('moved');
+    await input.onStage?.('moved',tx);
     for(const [appId,target] of destinations){
       await tx.memory.update({where:{id:target.id},data:{appId,appMemberHolding:true}});
     }
@@ -496,7 +496,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     for(const edge of await tx.edge.findMany({where:{sourceId:{in:[...mappedApps.keys()]},targetId:{in:[...mappedApps.keys()]}},select:{sourceId:true,targetId:true}})){
       if(mappedApps.get(edge.sourceId)!==mappedApps.get(edge.targetId))fail('SPLIT_CROSS_APP_EDGE_REGENERATED');
     }
-    await input.onStage?.('promoted');
+    await input.onStage?.('promoted',tx);
     const result={proofHash:m.proofHash,removedEdges:m.removedEdges,assetCopies:m.assetCopies,destinations:[...destinations].map(([appId,t])=>({appId,memoryId:t.id}))};
     const resultIds=[...new Set([...state.memories.map(x=>x.id),...destinationIds])].sort();
     const snapshot=await resultSnapshot(tx,resultIds);
