@@ -8,9 +8,22 @@
  */
 import { Prisma } from '../../../generated/prisma/index.js';
 
-/** Erasure: the person's memberships go with the account (a person who is gone keeps no standing in a Channel). */
+/**
+ * amalit-server#9182: the one fixed marker that replaces an erased person in `added_by` and `removed_by` on other people's
+ * Channel member rows (Holger, QAMV tombstone, QANA A; the text is final, QANG). It is the same for everyone and is no user
+ * id: the trace that someone acted stays, who does not. Spec: hrn:node:hadronmemory.com:specs:cor:dmo:090:00.
+ */
+export const CHANNEL_MEMBER_ERASED_MARKER = 'erased';
+
+/**
+ * Erasure: the person's memberships go with the account (a person who is gone keeps no standing in a Channel), and every
+ * other row's `added_by` / `removed_by` that names them takes the marker (#9182). Both columns are plain text with no foreign
+ * key, so the marker needs no migration. Running it again changes nothing.
+ */
 export async function eraseChannelMembersOfUser(tx: Prisma.TransactionClient, userId: string): Promise<void> {
   await tx.channelMember.deleteMany({ where: { userId } });
+  await tx.channelMember.updateMany({ where: { addedBy: userId }, data: { addedBy: CHANNEL_MEMBER_ERASED_MARKER } });
+  await tx.channelMember.updateMany({ where: { removedBy: userId }, data: { removedBy: CHANNEL_MEMBER_ERASED_MARKER } });
 }
 
 /**
