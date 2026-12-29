@@ -124,7 +124,8 @@ describe('#9349 item 2: only the old memories with a node or the creating App pi
 });
 
 describe('#9349 item 2, an old memory with only a file that lands in the creating App through another old memory\'s note', () => {
-  /** The file of `s2` (created in App b, no node of its own) is used by the shared old memory's note, which goes to App a: the file lands in a. */
+  /** The file of `s2` (created in App b, no node of its own) is used by the shared old memory's note, which goes to App a: the file lands in a.
+   *  The note reference is the fixture's way to route a file across Apps (a node of any old memory may use a file of another); the plan reads the file's App from it. */
   async function fileOfS2UsedByTheNote(s2: string) {
     const asset = await db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
     const note = await db.node.findFirstOrThrow({ where: { memoryId: source, loc: 'note' } });
@@ -144,6 +145,8 @@ describe('#9349 item 2, an old memory with only a file that lands in the creatin
     expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'kept', reason: undefined });
   });
 
+  // What this pins: a file contributor of another organization is refused (the landing check reads the organization of every old memory that lands).
+  // The tenant PICK cannot be pinned for files: any source of another organization that lands there already makes the answer OTHER_ORGANIZATION, whichever Agent the plan reads.
   it('an old memory of another organization with only a file that lands in the creating App, shared beside the first: no share (OTHER_ORGANIZATION)', async () => {
     const org2 = await db.organization.create({ data: { name: 'Other', urn: `o-${generateId()}.example` } });
     const s2 = await secondSource(b, { organizationId: org2.id });
@@ -153,6 +156,20 @@ describe('#9349 item 2, an old memory with only a file that lands in the creatin
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     expect(p.manifest.assets).toEqual([expect.objectContaining({ sourceMemoryId: s2, appId: a })]);
     expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'dropped', reason: 'OTHER_ORGANIZATION' });
+  });
+});
+
+describe('#9349 item 2, the creating App\'s own file-only old memory', () => {
+  it('an encrypted old memory with only a file, created in the creating App and shared beside the first: the new memory is private, so no share', async () => {
+    const key = generateDataKey();
+    const s2 = await secondSource(a);
+    await db.asset.create({ data: { memoryId: s2, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    await db.memory.update({ where: { id: s2 }, data: { class: 'private', isEncrypted: true, keyVerifier: makeKeyVerifier(key), vectorIndexEnabled: false } });
+    await share(source, ben, 'reader', NEXT_YEAR);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs, keys: new Map([[s2, key]]) });
+    expect(p.manifest.assets).toEqual([expect.objectContaining({ sourceMemoryId: s2, appId: a })]);
+    expect(p.manifest.shares.find(s => s.appId === a)).toMatchObject({ outcome: 'dropped', reason: 'PRIVATE_MEMORY' });
   });
 });
 
