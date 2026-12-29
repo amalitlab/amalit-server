@@ -748,8 +748,9 @@ export async function appendWorkerCastEvent(
  * Ids only, never a name (a reader gets it from the roster): the App, the Worker, the Agent installed, the path and when. Who
  * acted is the event's own actor columns, NOT a payload field: the `actor` field shows the person only when no worker acted, and a
  * user id in the payload would show the holder behind a worker's act (Xan's check on #9318). A system path has no actor.
+ * The payload's `createdAt` is the gate's payload field (#9318 condition 2); it equals the row's `created_at`, one instant.
  */
-export async function appendWorkerCreatedEvent(
+export async function appendInstallWorkerEvent(
   tx: Prisma.TransactionClient,
   args: { appId: string; actor: EventActor; workerId: string; agentId: string; via: 'install' | 'reinstall' | 'revive'; at: Date },
 ): Promise<void> {

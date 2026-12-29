@@ -1,17 +1,17 @@
 /**
  * #9318 (#6382 W3, follow-up of #9112 item 4): an install or a reinstall that makes a Worker writes one `worker.created`, and one
  * that revives a retired Worker writes one `worker.revived`, in the same transaction as the Worker write (cor:agt:050:11, the
- * staffing bullet). Red-first pins for the issue's acceptance as amended for Vera's Spec FIT (Xan, 2026-12-29 08:30Z): ids only,
+ * staffing bullet). Red-first pins for the issue's acceptance as amended for Vera's Spec FIT (Xan's amended conditions): ids only,
  * no name and no actorUserId; a cast keeps `worker.cast` and writes no `worker.created`; both join SELF_BOOKKEEPING_EVENT_TYPES, so a Worker's own
  * creation is not use; the readers are cor:agt:050:21's.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { installWorkersHooks, reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { reconcileInstallWorkers } from '../../../lib/installWorkers.js';
 import { SELF_BOOKKEEPING_EVENT_TYPES, STAFFING_EVENT_TYPES } from '../../../lib/agentTasks/events.js';
 import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
@@ -43,13 +43,42 @@ async function importEdge(parentId: string, childId: string) {
   });
 }
 /**
- * The payload, exactly: ids, the path and when. Never a name, and no `actorUserId` (Xan's check, #9318, 08:35Z): who acted is the
+ * The payload, exactly: ids, the path and when. Never a name, and no `actorUserId` (Xan's check on #9318): who acted is the
  * event's own actor columns, which the `actor` field shows by its own rule (the person only when no worker acted); a user id in
  * the payload would show the holder behind a worker's act, which no other staffing event does.
  */
-const payloadOf = (e: { payload: unknown; createdAt: Date }) => e.payload as Record<string, unknown>;
+const payloadOf = (e: { payload: unknown }) => e.payload as Record<string, unknown>;
 const expectedPayload = (workerId: string, agentId: string, via: string) =>
   ({ appId: app.id, workerId, agentId, via, createdAt: expect.any(String) });
+
+/**
+ * Backends of this database waiting on `pg_advisory_xact_lock(hashtextextended(key, 0))` (the 64-bit form: high half in classid,
+ * low half in objid, objsubid 1), read from pg_locks. The same query as #9112's `extendedAdvisoryWaiters`
+ * (src/shared/test/advisoryWaiter.ts on that branch); use that helper once it is on main.
+ */
+async function advisoryWaiters(key: string): Promise<number> {
+  const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+    SELECT count(*)::int AS n FROM pg_locks, (SELECT hashtextextended(${key}, 0) AS h) k
+      WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        AND classid::text::bigint = ((k.h >> 32) & 4294967295) AND objid::text::bigint = (k.h & 4294967295)`;
+  return n;
+}
+/** Backends of this database waiting on a row (a tuple or another transaction), read from pg_locks. */
+async function rowWaiters(): Promise<number> {
+  const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+    SELECT count(DISTINCT l.pid)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE NOT l.granted AND l.locktype IN ('tuple', 'transactionid') AND a.datname = current_database()`;
+  return n;
+}
+async function until(cond: () => Promise<boolean>, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await cond()) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -58,7 +87,6 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
 });
-afterEach(() => { delete installWorkersHooks.beforeWorkerWrite; });
 afterAll(async () => { await cleanDb(db); });
 
 describe('acceptance 1: an install writes one worker.created per Worker it makes; a rolled-back one writes none', () => {
@@ -108,6 +136,46 @@ describe('acceptance 1: an install writes one worker.created per Worker it makes
     expect(await db.worker.count({ where: { appId: app.id } })).toBe(0);
   });
 
+  it('a rolled-back reinstall writes no worker.revived and leaves the Worker retired; inside its transaction the event was there', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [w] = await liveOf(a.id);
+    await uninstall(a.id);
+    let seen = -1;
+    await expect(db.$transaction(async (tx) => {
+      await tx.appAgent.create({ data: { appId: app.id, agentId: a.id } });
+      const out = await reconcileInstallWorkers(tx, { appId: app.id, agentId: a.id, byUserId: admin.id, make: true, onNoWitness: 'strand' });
+      expect(out).toMatchObject({ created: null, revived: [w.id] });
+      seen = await tx.agentTeamEvent.count({ where: { appId: app.id, type: 'worker.revived', subjectWorkerId: w.id } });
+      throw new Error('roll back');
+    })).rejects.toThrow('roll back');
+    expect(seen).toBe(1);
+    expect(await events(['worker.revived'])).toEqual([]);
+    expect(await db.worker.findUniqueOrThrow({ where: { id: w.id } })).toMatchObject({ retiredReason: 'UNINSTALL' });
+  });
+
+  it('via says whether the pair has Worker rows from before: after its only Worker was deleted, a new install reads install', async () => {
+    // The build's rule (PR body): `reinstall` when the pair had Workers, all retired for good; a deleted Worker leaves no row (its
+    // history is the worker.deleted event), so the next Worker of that pair is made by an install.
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [first] = await liveOf(a.id);
+    await uninstall(a.id);
+    await M.deleteWorker({}, { workerRef: first.id, confirmNoExternalAttribution: true }, ctx());
+    await install(a.id);
+    const [made] = await liveOf(a.id);
+    expect((await events(['worker.created'])).map((e) => [e.subjectWorkerId, payloadOf(e).via])).toEqual([[first.id, 'install'], [made.id, 'install']]);
+  });
+
+  it('a system path (a backfill: no person, no worker) writes the event with no actor at all', async () => {
+    const a = await agent('Alpha');
+    await db.appAgent.create({ data: { appId: app.id, agentId: a.id } });
+    const out = await db.$transaction((tx) => reconcileInstallWorkers(tx, { appId: app.id, agentId: a.id, byUserId: null, make: true, onNoWitness: 'strand' }));
+    const [e] = await events(['worker.created']);
+    expect(e).toMatchObject({ subjectWorkerId: out.created, actorUserId: null, actorWorkerId: null, actorAgentId: null, actorRunId: null, actorAppKeyId: null });
+    expect(payloadOf(e)).toEqual(expectedPayload(out.created!, a.id, 'install'));
+  });
+
   it('an install that makes nothing (the pair already has a live Worker) writes nothing', async () => {
     const a = await agent('Alpha');
     await install(a.id);
@@ -146,10 +214,11 @@ describe('acceptance 3: two reinstalls racing on one pair write exactly one work
       await other.query('BEGIN');
       await other.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`install-workers:${app.id}:${a.id}`]);
       const racing = [install(a.id), install(a.id)].map((p: Promise<unknown>) => p.then(() => 'OK', (e) => e?.extensions?.code ?? String(e)));
-      await new Promise((r) => setTimeout(r, 300));
+      // Both queued, read from pg_locks: one on the pair lock held here, the other behind it on the install structure's rows.
+      const pairKey = `install-workers:${app.id}:${a.id}`; // lockInstallWorkers' key
+      expect(await until(async () => (await advisoryWaiters(pairKey)) === 1 && (await rowWaiters()) >= 1)).toBe(true);
       await other.query('COMMIT');
-      const outcomes = await Promise.all(racing);
-      expect(outcomes).toContain('OK');
+      expect(await Promise.all(racing)).toEqual(['OK', 'OK']);
     } finally {
       await other.end();
     }
