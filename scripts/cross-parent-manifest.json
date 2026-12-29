@@ -259,6 +259,7 @@
     "CompiledPromptProvenancePage": "envelope",
     "RateLimitPolicy": "value",
     "ServerInfo": "value",
+    "ProviderCallbackCheck": "value",
     "ChatStartResult": "envelope",
     "ChatPromptResult": "envelope",
     "SummarizationRequest": "value",
