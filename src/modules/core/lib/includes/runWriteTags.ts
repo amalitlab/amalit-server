@@ -1,6 +1,6 @@
 /**
- * #9012 (QAJA = refuse, Holger 2026-12-27; cor:dmo:150:04): a RUN never writes a live include tag into an existing
- * page. A run's text is model text, and a tag in it is spliced at every read; a person's page that carries one is a page
+ * #9012 (QAJA = refuse, Holger 2026-12-27; cor:dmo:150:04): a RUN never adds a live include tag to an existing
+ * page (#9104: the page's own tags may stay or move). A run's text is model text, and a tag in it is spliced at every read; a person's page that carries one is a page
  * the model can steer. So a write that a run makes into a node that already exists is judged here, inside the writer's
  * transaction, on the LOCKED row:
  *
@@ -23,13 +23,16 @@
  * `core` knows no runs: the run paths pass `includeTagPolicy` and nothing else sets it.
  */
 import { GraphQLError } from 'graphql';
-import { parseIncludeTags } from './parseIncludeTags.js';
+import { IncludeSyntaxError, maskCode, parseIncludeTags } from './parseIncludeTags.js';
 import { includeTagKey } from './writeIncludes.js';
 import { isIncludeLiteralNode } from './spliceIncludes.js';
 
 export const RUN_INCLUDE_TAG_REFUSED = 'RUN_INCLUDE_TAG_REFUSED';
 
-/** How a write's text is judged: no live tag the stored text did not hold (#9104: a replace too; `'none'` is gone). */
+/**
+ * How a write's text is judged: no live tag the stored text did not hold (#9104: a replace too; `'none'` is gone). One value
+ * today; the write sites still pass it, because its presence is what makes a write a run's (`includeTagPolicy`, #9012).
+ */
 export type IncludeTagPolicy = 'no-more';
 
 /** #9104: what a refused run is told to do, in the refusal and in amalit_update_node's description. */
@@ -47,6 +50,23 @@ function liveTags(text: string | null | undefined): ReturnType<typeof parseInclu
   }
 }
 
+/**
+ * #9203 item 6 (BLIND F1): where the malformed tag of `text` starts, as a 1-based position in UTF-16 units, or null when the parser did
+ * not name one. The parser throws at the first malformed tag it reaches outside code; its `raw` is searched in the code-masked text, so an
+ * earlier well-formed tag, a fenced copy or a tag in code is never the one named. A position only, never the text.
+ */
+function malformedTagPosition(text: string | null | undefined): number | null {
+  try {
+    parseIncludeTags(text ?? '');
+  } catch (e) {
+    if (e instanceof IncludeSyntaxError) {
+      const at = maskCode(text ?? '').indexOf(e.raw);
+      return at < 0 ? null : at + 1;
+    }
+  }
+  return null;
+}
+
 function refusal(message: string, tag?: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: RUN_INCLUDE_TAG_REFUSED, ...(tag ? { tag } : {}) } });
 }
@@ -56,7 +76,7 @@ export function isRunIncludeTagRefusal(e: unknown): e is GraphQLError {
 }
 
 /** Throws the refusal; returns nothing. `next` is the node as the write would leave it (unchanged fields filled from `prior`). */
-export function assertRunIncludePolicy(policy: IncludeTagPolicy, prior: NodeState, next: NodeState, contentWritten: boolean): void {
+export function assertRunIncludePolicy(_policy: IncludeTagPolicy, prior: NodeState, next: NodeState, contentWritten: boolean): void {
   const priorLiteral = isIncludeLiteralNode(prior);
   const nextLiteral = isIncludeLiteralNode(next);
   const nextTags = liveTags(next.content);
@@ -67,8 +87,13 @@ export function assertRunIncludePolicy(policy: IncludeTagPolicy, prior: NodeStat
     throw refusal("A run can't make an existing page literal: its include tags would stop resolving.");
   }
   if (priorLiteral) {
-    if (!nextLiteral && (nextTags === null || nextTags.length > 0)) {
-      throw refusal("A run can't change this node's type so that the include tags in its text become live.", nextTags?.[0]?.raw);
+    if (!nextLiteral) {
+      if (nextTags === null) {
+        // #9203 item 6: a malformed tag has no raw text to name, so say where it starts (a position, never the text).
+        const at = malformedTagPosition(next.content);
+        throw refusal(`A run can't change this node's type so that the malformed include tag in its text${at === null ? '' : ` (from character ${at})`} becomes live.`);
+      }
+      if (nextTags.length > 0) throw refusal("A run can't change this node's type so that the include tags in its text become live.", nextTags[0]?.raw);
     }
     return; // a literal target takes a tag as text (QYZ = A)
   }
@@ -79,7 +104,7 @@ export function assertRunIncludePolicy(policy: IncludeTagPolicy, prior: NodeStat
   for (const t of nextTags) {
     const key = includeTagKey(t);
     const left = had.get(key) ?? 0;
-    if (left === 0) throw refusal(`A run can't write include tags into an existing page that it did not already hold: ${KEEP_OWN_TAGS}`, t.raw);
+    if (left === 0) throw refusal(`A run can't add an include tag the page did not already hold: ${KEEP_OWN_TAGS}`, t.raw);
     had.set(key, left - 1);
   }
 }

@@ -2,7 +2,7 @@
 import { RegistryClient, RegistryClientError } from '@amalit/registry-client';
 import { log } from '../../../shared/lib/log/index.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
-import { activeRegistryConfig } from './registryConfig.js';
+import { activeRegistryConfig, type RegistryConfig } from '../../../shared/lib/registryConfig.js';
 
 /** The registry cannot serve this server, and no caller can do anything about which way. */
 const UNAVAILABLE: ReadonlySet<string> = new Set(['REGISTRY_UNAVAILABLE', 'RATE_LIMITED']);
@@ -16,18 +16,24 @@ const ADMIN_LINE_EVERY_MS = 60_000;
 let client: RegistryClient | null = null;
 let lastAdminLineAt: number | null = null;
 
+/** The one place a registry client is built from the settings: the server's own client and the key script (#9288). It signs with the first key. */
+export function buildRegistryClient(config: RegistryConfig, fetchImpl?: typeof fetch): RegistryClient {
+  return new RegistryClient({
+    registryUrl: config.url,
+    serverId: config.serverId,
+    key: config.keys[0],
+    fetch: fetchImpl,
+    // The settings admit `http` for localhost outside production only.
+    allowInsecureHttp: config.url.startsWith('http:'),
+  });
+}
+
 /** null on an island. Built once, from the settings, on first use. */
 export function getRegistryClient(): RegistryClient | null {
   if (client) return client;
   const config = activeRegistryConfig();
   if (!config) return null;
-  client = new RegistryClient({
-    registryUrl: config.url,
-    serverId: config.serverId,
-    key: config.keys[0],
-    // The settings admit `http` for localhost outside production only.
-    allowInsecureHttp: config.url.startsWith('http:'),
-  });
+  client = buildRegistryClient(config);
   return client;
 }
 

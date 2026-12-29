@@ -27,7 +27,7 @@ import { findUnstorableText, unstorableTextMessage } from '../../../shared/lib/u
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF, explainWriteRefusal, getAccessibleMemoryIds } from './access-control.js';
 import { NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
-import { assertIncludesWritable, syncDerivedIncludesEdges } from '../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, syncDerivedIncludesEdges, writtenRowOptions } from '../lib/includes/writeIncludes.js';
 import { nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -539,7 +539,7 @@ export async function applyIncludesInTransaction(
   // write locked and revalidated, before its update (null for a create).
   const readable = plaintextContent?.includes('{{>') ? await getAccessibleMemoryIds(db, auth) : null;
   // #9105: called after the row is written, so a literal result keeps its tags as text.
-  const stored = { storedPlaintext, rowIsWritten: true as const };
+  const stored = writtenRowOptions(storedPlaintext);
   const tags = await assertIncludesWritable(tx, node, plaintextContent, readable, undefined, stored);
   await syncDerivedIncludesEdges(tx, node, tags, readable, stored);
 }
