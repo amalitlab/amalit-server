@@ -49,7 +49,7 @@ const members = async (who: Row, ch: Row = pc) => {
  * just after it (with its row count). The step uses the real client, so it is a second connection. Only the restoring write
  * (`removedAt: null` in its data) is hooked.
  */
-type RestoreHooks = { before?: () => Promise<void>; after?: (count: number) => Promise<void> };
+type RestoreHooks = { before?: () => Promise<void>; after?: (count: number) => Promise<void>; beforeCreate?: () => Promise<void> };
 function racedDb(hooks: RestoreHooks): typeof db {
   const wrap = (client: any): any => new Proxy(client, {
     get(target, prop) {
@@ -67,6 +67,12 @@ function racedDb(hooks: RestoreHooks): typeof db {
                 const result = await dTarget.updateMany(args);
                 if (restoring) await hooks.after?.(result.count);
                 return result;
+              };
+            }
+            if (dProp === 'create') {
+              return async (args: unknown) => {
+                await hooks.beforeCreate?.();
+                return dTarget.create(args);
               };
             }
             const v = dTarget[dProp];
@@ -269,6 +275,43 @@ describe('#8888: joining needs write access to the host memory', () => {
       }));
       expect(answer).toMatchObject({ id: row.id, removedAt: null, canPost: false });
       expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).canPost).toBe(false);
+    });
+
+    it('a first join that meets a row another join made and a removal ended restores that row, and answers with an active row', async () => {
+      let planted: { id: string } | null = null;
+      const answer = await joinWith(racedDb({
+        beforeCreate: async () => {
+          planted = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, active: false, removedAt: new Date(), removedBy: owner.id } });
+        },
+      }));
+      expect(answer).toMatchObject({ id: planted!.id, removedAt: null, active: true, canPost: true });
+      expect(await db.channelMember.count({ where: { channelId: pc.id } })).toBe(1);
+    });
+
+    it('adding a Worker that meets the row its first read mark made, already ended, restores it and answers with an active row', async () => {
+      let planted: { id: string } | null = null;
+      const client = racedDb({
+        beforeCreate: async () => {
+          planted = await db.channelMember.create({ data: { channelId: pc.id, workerId: workerA.id, active: false, removedAt: new Date(), removedBy: owner.id } });
+        },
+      });
+      const answer = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id, { db: client }));
+      expect(answer).toMatchObject({ id: planted!.id, workerId: workerA.id, removedAt: null, active: true });
+    });
+
+    it('a restore that fails on the first attempt only is answered by the second attempt', async () => {
+      const row = await removedWriterRow();
+      let attempts = 0;
+      const client = racedDb({
+        before: async () => {
+          if (++attempts === 1) await db.channelMember.update({ where: { id: row.id }, data: { removedAt: null, removedBy: null } });
+        },
+        after: async (count) => {
+          if (attempts === 1 && count === 0) await endChannelMember(db, row.id, owner.id);
+        },
+      });
+      expect(await joinWith(client)).toMatchObject({ id: row.id, removedAt: null, active: true });
+      expect(attempts).toBe(2);
     });
 
     it('a row restored and removed again around every attempt is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, never answered as a join', async () => {
