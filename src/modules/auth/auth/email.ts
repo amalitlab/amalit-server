@@ -570,23 +570,38 @@ export async function sendTriggerDetachedNotice(to: string, n: TriggerDetachedNo
   await sendAcked({ from: mailSender(), to, subject, html });
 }
 
-export async function verifyMagicLink(
+/**
+ * Reads a sign-in link without spending it: valid (it exists), unused and unexpired. amalit-server#8924: a sign-up whose registry
+ * claim fails must not use the link up, so the use ({@link useMagicLink}) is recorded by the path that creates the user, inside
+ * its transaction.
+ */
+export async function readMagicLink(
   token: string,
-  db: PrismaClient,
+  db: Pick<PrismaClient, 'emailVerificationToken'>,
 ): Promise<{ email: string; clientStateHash: string | null } | null> {
-  // Atomic single-use claim (PR-511 Copilot review): a read-then-update lets two
-  // concurrent requests both observe usedAt=null and both mint a login code. The
-  // conditional updateMany is the lock — exactly one caller flips usedAt and sees
-  // count=1; the others get 0 and are rejected. Mirrors the AuthCode /token and
-  // authHandoff redemptions.
+  const record = await db.emailVerificationToken.findFirst({ where: { token, usedAt: null, expiresAt: { gt: new Date() } } });
+  return record ? { email: record.email, clientStateHash: record.clientStateHash } : null;
+}
+
+/**
+ * Records the use of a link. Atomic single-use claim (PR-511 Copilot review): a read-then-update lets two concurrent requests both
+ * observe usedAt=null and both mint a login code. The conditional updateMany is the lock: exactly one caller flips usedAt and sees
+ * count=1; the others get 0 and are rejected. Answers whether this call was the one. Mirrors the AuthCode /token and authHandoff redemptions.
+ */
+export async function useMagicLink(token: string, db: Pick<PrismaClient, 'emailVerificationToken'>): Promise<boolean> {
   const claim = await db.emailVerificationToken.updateMany({
     where: { token, usedAt: null, expiresAt: { gt: new Date() } },
     data: { usedAt: new Date() },
   });
-  if (claim.count !== 1) return null;
+  return claim.count === 1;
+}
 
-  const record = await db.emailVerificationToken.findUnique({ where: { token } });
-  if (!record) return null; // unreachable after a successful claim; keeps types honest
-
-  return { email: record.email, clientStateHash: record.clientStateHash };
+/** Read and use in one step, for a caller with no create path: the link is spent when it answers. */
+export async function verifyMagicLink(
+  token: string,
+  db: PrismaClient,
+): Promise<{ email: string; clientStateHash: string | null } | null> {
+  const record = await readMagicLink(token, db);
+  if (!record) return null;
+  return (await useMagicLink(token, db)) ? record : null;
 }

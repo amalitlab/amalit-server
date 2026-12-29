@@ -309,12 +309,14 @@ export async function releasePrincipal(db: PrincipalDb, principalId: string): Pr
 export async function ensureUserPrincipal(
   db: Pick<PrismaClient, 'principal' | 'user'>,
   user: { id: string; handle: string | null; principalId: string | null },
-): Promise<void> {
-  if (user.principalId || !user.handle) return;
+): Promise<string | null> {
+  if (user.principalId || !user.handle) return null;
   // #8946: the user already holds this handle (a backfill, or a handle the claim doors and the probe already accepted), so a
   // `tmp-old` handle with no principal row still gets one. The refusal sits at the claim doors, not here.
   const principal = await mintPrincipal(db, { kind: 'user', name: user.handle, held: true });
   await db.user.update({ where: { id: user.id }, data: { principalId: principal.id } });
+  // amalit-server#8924: the id it minted, `null` when it minted nothing; a registry claim names it.
+  return principal.id;
 }
 
 /**
