@@ -275,7 +275,7 @@ describe('startAgentSession (an implicit end user)', () => {
         return typeof v === 'function' ? v.bind(t) : v;
       },
     }) as typeof db;
-    const error = await start('ext-s6', { ...key, db: racing } as Context).catch((e) => e);
+    const error = await start('ext-s6', { ...key, db: racing } as Context).catch((e: any) => e);
     expect(error.extensions?.code).toBe('CONFLICT');
     await noRows(before);
     expect(nameCalls()).toEqual([]);
