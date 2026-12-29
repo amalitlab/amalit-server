@@ -9296,6 +9296,11 @@ model AgentTaskStallSchedule {
   /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
   /// null is the default, 1440 (24 hours).
   waitingMaxMinutes        Int?     @map("waiting_max_minutes")
+  /// #9338 (hrn:node:hadronmemory.com:specs:cor:agt:060:06, Holger QAOA: a setting for each team, off unless turned on) — how
+  /// many minutes a queued task waits for a busy worker of a lower sufficient tier before the matcher gives it to a higher
+  /// tier: 0 to 10080 (chk_agent_task_stall_schedule_escalation_wait); null and 0 are today's behaviour, no wait. The matcher
+  /// reads at most `assignmentMinutes - 2` of it (never below 0), so the wait always ends before the couldn't-be-assigned alarm.
+  escalationWaitMinutes    Int?     @map("escalation_wait_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
