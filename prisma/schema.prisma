@@ -2122,6 +2122,10 @@ model Session {
   /// column: no historical backfill. Not `updated_at`, which unrelated writes
   /// move. Describes a self-report, not verified detection.
   modelReportedAt   DateTime?         @map("model_reported_at")
+  /// #9336 (hrn:node:hadronmemory.com:specs:cor:agt:060:04) — which report `llmModel` and `family` come from: an opaque
+  /// value replaced by every accepted report of either (start, resume, updateSession, a host's report). A host report names
+  /// the value it held before it read the session and is discarded when it has moved. Null until something reported.
+  modelReportVersion String?          @map("model_report_version")
   /// #4291 — the effort this session runs at, as the launcher applied it and the session reported it (start, resume or
   /// updateSession). Null until reported; NOT_APPLICABLE for a family with no effort control. A report, never a control.
   effort            EffortLevel?
