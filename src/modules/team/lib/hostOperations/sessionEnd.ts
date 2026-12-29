@@ -50,6 +50,7 @@
  * the assignment is out of scope (the spec says nothing of it).
  */
 
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
@@ -227,7 +228,7 @@ export async function sweepSessionEndRequests(db: PrismaClient, now = new Date()
     try {
       if (await resolveSessionEndRequest(db, r.id, now)) resolved += 1;
     } catch (err) {
-      console.error('[session-end] resolving request failed:', r.id, err);
+      console.error('[session-end] resolving request failed:', r.id, ...hostKeyErrorDiagnostic(err));
     }
   }
   return resolved;

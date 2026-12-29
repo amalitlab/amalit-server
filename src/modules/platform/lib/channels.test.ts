@@ -926,8 +926,11 @@ describe('protection (S4)', () => {
     expect(await Q.channel({}, { ref: channelId }, ctx(admin.id))).toBeNull();
   });
 
-  it('the host memory cannot be deleted while it hosts a live Channel', async () => {
-    await expect(M.deleteMemory({}, { ref: appMem.urn }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'MEMORY_HOSTS_CHANNEL' } });
+  it('deleting the host memory deletes its live Channel with it (#8892; was MEMORY_HOSTS_CHANNEL)', async () => {
+    const { channel } = await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id });
+    await expect(M.deleteMemory({}, { ref: appMem.urn }, ctx(admin.id))).resolves.toBe(true);
+    expect((await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).deletedAt).not.toBeNull();
+    expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).toBeNull();
   });
 });
 

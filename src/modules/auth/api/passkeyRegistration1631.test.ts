@@ -39,8 +39,8 @@ beforeEach(async () => {
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client');
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret');
   vi.stubEnv('GITHUB_ORG', '');
-  ana = (await db.user.create({ data: { handle: 'http-ana', githubId: 4242, roles: [] } })).id;
-  bea = (await db.user.create({ data: { handle: 'http-bea', githubId: 4343, roles: [] } })).id;
+  ana = (await db.user.create({ data: { handle: 'http-ana', githubId: 4242, identityProvider: 'GITHUB', roles: [] } })).id;
+  bea = (await db.user.create({ data: { handle: 'http-bea', githubId: 4343, identityProvider: 'GITHUB', roles: [] } })).id;
   ghId = 4242;
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);

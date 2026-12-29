@@ -938,6 +938,8 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1631 PR1b slice 2: fresh sign-ins bound to the ceremony browser. One source, shared verbatim with migration
 -- 20261021080000_fresh_sign_ins (pinned by src/lib/passkeys/freshSignIn1631.test.ts).
 \ir fresh-sign-in-invariants.sql
+-- amalit-server#9061: the provider sign-in records' closed sets.
+\ir provider-sign-in-invariants.sql
 
 -- #2204: OIDC nonce hash on pending logins. One source, shared verbatim with migration
 -- 20261023120000_pending_login_provider_nonce (pinned by src/auth/providerNonce.test.ts).
@@ -1299,6 +1301,14 @@ COMMIT;
 -- write-once guard). One source, shared verbatim with migration 20261227120000_host_launch_consent.
 \ir host-launch-consent-invariants.sql
 
+-- amalit-server#8885 (#6382 C1): a participant's membership of a Channel (its two CHECKs and the Worker fence). One source, shared
+-- verbatim with migration 20261228040000_channel_member. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir channel-member-invariants.sql
+
+-- amalit-server#8886 (#6382 C3a): the read mark on the member row, dual-written from channel_read_states until C8. One source, shared
+-- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
+\ir channel-member-marks-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql
@@ -1315,6 +1325,10 @@ COMMIT;
 -- #8876 (#6382 W3): a retired Worker records why (the backfill, the expand-safety default and the CHECK). One source, shared
 -- verbatim with migration 20261227130000_worker_retired_reason_8876.
 \ir worker-retirement-invariants.sql
+
+-- #8881 (#6382 W7): whose choice a Worker's boot-prompt pointer is (the OWN backfill, the expand-safety default and the CHECK).
+-- One source, shared verbatim with migration 20261228160000_worker_boot_prompt_source_8881. After boot-prompt-pointer-invariants.sql.
+\ir worker-boot-prompt-source-invariants.sql
 
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.

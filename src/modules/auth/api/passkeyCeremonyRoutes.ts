@@ -32,6 +32,7 @@ import { bindRevokeByIdp, bindRevokeByPasskey, finishRevoke } from '../lib/passk
 import { bindFirstRegistration, bindLaterRegistration, finishRegistration, firstPasskeyWindowHours, HAS_PASSKEY, type RegistrationBinding } from '../lib/passkeys/registration.js';
 import { CANCEL_TOKEN, cancelFirstPasskey } from '../lib/passkeys/cancel.js';
 import { endWindowEarly, previewWindowEnd } from '../lib/passkeys/endWindow.js';
+import { isNotStrong, SIGN_IN_NOT_STRONG, SIGN_IN_NOT_STRONG_TEXT } from '../lib/signIns/strong.js';
 import { CEREMONY_BROWSER_COOKIE, clearCeremonyBrowserCookie } from './freshSignInRoutes.js';
 import { sendPage } from './ceremonyPages.js';
 import { mountCeremonyClientPages } from './ceremonyClientPages.js';
@@ -52,6 +53,9 @@ export const PASSKEY_REVOKE_PER_CREDENTIAL_LIMIT = 10;
 
 const sha256Hex = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 const refuse = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"forbidden"}');
+/** #9067: the one typed refusal of a provider sign-in that is not strong, on both passkey doors: a fixed code and text, naming nothing. */
+const refuseNotStrong = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store')
+  .send(JSON.stringify({ error: 'forbidden', code: SIGN_IN_NOT_STRONG, message: SIGN_IN_NOT_STRONG_TEXT }));
 
 /** The browser's cookie value, parsed locally so route order never depends on a global parser. */
 function cookieValue(req: Request, name: RenamedCookie = COOKIE): string | null {
@@ -201,6 +205,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
       if (!signInNonce) return void refuse(res);
       const ended = await endWindowEarly(db, { signInBrowserHash: sha256Hex(signInNonce) });
+      if (isNotStrong(ended)) return void refuseNotStrong(res);
       if (!ended) return void refuse(res);
       clearCeremonyBrowserCookie(req, res);
       res.status(200).set('Cache-Control', 'no-store').json({ ok: true });
@@ -214,6 +219,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       if (!originAllowed(req)) return void refuse(res);
       const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
       const preview = signInNonce ? await previewWindowEnd(db, { signInBrowserHash: sha256Hex(signInNonce) }) : null;
+      if (isNotStrong(preview)) return void refuseNotStrong(res);
       if (!preview) return void refuse(res);
       const methods: Record<string, string> = { github: 'GitHub', google: 'Google', apple: 'Apple', email: 'an email link' };
       res.status(200).set('Cache-Control', 'no-store').json({ label: preview.label, registeredAt: preview.registeredAt.toISOString(), method: methods[preview.method] ?? preview.method });
@@ -288,6 +294,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
         if (!signInNonce) return void refuse(res);
         bound = await bindRevokeByIdp(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce) });
       }
+      if (isNotStrong(bound)) return void refuseNotStrong(res);
       if (!bound) return void refuse(res);
       res.status(200).set('Cache-Control', 'no-store').json({
         passkeys: bound.passkeys.map((p) => ({

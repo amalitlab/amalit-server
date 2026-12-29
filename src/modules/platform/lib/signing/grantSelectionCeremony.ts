@@ -103,7 +103,8 @@ export interface SelectionCeremonyItemView {
   summary: string | null;
   requesterReason: string;
   reasonAuthor: ReasonAuthor;
-  holder: { kind: 'user' | 'agent' | 'worker' | 'app'; name: string | null };
+  /** #8368: as on the one-grant page, the holder's id (what the signature binds) beside its changeable name. */
+  holder: { kind: 'user' | 'agent' | 'worker' | 'app'; id: string; name: string | null };
   startsAt: string | null;
   expiresAt: string | null;
   maxUses: number | null;
@@ -194,7 +195,7 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
       if (status === 'OFFERED') offered.push(item);
       items.push({
         grantId: g.id, status, endedState: ended, summary, requesterReason: g.reason, reasonAuthor: await reasonAuthorOf(tx, g),
-        holder: { kind: holder.kind, name: await holderName(tx, holder) },
+        holder: { kind: holder.kind, id: holder.id, name: await holderName(tx, holder) },
         startsAt: g.starts_at?.toISOString() ?? null, expiresAt: g.expires_at?.toISOString() ?? null, maxUses: g.max_uses,
         unsignableReason: reason,
       });

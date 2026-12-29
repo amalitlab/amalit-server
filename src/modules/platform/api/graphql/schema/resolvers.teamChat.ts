@@ -43,7 +43,8 @@ import { selectsField } from '../../../../../shared/lib/selectsField.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { appendChatMessage } from '../../../lib/chatRoot.js';
+import { appendChatMessage, type ChatTxRunner } from '../../../lib/chatRoot.js';
+import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
 import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
@@ -88,6 +89,7 @@ import { currentUrnTypePrefixPattern, urnPrefix } from '../../../../../shared/li
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
+import { unlicensedDerivedWorkerIds } from '../../../lib/workerLicenceVisibility.js';
 import {
   reportOwnChannelRead,
   READ_MARK_FAILED,
@@ -961,6 +963,37 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   };
 }
 
+/**
+ * #8888 (#6382 C4): the gate every membership door goes through. The Channel resolves under the team-chat READ gate, the
+ * one `resolveChannelTarget` applies, so a caller who cannot read the host memory gets that gate's no-match answer
+ * (`cor:api:140:03`) and never a membership code. `canPost` says whether the same caller would pass the POST gate
+ * (`requireChannelPostAccess`); only that gate's refusal reads as false, and anything else propagates.
+ */
+export async function resolveMembershipChannel(
+  ctx: ContextBase,
+  channelRef: string,
+  opts: { readOnly?: boolean } = {},
+): Promise<{ channelId: string; memoryId: string; incarnation: number; lastSeq: number; canPost: boolean }> {
+  const target = await resolveChannelTarget(ctx, channelRef, 'read');
+  // `readOnly`: a read that never asks the post gate (Channel.members, myChannels); `canPost` is then false, unasked.
+  let canPost = !opts.readOnly;
+  if (canPost) {
+    try {
+      await requireChannelPostAccess(ctx, target.app, target.root.memoryId);
+    } catch (e) {
+      if (!isAppGateRefusal(e)) throw e;
+      canPost = false;
+    }
+  }
+  return {
+    channelId: target.channelId,
+    memoryId: target.root.memoryId,
+    incarnation: target.incarnation.value,
+    lastSeq: target.lastSeq,
+    canPost,
+  };
+}
+
 function assertBody(body: unknown): asserts body is string {
   if (typeof body !== 'string' || body.trim() === '') {
     throw new GraphQLError('body must be a non-empty string.', {
@@ -987,6 +1020,39 @@ function assertBody(body: unknown): asserts body is string {
  * is written through `chatRoot.appendChatMessage` (atomic seq, #919) as the
  * Channel's own operation, wiring a `replies-to` edge for replyToSeq.
  */
+/**
+ * #7802 PR 1 (plan revision 4, class order: authority anchors, then loc keys, then rows): the anchors a post's stamps rest on,
+ * taken BEFORE the chat-root lock. They are the set `lockStampAuthority` asks for under that lock: the App, then, as the App stands
+ * under its anchor, its organization, its owner and the caller. Taken here, that call finds them held and waits for none, so a post
+ * never holds the chat's loc keys while it waits for an anchor (which closes a cycle with a revoker holding the App anchor and an
+ * effect holding the org anchor, no hash collision needed). Every post by a person or worker takes them: a reply adds its target's
+ * author to the mentions under the lock (#1842), so which post needs them is only known there. All shared, as the stamps take them.
+ *
+ * The invariant this rests on (#9167): both calls derive the set from the App row read under the App's own anchor, so they ask for
+ * the same anchors unless the row's owner columns changed between them. An App's organization is never rewritten after it is
+ * created. Its owner changes in one place only: `mergeUsers` (`mergeOwnerNamespacedUrns`) re-owns a merged-away person's Apps while
+ * holding the source's and the target's user anchors exclusively, not the App anchor. A post that read the source as owner waits
+ * at the source's anchor until the merge commits; under the chat lock `lockStampAuthority` then reads the target and takes its anchor
+ * there, the one case in which that call takes an anchor this one did not; only an exclusive holder of the target's anchor (another
+ * merge, an erasure) can then make it wait. Keep both readers on the same columns, and give any new writer of an App's owner the App
+ * anchor exclusively.
+ */
+async function lockPostAuthorityAnchors(ctx: Context, tx: Prisma.TransactionClient, app: AppRow): Promise<void> {
+  await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'shared');
+  const now = await tx.app.findUnique({ where: { id: app.id }, select: { organizationId: true, ownerUserId: true } });
+  if (!now) return;
+  await lockAuthorityAnchors(
+    tx,
+    [
+      { kind: 'app', id: app.id },
+      ...(now.organizationId ? [{ kind: 'org' as const, id: now.organizationId }] : []),
+      ...(now.ownerUserId ? [{ kind: 'user' as const, id: now.ownerUserId }] : []),
+      ...(ctx.userId ? [{ kind: 'user' as const, id: ctx.userId }] : []),
+    ],
+    'shared',
+  );
+}
+
 async function postToChannelRoot(
   ctx: Context,
   // #1196: null for a Channel whose host memory belongs to no App. Used only to
@@ -1061,6 +1127,13 @@ async function postToChannelRoot(
   // (a bug, a repaired-back row), the caller sees the typed refusal, never a
   // raw P2002.
   let appended: { seq: number; inserted: Date };
+  // #7802: the post's transaction takes its authority anchors first, then the chat-root lock (`lockPostAuthorityAnchors`).
+  const anchorsFirst: ChatTxRunner | undefined = !opts.system && app
+    ? (fn) => ctx.db.$transaction(async (tx) => {
+      await lockPostAuthorityAnchors(ctx, tx, app);
+      return fn(tx);
+    })
+    : undefined;
   try {
   appended = await mapChatSeqConflict(() => appendChatMessage(ctx.db, root, memEncInfo, async ({ tx, seq, msgNum }) => {
     // The Channel is re-checked LIVE under the lock (Copilot on PR #1169):
@@ -1203,7 +1276,8 @@ async function postToChannelRoot(
       throw new GraphQLError('Cannot post team metadata for an unavailable App.', { extensions: { code: 'APP_UNINSTALLED' } });
     }
     if (useTeamTags) {
-      const workers = !opts.system && app ? await tx.worker.findMany({ where: { appId: app.id }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } }) : [];
+      // #8878 (plan 4.4, BLIND of #9144): a derived Worker the App's licence cannot use is on no team a message names.
+      const workers = !opts.system && app ? await tx.worker.findMany({ where: { appId: app.id, id: { notIn: [...(await unlicensedDerivedWorkerIds(tx, app.id))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } }) : [];
       Object.assign(envelope, buildTeamSnapshot(workers, typeof envelope.authorWorkerId === 'string' ? envelope.authorWorkerId : null, opts.system ? [] : mentions));
     }
     // #1617 B — resume the author's lapsed session in THIS transaction, so it
@@ -1269,7 +1343,7 @@ async function postToChannelRoot(
       });
     }
     return row.createdAt;
-  }, { asChannel: true }));
+  }, { asChannel: true, inTx: anchorsFirst }));
     } catch (e) {
       if (!(e instanceof PostRateLimited)) throw e;
       // #2014: the post is refused and nothing was stored; the alarm (once an hour) commits on its own.
@@ -1545,7 +1619,7 @@ async function readChannelRoot(
   let selectedHeads: string[] = [];
   if (teamHeadRefs != null) {
     // Each entry passes the single-head check; one bad entry refuses the whole call with the same text.
-    const workers = await ctx.db.worker.findMany({ where: { appId: appId! }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
+    const workers = await ctx.db.worker.findMany({ where: { appId: appId!, id: { notIn: [...(await unlicensedDerivedWorkerIds(ctx.db, appId!))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
     for (const ref of new Set(teamHeadRefs)) {
       if (!workers.some(w => w.id === ref)
         || !(isReadableTeamHead(workers, ref) || await channelHoldsHeadStamp(ctx, root, ref))) throw teamHeadInvalid();
@@ -1555,7 +1629,7 @@ async function readChannelRoot(
   if (teamHeadRef != null) {
     // The wire accepts stable IDs only, including authorized retired identities.
     // A leaf or unknown id refuses the same way (byte-identical, App-scoped), through the write path's head predicate.
-    const workers = await ctx.db.worker.findMany({ where: { appId: appId! }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
+    const workers = await ctx.db.worker.findMany({ where: { appId: appId!, id: { notIn: [...(await unlicensedDerivedWorkerIds(ctx.db, appId!))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
     // Reparenting keeps no history, so a head whose reports are gone is still one when this Channel holds a message stamped with it.
     if (!workers.some(w => w.id === teamHeadRef)
       || !(isReadableTeamHead(workers, teamHeadRef) || await channelHoldsHeadStamp(ctx, root, teamHeadRef))) throw teamHeadInvalid();

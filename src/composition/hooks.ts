@@ -32,6 +32,7 @@
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  * | `afterMemorySoftDeleted` (required, #8736) | `platform` (the Agents' links to a soft-deleted memory are removed in the delete's transaction) |
+ * | `channelsOfMemory` (required, #8892) | `platform` (a memory's Channels: soft-deleted with it, moved by a merge, kept by a transfer, copied by a clone) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
  * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse, leave out of a copy, or leave out of a merge's fold; each family makes only some of these claims) |
  * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
@@ -176,6 +177,7 @@ import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion 
 import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
 import { moduleToolRefusal } from './mcp/toolRefusals.js';
 import { removeAgentLinksOfMemory, removeAgentLinksOfOrganization } from '../modules/platform/lib/agentMemoryLinkCascade.js';
+import { platformChannelsOfMemory } from '../modules/platform/lib/channelsOfMemory.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
@@ -262,6 +264,8 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
   coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await removeAgentLinksOfMemory(tx, memoryId); });
+  // #8892: a memory's Channels go with the memory's delete, merge, transfer and clone (required).
+  coreNeeds.provide('channelsOfMemory', 'platform', () => platformChannelsOfMemory);
   coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
   // Who acts on an `app` row's App for the asset link switch, its locks, and the record of an instructed act (required).
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);

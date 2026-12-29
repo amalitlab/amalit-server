@@ -264,6 +264,7 @@ describe('worker-owned ordinary reads', () => {
     expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });
 
     await db.channelReadState.deleteMany();
+    await db.channelMember.deleteMany(); // #8886: the mark's other home goes too
     // #1353: the pilot allowlist is gone — the boundary is the caller's OWN
     // live Worker session. A session id that no longer exists captures
     // nothing (the lost-participation shape).
@@ -443,6 +444,7 @@ describe('worker session reads and mark-read (resolver level; was the MCP parity
     expect(await db.channelReadState.findFirst({ where: { workerId: iris.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });
 
     await db.channelReadState.deleteMany();
+    await db.channelMember.deleteMany(); // #8886: the mark's other home goes too
     await Q.teamChatMessages({}, { appRef: app.id, sinceSeq: 0 }, asSession(iris.sessionId));
     expect(await seenSeq(worker.id, channel.id)).toBe(0); // #2138: a read may stamp lastCheckedAt, but moves no read position
     expect(await db.channelReadState.findFirst({ where: { workerId: iris.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });

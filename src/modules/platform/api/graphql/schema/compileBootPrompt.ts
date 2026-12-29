@@ -55,6 +55,7 @@ import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { ensureInstallMemory } from './installMemory.js';
+import { currentAppPointer } from '../../../lib/bootPrompt/appPointer.js';
 import { isMemoryReadableFresh, isMemoryWriteRefusal, requireMemoryWriteAccess, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 
@@ -425,8 +426,10 @@ async function decide(
       // worker session may refresh a compiled prompt nothing serves yet. That is the ruling, not an omission.
       // V53 (cor:agt:040:12): a worker session's App-level compile only refreshes what the App already serves, so the App's
       // pointer must ALREADY name this compiled node. Read under the App and Agent anchors held above; it is never written.
+      // #8881 (#6382 W7): the App's pointer is read where it lives now, on the pair's Workers (`currentAppPointer`), so a derived
+      // install, which has no `AppAgent` row, is refreshed too (it was refused NOT_PERMITTED for want of the row).
       if (target.kind === 'APP_AGENT') {
-        const pointed = await tx.appAgent.findUnique({ where: { appId_agentId: { appId: live.appId!, agentId: live.agent.id } }, select: { bootPromptNodeId: true } });
+        const pointed = await currentAppPointer(tx as unknown as Context['db'], live.appId!, live.agent.id);
         if (!pointed || pointed.bootPromptNodeId !== node.id) throw compileNotPermitted();
       }
     }

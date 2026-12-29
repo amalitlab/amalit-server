@@ -4,9 +4,11 @@
  * the model can steer. So a write that a run makes into a node that already exists is judged here, inside the writer's
  * transaction, on the LOCKED row:
  *
- *  - a page that is not literal takes no tag the run adds: `'none'` (a replace: the new text holds no live tag at all,
- *    one the page already had included) or `'no-more'` (an append: the combined text holds no live tag the page did not
- *    already hold, so the page's own tags never cause a refusal);
+ *  - a page that is not literal takes no tag the run adds (`'no-more'`): the text the write leaves holds no live tag
+ *    the stored text did not hold, no more often than it held it. A replace and an append are judged alike, so the
+ *    page's own tags never cause a refusal and a replace may keep or move them (#9104, QAJF = yes). Same tag means same
+ *    target and settings (`includeTagKey`): another `rev`, `approved` or `signed` is a new tag. A tag the page shows
+ *    only in Markdown code is not one it holds;
  *  - a run cannot make a page literal (a literal type, or the run stamp): that would switch the page's includes off;
  *  - a run cannot turn a literal node non-literal while its text holds a live tag (write a tag into a `record`, then
  *    retype it to `info`).
@@ -24,8 +26,11 @@ import { isIncludeLiteralNode } from './spliceIncludes.js';
 
 export const RUN_INCLUDE_TAG_REFUSED = 'RUN_INCLUDE_TAG_REFUSED';
 
-/** How a write's text is judged: `'none'` = no live tag; `'no-more'` = no live tag the stored text did not hold. */
-export type IncludeTagPolicy = 'none' | 'no-more';
+/** How a write's text is judged: no live tag the stored text did not hold (#9104: a replace too; `'none'` is gone). */
+export type IncludeTagPolicy = 'no-more';
+
+/** #9104: what a refused run is told to do, in the refusal and in amalit_update_node's description. */
+const KEEP_OWN_TAGS = "keep the page's own tags as they are, and leave out only the ones you added.";
 
 interface NodeState { nodeType?: string | null; data?: unknown; content?: string | null }
 
@@ -52,27 +57,26 @@ export function assertRunIncludePolicy(policy: IncludeTagPolicy, prior: NodeStat
   const priorLiteral = isIncludeLiteralNode(prior);
   const nextLiteral = isIncludeLiteralNode(next);
   const nextTags = liveTags(next.content);
-  if (nextTags === null) return; // malformed: INVALID_INCLUDE comes from the writer, as it always did
+  // #9105: a write whose stored result is literal skips the writer's include checks, INVALID_INCLUDE among them, so the two
+  // literal flips are judged BEFORE the malformed-text early return below. Malformed text counts as holding a tag when a
+  // literal node becomes a page: its tags would go live at the next read.
   if (!priorLiteral && nextLiteral) {
     throw refusal("A run can't make an existing page literal: its include tags would stop resolving.");
   }
   if (priorLiteral) {
-    if (!nextLiteral && nextTags.length > 0) {
-      throw refusal("A run can't change this node's type so that the include tags in its text become live.", nextTags[0].raw);
+    if (!nextLiteral && (nextTags === null || nextTags.length > 0)) {
+      throw refusal("A run can't change this node's type so that the include tags in its text become live.", nextTags?.[0]?.raw);
     }
     return; // a literal target takes a tag as text (QYZ = A)
   }
+  if (nextTags === null) return; // malformed in a page that stays a page: INVALID_INCLUDE comes from the writer, as it always did
   if (!contentWritten) return; // the text is as it was; only a literal flip (above) matters
-  if (policy === 'none') {
-    if (nextTags.length > 0) throw refusal("A run can't write include tags into an existing page.", nextTags[0].raw);
-    return;
-  }
   const had = new Map<string, number>();
   for (const t of liveTags(prior.content) ?? []) had.set(includeTagKey(t), (had.get(includeTagKey(t)) ?? 0) + 1);
   for (const t of nextTags) {
     const key = includeTagKey(t);
     const left = had.get(key) ?? 0;
-    if (left === 0) throw refusal("A run can't write include tags into an existing page.", t.raw);
+    if (left === 0) throw refusal(`A run can't write include tags into an existing page that it did not already hold: ${KEEP_OWN_TAGS}`, t.raw);
     had.set(key, left - 1);
   }
 }

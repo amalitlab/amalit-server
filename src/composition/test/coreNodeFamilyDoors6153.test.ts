@@ -37,6 +37,7 @@
  * keys are folded like any other, and with the slot empty the merge refuses and folds nothing.
  * `resolvers.mergeChatRootEngineKeys6153.test.ts` holds what a full server leaves out.
  */
+import { memoryOnlyChannelsOfMemory } from '../memoryOnlyMemoryChanges.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
@@ -358,10 +359,12 @@ describe('a merge of two memories leaves the compiled boot prompt where it is', 
     // that became compiled after the read. A family that states no filter stands in for that: the row reaches the batch.
     const removal = coreNeeds.use('beforeMemoryRemoved');
     const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
+    const channels = coreNeeds.use('channelsOfMemory');
     restore = coreNeeds.clearForTests();
     coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
     coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
+    coreNeeds.provide('channelsOfMemory', 'platform', channels);
     const unfiltered = { ...bootPromptNodeFamily, ownerWritten: { ...bootPromptNodeFamily.ownerWritten!, outside: {} } };
     coreNeeds.provide('ownedNodeFamilies', 'platform', () => [unfiltered, questionNodeFamily]);
 
@@ -661,6 +664,7 @@ describe('a merge asks the register which data keys a fold onto a chat root leav
     restore = coreNeeds.clearForTests();
     coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
+    coreNeeds.provide('channelsOfMemory', 'memory-only', () => memoryOnlyChannelsOfMemory);
     await merge(other.id);
     expect((await db.node.findUniqueOrThrow({ where: { id: survivor.id } })).data).toEqual({ title: 'Target', note: 'from-source', stageName: 'src-stage' });
   });

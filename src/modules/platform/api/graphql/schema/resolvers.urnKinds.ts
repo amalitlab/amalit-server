@@ -37,6 +37,7 @@ import { loadAiConfigOwners, aiConfigOwnerKey } from '../../../lib/aiConfigOwner
 import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { requireWorkerProfileAccess } from './resolvers.worker.js';
+import { isUnlicensedDerivedWorker } from '../../../lib/workerLicenceVisibility.js';
 import { canReadAppRun } from './resolvers.appRun.js';
 import { readAiServiceConfigByUrn, aiConfigOwnerOf } from './resolvers.helpers.aiConfig.js';
 
@@ -273,6 +274,8 @@ export const workerKind: UrnKind = {
       if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
       return null;
     }
+    // #8878: the same licence read filter `worker(ref)` applies; resolveUrn is a Worker door too.
+    if (await isUnlicensedDerivedWorker(ctx.db, id)) return null;
     // A RETIRED worker still resolves: retirement never frees the name or
     // slug (cor:agt:020:02), and history — PR trailers, chat archives —
     // must keep resolving.

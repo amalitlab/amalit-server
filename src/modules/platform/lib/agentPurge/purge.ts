@@ -192,6 +192,7 @@ export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswe
   'node_signatures.signing_request_id': 'NODE_SIGNATURE',
   'register_entries.channel_id': 'REGISTER_ENTRY',
   'channel_read_states.channel_id': 'CHANNEL_READ_STATE',
+  'channel_members.channel_id': 'CHANNEL_MEMBER',
   'node_role_rules.config_id': 'NODE_ROLE_RULE',
   'scope_memories.scope_id': 'SCOPE_MEMORY',
   // Below a purged Agent's own keys (#6630's table): a run refuses the purge (APP_RUN), so none of these is ever reached.
@@ -480,6 +481,8 @@ async function removesOf(
       agentReadStates,
       { channel: removedChannelsWhere, OR: [{ agentId: null }, { agentId: { notIn: inSet } }] },
     ] } }) },
+    // #8885: a member row goes with its Channel (a Worker's or a person's), whichever participant it names.
+    { kind: 'CHANNEL_MEMBER', count: removedChannelsWhere === null ? 0 : await tx.channelMember.count({ where: { channel: removedChannelsWhere } }) },
     // #6616: the links of the Agent's own scopes, whichever memory they name (a scope cascades from its Agent). A link
     // from any other scope to the purged memory blocks (SCOPE_MEMORY under blockers), so none is counted twice.
     { kind: 'SCOPE_MEMORY', count: await tx.scopeMemory.count({ where: { scope: { agentId } } }) },

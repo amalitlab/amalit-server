@@ -144,12 +144,19 @@ describe('the invariants file', () => {
     expect(widenedNow).toContain(L6513);
     expect(widenedNow).toContain(", 'plan_mode'");
     const planMode = readFileSync(new URL('../../../../../prisma/migrations/20261227120000_worker_terminal_plan_mode/migration.sql', import.meta.url), 'utf8');
-    expect(planMode.endsWith(`\n${widenedNow}`)).toBe(true);
+    // #9208: the list widened again (four named dialogs); 20261228140000 carries the current block.
+    const L9208 = '-- #9208 — the reason set gains the four named dialogs.\n-- Carried by migration 20261228140000_worker_terminal_locked and by prisma/host-operation-invariants.sql.\n';
+    const NAMES9208 = ", 'account_mismatch', 'login_required', 'permission_prompt', 'trust_folder'";
+    expect(widenedNow).toContain(L9208);
+    const locked = readFileSync(new URL('../../../../../prisma/migrations/20261228140000_worker_terminal_locked/migration.sql', import.meta.url), 'utf8');
+    expect(locked.endsWith(`\n${widenedNow}`)).toBe(true);
+    const before9208 = widenedNow.replace(L9208, '').split(NAMES9208).join('');
+    expect(planMode.endsWith(`\n${before9208}`)).toBe(true);
     // The rollback note gives the statement that clears plan_mode, and says the widened CHECK stays.
     expect(planMode).toContain("UPDATE workers SET terminal = NULL WHERE terminal ->> 'reason' = 'plan_mode';");
     expect(planMode).toContain('There is no down migration: the widened CHECK stays');
     // Every plan_mode in the block goes, not only the first.
-    const widened = widenedNow.replace(L6513, '').split(", 'plan_mode'").join('');
+    const widened = before9208.replace(L6513, '').split(", 'plan_mode'").join('');
     const L6402 = '-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).\n-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.\n';
     expect(widened).toContain(L6402);
     expect(widened).toContain(", 'draft_held'");

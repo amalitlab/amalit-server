@@ -205,6 +205,71 @@ const restTypeDefs = `#graphql
     lastMessageAt: DateTime
     createdAt: DateTime!
     updatedAt: DateTime
+    """
+    #8888 (#6382 C4): who belongs to this Channel, oldest first. The gate is the host memory's read gate, the one that
+    lets you read the Channel. Removed rows are left out, and so is a Worker whose Agent is not installed and licensed
+    in its App. While an encrypted host memory is closed this refuses SESSION_EXPIRED, as every other read of the
+    Channel does; the field is null with that error, so a list of Channels still answers. \`after\` is the
+    \`endCursor\` of the page before; a page can be shorter than \`first\` when rows are left out.
+    """
+    members(first: Int = 50, after: String): ChannelMemberConnection
+  }
+
+  "#8888: how much of a Channel's traffic wakes a member."
+  enum ChannelNotify {
+    ALL
+    MENTIONS
+    NONE
+  }
+
+  """
+  #8888 (#6382 C4): a person as a Channel member shows to the other members: the handle and the display name, and
+  nothing else (#552). A member may belong to another tenant.
+  """
+  type ChannelMemberUser {
+    handle: String!
+    "The person's name, or the handle when there is none."
+    displayName: String!
+  }
+
+  """
+  #8888 (#6382 C4): a Worker as a Channel member. A projection, never the Worker type, whose fields hand out its
+  working state. \`agent\` is null unless you may read that Agent.
+  """
+  type ChannelMemberWorker {
+    id: ID!
+    name: String
+    displayName: String!
+    runBy: WorkerRunner!
+    agent: Agent
+  }
+
+  """
+  #8888 (#6382 C4): one participant of one Channel, a person or a Worker. Membership never grants reading or
+  writing: the host memory's gates still decide both. \`canPost\` is false for a person who could
+  only read the host memory when they joined or were added; a post needs an active membership AND the memory's
+  write gate. \`active\` false is a paused member.
+  """
+  type ChannelMember {
+    id: ID!
+    channel: Channel!
+    "Set for a person member; null for a Worker."
+    user: ChannelMemberUser
+    "Set for a Worker member; null for a person."
+    worker: ChannelMemberWorker
+    notify: ChannelNotify!
+    canPost: Boolean!
+    active: Boolean!
+    "The read mark: the highest seq this member has seen."
+    lastSeenSeq: Int!
+    createdAt: DateTime!
+  }
+
+  type ChannelMemberConnection {
+    items: [ChannelMember!]!
+    "Pass as \`after\` for the next page; null when there is none."
+    endCursor: String
+    hasNextPage: Boolean!
   }
 
   type ChannelsPage {
@@ -3570,6 +3635,15 @@ const restTypeDefs = `#graphql
   }
 
   """
+  #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice a worker's boot-prompt pointer is. OWN: a person
+  set it on that worker. APP: the App-level pointer, written to every worker of the App and Agent whose source is not OWN.
+  """
+  enum BootPromptSource {
+    OWN
+    APP
+  }
+
+  """
   #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: one entry of a served revision's provenance. Ids, revisions and hashes only: never a loc, a
   title, a node or text, so reading provenance hands the caller no included part. pruned is true when that revision is
   no longer retained.
@@ -4138,9 +4212,9 @@ const restTypeDefs = `#graphql
     """
     signatureLint(first: Int = 50, after: String): LintWarningPage
     """
-    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now
-    (set for customised workers only). Null when no pointer is set OR when the caller may not see it (WORKING-STATE
-    field, behind the worker read gate): null is not proof that no pointer exists.
+    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now: its own, or (#8881) the App's
+    pointer an App-level compile wrote to it (see bootPromptSource). Null when no pointer is set OR when the caller may not
+    see it (WORKING-STATE field, behind the worker read gate): null is not proof that no pointer exists.
     """
     bootPromptRef: String
     """
@@ -4149,8 +4223,15 @@ const restTypeDefs = `#graphql
     """
     bootPromptTargetDeleted: Boolean
     """
+    #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice this worker's pointer is: OWN (a person set it on
+    this worker; an App-level compile keeps it) or APP (the App-level pointer, which every App-level compile and
+    setAppAgentBootPrompt write to each worker of the App and Agent whose source is not OWN). Null when no pointer is set
+    or the caller may not see it. Same gate as bootPromptRef.
+    """
+    bootPromptSource: BootPromptSource
+    """
     #2708 — what this worker's NEXT bind would be served now (hrn:node:hadronmemory.com:specs:cor:agt:040:10): its own
-    pointer, else the install's, else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
+    pointer, else the App's (held by its workers since #8881), else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
     exactly when refusal is set and records exactly the revision served names. Only the boot prompt is judged: a bind
     can still be refused for other reasons (a retired worker, a held worker). Null when the caller may not see it (same
     gate as bootPromptRef, WORKING-STATE), which is judged before anything is resolved.
@@ -6998,6 +7079,36 @@ const restTypeDefs = `#graphql
     column: Int!
   }
 
+  "Whether a compile run now would take another revision for a part than the last compile recorded."
+  enum CompiledPartChange {
+    CHANGED
+    UNCHANGED
+    "The caller cannot read the part, or what its address names now cannot be checked. Never to be read as unchanged."
+    UNKNOWN
+  }
+
+  "#9117: one recorded part of a compiled prompt: its source (order 0), an include or a replacing node."
+  type CompiledPromptPartState {
+    order: Int!
+    parent: Int
+    "source, include or replacement."
+    kind: String!
+    nodeId: ID!
+    "The revision the last compile recorded."
+    revNo: Int!
+    change: CompiledPartChange!
+  }
+
+  "#9117: one compiled prompt's answer."
+  type CompiledPromptPartChanges {
+    nodeId: ID!
+    "The compiled revision compared; null when the node has no compile record."
+    revNo: Int
+    "CHANGED if any part is; else UNKNOWN if any part is, or there is no usable compile record; else UNCHANGED."
+    change: CompiledPartChange!
+    parts: [CompiledPromptPartState!]!
+  }
+
   "A page of one compiled revision's immutable provenance (hrn:node:hadronmemory.com:specs:cor:agt:040:12)."
   type CompiledPromptProvenancePage {
     nodeId: ID!
@@ -7219,6 +7330,14 @@ const restTypeDefs = `#graphql
     A missing or malformed provenance record is an integrity error, never an empty page.
     """
     compiledPromptProvenance(nodeRef: ID!, revNo: Int!, limit: Int, offset: Int): CompiledPromptProvenancePage
+
+    """
+    #9117 (hrn:node:hadronmemory.com:specs:cor:agt:040:12): for each compiled boot prompt, which parts of its last compile a
+    compile run now would change. nodeRefs name compiled prompts by node id or node URN; a ref the caller cannot read, or that
+    names no compiled prompt, gets no entry. Answers in the order asked, repeats once. At most 50 refs holding at most 5000 recorded
+    parts; more is refused with BOOT_PROMPT_CHANGES_LIST_TOO_LARGE and nothing is computed. Writes nothing and returns no text.
+    """
+    compiledPromptPartChanges(nodeRefs: [ID!]!): [CompiledPromptPartChanges!]!
     "#1719: review exact automation graph bytes and digest. triggerRef is the trigger row ID; MANUAL uses the origin AppRun ID. Only its run-as user or the manager of an App-only trigger may preview."
     previewAutomation(triggerKind: AutomationTriggerKind!, triggerRef: String!): JSON!
     "#3457: what a schedule would do before it exists (org ADMIN of the App, checked first; writes nothing). Admin, App, Agent and timing refusals are createAgentSchedule's errors; an entry create would store UNADOPTED is the typed outcome CANNOT_BE_ADOPTED."
@@ -8897,6 +9016,18 @@ const restTypeDefs = `#graphql
     channels(filter: ChannelFilter, orgRef: ID, limit: Int, offset: Int): ChannelsPage!
 
     """
+    #8888 (#6382 C4): your own member row in a Channel, or null when you are not a member. A Worker session answers
+    with its Worker's row. A Channel you cannot read answers as a missing one.
+    """
+    myChannelMembership(channelRef: ID!): ChannelMember
+
+    """
+    #8888 (#6382 C4): your memberships, oldest first, in Channels you can still read. \`appRef\` narrows to Channels
+    hosted in that App's memories. Channels in a closed encrypted memory are left out.
+    """
+    myChannels(first: Int = 50, after: String, appRef: ID): ChannelMemberConnection!
+
+    """
     Spec 049 Phase 5 — one register entry. Null when missing OR when you may
     neither read its Channel's host memory nor stand on the row's owner side.
     """
@@ -9700,6 +9831,14 @@ const restTypeDefs = `#graphql
     aiSpend(orgRef: String, userRef: ID, from: String!, to: String!, groupBy: AiSpendGroup!): AiSpendSummary!
   }
 
+  "The server pages that connect and remove one provider sign-in."
+  type SignInPages {
+    provider: SignInProvider!
+    "Null when this provider cannot be connected now."
+    connectUrl: String
+    disconnectUrl: String!
+  }
+
   """
   Identity of the running hadron-server (see Query.serverInfo).
   """
@@ -9712,6 +9851,10 @@ const restTypeDefs = `#graphql
     #4051: the fixed, parameterless URL of the passkey revoke page (the deployment's baseUrl in this same response plus /passkeys/revoke), for a client that hands the owner off to it (hrn:node:hadronmemory.com:specs:cor:aut:040:08). Present only while passkey registration is enabled, exactly like passkeyRegistration: while it is off the field is removed from the schema, never null (hrn:node:hadronmemory.com:specs:cor:api:020:01), so check the passkey-registration token on GET /capabilities before selecting it. It names no passkey, credential, user or session, and is the same for every caller. Revoking happens interactively on that page; the URL grants nothing.
     """
     passkeyRevokeUrl: String!
+    """
+    amalit-server#9061 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): the server pages that connect and remove a provider sign-in: one entry for each provider a sign-in can be removed of (GitHub included), with a connect address only for one that can be connected now; empty while these pages are not served. A client links to them, adding \`account=<the id of the account it shows>\` and \`return=account\`. The person is sent back to the portal's account page with \`signIn=<result>\` and \`provider=<apple|google>\`, where result is one of connected, disconnected, account_mismatch, fresh_sign_in_required, not_connected, last_way_in, already_connected, provider_account_taken or failed. The addresses grant nothing.
+    """
+    signInPages: [SignInPages!]!
     """
     HADRON_SERVER_VERSION — the MCP/API-surface contract version.
     """
@@ -12198,6 +12341,34 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
+    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
+    can only read it joins with \`canPost\` false. A Worker never joins by itself
+    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
+    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
+    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
+    """
+    joinChannel(channelRef: ID!): ChannelMember!
+
+    "#8888: leave a Channel. NOT_CHANNEL_MEMBER when you are not a member. The row keeps your read mark."
+    leaveChannel(channelRef: ID!): Boolean!
+
+    """
+    #8888 (#6382 C4): add a person (\`userRef\`) or a Worker (\`workerRef\`), exactly one, to a Channel. You must be
+    able to write the host memory. A person must be able to read it, and is added with \`canPost\` false if they can
+    only read it. In a private memory only Workers, or the owner, may be added (CHANNEL_MEMBER_PRIVATE_MEMORY).
+    """
+    addChannelMember(channelRef: ID!, userRef: ID, workerRef: ID, notify: ChannelNotify, canPost: Boolean): ChannelMember!
+
+    """
+    #8888 (#6382 C4): change a member row. The member (a person, on their own row) or anyone who can write the host
+    memory may; a person who cannot write it cannot set their own \`canPost\` to true.
+    """
+    updateChannelMember(memberId: ID!, notify: ChannelNotify, canPost: Boolean, active: Boolean): ChannelMember!
+
+    "#8888: remove a member row: your own, or anyone's if you can write the host memory. The row keeps its read mark."
+    removeChannelMember(memberId: ID!): Boolean!
+
+    """
     Spec 049 Phase 5 — declare that an attendee takes part in a Channel. Owner:
     an App (org ADMIN / owner of a user-owned App) or an organization
     (CONTRIBUTOR+). attendeeRef: a Worker or an Agent in the owner's context;
@@ -13319,6 +13490,12 @@ const restTypeDefs = `#graphql
     (#7667; built as, not ruled: the licence model is organization-to-organization):
     refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
     definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
+
+    Publishing an import that already exists (#9156), after every check above:
+    the same position and required answers the existing import unchanged and
+    requests no grants; another position or required is refused with
+    AGENT_IMPORT_ALREADY_EXISTS, and nothing is written. required left out
+    means true.
 
     Accepts the entity's ID or URN for both Agent ids.
     """
@@ -14747,8 +14924,9 @@ const restTypeDefs = `#graphql
     answer to the call that set it). When the worker is marked and the "at" of its mark is another, the clear is refused with
     WORKER_LEAVE_ALONE_CHANGED and nothing changes. A worker already unmarked answers unchanged. Omitted, a clear
     removes whatever mark is there; an explicit null is the same as omitting it. Sent with leaveAlone: true it is
-    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, so
-    a mark, a clear and a new mark inside one millisecond share an "at", and a clear naming the first removes the last.
+    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, and
+    clearing resets it, so a later mark can reuse an earlier "at" within the same millisecond or after a clock step back.
+    A same-millisecond sequence may also yield different values. A stale clear removes the new mark when the values match.
     """
     expectedLeaveAloneAt: DateTime
   }
@@ -15368,7 +15546,7 @@ const restTypeDefs = `#graphql
     hidden, and an owner may still acknowledge it.
     """
     escalationEndedAt: DateTime
-    "A dark-worker alarm's payload carries its reason (overdue, wake-unacked) and window for every reader; its evidence (lastCheckedAt, oldestWakeAgeSeconds) only for a reader of the worker's internals."
+    "A dark-worker alarm's payload carries its reason (overdue, wake-unacked or terminal-locked: the terminal has been reported locked past the window) and window for every reader; its evidence (lastCheckedAt, oldestWakeAgeSeconds, and for terminal-locked the coded terminalReason and lockedSince) only for a reader of the worker's internals."
     payload: JSON!
     createdAt: DateTime!
     """
@@ -16149,6 +16327,14 @@ const restTypeDefs = `#graphql
     draft_held
     "#6513 (hadron-cli#3880): the host is holding delivery to a Claude Code session held in plan mode. This is a hold, not a fault: the roster shows why the worker is not getting messages, and nothing alarms. Like every reason, it is accepted with locked or dark."
     plan_mode
+    "#9208: the session belongs to another account and the terminal shows that dialog. Reported with status locked, it counts towards the dark-worker alarm (terminal-locked), as do login_required, permission_prompt, trust_folder, menu_or_question, and unrecognized with prompt unknown."
+    account_mismatch
+    "#9208: the agent is at a login dialog."
+    login_required
+    "#9208: the agent waits at a permission prompt."
+    permission_prompt
+    "#9208: the agent asks whether to trust the folder."
+    trust_folder
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."

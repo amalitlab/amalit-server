@@ -471,7 +471,11 @@ describe('#3365 implicit asking Agent readability (ruling 0122)', () => {
     expect(binding?.actor).toEqual({ workerId: coderWorker.id, agentId: coder.id });
     const named = await wire(index({ agentRef: agentUrn(coder) }));
     expect(JSON.parse(named).extensions.code).toBe('AGENT_NOT_FOUND');
-    expect(await wire(requestActorStorage.run(binding!.actor, implicit))).toBe(named);
+    // #8878: the deletion retires the Agent's Workers (AGENT_DELETED), so the session's Worker is retired and the App door refuses
+    // the implicit read before the Agent is looked at; the deleted Agent is still not read through it.
+    const implicitRefusal = JSON.parse(await wire(requestActorStorage.run(binding!.actor, implicit)));
+    expect(implicitRefusal.extensions.code).toBe('APP_NOT_FOUND');
+    expect(JSON.stringify(implicitRefusal)).not.toContain(coder.id);
   });
 
   it('types a missing implicit row without exposing its database id', async () => {

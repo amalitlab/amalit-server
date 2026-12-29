@@ -52,19 +52,21 @@ describe('#6899 PR 4: the memory-only server\'s routes and middleware', () => {
     expect(fit, `not on the full server, by source and in order: ${fit.missing}`).toEqual({ ok: true });
     // The comparison sees what runs: the same lines without their digests would still fit, a digest changed would not.
     expect(isSubsequence(memoryOnly.map((l) => l.replace(/ [0-9a-f,]+$/, ' 000000000000')), full).ok).toBe(false);
-    // What it leaves out: the whole-schema endpoint (its schema route and its middleware) and MCP. A GraphQL endpoint is a
+    // What it leaves out: the whole-schema endpoint (its schema route and its middleware). A GraphQL endpoint is a
     // route for its schema and middleware mounted at its path (`use … /^\/<path>\/?…/`).
     const at = (path: string) => memoryOnly.filter((l) => l.includes(` ${path} x`) || l.includes(`/^${path.replace(/\//g, '\\/')}\\/?`));
     expect(at('/graphql')).toEqual([]);
     expect(at('/graphql/schema')).toEqual([]);
-    expect(at('/mcp')).toEqual([]);
     expect(at('/core/v1/graphql').length).toBeGreaterThan(5);
     expect(at('/auth/v1/graphql').length).toBeGreaterThan(5);
     expect(at('/core/v1/graphql/schema')).toHaveLength(1);
     // The same probe finds them on the full server, so an empty answer above is not a probe that finds nothing.
     const fullAt = (path: string) => full.filter((l) => l.includes(` ${path} x`) || l.includes(`/^${path.replace(/\//g, '\\/')}\\/?`));
     expect(fullAt('/graphql').length).toBeGreaterThan(5);
+    // `/mcp` (pull request 5) is mounted by the one function both servers call (`mcp/mcpRoutes.ts`): the same three routes, the
+    // same layers by what runs, in the same order.
     expect(fullAt('/mcp').length).toBeGreaterThan(0);
+    expect(at('/mcp')).toEqual(fullAt('/mcp'));
   }, 90_000);
 
   it('records the two modules it has', () => {

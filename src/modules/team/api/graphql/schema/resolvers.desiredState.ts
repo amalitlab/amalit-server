@@ -138,8 +138,8 @@ export const desiredStateMutations = {
         return view({ leaveAlone: w.leaveAlone, reason: w.reason, by: w.by, at: w.at });
       }
       // #6429 ruling: a mark that replaces a mark gets a time later than the old one (the old `at` is in hand under the
-      // lock), so a clear naming the old mark can never match the new one. Mark, clear and mark again inside one
-      // millisecond is a stated limit (expectedLeaveAloneAt's description), not covered here.
+      // lock), so a clear naming the old mark can never match the new one. A mark after a clear can reuse an earlier `at`
+      // (a stated limit, in expectedLeaveAloneAt's description), not covered here.
       const markedAt = (() => {
         const now = new Date();
         return w.leaveAlone && w.at && now.getTime() <= w.at.getTime() ? new Date(w.at.getTime() + 1) : now;

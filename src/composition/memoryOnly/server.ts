@@ -13,7 +13,8 @@
  * - **No `/graphql`** (QUA, answered A by Holger, 2026-12-21): only the module endpoints, `/auth/v1/graphql` and
  *   `/core/v1/graphql`; `GET /modules` lists those two. `core`'s endpoint serves the types of `auth` it names, with their
  *   field rules, not their queries or mutations (QTT, answered A; built in #7860).
- * - **No MCP** yet: `/mcp` with `core`'s tools is pull request 5.
+ * - **`/mcp` with `core`'s tools only** (pull request 5, `./mcp.ts`): served as the full server serves it with
+ *   `MCP_SERVING_MODE=sessionless`, from the same parts; no tool of a module above `core`.
  * - **No session binding.** Sessions are `platform`'s. A request that names one (`X-Hadron-Session`) is treated as the full
  *   server treats a session that is not the caller's: the binding is refused (`sessionBindingRefused`), which gives less
  *   access and refuses a write (`staleSessionHeaderPlugin`).
@@ -69,6 +70,7 @@ import { startModuleJobs } from '../lib/startModuleJobs.js';
 import { mountRequestFrame } from '../frame/requestFrame.js';
 import { mountGraphqlEndpoint, sentryApolloPlugin, type GraphqlFrame, type GraphqlResolvers, type SessionStep } from '../frame/graphqlEndpoint.js';
 import { mountFaultTail } from '../frame/faultTail.js';
+import { mountMemoryOnlyMcp } from './mcp.js';
 
 /** The modules of this server, lowest first: the order of `../modules.ts`, which this file does not import. */
 export const MEMORY_ONLY_MODULES = [authModule, coreModule] as const;
@@ -145,6 +147,9 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   for (const { path, typeDefs, resolvers } of moduleEndpoints(MEMORY_ONLY_MODULES)) {
     await mountGraphqlEndpoint(app, path, { typeDefs, resolvers: resolvers as GraphqlResolvers }, graphqlFrame);
   }
+
+  // `/mcp` with `core`'s tools (pull request 5), after the GraphQL endpoints as the full server mounts it.
+  mountMemoryOnlyMcp(app, { urnTextBudget });
 
   // Unauthenticated asset hotlinks (GET /assets/:id), `core`'s mount, as on the full server.
   coreModule.routes.publicAssets(app);

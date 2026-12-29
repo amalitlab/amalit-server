@@ -64,16 +64,26 @@ export const CEREMONY_NEXT_COOKIE = 'amalit_ceremony_next';
 export const CEREMONY_NEXT_PAGES = {
   register: '/passkeys/register', window: '/passkeys/window/end', revoke: '/passkeys/revoke', 'sign-in': '/passkeys/register?next=sign-in',
   'register-account': '/passkeys/register?return=account', 'register-action': '/passkeys/register?return=action',
+  // amalit-server#9061: the pages that connect and remove a provider sign-in (signInLinkRoutes.ts).
+  'connect-apple': '/passkeys/sign-ins/connect/apple?return=account',
+  'connect-github': '/passkeys/sign-ins/connect/github?return=account',
+  'connect-google': '/passkeys/sign-ins/connect/google?return=account',
+  'disconnect-apple': '/passkeys/sign-ins/disconnect/apple?return=account',
+  'disconnect-google': '/passkeys/sign-ins/disconnect/google?return=account',
+  'disconnect-github': '/passkeys/sign-ins/disconnect/github?return=account',
 } as const;
 export type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
 /**
  * amalit-server#9063: the next pages that are SERVED, which is what a confirm or refusal page may link to. Today's six lead
  * to passkey steps, so they are served exactly when passkey registration is on; a page for a step that is not a passkey step
- * (connect and disconnect a sign-in, S1) is served whenever the legs are (`freshSignInSurface().served`) and is added here.
- * With registration off and the legs on, no page is served and the pages name no next step and link to none.
+ * (connect and disconnect a sign-in, amalit-server#9061) is served whenever the legs are (`freshSignInSurface().served`).
+ * With registration off and the legs on, only those are, and the pages link to no passkey page.
  */
 export function servedNextPages(env: NodeJS.ProcessEnv = process.env): readonly NextPage[] {
-  return freshSignInSurface(env).registration ? (Object.keys(CEREMONY_NEXT_PAGES) as NextPage[]) : [];
+  const { registration, served } = freshSignInSurface(env);
+  const all = Object.keys(CEREMONY_NEXT_PAGES) as NextPage[];
+  if (registration) return all;
+  return served ? all.filter((p) => p.startsWith('connect-') || p.startsWith('disconnect-')) : [];
 }
 /** The page a `next` value names when it is served, else the default served page ('register'), else none. */
 export function nextPageOf(v: unknown, env: NodeJS.ProcessEnv = process.env): NextPage | null {
@@ -82,7 +92,12 @@ export function nextPageOf(v: unknown, env: NodeJS.ProcessEnv = process.env): Ne
   return served.includes('register') ? 'register' : null;
 }
 /** The step a confirmation started from `next` is for, in the email's and confirm page's words. */
-const purposeOf = (next: NextPage | null): CeremonyLinkPurpose => (next === null ? 'confirm' : next === 'window' || next === 'revoke' ? next : 'register');
+const purposeOf = (next: NextPage | null): CeremonyLinkPurpose => {
+  if (next === null) return 'confirm';
+  if (next.startsWith('connect-')) return 'connect';
+  if (next.startsWith('disconnect-')) return 'disconnect';
+  return next === 'window' || next === 'revoke' ? next : 'register';
+};
 /** The button back to the step's page, or nothing when no page is served for it. */
 const nextButton = (label: string, next: NextPage | null) => (next === null ? '' : `\n<p><a class="button" href="${CEREMONY_NEXT_PAGES[next]}">${label}</a></p>`);
 /**
@@ -112,12 +127,12 @@ function cookieValue(req: Request, name: RenamedCookie = CEREMONY_BROWSER_COOKIE
 }
 
 /** Exact allowlist match on the Origin header; absent, unlisted or an empty allowlist refuses. */
-function originAllowed(req: Request): boolean {
+export function originAllowed(req: Request): boolean {
   const origin = req.headers.origin;
   return typeof origin === 'string' && signingCeremonyOrigins().includes(origin);
 }
 
-const cookieOptions = (req: Request, path = '/passkeys') => ({
+export const cookieOptions = (req: Request, path = '/passkeys') => ({
   httpOnly: true, sameSite: 'strict' as const, path,
   secure: process.env.NODE_ENV === 'production' || req.secure,
 });

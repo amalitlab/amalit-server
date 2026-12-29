@@ -188,6 +188,9 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
               if (roster) reads.push(`${String(p)}.${String(q)}`);
               calls += 1;
               const call = Promise.resolve(f.apply(m, a));
+              // `settled` is the loop's own copy of the call: it removes itself from `inFlight` when the call ends, and its `catch`
+              // swallows a rejection of this copy only, so awaiting `inFlight` below never throws. The caller still gets `call`,
+              // so a rejection reaches it unchanged.
               const settled = call.finally(() => inFlight.delete(settled)).catch(() => undefined);
               inFlight.add(settled);
               return call;
@@ -200,6 +203,7 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
     const { errors } = await ask(ctx, query, { r: app });
     expect(errors).toEqual([]);
     late?.(ctx);
+    // `seen` starts here, after `late` has run: a call `late` made synchronously is already in `reads` and in flight, and the first turn awaits it.
     for (let turn = 0, quiet = 0, seen = calls; quiet < QUIET_TURNS; turn += 1) {
       expect(turn, 'the database never went quiet').toBeLessThan(MAX_TURNS);
       while (inFlight.size > 0) await Promise.all(inFlight);

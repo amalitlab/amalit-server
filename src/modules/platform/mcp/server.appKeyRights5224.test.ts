@@ -340,6 +340,9 @@ const READ_DOORS: Door[] = [
   // The node has no compiled prompt, so the owner's answer is an empty one, where the key's is a refusal.
   g('compiledPromptProvenance', 'query($r: ID!) { compiledPromptProvenance(nodeRef: $r, revNo: 1) { total } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.trim() === '{"data":{"compiledPromptProvenance":null}}' }),
+  // The list leaves out what the caller cannot read, so a key that reaches nothing is answered an empty list, not a refusal.
+  g('compiledPromptPartChanges', 'query($r: ID!) { compiledPromptPartChanges(nodeRefs: [$r]) { nodeId change } }', (t) => ({ r: node(t) }),
+    { reach: (out) => out.trim() === '{"data":{"compiledPromptPartChanges":[]}}' }),
   g('assetDownloadUrl', 'query($r: ID!) { assetDownloadUrl(assetId: $r) { url filename } }', (t) => ({ r: t.assetId })),
   // #5404 / #5446: `automationReadGrants` left this table (retired, then removed with the other unsigned-grant doors).
   g('questionLogs', 'query($r: ID) { questionLogs(memoryRef: $r) { id name } }', (t) => ({ r: t.id })),
@@ -354,6 +357,10 @@ const READ_DOORS: Door[] = [
   // #5614: the doors that name a log, channel or chat by an argument named for it (not memory, node or a bare ref).
   g('questions(logRef)', 'query($r: ID) { questions(logRef: $r) { total items { id title } } }', (t) => ({ r: node(t, 'questions') })),
   g('channelMessages', 'query($r: ID!) { channelMessages(channelRef: $r) { total items { seq body } } }', (t) => ({ r: t.channelId })),
+  // #8888: the caller's own member row; the owner reaches her Channel (her row, or null), a stranger gets the no-match answer.
+  // The field is nullable, so a refusal also carries `"myChannelMembership":null`: reaching is that answer with no error.
+  g('myChannelMembership', 'query($r: ID!) { myChannelMembership(channelRef: $r) { id } }', (t) => ({ r: t.channelId }),
+    { reach: (out) => !out.includes('"errors"') && /"myChannelMembership":(null|\{"id")/.test(out) }),
   g('channelMessageSearch', 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', (t) => ({ r: t.channelId }),
     { reach: (out) => out.includes('"nodeId"') }),
   g('chatHistory', 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', (t) => ({ r: t.chatId })),

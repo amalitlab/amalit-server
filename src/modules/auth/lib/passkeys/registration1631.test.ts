@@ -2,6 +2,7 @@
  * #1631 PR2 (cor:aut:040:02, 05, 06, 07): binding a REGISTER ceremony (first or later) and finishing it, against a real
  * database and a software authenticator. Rook's §10 conditions (#1631 6316353964) are pinned by name.
  */
+import { strongSignIns } from '../../test/strongSignIn.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -26,6 +27,7 @@ beforeEach(async () => {
   await cleanDb(db);
   vi.stubEnv('PASSKEY_RP_ID', RP);
   ana = (await db.user.create({ data: { handle: 'reg-ana', roles: [] } })).id;
+  await strongSignIns(db, ana); // #9067: a provider sign-in must be strong to remove a passkey or end a window
 });
 
 async function ceremony(cookie = CEREMONY_COOKIE, ttlSeconds = 300) {

@@ -538,7 +538,8 @@ export async function applyIncludesInTransaction(
   // #2041 S2b — `storedPlaintext` is the node's plaintext from the row this
   // write locked and revalidated, before its update (null for a create).
   const readable = plaintextContent?.includes('{{>') ? await getAccessibleMemoryIds(db, auth) : null;
-  const stored = { storedPlaintext };
+  // #9105: called after the row is written, so a literal result keeps its tags as text.
+  const stored = { storedPlaintext, rowIsWritten: true as const };
   const tags = await assertIncludesWritable(tx, node, plaintextContent, readable, undefined, stored);
   await syncDerivedIncludesEdges(tx, node, tags, readable, stored);
 }

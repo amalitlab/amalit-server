@@ -9,12 +9,24 @@
  * it and their credentials, FIT delta 2), the host leaves the App (`host-removed`), the person may no longer hold the
  * App's workers (`holder-may-not-hold`), the App is uninstalled (`app-uninstalled`).
  *
+ * Which sessions a withdrawal ends (amalit-server#9019 item 1): every session that any credential EVER issued under the
+ * permission belongs to, whether or not that credential is still live (a credential already revoked for another reason
+ * still names its session), and only those whose `ended_at` is still NULL (an end that came first stands). This is the
+ * reading of "the sessions started under it": the sessions the permission started, not only the ones still holding a live
+ * credential.
+ *
  * Lock order: the permission row first, after only the authority anchors. A withdrawal takes it FOR UPDATE, then the
  * sessions it ends, then their credentials (a session's end revokes its credential under the session's lock, in that
  * order, `revoke_worker_session_credentials_on_end`). A redemption and a credential's in-transaction check take it FOR
  * SHARE before any other row, so either one waits for the other whole. The other ends (host removed, access lost, App
  * uninstalled) write the permission alone: the credential's check reads the permission on every request, so a credential
  * under it is refused from then on, and is stamped where it is found.
+ *
+ * When the credential is stamped (amalit-server#9019 item 5): a withdrawal ends its credentials in its own transaction
+ * (`revoked_at` set, `lineage-withdrawn`). The other three ends (host removed, access lost, App uninstalled) write only the
+ * permission, so a credential issued under it is refused on its very next request (its check reads the permission) but keeps
+ * `revoked_at` NULL until a request finds it. A count of `revoked_at IS NULL` over-reads for those: count a credential live
+ * only when its permission is live too.
  */
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';

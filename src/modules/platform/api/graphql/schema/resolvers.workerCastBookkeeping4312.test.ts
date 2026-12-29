@@ -125,6 +125,7 @@ describe('#4312 controls: a real reference still refuses WORKER_IN_USE', () => {
     await release(worker.id);
     await db.agentTeamEvent.create({ data: { appId, type: 'worker.reports-to', actorUserId: userId, subjectWorkerId: worker.id, payload: { from: null, to: null } } });
     await db.channelReadState.deleteMany({ where: { workerId: worker.id } }); // leave the event as the only reference
+    await db.channelMember.deleteMany({ where: { workerId: worker.id } }); // #8886: the mark's other home goes too
     await refused(worker.id);
   });
 

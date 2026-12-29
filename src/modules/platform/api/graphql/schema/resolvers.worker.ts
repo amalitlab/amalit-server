@@ -1,6 +1,8 @@
 import { importMarkerOf, lockInstallWorkers, requireNotLastOfInstall, retireWorkerEffects } from '../../../lib/installWorkers.js';
+import { adoptAppPointer } from '../../../lib/bootPrompt/appPointer.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { canReadSession } from '../../../lib/sessionSuperseded.js';
+import { isUnlicensedDerivedWorker, unlicensedDerivedWorkerIds } from '../../../lib/workerLicenceVisibility.js';
 import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, type AppRow } from '../../../lib/auth/workerRead.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 export { requireWorkerReadAccess, locateTeamAgent, ROLES_BRANCH_PREFIX } from '../../../lib/auth/workerRead.js';
@@ -429,6 +431,10 @@ async function resolveProfileWorkerRef(ctx: Context, workerRef: string): Promise
     if (!isAppGateRefusal(e)) throw e;
     throw workerNotFound(workerRef);
   }
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is absent, like any Worker the caller may not know about.
+  // The read door only: the staff acts (retire, rename, release) resolve through `resolveReadableWorkerRef` and keep reaching it, so
+  // the App's managers can still end what the install made (Q17 decides what they SEE; W6a).
+  if (await isUnlicensedDerivedWorker(ctx.db, worker.id)) throw workerNotFound(workerRef);
   return worker;
 }
 
@@ -581,7 +587,9 @@ export async function resolveWorkerIdByNameGated(
     if (!isAppGateRefusal(e)) throw e;
     return null;
   }
-  return resolveWorkerIdByName(ctx.db, appId, name);
+  const found = await resolveWorkerIdByName(ctx.db, appId, name);
+  // #8878 (plan 4.4): absent, like a Worker that is not there, when it is a derived Worker the App's licence cannot use.
+  return found !== null && (await isUnlicensedDerivedWorker(ctx.db, found)) ? null : found;
 }
 
 /**
@@ -1254,6 +1262,9 @@ export const workerMutations = {
             });
             // #8827: a cast always names the Worker (the column may be NULL only for an install-made one, from W3).
             if (castRow.name == null) throw new Error(`cast wrote worker ${castRow.id} with no name`);
+            // #8881 (QAHI = A): the new Worker takes the App's current pointer, source APP; the pair lock above orders it with an
+            // App-level write.
+            await adoptAppPointer(tx, appId, agent.id, [castRow.id]);
             const castWorkerRow = { ...castRow, name: castRow.name };
             await initializeCastChannelHeads(tx, castWorkerRow.id);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
@@ -1955,8 +1966,8 @@ export const workerMutations = {
    * resolve from the session (src/lib/sessionPlacement.ts); every other reader sees the new row at once.
    *
    * Lock order: authority anchors, App ticker lock, caller/subject assignment locks in id order, deciding
-   * memberships FOR SHARE, old/new Agent rows FOR SHARE, caller/subject Worker rows FOR UPDATE in id order, then
-   * the session FOR SHARE. The final instruction/holder gate runs under these locks; the matcher and context
+   * memberships FOR SHARE, old/new Agent rows FOR SHARE, the new pair's install structure and pair lock (#8881), caller/subject
+   * Worker rows FOR UPDATE in id order, then the session FOR SHARE. The final instruction/holder gate runs under these locks; the matcher and context
    * reset use assignment → Agent → Worker too.
    */
   changeWorkerAgent: async (
@@ -1991,6 +2002,11 @@ export const workerMutations = {
       await tx.$queryRaw`SELECT id FROM agents WHERE id = ANY(${agentIds}::text[]) ORDER BY id FOR SHARE`;
       await lockInstructedActRows(tx, actWorkerIds, ctx.sessionId);
       admission = await admitAppManagement(txCtx, app, forbidden, args.instruction, admission);
+      // #8881: the Worker takes the new pair's current pointer below, so the move holds what an App-level write of that pair holds,
+      // in its order and before the Worker row: the install structure, then the pair lock. A refusal for an Agent not installed
+      // here stays where it was, after the Worker's own checks.
+      await lockAppInstallation(tx, app.id, toAgentId);
+      await lockInstallWorkers(tx, app.id, toAgentId);
       const [locked] = await tx.$queryRaw<Array<{ agent_id: string; role: string | null; retired_at: Date | null; name: string; boot_prompt_node_id: string | null }>>`
         SELECT agent_id, role, retired_at, name, boot_prompt_node_id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
       if (!locked) throw workerNotFound(args.workerRef);
@@ -2022,8 +2038,10 @@ export const workerMutations = {
         const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
         await tx.worker.update({
           where: { id: worker.id },
-          data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null },
+          data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null, bootPromptSource: null },
         });
+        // #8881 (QAHI = A): its own pointer named the old pair's install memory and is cleared; it takes the new pair's current one.
+        await adoptAppPointer(tx, app.id, agent.id, [worker.id]);
         // #6398: other readers use the new agent immediately, even while an old session remains pinned.
         await initializeChangedAgentChannelHeads(tx, worker.id, new Set(beforeRegister?.rows.map(row => row.channelId) ?? []));
         await instantiateAgentTickerTemplates(tx, {
@@ -2254,9 +2272,12 @@ export const workerQueries = {
     const { id: appId } = await resolveAppRefConcealed(ctx.db, appRef);
     const app = await ctx.db.app.findUniqueOrThrow({ where: { id: appId } });
     await requireWorkerReadAccess(ctx, app);
+    // #8878 (plan 4.4): the staff list leaves out a derived Worker whose licence the App cannot use, in the page and the total.
+    const hidden = [...(await unlicensedDerivedWorkerIds(ctx.db, appId))];
     const where = {
       appId,
       ...(includeRetired ? {} : { retiredAt: null }),
+      ...(hidden.length ? { id: { notIn: hidden } } : {}),
     };
     const [items, total] = await Promise.all([
       ctx.db.worker.findMany({
@@ -2655,8 +2676,10 @@ function pageMemoOf(ctx: Context, worker: object): WorkerPromptPageMemo | null {
 }
 
 /** The worker's own pointer columns when the row carries them (a page's row does), else undefined: the serve reads them. */
-function pointerColumnsOf(worker: { bootPromptNodeId?: string | null; bootPromptUrn?: string | null }) {
-  return worker.bootPromptNodeId === undefined ? undefined : { bootPromptNodeId: worker.bootPromptNodeId ?? null, bootPromptUrn: worker.bootPromptUrn ?? null };
+function pointerColumnsOf(worker: { bootPromptNodeId?: string | null; bootPromptUrn?: string | null; bootPromptSource?: string | null }) {
+  return worker.bootPromptNodeId === undefined ? undefined : {
+    bootPromptNodeId: worker.bootPromptNodeId ?? null, bootPromptUrn: worker.bootPromptUrn ?? null, bootPromptSource: worker.bootPromptSource,
+  };
 }
 
 /**

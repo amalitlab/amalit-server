@@ -59,6 +59,7 @@ describe.skipIf(!process.env.HADRON_MEASURE_7448)('#7448 measurement', () => {
     for (let run = 1; run <= RUNS; run += 1) {
       await db.registerEntry.deleteMany({ where: { channelId: ch.id } });
       await db.channelReadState.deleteMany({ where: { channelId: ch.id } });
+      await db.channelMember.deleteMany({ where: { channelId: ch.id } }); // #8886: the mark's other home goes too
       const load = loadavg()[0].toFixed(1);
       const posts: Array<{ a: number; b: number }> = [];
       let stop = false;

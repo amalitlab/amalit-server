@@ -1,4 +1,5 @@
 /** #1631 PR2 (cor:aut:040:07 S2, S3, S7): ending a first passkey's cooling-off window early. */
+import { strongSignIns } from '../../test/strongSignIn.js';
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -16,6 +17,7 @@ let first: string;
 beforeEach(async () => {
   await cleanDb(db);
   ana = (await db.user.create({ data: { handle: 'ew-ana', roles: [] } })).id;
+  await strongSignIns(db, ana); // #9067: a provider sign-in must be strong to remove a passkey or end a window
   // insertSoftPasskey registers a first passkey via github.
   first = await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true });
 });
@@ -66,6 +68,7 @@ describe('end the window early', () => {
 
   it('another user\'s in-window passkey is never touched: the acting user is the sign-in\'s (Rook)', async () => {
     const bea = (await db.user.create({ data: { handle: 'ew-bea', roles: [] } })).id;
+    await strongSignIns(db, bea, ['google']);
     await idp(bea, 'google');
     expect(await end()).toBeNull();
     expect((await cred()).windowOutcome).toBeNull();
@@ -126,7 +129,7 @@ describe('end the window early', () => {
     await idp(ana, 'google');
     const p = await previewWindowEnd(db, { signInBrowserHash: h(BROWSER) });
     expect(p).toMatchObject({ label: 'Soft key' });
-    expect(p!.registeredAt).toBeInstanceOf(Date);
+    expect((p as { registeredAt: Date }).registeredAt).toBeInstanceOf(Date);
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
     expect((await cred()).windowOutcome).toBeNull();
     // Nothing to preview with the same method, or for a browser with no sign-in.

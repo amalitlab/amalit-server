@@ -1755,7 +1755,7 @@ export const coreTypeDefs = `#graphql
   An Amalit memory (git repo + branch settings).
   """
   type Memory {
-    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
+    "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Question records can still prevent deletion (a memory's Channels are deleted with it, #8892). Null if the Memory is unreadable or evaluation fails."
     canDelete: Boolean
     id: ID!
     organizationId: String
@@ -1851,6 +1851,13 @@ export const coreTypeDefs = `#graphql
     Null for anyone who may not manage the memory, whatever its indexing state.
     """
     vectorIndex: MemoryVectorIndex
+    """
+    #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): whether authored remote images in this memory's content are shown as images or as the text
+    written. \`enabled\` is the value in effect; \`isSet\` is whether anyone set it (false means the class default is in
+    effect: on only for a private memory with no App and no Agent, off for every other class). Readable wherever the
+    memory's content is readable; carries no secret. A surface that cannot read it shows images as the text written.
+    """
+    authoredRemoteImages: MemoryRemoteImages
     """
     Spec 033 US2 — chunk-window size in tokens (~4 chars/token). Null = platform default (512).
     Applies when embeddingSource includes content chunks.
@@ -1960,6 +1967,12 @@ export const coreTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+  }
+
+  """#9155: a memory's switch for authored remote images: the value in effect, and whether anyone set it."""
+  type MemoryRemoteImages {
+    enabled: Boolean!
+    isSet: Boolean!
   }
 
   """
@@ -4705,6 +4718,14 @@ export const coreTypeDefs = `#graphql
     ): Memory!
 
     """
+    #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): set whether authored remote images in a memory's content are shown as images (true) or as the
+    text written (false); an explicit null puts the class default back (leaving enabled out is refused, not a reset). Whoever manages the memory, as a person acting as themselves:
+    a worker or agent session, an App key, a run and an impersonation are refused, and someone who cannot manage the
+    memory is told it is not found. Writes one audit record (who, when, old, new) when the stored value changes.
+    """
+    setMemoryAuthoredRemoteImages(ref: ID!, enabled: Boolean): Memory!
+
+    """
     Update a Memory.
 
     Accepts the entity's ID or URN.
@@ -4759,6 +4780,9 @@ export const coreTypeDefs = `#graphql
     organization), these moves are refused FORBIDDEN, also by dryRun: a move to themselves; a move to an organization they
     are a current member of, at any role; and a move that leaves the memory a group memory, including a group memory
     moved with no targetClass. Moving a memory for someone else works as before.
+    #9197 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): a transfer turns the memory's authored remote images OFF, whatever
+    their old value and the target class (the new manager can turn them on again); dryRun lists it as the dependent
+    "Remote images" (handling REMOVE; count 0 when the stored value is already off, 1 otherwise, a never-set memory included).
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 

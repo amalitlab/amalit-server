@@ -27,3 +27,15 @@ export const memoryOnlyBeforeVisibilityChange: CoreNeeds['beforeMemoryVisibility
 
 /** Nothing to re-check and nothing to revoke. */
 export const memoryOnlyVisibilityChanged: CoreNeeds['memoryVisibilityChanged'] = async () => {};
+
+/**
+ * #8892: `channelsOfMemory` on a server with no module above `core`. It has no Channel writer (Channels are
+ * `platform`'s), so every memory has none: nothing to delete, move or copy, and no member to refuse.
+ */
+export const memoryOnlyChannelsOfMemory: ReturnType<CoreNeeds['channelsOfMemory']> = {
+  softDeleteAll: async () => [],
+  live: async () => [],
+  personMemberOtherThan: async () => null,
+  rehome: async () => {},
+  copyForClone: async () => 0,
+};

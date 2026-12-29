@@ -396,7 +396,8 @@ describe('US2: AppMember without OrgMember', () => {
     expect((caught as GraphQLError).extensions?.code).toBe('UNAUTHENTICATED');
   });
 
-  it('joinApp refuses with SelfJoinNotAllowedError when the policy has no roles (#1714)', async () => {
+  // cor:api:140:02 r10 (QAAR A): Daisy has no tie to the App, so the closed App answers her as an unknown one does.
+  it('joinApp refuses a caller with no tie to a closed App as for an unknown App when the policy has no roles (#1714)', async () => {
     await db.agent.update({
       where: { id: fx.knowYourselfAgentId },
       data: {
@@ -414,7 +415,7 @@ describe('US2: AppMember without OrgMember', () => {
       caught = err;
     }
     expect(caught).toBeInstanceOf(GraphQLError);
-    expect((caught as GraphQLError).extensions?.code).toBe('SelfJoinNotAllowedError');
+    expect((caught as GraphQLError).extensions?.code).toBe('AppNotFoundError');
   });
 
   it('joinApp throws AppNotFoundError when a stale AppMember row exists for a soft-deleted App', async () => {

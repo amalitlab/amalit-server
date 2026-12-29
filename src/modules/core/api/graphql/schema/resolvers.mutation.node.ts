@@ -181,13 +181,16 @@ import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
-import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertNodeContentSize, resultingNodeContent, withEncryptedSizes, type NodeContentFields, type NodeSizeCeiling } from '../../../lib/nodeContentLimit.js';
 import { recordEdgeRemovals } from '../../../lib/edgeRemovalTrace.js';
 
+
+/** #9139: the write transaction of `searchReplaceInNodes` (the reason is at its use). */
+const SEARCH_REPLACE_WRITE_TX_TIMEOUT_MS = 120_000;
 
 /**
  * #1606 (cor:dmo:110:01/04) — no generic edge write alters or removes a
@@ -439,6 +442,12 @@ async function writeNodeCoreRaw(
      * other writer. Read on an update; a create makes a new node, which a run stamps literal.
      */
     includeTagPolicy?: IncludeTagPolicy;
+    /**
+     * #9096 (cor:agt:010:03): on an update, `input.data`'s entries are laid over what the LOCKED row's `data` holds, so the
+     * write removes none of it. A stored `data` that is not an object gives just the input's. Set by the run output writer,
+     * which never writes an encrypted memory (there the stored `data` is ciphertext).
+     */
+    keepStoredData?: boolean;
     guardRevSeq?: number;
     /**
      * #332 — an OUT parameter of the update arm: set to whether the write that committed (or, in a caller-owned transaction,
@@ -1258,13 +1267,18 @@ async function writeNodeCoreRaw(
       ): Promise<T> {
         writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
-          const stored = { storedPlaintext };
+          const stored = { storedPlaintext, rowIsWritten: true as const };
           const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
           await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, stored);
           includeWarningContentSaved = true;
           includeWarningStoredContent = storedPlaintext;
           return result;
+        }
+        // #9105 (BLIND F4): a page retyped to a literal, or stamped by a run, with no new text. A literal node makes no
+        // derived include edge, so the ones it had as a page go. Only a write that can flip the literal status looks.
+        if (input.nodeType !== undefined || input.data !== undefined) {
+          await dropIncludeEdgesIfLiteral(tx, writtenNode);
         }
         return replaceInlineEdges(tx, writtenNode);
       }
@@ -1576,9 +1590,17 @@ async function writeNodeCoreRaw(
               ? decryptNodeFields({ ...current }, memEncInfo)
               : current;
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
+            // #9096 — merged here, on the row this write holds, so an edit made since the caller's read is kept too.
+            const stored = current.data;
+            const keptData = opts?.keepStoredData && input.data !== undefined && !memEncInfo.isEncrypted
+              && stored !== null && typeof stored === 'object' && !Array.isArray(stored)
+              ? { ...stored, ...(input.data as Prisma.JsonObject) }
+              : undefined;
+            const writtenData = keptData ?? input.data;
             // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
               ...asStoredByFamily(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
+              ...(keptData ? { data: keptData } : {}),
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1641,7 +1663,7 @@ async function writeNodeCoreRaw(
                 { nodeType: current.nodeType, data: current.data, content: currentForDiff.content },
                 {
                   nodeType: input.nodeType === undefined ? current.nodeType : input.nodeType,
-                  data: input.data === undefined ? current.data : input.data,
+                  data: writtenData === undefined ? current.data : writtenData,
                   content: input.content === undefined ? currentForDiff.content : input.content,
                 },
                 input.content !== undefined,
@@ -1696,6 +1718,7 @@ async function writeNodeCoreRaw(
 
             const data = {
               ...updatePayload,
+              ...(keptData ? { data: keptData } : {}),
               // The snapshot above keeps the old author. The new live content
               // has the author just verified, or none (a person's stamp is #1336).
               ...(authoredContentChanged(changes) ? (authoredStamp ?? clearNodeAuthorship()) : {}),
@@ -4021,12 +4044,18 @@ export const nodeMutations = {
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(txCtx) : null;
-            const stored = { storedPlaintext: p.storedContent };
+            const stored = { storedPlaintext: p.storedContent, rowIsWritten: true as const };
             const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
         }
-      }));
+        // #9139: the write pass costs about 11 ms a node on an idle host (a 101-node replace: 1.1 s, measured) in roughly ten
+        // statements per node, so Prisma's 5 s default (the cause: "Transaction already closed ... timeout was 5000 ms") ends it
+        // at about 450 nodes idle and at about 100 on a runner 4-5 times slower, and the whole write rolls back. 120 s is what the
+        // other bulk writes here carry (the recursive delete, #1619; the spec search-replace): about 100 times the 101-node
+        // measure. The cost, accepted there too: a stuck write holds a pool connection and its row locks up to that long. This is
+        // not a retry: the write stays all-or-nothing and still refuses on conflict.
+      }, { timeout: SEARCH_REPLACE_WRITE_TX_TIMEOUT_MS }));
 
       // ── Post-commit side effects (best-effort, mirror upsertNode) ──
       // #1061 — one `write` event per node the bulk edit actually rewrote. The
@@ -5345,7 +5374,7 @@ export const nodeMutations = {
             // The target's text before the fold: tgtPt, revalidated against the
             // locked row above (revisionStateMatches), so only the source's tags
             // and any the fold changes count as added (#2041 S2b).
-            const stored = { storedPlaintext: tgtPt.content ?? null };
+            const stored = { storedPlaintext: tgtPt.content ?? null, rowIsWritten: true as const };
             const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
             await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
@@ -5900,7 +5929,7 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null };
+          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null, rowIsWritten: true as const };
           const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
           await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }

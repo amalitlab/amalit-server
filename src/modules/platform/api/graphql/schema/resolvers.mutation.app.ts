@@ -54,6 +54,7 @@ import {
 } from '../../../controller/operations/ensureAppMember.js';
 import {
   joinApp,
+  resolveSelfJoinRole,
   SelfJoinNotAllowedError,
   AppUninstalledError,
 } from '../../../controller/operations/joinApp.js';
@@ -70,7 +71,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
-import { requireUpdateAppTarget } from './appUpdateAccess.js';
+import { appOwnerLive, callerReachesApp, requireUpdateAppTarget } from './appUpdateAccess.js';
 import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
@@ -81,11 +82,12 @@ import { type Context,
   resolveRequiredUserRef,
   APP_INCLUDE,
   requireReadableAgent,
-  assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  assertNameNotBlank, canReadApp, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, setAppMainAgentCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
@@ -323,6 +325,15 @@ async function removeAppMemberWithAdmission(
   assertUserRefIsNotEmail(userRef);
   const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
+  // cor:api:140:02 r10 (QAAQ A): removing oneself is judged on the App first, before any anchor: a caller who cannot reach it
+  // gets the answer a ref that names no App gets. Removing someone else keeps its answers below (not covered by that ruling).
+  if (ctx.userId && !(await callerReachesApp(ctx, app))) {
+    const target = await resolveRequiredUserRef(ctx.db, userRef).catch((e: unknown) => {
+      if (e instanceof GraphQLError && e.extensions?.code === 'NOT_FOUND') return null;
+      throw e;
+    });
+    if (target === ctx.userId) throw refArgNotFoundError('app', appRef);
+  }
   // #6602: `leaveApp` passes its own fixed refusal, so the locked re-check answers a grant lost after the first check
   // with the same sentence as the first check; every other door keeps the member-removal text.
   const forbidRemove = refusal ?? (() =>
@@ -401,6 +412,30 @@ async function findExistingDependencyApp(db: Context['db'], organizationId: stri
     where: { organizationId, appAgents: { some: { agentId } }, deletedAt: null },
     select: { id: true },
   });
+}
+
+/**
+ * cor:api:140:02 r10 (QAAR A; "reaches" for the joiner, Proposed, cor:api:140:02): whether `joinApp` may answer this caller about
+ * the App at all. They reach it as `updateApp` reads reach, they may read it, or the App admits their self-join today: live, not uninstalled, its
+ * owner (organization or person) live, and the self-join decision `joinApp` makes (`resolveSelfJoinRole`). Nothing here admits a
+ * join: `joinApp` still decides it under the anchors. Reads only.
+ */
+async function joinerReachesApp(ctx: Context, appId: string): Promise<boolean> {
+  const app = await ctx.db.app.findUnique({
+    where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
+  });
+  if (!app || app.deletedAt) return false;
+  // A caller who may read the App already knows it exists (the `App.selfJoin` read answers them, #4490).
+  if ((await callerReachesApp(ctx, app)) || (await canReadApp(ctx, app))) return true;
+  if (app.uninstalledAt) return false;
+  if (!(await appOwnerLive(ctx.db, app))) return false;
+  try {
+    await resolveSelfJoinRole(ctx.db, app.id);
+    return true;
+  } catch (e) {
+    if (e instanceof SelfJoinNotAllowedError) return false;
+    throw e;
+  }
 }
 
 /**
@@ -791,8 +826,12 @@ export const appMutations = {
           },
           include: APP_INCLUDE,
         });
-          // #8876 (#6382 W3): the App's row install makes its default Worker, in this transaction (derived installs: W5).
+          // #8876 (#6382 W3): the App's row install makes its default Worker, in this transaction.
           await reconcileInstallWorkers(tx, { appId: app.id, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          // #8878 (W5): and each Agent it imports is installed here by derivation, so it has its Worker too.
+          for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [app.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+            await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          }
           // #2553: the App's reserved project AT0, in the transaction that creates the App.
           await ensureProjectZero(tx, app.id, { userId: app.ownerUserId ?? ctx.userId ?? null });
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
@@ -965,8 +1004,11 @@ export const appMutations = {
                   },
                 },
               });
-              // #8876 (#6382 W3): the dependency App's row install makes its default Worker too.
+              // #8876 (#6382 W3): the dependency App's row install makes its default Worker too, and (#8878) one for each Agent it imports.
               await reconcileInstallWorkers(tx, { appId: cascaded.id, agentId: imp.importedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              for (const pair of [...(await importedPairsOfParent(tx, imp.importedAgentId, [cascaded.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+                await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              }
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
               // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
@@ -1575,6 +1617,10 @@ export const appMutations = {
       let resolvedAppId: string;
       try {
         ({ id: resolvedAppId } = await resolveAppRef(ctx.db, appRef));
+        // cor:api:140:02 r10 (QAAR A): judged on the App first, before any anchor or lifecycle answer. The joiner reaches it
+        // when they reach it as `updateApp` reads reach, or when the App admits their self-join today (no wider: the same
+        // decision `joinApp` makes below); anyone else gets the answer a ref that names no App gets.
+        if (!(await joinerReachesApp(ctx, resolvedAppId))) throw new AppNotFoundError(appRef);
         // #1573: self-service membership is an authority write. Hold the App
         // and its owner (org or user) shared, alongside the joining user the
         // helper adds, so removeAppMember / deleteApp / uninstall (exclusive on

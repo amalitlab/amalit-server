@@ -42,12 +42,21 @@ async function makeSide(label: string, properties: unknown): Promise<Side> {
   return { app, channel, anne: await w('Anne'), rook: await w('Rook'), ada: await w('Ada') };
 }
 
+/**
+ * #9119: this file's hook and tests have 30 s, not vitest's 10 s and 5 s. It runs `cleanDb` before each of its three tests, which
+ * takes about 0.1 s on an idle host and, on a CI runner shared by the shard's parallel workers, the same tests take 5 to 8 times as long
+ * as here; on amalit-server#9114's c2eba295 (job 161445638321, shard 11) one `cleanDb` ran past 10 s with no statement over 2 s, no lock
+ * wait and no quiescence warning in the Postgres log of that window (a stalled runner, not a slow statement; the cause is in the PR).
+ * The file makes no large fixture, so there is no fixture to roll back (findings:large-node-fixture-delete-lands-on-next-hook).
+ */
+const LOADED_RUNNER_MS = 30_000;
+
 beforeEach(async () => {
   await cleanDb(db);
   const n = Math.floor(Math.random() * 1_000_000);
   admin = await db.user.create({ data: { githubId: 600_000 + n, githubUsername: `pr-admin-${n}`, roles: ['READER'] }, select: { id: true } });
   A = await makeSide('a', { stallProbe: true });
-});
+}, LOADED_RUNNER_MS);
 
 /** A started ordinary task (under an umbrella project) of `w`, started `startedAgo` minutes ago, its worker last active then. */
 async function stalledWork(side: Side, w: { id: string }, startedAgo: number, base = Date.now()) {
@@ -77,7 +86,7 @@ describe('#6057 a stalled worker is announced nowhere in the team chat', () => {
     const wakes = await pendingTaskWakes(db, [A.ada.id, A.anne.id], now);
     expect((wakes.get(A.ada.id) ?? []).filter((w) => w.taskId === t.id)).toMatchObject([{ event: 'ALARM', chainIndex: 0 }]);
     expect((wakes.get(A.anne.id) ?? []).filter((w) => w.event === 'ALARM')).toEqual([]);
-  });
+  }, LOADED_RUNNER_MS);
 
   it('any Amalit call by the worker still clears its mark, and nobody else\'s (cor:agt:060:11)', async () => {
     for (const w of [A.anne, A.rook]) {
@@ -90,5 +99,5 @@ describe('#6057 a stalled worker is announced nowhere in the team chat', () => {
     expect(await stalledRow(A.anne)).toMatchObject({ state: 'available', reason: null });
     expect(await stalledRow(A.rook)).toMatchObject({ state: 'unavailable', reason: 'stalled' });
     expect(await platformPosts(A)).toEqual([]);
-  });
+  }, LOADED_RUNNER_MS);
 });
