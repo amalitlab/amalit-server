@@ -5,6 +5,8 @@ import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { ENGINE_KEYS, engineState, readTurnNames } from '../../../lib/chatRootEngineState.js';
 import { channelOfChatRoot, openChatChannel, seatedWorkerId } from '../../../lib/chatChannel.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
+import { canonicalChatAgent } from '../../../lib/auth/canonicalChatAgent.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { assertAuthoring, attestedAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
@@ -34,7 +36,6 @@ import {
   withChatRootLock,
   type ChatTxRunner,
 } from '../../../lib/chatRoot.js';
-import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
 import {
@@ -666,6 +667,7 @@ export const chatMutations = {
         // never lands in it. Refused through the same null as any unreadable target, so nothing is disclosed.
         // (#3301 moved this check below the branch chain so every branch shares it.)
       } else if (ctx.userId) {
+        {
         // #5380 (cor:cht:010:02): createMemoryInApp stamps the Agent on a person's private memory too (#5183), and a
         // private memory is never a chat home (validateChatScopeInvariants refuses it at the first send), so the lookup
         // never selects one: with no other row it takes the no-home path below. Personal first, then any other stamped
@@ -673,18 +675,23 @@ export const chatMutations = {
         // never depends on row order.
         // #5394: only a home of the identified App is reused. Another App's home, and the no-App knowledge home the
         // retired manager route wrote (app_id null), are never picked.
-        // The first pick is the caller's own personal home in the identified App: it keys on the owner (`userId`).
-        const userHomeWhere = { userMemoryOfAgentId: resolvedAgentId, appId: chatAppId, deletedAt: null };
-        const userHomeOrder = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
+        // internal#5: the home is the member's canonical holding in the identified App (one per App and user); a
+        // retained per-Agent home is never adopted (below), the offline split makes it one.
         const existing =
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: 'personal', userId: ctx.userId }, select: { id: true }, orderBy: userHomeOrder }) ??
-          // hadron-internal#272: never a `knowledge` holding. Its creator reads it only when it has no App (hadron-internal#141,
-          // cor:cht:010:02), and this pick is made under an identified App (appId above), so a knowledge row here is one the creator cannot
-          // read: a start would write its chat into a memory its caller is then refused. With no other row the start provisions the home below.
-          // The second pick takes no `group`, `personal` or `private` row (a group is read through its members; the owner's pick is
-          // above). What is left is the session memory the caller created and an Agent's system memory, which the #3301 check
-          // below still refuses.
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, createdBy: ctx.userId, class: { notIn: ['personal', 'private', 'knowledge', 'group'] } }, select: { id: true }, orderBy: userHomeOrder });
+          await ctx.db.memory.findFirst({
+            where: { appId: chatAppId, userId: ctx.userId, appMemberHolding: true, deletedAt: null }, select: { id: true },
+          }) ??
+          // Held unchanged (QAIR, main's pick): the session memory the caller created for this Agent in the identified App.
+          // It takes no `personal`, `private`, `knowledge` or `group` row (a group is read through its members; a personal
+          // or private one is the holding's or another's), so what is left is that session memory and an Agent's system
+          // memory, which the #3301 check below still refuses. Only when the caller has no holding yet.
+          await ctx.db.memory.findFirst({
+            where: {
+              userMemoryOfAgentId: resolvedAgentId, appId: chatAppId, deletedAt: null, createdBy: ctx.userId,
+              class: { notIn: ['personal', 'private', 'knowledge', 'group'] }, appMemberHolding: false,
+            },
+            select: { id: true }, orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+          });
         if (existing) {
           targetMemoryId = existing.id;
         } else {
@@ -704,45 +711,24 @@ export const chatMutations = {
             && await personalOrgAgentServeAllowed(ctx.db, app, resolvedAgentId, ctx.userId);
           if (!app || !usable) throw new AgentNotFoundError(agentRef);
           prospectiveAppId = app.id;
+          // An unmarked App-scoped legacy home refuses provisioning until the offline split has run (internal#5): read-only,
+          // after the gate above, so a caller who may not use the App still sees an unknown Agent, and before any write.
+          if (await ctx.db.memory.findFirst({ where: {
+            appMemberHolding: false, userId: ctx.userId, userMemoryOfAgentId: { not: null }, appId: { not: null },
+            class: { in: ['personal', 'private'] }, deletedAt: null,
+          }, select: { id: true } })) {
+            throw new GraphQLError('The member holding requires an operator-reviewed split before use.', { extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+          }
           const homeUserId = ctx.userId;
           // #4039/#4046: writes remain deferred until admission and entry selection pass.
           ensureTarget = async (client) => {
             if (!agent.organizationId) {
               throw new GraphQLError('Lazy per-user memory provisioning is not supported for a user-owned Agent yet.', { extensions: { code: 'BAD_USER_INPUT' } });
             }
-            const org = await client.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
-            });
-            const opaqueId = generateId();
-            const agentSlug = agentSlugFromUrn(agent.urn);
-            // #697 Stage 3: flat single-atom v2 urn (`<org>:<opaqueId>`). The
-            // per-user `app-user` scope lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path. Fresh opaque id ⇒ no
-            // collision, stored unaliased.
-            const memoryUrn = await mintMemoryUrnV2(client, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlug,
-            });
-
-            const created = await client.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `${agent.name} — ${homeUserId}`,
-                // 005-agent-subscription: personal-class memory; userId owner-pivot is required by the bidirectional
-                // CHECK constraint (class IN (personal,private) ⇔ userId NOT NULL). 035-visibility-enum-cleanup: a
-                // personal memory has NULL visibility (class-driven privacy).
-                userId: homeUserId,
-                class: 'personal',
-                visibility: null,
-                userMemoryOfAgentId: resolvedAgentId,
-                appId: app.id,
-                createdBy: homeUserId,
-              },
-            });
-            return created.id;
+            // The canonical holding (internal#5), found or created under its locks; it refuses a legacy home again here.
+            return (await findOrCreateAppMemberHolding(client, { appId: app.id, userId: homeUserId, agentId: resolvedAgentId })).id;
           };
+        }
         }
       } else {
         // #5394: a userless principal outside a session has no chat home. (The legacy "first writable attached memory"
@@ -1116,8 +1102,11 @@ export const chatMutations = {
             // private, app for shared); data.scope is the denormalization
             // that lets chat-list endpoints surface the tier without joining
             // Memory.class per row (data-model.md §2).
+            const targetHolding = await tx.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { appId: true } });
             const initialChatData: Record<string, unknown> = {
               ...(startAiConfigChoice ? { aiConfigChoice: startAiConfigChoice } : {}),
+              appId: targetHolding.appId,
+              agentId: resolvedAgentId,
               scope: chatScope,
               conversationName: convName,
               stageName: firstStage,
@@ -1302,8 +1291,9 @@ export const chatMutations = {
       // has an explicit scope and the legacy path falls cold.
       const chatScopeCheckMemory = await ctx.db.memory.findUniqueOrThrow({
         where: { id: chatNode.memoryId },
-        select: { class: true },
+        select: { class: true, appMemberHolding: true, appId: true },
       });
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData, chatNode.id);
       validateChatScopeInvariants({
         scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,
@@ -1325,7 +1315,10 @@ export const chatMutations = {
         : await normalizeChatAiConfigChoice(ctx.db, memory.appId ?? null, aiConfigChoice).catch(rethrowAiConfigTyped);
       // #4076: one shared lookup (resolve, deleted = none, licence). Personal/legacy turns already refused a
       // deleted Agent through the serve gate before any write (#3654); keep that refusal. App-class chats retain their empty result.
-      const { agent, deletedAgentId } = await resolveChatHomeAgent(ctx.db, memory, undefined, chatNode.id);
+      // An App member holding names no Agent pointer: its Agent is the chat's own, judged against the App's install.
+      const { agent, deletedAgentId } = memory.appMemberHolding
+        ? { agent: await canonicalChatAgent(ctx.db, memory, chatData, chatNode.id), deletedAgentId: null }
+        : await resolveChatHomeAgent(ctx.db, memory, undefined, chatNode.id);
       if (memory.class !== 'app' && deletedAgentId) throw new AgentNotFoundError(deletedAgentId);
       // #4070: an App-less home the caller can no longer reach is refused here, before the pinned revision is read.
       await refuseUnreachableChatHomeAgent(ctx.db, memory, agent, ctx);
@@ -1848,8 +1841,9 @@ export const chatMutations = {
       // belongs here.
       const chatScopeCheckMemory = await ctx.db.memory.findUniqueOrThrow({
         where: { id: chatNode.memoryId },
-        select: { class: true },
+        select: { class: true, appMemberHolding: true, appId: true },
       });
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData, chatNode.id);
       validateChatScopeInvariants({
         scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,

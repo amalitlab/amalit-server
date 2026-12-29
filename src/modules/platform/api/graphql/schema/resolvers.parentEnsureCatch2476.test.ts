@@ -90,7 +90,7 @@ async function seedParent(loc: string) {
     // Seed the parent in the actual start target, not in the Agent's definition.
     const home = await db.memory.create({ data: {
       name: 'Parent fixture home', urn: `parent2476-${generateId()}:home`, class: 'personal',
-      userId: admin.id, ownerUserId: admin.id, userMemoryOfAgentId: agentId, createdBy: admin.id, appId,
+      userId: admin.id, ownerUserId: admin.id, userMemoryOfAgentId: agentId, createdBy: admin.id, appId, appMemberHolding: true,
     } });
     memoryId = home.id;
   }

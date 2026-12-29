@@ -2,6 +2,7 @@ import { isUndeletableSystemMemory, requireMemoryDeleteAccess, undeletableSystem
 import {
   askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
 } from '../../../lib/memoryChangeHooks.js';
+import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../lib/appMemberHolding.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -2176,6 +2177,12 @@ export const memoryMutations = {
         // inheriting Prisma's five-second default. This is not a node limit
         // or an end-to-end latency guarantee (completion runs after commit).
         const rootedUnderUser = await ctx.db.$transaction(async (tx) => {
+          // Same user then pair fence as first-use provisioning and offline
+          // split: exactly one canonical result may claim this owner/App.
+          await lockAppMemberHoldingUser(tx, user.id);
+          await lockAppMemberHolding(tx, ctx.appId!, user.id);
+          const canonical=await tx.memory.findFirst({where:{appId:ctx.appId,userId:user.id,appMemberHolding:true,deletedAt:null},select:{id:true}});
+          if(canonical)throw new GraphQLError('The member already has a canonical holding.',{extensions:{code:'APP_MEMBER_HOLDING_EXISTS'}});
           // #5671: the user row first (the handle rename locks the user, then its memories). Held to commit, so the
           // handle the URN is minted under cannot be renamed, nor the user deleted, underneath the claim.
           const [owner] = await tx.$queryRaw<Array<{ handle: string; principal_id: string | null }>>`
@@ -2283,6 +2290,7 @@ export const memoryMutations = {
             UPDATE memories SET urn = ${newUrn}, created_by = ${user.id},
               anonymous_expires_at = NULL, is_encrypted = true,
               key_verifier = ${makeKeyVerifier(key)}, class = 'private', user_id = ${user.id},
+              app_member_holding = true,
               updated_by = ${ctx.appId}, updated_at = (clock_timestamp() AT TIME ZONE 'UTC')
             WHERE id = ${resolvedMemoryId} AND is_encrypted = false AND key_verifier IS NULL
               AND urn = ${memory.urn} AND user_id IS NULL
