@@ -125,12 +125,20 @@ describe('#9350 soft-deleted nodes stay on the retired old memory', () => {
     expect((await db.nodeRevision.findUniqueOrThrow({ where: { id: rev.id } })).memoryId).toBe(source);
   });
 
-  it('a file used only by a deleted node goes with the creating App and does not block', async () => {
+  it('a file used only by a deleted node still needs a disposition (a deleted attachment must not surface in a live memory)', async () => {
     const asset = await db.asset.create({ data: { memoryId: source, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
     await db.node.update({ where: { id: delNote }, data: { data: { asset: { id: asset.id } } } });
     const p = await preview();
+    expect(p.manifest.blockers).toContainEqual({ code: 'ASSET_REFERENCE_DISPOSITION_REQUIRED', ids: [asset.id] });
+  });
+
+  it('a file used by a live node and a deleted node goes with the live node\'s App and does not block', async () => {
+    const asset = await db.asset.create({ data: { memoryId: source, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    await db.node.update({ where: { id: delNote }, data: { data: { asset: { id: asset.id } } } });
+    await db.node.update({ where: { id: liveChild }, data: { data: { asset: { id: asset.id } } } });
+    const p = await preview();
     expect(p.manifest.blockers).toEqual([]);
-    expect(p.manifest.assets).toEqual([{ sourceMemoryId: source, assetId: asset.id, appId: a }]);
+    expect(p.manifest.assets).toEqual([{ sourceMemoryId: source, assetId: asset.id, appId: b }]);
   });
 
   it('a person with no deleted node previews and applies as before, with an empty list', async () => {

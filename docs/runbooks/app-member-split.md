@@ -190,10 +190,11 @@ caller read another tenant's data.
   the chat it sat in): read it with the owner. A deleted chat root needs no proof entry unless
   a live node sits under it. A deleted node's revisions, and an edge between two deleted
   nodes, stay with it; an edge between a live and a deleted node still needs a disposition
-  (`EDGE_ENDPOINT_DISPOSITION_REQUIRED`). A file used only by a deleted node goes with the
-  creating App. What changes for a person: a deleted node can no longer be restored into
-  their new memory; an operator can still read it on the retired memory until retention
-  purges it. The check at the end of the apply (`SPLIT_INCOMPLETE`) counts live nodes only.
+  (`EDGE_ENDPOINT_DISPOSITION_REQUIRED`). A file used only by deleted nodes still
+  needs a disposition (`ASSET_REFERENCE_DISPOSITION_REQUIRED`): a deleted attachment must not
+  surface in a live memory. What changes for a person: a deleted node can no longer be restored into
+  their new memory; an operator can still read it on the retired, soft-deleted memory, where it stays (no job
+  purges a retired memory's nodes today). The check at the end of the apply (`SPLIT_INCOMPLETE`) counts live nodes only.
 - **Tombstones and retention.** The original shared asset row becomes a non-public
   tombstone, and a soft-deleted source asset blocks the group with
   `DELETED_ASSET_DISPOSITION_REQUIRED` until the asset janitor purges it (24 hours

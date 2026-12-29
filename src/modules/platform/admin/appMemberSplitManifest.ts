@@ -150,7 +150,10 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       else block('REVISION_NODE_DISPOSITION_REQUIRED',[r.id]);
     }
     for(const a of i.assets){
-      const apps=[...new Set(a.referenceNodeIds.filter(id=>!deletedIds.has(id)).map(id=>byNode.get(id)))];
+      const liveRefs=a.referenceNodeIds.filter(id=>!deletedIds.has(id));
+      // A file only deleted nodes use must not surface in a live memory: it keeps needing a disposition.
+      if(a.referenceNodeIds.length && !liveRefs.length)block('ASSET_REFERENCE_DISPOSITION_REQUIRED',[a.id]);
+      const apps=[...new Set(liveRefs.map(id=>byNode.get(id)))];
       if(apps.includes(undefined))block('ASSET_REFERENCE_DISPOSITION_REQUIRED',[a.id]);
       if(apps.length>1){
         for(const appId of apps)if(appId)m.assetCopies.push({sourceMemoryId,sourceAssetId:a.id,appId,destinationAssetId:splitProofHash({kind:'member-split-asset',sourceMemoryId,assetId:a.id,appId}).slice(0,32)});
