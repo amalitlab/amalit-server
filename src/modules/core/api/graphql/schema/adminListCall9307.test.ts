@@ -11,7 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
 import { memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from './resolvers.helpers.js';
 
 let adminId: string;
 /** What the admin branch builds for a person: the exclusion, or the member arm of an App they belong to (#8991). */
