@@ -50,7 +50,7 @@ const refusal = async (input: Parameters<typeof applyMemberSplitGroup>[1], targe
 };
 
 /** A client whose transactions hand `hook` every `$executeRawUnsafe` and `$queryRaw`, so a test can raise a driver error from one statement. */
-function client(hook: (kind: 'lock' | 'later', run: () => Promise<unknown>) => Promise<unknown>) {
+function client(hook: (kind: 'lock' | 'later' | 'run', run: () => Promise<unknown>) => Promise<unknown>) {
   let locked = false;
   return {
     $transaction: (cb: (tx: any) => Promise<unknown>, opts?: unknown) =>
@@ -64,6 +64,7 @@ function client(hook: (kind: 'lock' | 'later', run: () => Promise<unknown>) => P
             };
           }
           if (p === '$queryRaw') return (...args: unknown[]) => (locked ? hook('later', () => t.$queryRaw(...args)) : t.$queryRaw(...args));
+          if (p === 'appMemberSplitRun' && locked) return { findUnique: (...args: unknown[]) => hook('run', () => v.findUnique(...args)) };
           return typeof v === 'function' ? v.bind(t) : v;
         },
       })), opts),
@@ -119,6 +120,13 @@ describe('#9361 the split apply answers SPLIT_TABLES_BUSY when a writer holds a 
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     const later = driverError('55P03', 'meta');
     const c = client((kind, run) => (kind === 'lock' ? run() : Promise.reject(later)));
+    expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(later);
+  });
+
+  it('does not map a 55P03 raised by the statement right after the lock either (the completed-run read)', async () => {
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    const later = driverError('55P03', 'code');
+    const c = client((kind, run) => (kind === 'run' ? Promise.reject(later) : run()));
     expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(later);
   });
 
