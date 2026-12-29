@@ -292,14 +292,19 @@ describe('items 2 and 3: taking the permission back', () => {
   it('ends the session of an already revoked credential, and leaves a session that had ended before as it was', async () => {
     const a = await launched(kit);
     const b = await launched(ada);
+    // Both sessions were started under the one permission: the withdrawal below reaches B's through the same consent as A's.
+    expect(b.consentId).toBe(a.consentId);
     // A's credential was revoked for another reason; its session is still open.
     await db.$executeRaw`UPDATE worker_session_credentials SET revoked_at = now(), revoked_reason = 'hold-changed' WHERE session_id = ${a.sessionId}`;
+    const openBefore = await db.session.findUniqueOrThrow({ where: { id: a.sessionId } });
+    expect(openBefore.endedAt).toBeNull();
     // B's session ended on its own before the withdrawal.
     await db.$executeRaw`UPDATE sessions SET ended_at = now() - interval '1 hour', end_reason = 'ended' WHERE id = ${b.sessionId}`;
     const before = await db.session.findUniqueOrThrow({ where: { id: b.sessionId } });
     expect((await withdraw(holderKey, a.consentId)).json.errors).toBeUndefined();
     const ended = await db.session.findUniqueOrThrow({ where: { id: a.sessionId } });
     expect(ended.endedAt).not.toBeNull();
+    expect(ended.endReason).toBe('ended'); // the withdrawal's own stamp on a session it ends
     // The credential's earlier reason stands (a revocation is written once).
     expect((await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: a.sessionId } })).revokedReason).toBe('hold-changed');
     const after = await db.session.findUniqueOrThrow({ where: { id: b.sessionId } });
@@ -632,8 +637,19 @@ describe('the anonymous door (#9019 item 10)', () => {
   });
 });
 
-/** See `code` in the item 11 guard. */
-function stripComments(text: string): string {
+/**
+ * `text` as code for the item 11 guard: line and block comments blanked (newlines kept, so line numbers hold), so prose that
+ * says "redeemed" is not a use. String-aware: a `//` or `/*` inside a '…', "…" or `…` literal (a URL, a glob) opens no
+ * comment. Regex-aware: a `/` where an expression may start opens a regex literal, so a `//` or a backtick inside one opens
+ * neither a comment nor a template. With `blankLiterals`, the inside of every string, template and regex is also blanked (same
+ * length, newlines kept), so brace matching over the result is not thrown by a `{` or `}` in a literal. Not a parser: a
+ * template literal's `${…}` is read as plain text, a `/` after `)` or `}` is read as division, and an unterminated quote ends
+ * at its line.
+ */
+function stripComments(text: string, blankLiterals = false): string {
+  const REGEX_AFTER = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '<', '>', '~', '^']);
+  const KEYWORDS_BEFORE_REGEX = /(?:^|[^\w$.])(?:return|typeof|case|do|else|in|of|void|delete|throw|new|instanceof|yield|await)$/;
+  const blank = (t: string) => (blankLiterals ? t.replace(/[^\n]/g, ' ') : t);
   let out = '';
   for (let i = 0; i < text.length;) {
     const c = text[i], next = text[i + 1];
@@ -647,8 +663,22 @@ function stripComments(text: string): string {
     } else if (c === '\'' || c === '"' || c === '`') {
       let j = i + 1;
       while (j < text.length && text[j] !== c && (c === '`' || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
-      out += text.slice(i, j + 1);
+      out += c + blank(text.slice(i + 1, j)) + (text[j] === c ? c : '');
       i = j + 1;
+    } else if (c === '/') {
+      const before = out.trimEnd();
+      const prev = before.slice(-1);
+      if (REGEX_AFTER.has(prev) || KEYWORDS_BEFORE_REGEX.test(before)) {
+        let j = i + 1, inClass = false;
+        while (j < text.length && text[j] !== '\n' && (inClass || text[j] !== '/')) {
+          if (text[j] === '\\') j++;
+          else if (text[j] === '[') inClass = true;
+          else if (text[j] === ']') inClass = false;
+          j++;
+        }
+        out += '/' + blank(text.slice(i + 1, j)) + (text[j] === '/' ? '/' : '');
+        i = j + 1;
+      } else { out += c; i++; }
     } else { out += c; i++; }
   }
   return out;
@@ -660,20 +690,15 @@ describe('only redeemLaunchGrant passes `redeemed` to startSession (#9019 item 1
     if (e.isDirectory()) return e.name === 'generated' || e.name === 'node_modules' ? [] : files(join(dir, e.name));
     return /\.ts$/.test(e.name) && !/\.(test|d)\.ts$/.test(e.name) ? [join(dir, e.name)] : [];
   });
-  /**
-   * Code only: line and block comments blanked (newlines kept, so line numbers hold), so prose that says "redeemed" is not a
-   * use. String-aware: a `//` or `/*` inside a '…', "…" or `…` literal (a URL, a glob) opens no comment. Not a parser: a
-   * template literal's `${…}` and a regex literal are read as plain text, and an unterminated quote ends at its line.
-   */
-  const code = stripComments;
-  /** The text of the block that opens at the first `{` after `from`, by brace matching. */
+  /** The text of the block that opens at the first `{` after `from`, by brace matching (braces in a string, template or regex literal do not count). */
   const block = (text: string, from: number): string => {
+    const masked = stripComments(text, true);
     let depth = 0;
-    const open = text.indexOf('{', from);
+    const open = masked.indexOf('{', from);
     if (open < 0) throw new Error('no block opens after the given index');
-    for (let i = open; i < text.length; i++) {
-      if (text[i] === '{') depth++;
-      else if (text[i] === '}' && --depth === 0) return text.slice(from, i + 1);
+    for (let i = open; i < masked.length; i++) {
+      if (masked[i] === '{') depth++;
+      else if (masked[i] === '}' && --depth === 0) return text.slice(from, i + 1);
     }
     throw new Error('unbalanced braces');
   };
@@ -683,12 +708,12 @@ describe('only redeemLaunchGrant passes `redeemed` to startSession (#9019 item 1
     const use = /[{,]\s*(?:redeemed|'redeemed'|"redeemed")\s*(?::|(?=[,}]))/g;
     const hits: string[] = [];
     for (const file of files(root)) {
-      const text = code(readFileSync(file, 'utf8'));
+      const text = stripComments(readFileSync(file, 'utf8'));
       for (const m of text.matchAll(use)) hits.push(`${relative(root, file)}@${text.slice(0, m.index!).split('\n').length}`);
     }
     // The resolver's own destructuring of its argument (`{ input: given, agentBindGate, redeemed }`) is the one other shape.
     const resolver = 'modules/platform/api/graphql/schema/resolvers.mutation.session.ts';
-    const source = code(readFileSync(join(root, resolver), 'utf8'));
+    const source = stripComments(readFileSync(join(root, resolver), 'utf8'));
     const start = source.indexOf('redeemLaunchGrant: async');
     expect(start).toBeGreaterThan(0);
     const bodyStart = source.indexOf('=> {', start);
@@ -717,6 +742,30 @@ describe('only redeemLaunchGrant passes `redeemed` to startSession (#9019 item 1
     expect(line('a /* { redeemed: 1 }\n */ b').split('\n')).toHaveLength(2);
   });
 
+  it('the comment stripper reads a regex literal as one: a `//` or a backtick inside it opens no comment and no template', () => {
+    // `/\/\//` ends in `//`: read as text it would blank the rest of the line, and the use with it.
+    expect(stripComments('const re = /\\/\\//; call({ redeemed: 1 });')).toContain('redeemed');
+    expect(stripComments('const re = /[//]/; call({ redeemed: 1 });')).toContain('redeemed');
+    // A backtick in a regex opens no template, so the comment after it is still a comment (a template would have swallowed it as text).
+    expect(stripComments('const re = /`/; // { redeemed: 1 }\nconst t = `x`;')).not.toContain('redeemed');
+    expect(stripComments('if (/`/.test(s)) { go(); } // { redeemed }\nconst t = `y`;')).not.toContain('redeemed');
+    // A division is not a regex: the `//` after the operand is a comment, and `a / b / c` stays.
+    expect(stripComments('const q = a / b / c; // { redeemed }')).toBe('const q = a / b / c; ');
+    // A lone division before a string holding `/`: read as a regex it would run to that quote's slash and hide the comment's start.
+    expect(stripComments('const d = a / b; const s = "/"; // { redeemed }')).not.toContain('redeemed');
+    expect(stripComments('return /x\\//.test(s); // { redeemed }')).not.toContain('redeemed');
+    // After a keyword a `/` opens a regex too: the backtick inside it must open no template, or the comment after it is swallowed as text.
+    expect(stripComments('return /`/.test(s); // { redeemed }\nconst t = `x`;')).not.toContain('redeemed');
+  });
+
+  it('block() is not thrown by a brace inside a string, template or regex literal', () => {
+    const open = 'const f = () => ';
+    for (const literal of ['"}"', "'{'", '`}`', '/}/', '/[{]/', '`${"}"}`']) {
+      const text = `${open}{ const x = ${literal}; return 1; }\nconst after = { redeemed: 1 };`;
+      expect(block(text, 0), literal).toBe(`${open}{ const x = ${literal}; return 1; }`);
+    }
+  });
+
   it('is not in the SDL, and a client that sends it in the input is refused before any resolver', async () => {
     const sdl = readFileSync(join(root, 'composition/api/graphql/schema/typeDefs.ts'), 'utf8');
     expect(sdl).not.toMatch(/\bredeemed\s*[:(]/);
@@ -730,9 +779,13 @@ describe('only redeemLaunchGrant passes `redeemed` to startSession (#9019 item 1
     expect(res.json.data?.startSession ?? null).toBeNull();
     expect(await db.session.count()).toBe(0);
     // Control: the same input without it is not refused as bad input.
+    const controlId = generateId();
     const control = await gql(holderToken, 'mutation($input: SessionInput!) { startSession(input: $input) { id } }', {
-      input: { id: generateId(), tool: 'vitest' },
+      input: { id: controlId, tool: 'vitest' },
     });
     expect(codeOf(control)).not.toBe('BAD_USER_INPUT');
+    // ...and it succeeded: the control is a start that works, not another refusal that merely has a different code.
+    expect(control.json.errors, JSON.stringify(control.json.errors)).toBeUndefined();
+    expect(control.json.data.startSession.id).toBe(controlId);
   });
 });
