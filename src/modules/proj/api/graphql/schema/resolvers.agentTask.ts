@@ -4020,8 +4020,9 @@ export async function logStalledHorizon(db: Context['db'], appId: string): Promi
   const startedAt = now;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    // #9320: the age is double precision, not int4 (an int4 holds 24.8 days of ms and fails 22003 past it); not bigint,
-    // which Prisma returns as a BigInt that JSON.stringify throws on. heldBack stays an int.
+    // #9320: the age is double precision, not int4: an int4 holds 24.8 days of milliseconds and fails with 22003
+    // past that. It is not bigint either, because Prisma returns a BigInt and JSON.stringify throws on one.
+    // heldBack stays an int.
     const [row] = await Promise.race([
       db.$queryRaw<{ heldBack: number; oldestAgeMs: number | null }[]>`
         SELECT count(*)::int AS "heldBack",
