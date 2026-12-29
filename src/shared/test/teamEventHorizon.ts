@@ -183,8 +183,9 @@ export function embedsEventHorizon(values: readonly unknown[]): boolean {
  * not wrapped. Every other statement passes through untouched, and the checked read's own statements use `base`.
  * `via` is the client the statement itself runs on when that is not `base`: a transaction client of the same database. The repeat then
  * runs inside that interactive transaction, whose Prisma timeout is 5 s by default, so the repeat's own budget is
- * {@link VIA_CLIENT_REPEAT_BUDGET_MS} (4 s), not the 20 s of a settle: it fails as `checkedTeamEventRead` does when it runs out, before
- * the transaction does. Test-side only: the product statement is unchanged.
+ * {@link VIA_CLIENT_REPEAT_BUDGET_MS} (4 s), not the 20 s of a settle. It bounds the whole checked read (its waits for the horizon and its
+ * repeats), counted from the statement's start, not from the transaction's: it fails as `checkedTeamEventRead` does when it runs out, and
+ * a transaction that was already old at the statement can still time out first. Test-side only: the product statement is unchanged.
  */
 export function raceCheckedHorizonDb<T extends Pick<PrismaClient, '$queryRaw'>>(base: T, settledAt: () => string | undefined): T;
 export function raceCheckedHorizonDb<T extends Pick<PrismaClient, '$queryRaw'>>(
