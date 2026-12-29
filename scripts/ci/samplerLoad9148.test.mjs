@@ -151,7 +151,7 @@ function surroundingProblems(workflow, jobNames) {
     if (has(def, 'defaults')) problems.push(`${job}: the job has defaults`);
     if (canonical(def.env) !== canonical(EXPECTED_JOBS[job].env)) problems.push(`${job}: the job env changed`);
     for (const [i, st] of (def.steps ?? []).entries()) {
-      if (typeof st.run === 'string' && /GITHUB_(ENV|PATH)/.test(st.run)) problems.push(`${job}: step ${i + 1} writes GITHUB_ENV or GITHUB_PATH`);
+      if (typeof st?.run === 'string' && /GITHUB_(ENV|PATH)/.test(st.run)) problems.push(`${job}: step ${i + 1} writes GITHUB_ENV or GITHUB_PATH`);
     }
   }
   return problems;
@@ -229,24 +229,41 @@ test('the unchanged step passes the same check the mutations fail, and an unknow
   expect(stepKeyProblems('constructor', {}).join('\n')).toMatch(/no expected keys for this job/);
 });
 
-const withJob = (job, change) => ({ ...wf, jobs: { ...wf.jobs, [job]: change(wf.jobs[job]) } });
+const withJob = (job, change) => {
+  if (!has(wf.jobs, job)) throw new Error(`withJob: the workflow has no job "${job}"`);
+  return { ...wf, jobs: { ...wf.jobs, [job]: change(wf.jobs[job]) } };
+};
 const SURROUNDING_MUTATIONS = {
   'defaults.run.shell on the workflow': [() => ({ ...wf, defaults: { run: { shell: 'bash -x {0}' } } }), /the workflow has defaults/],
   'a null defaults on the workflow': [() => ({ ...wf, defaults: null }), /the workflow has defaults/],
   'env on the workflow (BASH_ENV)': [() => ({ ...wf, env: { BASH_ENV: '/tmp/x' } }), /the workflow has env/],
-  'defaults.run.shell on the job': [(job) => withJob(job, (d) => ({ ...d, defaults: { run: { shell: 'bash -x {0}' } } })), /the job has defaults/],
-  'SHELLOPTS in the job env': [(job) => withJob(job, (d) => ({ ...d, env: { ...d.env, SHELLOPTS: 'xtrace' } })), /the job env changed/],
-  'a removed job env entry': [(job) => withJob(job, (d) => ({ ...d, env: without(d.env, 'AMALIT_TEST_SLOW') })), /the job env changed/],
+  'defaults.run.shell on the job': [(job) => withJob(job, (d) => ({ ...d, defaults: { run: { shell: 'bash -x {0}' } } })), /the job has defaults/, true],
+  'SHELLOPTS in the job env': [(job) => withJob(job, (d) => ({ ...d, env: { ...d.env, SHELLOPTS: 'xtrace' } })), /the job env changed/, true],
+  'a removed job env entry': [(job) => withJob(job, (d) => ({ ...d, env: without(d.env, 'AMALIT_TEST_SLOW') })), /the job env changed/, true],
   'an earlier step writing GITHUB_ENV': [
-    (job) => withJob(job, (d) => ({ ...d, steps: [{ run: 'echo "BASH_ENV=/tmp/x" >> "$GITHUB_ENV"' }, ...d.steps] })), /writes GITHUB_ENV or GITHUB_PATH/,
+    (job) => withJob(job, (d) => ({ ...d, steps: [{ run: 'echo "BASH_ENV=/tmp/x" >> "$GITHUB_ENV"' }, ...d.steps] })), /writes GITHUB_ENV or GITHUB_PATH/, true,
   ],
   'an earlier step writing GITHUB_PATH': [
-    (job) => withJob(job, (d) => ({ ...d, steps: [...d.steps, { run: 'echo /tmp/bin >> $GITHUB_PATH' }] })), /writes GITHUB_ENV or GITHUB_PATH/,
+    (job) => withJob(job, (d) => ({ ...d, steps: [...d.steps, { run: 'echo /tmp/bin >> $GITHUB_PATH' }] })), /writes GITHUB_ENV or GITHUB_PATH/, true,
   ],
 };
 test.each(Object.keys(SURROUNDING_MUTATIONS))('%s fails the surrounding check, in each sampler job', (what) => {
-  const [mutate, reason] = SURROUNDING_MUTATIONS[what];
-  for (const { job } of steps) expect(surroundingProblems(mutate(job), steps.map((s) => s.job)).join('\n'), job).toMatch(reason);
+  const [mutate, reason, jobLevel] = SURROUNDING_MUTATIONS[what];
+  for (const { job } of steps) {
+    const problems = surroundingProblems(mutate(job), steps.map((s) => s.job));
+    expect(problems.join('\n'), job).toMatch(reason);
+    // Every sampler job is judged, but only `job` was mutated: the problem must name it, not another job.
+    if (jobLevel) expect(problems.filter((p) => reason.test(p)).every((p) => p.startsWith(`${job}: `)), `${job}: ${problems.join(' | ')}`).toBe(true);
+  }
+});
+test('a null step in a sampler job is no TypeError, and the steps after it are still judged', () => {
+  const { job } = steps[0];
+  const jobs = steps.map((s) => s.job);
+  const problems = surroundingProblems(withJob(job, (d) => ({ ...d, steps: [null, { run: 'echo /tmp/bin >> $GITHUB_PATH' }, ...d.steps] })), jobs);
+  expect(problems).toEqual([`${job}: step 2 writes GITHUB_ENV or GITHUB_PATH`]);
+});
+test('withJob says which job is missing', () => {
+  expect(() => withJob('nope', (d) => d)).toThrow(/no job "nope"/);
 });
 test('the surrounding check refuses an empty or unknown job list', () => {
   expect(surroundingProblems(wf, []).join('\n')).toMatch(/no sampler job to judge/);
