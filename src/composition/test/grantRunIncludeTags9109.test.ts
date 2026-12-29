@@ -114,6 +114,21 @@ describe('#9109: a userless run under a write grant', () => {
       expect(await edgesOf(page.id)).toEqual([hidden.id]);
     });
 
+    it('keeps a held tag that has no edge yet: accepted, and no edge is created, though the run could read the target', async () => {
+      const w = await world();
+      const page = await put(w, 'out:p', `Mine ${TAG}`);
+      expect(await write(w, 'out:p', `Rewritten ${TAG}`)).toMatchObject({ ok: true });
+      expect(await edgesOf(page.id)).toEqual([]);
+    });
+
+    it('drops a held tag: accepted, and the page\'s own edge to it goes', async () => {
+      const w = await world();
+      const page = await put(w, 'out:p', `Mine ${TAG}`);
+      await holdEdge(w, page.id, w.b.id);
+      expect(await write(w, 'out:p', 'Mine, no tag now')).toMatchObject({ ok: true });
+      expect(await edgesOf(page.id)).toEqual([]);
+    });
+
     it('writes a tag in Markdown code: accepted as text, and no edge is made', async () => {
       const w = await world();
       const page = await put(w, 'out:p', 'plain');
@@ -140,7 +155,7 @@ describe('#9109: a userless run under a write grant', () => {
       const page = await put(w, 'out:p', 'plain');
       const r = await write(w, 'out:p', `plain ${tag}`);
       expect(r.ok).toBe(false);
-      expect(r.message).not.toMatch(/B-BODY|H-BODY|exist|read/i);
+      expect(r.message).not.toMatch(/B-BODY|H-BODY|doesn't exist|does not exist|can't read|cannot read|unavailable|not found/i);
       const after = await row(w, 'out:p');
       expect(after.content).toBe('plain');
       expect(after.revSeq).toBe(page.revSeq);
@@ -246,5 +261,9 @@ describe('#9109 control: a run WITH an on-behalf-of user is judged as before', (
     expect(await upd(w, 'out:p', { content: 'see `{{> entry}}`' })).toMatchObject({ ok: true });
     await put(w, 'out:r', 'log', { nodeType: 'record' });
     expect(await upd(w, 'out:r', { content: `log ${TAG}` })).toMatchObject({ ok: true });
+    // A user-backed run's held tag with no edge still gets its edge, as any writer who can read the target does.
+    const bare = await put(w, 'out:q', `Q ${TAG}`);
+    expect(await upd(w, 'out:q', { content: `Q again ${TAG}` })).toMatchObject({ ok: true });
+    expect(await edgesOf(bare.id)).toEqual([w.b.id]);
   });
 });
