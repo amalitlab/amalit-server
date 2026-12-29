@@ -94,7 +94,7 @@ export async function confirmRootInTx(
   } catch (err) {
     if (err instanceof RegistryClientError) {
       if (err.code === 'RESERVATION_NOT_FOUND') throw new ReservationExpired();
-      if (previous && err.code === 'NOT_HOLDER') throw new RenameNotOnHolder(await holderInfo(tx as unknown as PrismaClient, previous.holderServer));
+      if (previous && err.code === 'NOT_HOLDER') throw new RenameNotOnHolder(await holderInfo(tx, previous.holderServer));
       if (previous && (err.code === 'RECEIPT_STALE' || err.code === 'RECEIPT_INVALID')) throw new RegistryReceiptRefused();
       if (previous && err.code === 'REISSUE_OPEN') throw new RegistryUnavailable();
     }
