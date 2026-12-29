@@ -278,6 +278,18 @@ describe('only live pending grants count; install-written ones never do', () => 
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
   });
 
+  // #9289: `chk_grants_shape` needs withdrawn_at = revoked_at. The seed once read `clock_timestamp()` for each column, so a millisecond
+  // boundary between the two reads failed the insert (CI run 52432459665). One statement-constant value for both now; the loop makes a
+  // two-read seed fail with near certainty (each row has a small chance of straddling a boundary, about 1 in 8000 measured, so 50000 rows are seeded; the old seed was red on 4 of 4 runs).
+  it('#9289: a withdrawn seed writes one instant to withdrawn_at and revoked_at on every row', async () => {
+    const ROWS = 50000;
+    await seed(ROWS, { worker: w.workerId, user: memberId }, 'withdrawn');
+    const [r] = await db.$queryRawUnsafe<Array<{ total: bigint; unequal: bigint }>>(
+      "SELECT count(*) AS total, count(*) FILTER (WHERE withdrawn_at IS DISTINCT FROM revoked_at) AS unequal FROM grants WHERE withdrawn_at IS NOT NULL");
+    expect(Number(r!.total)).toBe(ROWS);
+    expect(Number(r!.unequal)).toBe(0);
+  });
+
   it('install-written grants count toward neither cap: 500 of them leave a worker free to ask', async () => {
     await seed(PER_APP, { agent: w.agentId });
     const r = await workerAsk();
