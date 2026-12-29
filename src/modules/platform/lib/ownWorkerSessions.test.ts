@@ -17,6 +17,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { locateTeamChatChannel } from '../api/graphql/schema/resolvers.teamChat.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resumableOwnWorkerIds } from './ownWorkerSessions.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -265,6 +266,7 @@ describe('worker-owned ordinary reads', () => {
 
     await db.channelReadState.deleteMany();
     await db.channelMember.deleteMany(); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     // #1353: the pilot allowlist is gone — the boundary is the caller's OWN
     // live Worker session. A session id that no longer exists captures
     // nothing (the lost-participation shape).
@@ -445,6 +447,7 @@ describe('worker session reads and mark-read (resolver level; was the MCP parity
 
     await db.channelReadState.deleteMany();
     await db.channelMember.deleteMany(); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await Q.teamChatMessages({}, { appRef: app.id, sinceSeq: 0 }, asSession(iris.sessionId));
     expect(await seenSeq(worker.id, channel.id)).toBe(0); // #2138: a read may stamp lastCheckedAt, but moves no read position
     expect(await db.channelReadState.findFirst({ where: { workerId: iris.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });

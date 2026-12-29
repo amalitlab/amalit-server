@@ -69,6 +69,10 @@ export async function ensureChannelMember(
         canPost: settings.canPost,
         ...(settings.notify ? { notify: settings.notify } : {}),
         addedBy: settings.addedBy,
+        // #8887: a row only a read mark made (never added, never read through) has no position of its own to keep, so an add starts it
+        // at the head, as it does a new row; any other returning row keeps its mark.
+        ...(!existing.addedBy && !existing.lastCheckedAt && !existing.lastRespondedAt && existing.lastSeenSeq < head.lastSeq
+          ? { lastSeenSeq: head.lastSeq, channelIncarnation: head.incarnation } : {}),
       },
     });
     const row = await db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });

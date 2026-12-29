@@ -12,6 +12,7 @@ import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../../../lib/bootCompile/provenance.js';
 import { computeSigningPreviewRows, mintSigningPreviewToken, requireFreshSigningPreview, signingPreviewDigest, dbNowMs } from '../../../lib/bootPrompt/signingSwitch.js';
+import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 
 let statements = 0;
 const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
@@ -41,7 +42,8 @@ async function install(i: number) {
   await db.compiledPromptRevision.create({ data: { compiledNodeId: node.id, compiledRevNo: 1, contentHash: sha256Hex(content), targetKind: 'AGENT', targetAgentId: agentId, provenance: prov() as never, occurrenceCount: 1 } });
   const n = await db.node.findUniqueOrThrow({ where: { id: node.id } });
   await db.node.update({ where: { id: node.id }, data: { approvedRevNo: n.revSeq, approvedAt: new Date(), approvedByInfo: 't', approvalHash: computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }) } });
-  await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId } }, data: { bootPromptNodeId: node.id, bootPromptUrn: `u:${node.id}` } });
+  // #8881: the App-level pointer lives on the pair's Workers (the install's own Worker, source APP) and in its old home.
+  await setAppBootPromptPointer(db, app.id, agentId, node.id, `u:${node.id}`);
 }
 
 async function statementsFor() {

@@ -1309,6 +1309,10 @@ COMMIT;
 -- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
 \ir channel-member-marks-invariants.sql
 
+-- amalit-server#8887 (#6382 C3b): the register's rules as member rows (and the mark function's replacement: a mark-made row is a left row).
+-- One source, shared verbatim with migration 20261228180000_channel_member_register. After channel-member-marks-invariants.sql.
+\ir channel-member-register-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql
@@ -1325,6 +1329,10 @@ COMMIT;
 -- #8876 (#6382 W3): a retired Worker records why (the backfill, the expand-safety default and the CHECK). One source, shared
 -- verbatim with migration 20261227130000_worker_retired_reason_8876.
 \ir worker-retirement-invariants.sql
+
+-- #8881 (#6382 W7): whose choice a Worker's boot-prompt pointer is (the OWN backfill, the expand-safety default and the CHECK).
+-- One source, shared verbatim with migration 20261228160000_worker_boot_prompt_source_8881. After boot-prompt-pointer-invariants.sql.
+\ir worker-boot-prompt-source-invariants.sql
 
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.
@@ -1354,6 +1362,9 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
   AND "state" IN ('open', 'completed')
   AND (("state" = 'open') = ("ended_at" IS NULL))
 );
+
+-- hadron-internal#267: the trigger detachment record's kind, re-attach pair and one-open-row index.
+\ir trigger-detachment-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

@@ -1,4 +1,5 @@
 import { isUrnUniqueViolationOf, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
+import { appOwnerLive, callerReachesApp } from './appUpdateAccess.js';
 import { resolveAppInstallation, listAppInstallations } from '../../../lib/appInstallations.js';
 /**
  * App-scoped memory mutations — add a memory to an App.
@@ -739,7 +740,9 @@ export const appMemoryMutations = {
    * the link gets FORBIDDEN when they can read the memory and MEMORY_NOT_FOUND when they cannot (the same answer as an
    * unknown memory); an unknown or deleted App answers like that too (the memory is judged first, so the App side is no existence
    * oracle). The person who manages the App has a say only over a link of that memory in that App; with none, managing the App
-   * gives no authority. For the owner and the organization administrator, no link to remove is success. The links of a
+   * gives no authority. For the owner and the organization administrator, no link to remove is success in an App they reach;
+   * an App named by `appRef` that they do not reach, and where this memory has no link, answers as an unknown App does
+   * (cor:api:140:02 r10). The links of a
    * soft-deleted memory cannot be detached (the anchor refuses it); they sit inert until the memory is restored or
    * hard-deleted.
    *
@@ -787,6 +790,15 @@ export const appMemoryMutations = {
       where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
     });
     if (!app || app.deletedAt) return missingApp();
+    // cor:api:140:02 r10 (QAAQ A): an App named by `appRef` is judged first, before any anchor. It is reached when the caller
+    // reaches it as `updateApp` reads reach, or when this memory has a link in it and the App's owner is live (the links
+    // `Memory.appLinksPage` lists: the memory-side arms detach them, cor:dmo:060:22). A caller with no say over that link is
+    // answered by `denyOrHide`, the predicate `missingApp` answers with, so they learn nothing of it. Otherwise the caller gets
+    // the answer an unknown App gets. A `linkHandle` names the App by an opaque handle, and keeps its own rules above.
+    if (linkHandle == null && !(await callerReachesApp(ctx, app)) && !(
+      await appOwnerLive(ctx.db, app)
+      && await ctx.db.appMemoryLink.findFirst({ where: { appId: app.id, memoryId }, select: { appId: true } })
+    )) return missingApp();
     const first = await ctx.db.memory.findUniqueOrThrow({
       where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true },
     });

@@ -30,6 +30,8 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { withCompileWrite } from '../lib/bootPrompt.js';
 import { sha256Hex } from '../lib/bootCompile/provenance.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
+import { setAppBootPromptPointer } from '../test/appBootPrompt.js';
+import { addInstallWorker } from '../test/installWorker.js';
 import { ensureChannelWithRoot } from '../lib/channels.js';
 import { readAgentServedBootPrompt } from '../api/graphql/schema/resolvers.bootPromptPointer.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
@@ -415,7 +417,9 @@ describe('6: precedence', () => {
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: 'Iris', slug: 'iris', ...pointer(workerNode) } });
     const before = await both(tokens.admin, { a: agentId, p: appId });
     expect(before.g.data!.agentServedBootPrompt).toMatchObject({ text: rendered(), decision: { pointerLevel: 'AGENT', compiledNodeId: agentCompiledId } });
-    await db.appAgent.update({ where: { appId_agentId: { appId, agentId } }, data: pointer(installNode) });
+    // #8881: the App's pointer lives on the pair's uncustomised Workers (the install's own Worker, W4); the customised Iris keeps hers.
+    await addInstallWorker(db, appId, agentId);
+    await setAppBootPromptPointer(db, appId, agentId, installNode, pointer(installNode).bootPromptUrn);
     const install = await both(tokens.admin, { a: agentId, p: appId });
     expect(install.g.data!.agentServedBootPrompt).toMatchObject({ text: 'Install text for Role.', decision: { pointerLevel: 'APP_AGENT', compiledNodeId: installNode } });
     expect(bodyOf(install.t)).toBe('Install text for Role.');

@@ -160,6 +160,7 @@ import { requireCallerIdentity,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
+  shareArmRefusedTo,
   assertMemberTargetRefShape,
   isLiveMemoryMember,
   isMemoryMemberManager,
@@ -2892,6 +2893,14 @@ export const memoryMutations = {
       }
       if (!isPrincipal) {
         if (resolvedGranteeId !== ctx.userId) throw memoryShareForbidden();
+        // A context the share arm's refusal names holds no share here (cor:acl:010:01, cor:acl:100:03), so it is answered as
+        // someone with no share is, before the share row is read: the answer does not depend on whether the share exists.
+        // The memory's principal does not come through here, so its removal of a share is unchanged. That includes a
+        // principal acting through an impersonation, a refused binding, an App key or a run: it removes a grantee's share
+        // (today's behaviour, pinned in memoryShareLeaveRefusal.test.ts).
+        // A refused context skips the share read, so its call is shorter than one with no share: a timing difference only.
+        // It tells the caller nothing about whether a share exists, because the answer is the same FORBIDDEN either way.
+        if (shareArmRefusedTo(ctx)) throw memoryShareForbidden();
         // On the self path the SHARE ROW is the authorization — the caller has
         // no other claim on this memory. Requiring it is what keeps the
         // outcome uniform: non-participant and nonexistent-memory both answer
@@ -2913,6 +2922,8 @@ export const memoryMutations = {
           const principal = await isMemorySharePrincipal(txCtx, resolvedMemoryId!);
           if (!principal) {
             if (resolvedGranteeId !== txCtx.userId) throw memoryShareForbidden();
+            // The same refusal as before the transaction, asked of the transaction's context (defence in depth).
+            if (shareArmRefusedTo(txCtx)) throw memoryShareForbidden();
             const ownShare = await txCtx.db.memoryShare.findUnique({
               where: { memoryId_granteeId: { memoryId: resolvedMemoryId!, granteeId: resolvedGranteeId } },
               select: { memoryId: true },

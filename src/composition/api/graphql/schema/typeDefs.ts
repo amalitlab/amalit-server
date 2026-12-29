@@ -257,11 +257,12 @@ const restTypeDefs = `#graphql
     user: ChannelMemberUser
     "Set for a Worker member; null for a person."
     worker: ChannelMemberWorker
-    notify: ChannelNotify!
+    "The member's own notification setting; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00). A writer may still set another member's."
+    notify: ChannelNotify
     canPost: Boolean!
     active: Boolean!
-    "The read mark: the highest seq this member has seen."
-    lastSeenSeq: Int!
+    "The read mark: the highest seq this member has seen. The member's own only; null on anyone else's row (#9213, hrn:node:hadronmemory.com:specs:cor:dmo:090:00)."
+    lastSeenSeq: Int
     createdAt: DateTime!
   }
 
@@ -1086,10 +1087,10 @@ const restTypeDefs = `#graphql
     #1880 — this session's credential, a bearer scoped to this one session (the draft rule
     hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
     Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
-    holds, or of the redeemLaunchGrant that bound one on its holder's behalf (amalit-server#8996); null on every other
-    read, and for a session with no worker, a session launched with the holder's own token, or a bind with no person
-    behind it. The server keeps only its hash. Accepted only while the server accepts session credentials: see
-    credentialAccepted.
+    holds, of the redeemLaunchGrant that bound one on its holder's behalf (amalit-server#8996), or (#8997) of the
+    reissueSessionCredential, or resumeSession with credentialLost, that issued it again; null on every other read, and
+    for a session with no worker, a session launched with the holder's own token, or a bind with no person behind it. The
+    server keeps only its hash. Accepted only while the server accepts session credentials: see credentialAccepted.
     """
     credential: String
     """
@@ -1251,6 +1252,16 @@ const restTypeDefs = `#graphql
     rule: BAD_USER_INPUT, before any claim is spent.
     """
     accountLabel: String
+    """
+    #8997 (S6 of #1880; issued again only if it was lost): the session credential was lost (the answer that carried it
+    never arrived, or the process that kept it no longer has it). On a RESUMED session it is issued again, by a rotation:
+    the old credential is refused from then on, and the new one is answered once on Session.credential. A session this
+    redemption STARTS gets a new credential anyway. Omitted or false: a plain resume, which never touches the credential.
+    A person act, as reissueSessionCredential: a worker session credential, an impersonation or a run is refused FORBIDDEN
+    before any claim is read or spent. A credential that ended for good refuses CREDENTIAL_NOT_REISSUED after the resume,
+    which stands.
+    """
+    credentialLost: Boolean
     """
     #3822 (hrn:node:hadronmemory.com:specs:cor:agt:020:03) — the worker the caller expects to recover, e.g. the
     worker a CLI worktree was last bound to. #5163: a worker reference, its id or its fully qualified worker URN,
@@ -1622,7 +1633,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: amalit-grant-signature-v1. It also verifies as the earlier hadron-grant-signature-v1; a row keeps the tag it was signed with, so a request or signature made before the change reports hadron-grant-signature-v1."
+    "The payload version the signer signs: amalit-grant-signature-v1. It also verifies as the earlier hadron-grant-signature-v1, and as amalit-grant-signature-v2, whose bytes add an attempt line (amalit-server#8365, hrn:node:hadronmemory.com:specs:cor:acl:140:09 v2; new requests move to it in a later release). A row keeps the tag it was signed with, so read the tag from here, never from a constant."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
@@ -3635,6 +3646,15 @@ const restTypeDefs = `#graphql
   }
 
   """
+  #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice a worker's boot-prompt pointer is. OWN: a person
+  set it on that worker. APP: the App-level pointer, written to every worker of the App and Agent whose source is not OWN.
+  """
+  enum BootPromptSource {
+    OWN
+    APP
+  }
+
+  """
   #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: one entry of a served revision's provenance. Ids, revisions and hashes only: never a loc, a
   title, a node or text, so reading provenance hands the caller no included part. pruned is true when that revision is
   no longer retained.
@@ -4203,9 +4223,9 @@ const restTypeDefs = `#graphql
     """
     signatureLint(first: Int = 50, after: String): LintWarningPage
     """
-    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now
-    (set for customised workers only). Null when no pointer is set OR when the caller may not see it (WORKING-STATE
-    field, behind the worker read gate): null is not proof that no pointer exists.
+    #2045 — the canonical URN of the compiled boot prompt this worker's pointer names now: its own, or (#8881) the App's
+    pointer an App-level compile wrote to it (see bootPromptSource). Null when no pointer is set OR when the caller may not
+    see it (WORKING-STATE field, behind the worker read gate): null is not proof that no pointer exists.
     """
     bootPromptRef: String
     """
@@ -4214,8 +4234,15 @@ const restTypeDefs = `#graphql
     """
     bootPromptTargetDeleted: Boolean
     """
+    #8881 (hrn:node:hadronmemory.com:specs:cor:agt:040:07) — whose choice this worker's pointer is: OWN (a person set it on
+    this worker; an App-level compile keeps it) or APP (the App-level pointer, which every App-level compile and
+    setAppAgentBootPrompt write to each worker of the App and Agent whose source is not OWN). Null when no pointer is set
+    or the caller may not see it. Same gate as bootPromptRef.
+    """
+    bootPromptSource: BootPromptSource
+    """
     #2708 — what this worker's NEXT bind would be served now (hrn:node:hadronmemory.com:specs:cor:agt:040:10): its own
-    pointer, else the install's, else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
+    pointer, else the App's (held by its workers since #8881), else the Agent's. Computed by the resolver the bind itself uses, so the bind is refused
     exactly when refusal is set and records exactly the revision served names. Only the boot prompt is judged: a bind
     can still be refused for other reasons (a retired worker, a held worker). Null when the caller may not see it (same
     gate as bootPromptRef, WORKING-STATE), which is judged before anything is resolved.
@@ -10348,7 +10375,10 @@ const restTypeDefs = `#graphql
     holder, the worker it reports to directly (not further up the chain), or whoever manages the App (else HOST_OPERATION_NOT_PERMITTED). worker.start:
     whoever manages the App only, with an optional taskId, for a held worker with no live session and no start in
     flight, in a worktree and family the live host registers for it (WORKER_NOT_HELD, WORKER_LIVE,
-    WORKER_START_PENDING). worker.end: whoever manages the App only (else HOST_OPERATION_NOT_PERMITTED), naming an open
+    WORKER_START_PENDING). amalit-server#8997: worker.relaunch: whoever manages the App only (else
+    HOST_OPERATION_NOT_PERMITTED), naming an open session of the worker that this host launched (else
+    BAD_HOST_OPERATION_ARGS), to a host that declared the worker.relaunch capability (else HOST_OPERATION_NOT_ISSUABLE),
+    with no relaunch of that session in flight (else WORKER_RELAUNCH_PENDING). worker.end: whoever manages the App only (else HOST_OPERATION_NOT_PERMITTED), naming an open
     session of the worker on a host that registers it (else BAD_HOST_OPERATION_ARGS). worker.deliver is the one type
     not issued yet, HOST_OPERATION_NOT_ISSUABLE until a host has a delivery path for it (hadron-cli#829).
     worker.reset-context is HOST_OPERATION_NOT_ISSUABLE here: the platform issues it when a task ends (#2162). An App key
@@ -11228,6 +11258,44 @@ const restTypeDefs = `#graphql
     launchHostId.
     """
     resumeSession(input: ResumeSessionInput): ResumeSessionResult!
+
+    """
+    #8997 (S6 of #1880; kept across restarts, and issued again only if it was lost): issue the credential of your
+    own open worker session again, because it was lost (the startSession answer that carried it never arrived, or the
+    process that kept it no longer has it). A rotation in one transaction: the old credential ends (rotated) and is
+    refused from then on; the new one is answered once on Session.credential and descends from the login you ask with, so
+    revoking that login ends it. The session goes on as it was.
+
+    A person act (worker-credential.reissue): asked with your own login. A worker session credential (its own session's or
+    another's), an impersonation, a run or an App key is refused FORBIDDEN: the old credential never earns a new one.
+    Another person's session, and one that does not exist: SESSION_NOT_FOUND.
+
+    Lost, not ended: CREDENTIAL_NOT_REISSUED with a reason when the credential ended for good, and the worker binds again:
+    holder-may-not-hold (you lost the App, even if access came back, or it was uninstalled), hold-changed (the worker
+    changed hands, even back to you), session-ended, session-expired, session-rebound, worker-retired, holder-deleted,
+    issued-before-switch-on; session-dormant (never woken, hrn:node:hadronmemory.com:specs:cor:agt:020:13); host-launched (its relaunch grant asks, not
+    your login); no-credential (nothing to issue again). A credential that ended only because the login it descended from
+    was withdrawn is issued again to a login that is good.
+    """
+    reissueSessionCredential(sessionId: ID!): Session!
+    """
+    amalit-server#8997 (S6 of #1880) — a host relaunches an open session it launched: the agent it starts again redeems the
+    worker.relaunch operation's grant here, and is answered the session with a new credential (Session.credential, once).
+    No bearer: the grant is the only credential (REDEEM_TAKES_NO_BEARER otherwise). LAUNCH_REDEEM_UNAVAILABLE while worker
+    session credentials are off.
+
+    The grant is single-use and bound to its session and its host: one that is unknown, used, revoked or expired, another
+    host's, or another session's is LAUNCH_GRANT_INVALID, the same answer each time. The session's live credential ends
+    (rotated) and the new one is issued as relaunch; it descends from the holder's live permission for this host, so
+    withdrawing that permission ends it.
+
+    RELAUNCH_REFUSED with a reason, which also fails the operation: host-permission-withdrawn (no live permission of the
+    holder for this host, or the credential descends from an earlier one), not-host-launched, holder-may-not-hold (the
+    holder lost the App, even if access came back, or it was installed again), hold-changed (the worker changed hands),
+    session-ended, session-expired, session-rebound, session-deleted, worker-retired, holder-deleted,
+    issued-before-switch-on (bind the worker again), session-dormant, no-credential.
+    """
+    redeemRelaunchGrant(input: RedeemRelaunchGrantInput!): Session!
 
     """
     Record a usage event. A supplied session is attributed only when owned
@@ -14908,8 +14976,9 @@ const restTypeDefs = `#graphql
     answer to the call that set it). When the worker is marked and the "at" of its mark is another, the clear is refused with
     WORKER_LEAVE_ALONE_CHANGED and nothing changes. A worker already unmarked answers unchanged. Omitted, a clear
     removes whatever mark is there; an explicit null is the same as omitting it. Sent with leaveAlone: true it is
-    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, so
-    a mark, a clear and a new mark inside one millisecond share an "at", and a clear naming the first removes the last.
+    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, and
+    clearing resets it, so a later mark can reuse an earlier "at" within the same millisecond or after a clock step back.
+    A same-millisecond sequence may also yield different values. A stale clear removes the new mark when the values match.
     """
     expectedLeaveAloneAt: DateTime
   }
@@ -15676,7 +15745,7 @@ const restTypeDefs = `#graphql
     refreshedAt: DateTime!
     "Refreshed within the App's lapse count of its poll intervals, now."
     live: Boolean!
-    "#2162 — the capability-gated operation types this host declared it performs (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): worker.reset-context. A host is never issued one it did not declare."
+    "#2162 — the capability-gated operation types this host declared it performs (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): today the context reset and (amalit-server#8997) the relaunch. A host is never issued one it did not declare."
     capabilities: [String!]!
     workers: [HostRegistrationWorker!]!
     "#4222 — on registerHost's own answer only (empty on every read): the workers the host listed that were left out because the App's hostSetupSource is SERVER and the platform did not assign them to this host. The registration itself succeeded with the rest."
@@ -15897,6 +15966,13 @@ const restTypeDefs = `#graphql
     deliveryEnabled: Boolean
   }
 
+  "amalit-server#8997 — redeemRelaunchGrant's input: the grant, the host that relaunches, and the session it is bound to."
+  input RedeemRelaunchGrantInput {
+    relaunchGrant: String!
+    hostId: String!
+    sessionId: ID!
+  }
+
   """
   amalit-server#8996 — redeemLaunchGrant's input: the grant, the host that runs the start, and what the launched agent
   reports about itself, as on SessionInput. No App, agent, parent or previous session and no reportsTo: those are the
@@ -15991,11 +16067,12 @@ const restTypeDefs = `#graphql
 
   """
   #1709 — one typed operation issued to one host (hrn:node:hadronmemory.com:specs:cor:agt:070:02, :03). type is one of
-  worktree.create, worker.start, worker.deliver, worker.end, worktree.remove, worker.reset-context; args are its typed
+  worktree.create, worker.start, worker.deliver, worker.end, worktree.remove, worker.reset-context, worker.relaunch; args are its typed
   arguments (ids and name tokens only, never a command): worktree.create {workerId, repo, baseBranch, branchName,
   label}; worker.start {workerId, worktree, family, taskId?}; worker.deliver {workerId, sessionId, eventId}; worker.end
   {workerId, sessionId}; worktree.remove {workerId, worktree}; worker.reset-context {workerId, sessionId, taskId,
-  resetId} (#2162). The per-type arguments are #1709's design, Proposed.
+  resetId} (#2162); worker.relaunch {workerId, sessionId} (amalit-server#8997). The per-type arguments are #1709's
+  design, Proposed.
   """
   type HostOperation {
     id: ID!
@@ -16014,7 +16091,8 @@ const restTypeDefs = `#graphql
     finishedAt: DateTime
     """
     A success's typed result, by type: {worktree} for worktree.create, {sessionId} (the worker session the start's grant
-    bound) for worker.start, {handoff} (a boolean: whether a handoff was written) for worker.end. Null for worker.deliver,
+    bound) for worker.start, {sessionId} (the session whose credential the grant replaced) for worker.relaunch, {handoff}
+    (a boolean: whether a handoff was written) for worker.end. Null for worker.deliver,
     worktree.remove and worker.reset-context, for a failure, and until the operation finishes.
     """
     result: JSON
@@ -16031,7 +16109,8 @@ const restTypeDefs = `#graphql
     agent the host starts (it redeems it at startSession with its holder's own token). Short-lived; never stored in clear
     and never shown again. #1928: while it is live, a re-collection leaves the start out of the answer; once it expires,
     the next collection revokes it and delivers the start with a fresh one; once redeemed, the start is delivered with
-    null here, so a restarted host can still report it. Null everywhere else.
+    null here, so a restarted host can still report it. amalit-server#8997: a relaunch operation carries its relaunch grant
+    here the same way, for the relaunched agent to redeem with redeemRelaunchGrant. Null everywhere else.
     """
     launchGrant: String
   }
@@ -16059,7 +16138,7 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int!
     "The whole list: it replaces the last registration's."
     workers: [RegisterHostWorkerInput!]
-    "#2162 — the capability-gated operation types this host performs, in full at every refresh: worker.reset-context. Omitted means none. Anything else is BAD_HOST_REGISTRATION."
+    "#2162 — the capability-gated operation types this host performs, in full at every refresh: today the context reset and (amalit-server#8997) the relaunch, by their operation type names. Omitted means none. Anything else is BAD_HOST_REGISTRATION."
     capabilities: [String!]
   }
 

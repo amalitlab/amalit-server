@@ -151,6 +151,15 @@ describe('the slots of `auth`', () => {
       personAccessReduced: ['platform'],
       checkWorkerSessionCredential: ['platform'],
       workerSessionCredentialLiveInTx: ['platform'],
+      registryMode: ['fed'],
+      erasePersonRegistryRows: ['fed'],
+      reserveRoot: ['fed'],
+      confirmRootInTx: ['fed'],
+      reportRoot: ['fed'],
+      releaseRoot: ['fed'],
+      rootHolderServer: ['fed'],
+      registryFeedSilent: ['fed'],
+      accountLinkedServers: ['fed'],
     });
   });
 });

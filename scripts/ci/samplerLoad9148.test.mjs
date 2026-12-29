@@ -15,16 +15,68 @@ const wf = parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8'))
 
 /** The loop body of every sampler in the workflow: the one line that echoes `[sampler] <date>`, with the job it is in. */
 const samplers = [];
+/** #9241: the whole run step of each sampler lane, to judge every line of its sampler section, not only the loop body. */
+const steps = [];
 for (const [job, def] of Object.entries(wf.jobs)) {
   for (const step of def.steps ?? []) {
     if (typeof step.run !== 'string') continue;
     const line = step.run.split('\n').find((l) => /echo "\[sampler\] \$\(date/.test(l));
-    if (line) samplers.push({ job, line: line.trim() });
+    if (line) {
+      samplers.push({ job, line: line.trim() });
+      steps.push({ job, text: step.run });
+    }
   }
 }
 
 /** The commands of a loop body that print the load: its `;`-separated parts that name /proc/loadavg or vmstat. */
 const loadPart = (line) => line.split('; ').filter((part) => /loadavg|vmstat/.test(part)).join('; ');
+/** #9168: every `; `-separated part of the loop body, whole. The public CI log prints what each one prints, so the list is closed. */
+const ALLOWED_PARTS = [
+  'echo "[sampler] $(date -u +%FT%TZ)"',
+  'free -m',
+  'df -h /',
+  'ps -eo rss,comm --sort=-rss | head -5',
+  'cat /proc/loadavg',
+  'vmstat 1 2 | tail -n 3',
+];
+/**
+ * #9241: the sampler section of a run step, line by line: from the step's first line to the EXIT trap that stops the sampler. Every
+ * line must be exactly one of these, in this order; the loop-body line is the one whose parts are ALLOWED_PARTS. A line added
+ * anywhere in the section (before the nproc echo, on the `while :; do` line, on its own line in the loop) is not in the list, so it
+ * fails here: it would run on the runner and print into the public log.
+ */
+const BODY = Symbol('loop body');
+const SECTION = [
+  'read -r up _ < /proc/uptime',
+  'export WATCHDOG_STEP_STARTED_AT=${up%.*}',
+  'echo "[sampler] nproc=$(nproc)"',
+  '(',
+  'set +e',
+  `trap 'kill "$nap" 2>/dev/null; exit 0' TERM`,
+  'while :; do',
+  BODY,
+  'sleep 60 >/dev/null 2>&1 & nap=$!; wait "$nap"',
+  'done',
+  ') &',
+  'sampler=$!',
+  `trap 'kill "$sampler" 2>/dev/null || true' EXIT`,
+];
+/** What is wrong with the sampler section of one run step's text: an empty list when every line is allowed. */
+function samplerSectionProblems(text) {
+  const lines = text.split('\n').map((l) => l.trim());
+  const end = lines.indexOf(SECTION[SECTION.length - 1]);
+  if (end < 0) return ['the EXIT trap that ends the sampler section is missing'];
+  const section = lines.slice(0, end + 1);
+  const problems = [];
+  if (section.length !== SECTION.length) problems.push(`the section has ${section.length} lines, expected ${SECTION.length}`);
+  section.forEach((line, i) => {
+    const want = SECTION[i];
+    if (want === BODY) {
+      for (const part of line.split('; ')) if (!ALLOWED_PARTS.includes(part)) problems.push(`line ${i + 1}: part not allowed: ${part}`);
+    } else if (line !== want) problems.push(`line ${i + 1}: not allowed here: ${line}`);
+  });
+  return problems;
+}
 const run = (command) => spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 25_000 });
 
 test('the samplers this file judges are the two test lanes', () => {
@@ -36,6 +88,34 @@ test('each sampler loop prints /proc/loadavg and a vmstat, and keeps its memory,
     expect(line, `${job}: loadavg`).toMatch(/cat \/proc\/loadavg/);
     expect(line, `${job}: vmstat`).toMatch(/vmstat 1 2/);
     expect(line, `${job}: the lines it always had`).toMatch(/free -m; df -h \/; ps -eo rss,comm --sort=-rss \| head -5/);
+  }
+});
+
+test('each sampler line holds only allowlisted parts (nothing else reaches the public log)', () => {
+  for (const { job, line } of samplers) {
+    for (const part of line.split('; ')) {
+      expect(ALLOWED_PARTS, `${job}: part not in the allowlist: ${part}`).toContain(part);
+    }
+  }
+});
+
+test('every line of each sampler section is allowlisted, in order (#9241)', () => {
+  for (const { job, text } of steps) expect(samplerSectionProblems(text), job).toEqual([]);
+});
+
+// #9241: the same check on mutated copies of the real step text. Each puts `env | head -3` (it would print the runner's
+// environment into the public log) in one of the places the loop-body test never looked at, and must fail.
+const EVASIONS = {
+  'on its own line in the loop': (t) => t.replace(/^( *)while :; do$/m, '$&\n$1  env | head -3'),
+  'on the `while :; do` line': (t) => t.replace(/^( *)while :; do$/m, '$& env | head -3'),
+  'before the nproc echo, on its own line': (t) => t.replace(/^( *)echo "\[sampler\] nproc=\$\(nproc\)"$/m, '$1env | head -3\n$&'),
+  'before the nproc echo, on its line': (t) => t.replace(/^( *)echo "\[sampler\] nproc=\$\(nproc\)"$/m, '$1env | head -3; $&'),
+};
+test.each(Object.keys(EVASIONS))('a mutated sampler step with env | head -3 %s fails', (where) => {
+  for (const { job, text } of steps) {
+    const mutated = EVASIONS[where](text);
+    expect(mutated, `${job}: the mutation changed nothing`).not.toBe(text);
+    expect(samplerSectionProblems(mutated), job).not.toEqual([]);
   }
 });
 
