@@ -32,8 +32,9 @@ const ROOT = join(import.meta.dirname, '..', '..', '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 /**
- * The loops, each with the file that names its job and runs its pass. The 29 of #7100's Scope 2 and the two that #7098
- * already passed. `startEmbeddingWorkerLoop` only nudges the shared dispatcher, whose drain is the pass (dispatcher.ts).
+ * The loops, each with the file that names its job and runs its pass. The 29 of #7100's Scope 2, the two that #7098
+ * already passed, and the registry row sweep of #8922. `startEmbeddingWorkerLoop` only nudges the shared dispatcher,
+ * whose drain is the pass (dispatcher.ts).
  */
 const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startGitMirrorObligationSweepLoop: { file: 'src/tools/gh/jobs/sweepGitMirrorObligations.ts', constant: 'GIT_MIRROR_SWEEP_JOB', job: 'git-mirror-sweep' },
@@ -94,7 +95,7 @@ describe('#7100 every loop the server starts has a pass line', () => {
       for (const [, name] of source.matchAll(STARTER_CALL)) started.add(name);
     }
     expect([...started].sort()).toEqual([...Object.keys(LOOPS), ...NOT_LOOPS].sort());
-    expect(Object.keys(LOOPS)).toHaveLength(31);
+    expect(Object.keys(LOOPS)).toHaveLength(32);
   });
 
   it.each(Object.entries(LOOPS))('%s names its job and runs its pass through runJobPass', (_starter, { file, constant, job }) => {
