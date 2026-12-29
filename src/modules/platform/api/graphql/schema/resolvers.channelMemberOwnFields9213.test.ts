@@ -5,10 +5,12 @@
  * membership. A writer may still SET another member's notify; `canPost` and `active` stay visible.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
@@ -32,6 +34,16 @@ const members = async (who: Row) => {
   return (await ChannelF.members(ch, { first: 50 }, ctx(who.id))).items as Record<string, unknown>[];
 };
 const rowOf = async (userId: string) => (await db.channelMember.findFirstOrThrow({ where: { channelId: pc.id, userId } })) as Record<string, unknown>;
+const schema = buildSchema(typeDefs);
+/** A real execution of the public schema: the nullability of the SDL and the field resolvers together (not the resolvers called by hand). */
+const execute = (source: string, c: Context) => graphql({
+  schema, source, contextValue: c,
+  fieldResolver: (parent, args, context, info) => {
+    const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
+    const resolver = fields?.[info.fieldName];
+    return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
+  },
+});
 const NULLED = { notify: null, lastSeenSeq: null };
 
 beforeEach(async () => {
@@ -82,6 +94,37 @@ describe('#9213 Channel.members: a member read position and notify are the membe
   it('canPost and active stay visible on another member\'s row', async () => {
     const theirs = (await members(writer)).find((m) => m.userId === reader.id)!;
     expect(theirs).toMatchObject({ canPost: false, active: true });
+  });
+
+  const handleOf = async (u: Row) => (await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle;
+  const MEMBERS = (ref: string) => `{ channel(ref: "${ref}") { members(first: 50) { items { user { handle } notify lastSeenSeq canPost active } } } }`;
+
+  it('executed through the schema: another member\'s row is null for both fields and keeps canPost and active; the caller\'s own row shows both', async () => {
+    const r = await execute(MEMBERS(pc.id), ctx(writer.id));
+    // The fields are nullable: a null on one row nulls neither the member nor the page (the old `!` would have).
+    expect(r.errors).toBeUndefined();
+    const [rh, wh] = [await handleOf(reader), await handleOf(writer)];
+    const items = (r.data as any).channel.members.items as Array<{ user: { handle: string } }>;
+    const by = (list: Array<{ user: { handle: string } }>, h: string) => list.find((m) => m.user.handle === h);
+    expect(by(items, rh)).toEqual({ user: { handle: rh }, notify: null, lastSeenSeq: null, canPost: false, active: true });
+    expect(by(items, wh)).toEqual({ user: { handle: wh }, notify: 'ALL', lastSeenSeq: 9, canPost: true, active: true });
+    // And from the other side: the reader sees their own mark, and null on the writer's.
+    const back = (await execute(MEMBERS(pc.id), ctx(reader.id))).data as any;
+    expect(by(back.channel.members.items, rh)).toMatchObject({ notify: 'MENTIONS', lastSeenSeq: 4 });
+    expect(by(back.channel.members.items, wh)).toMatchObject({ notify: null, lastSeenSeq: null });
+  });
+
+  it('an inactive member: the member sees both on their own inactive row, another member sees null, canPost and active stay visible', async () => {
+    await db.channelMember.updateMany({ where: { userId: reader.id }, data: { active: false } });
+    const theirs = (await members(writer)).find((m) => m.userId === reader.id)!;
+    expect(theirs).toMatchObject({ active: false });
+    expect(await view(theirs, ctx(writer.id))).toEqual(NULLED);
+    const mine = (await members(reader)).find((m) => m.userId === reader.id)!;
+    expect(await view(mine, ctx(reader.id))).toEqual({ notify: 'MENTIONS', lastSeenSeq: 4 });
+    const r = await execute(MEMBERS(pc.id), ctx(writer.id));
+    expect(r.errors).toBeUndefined();
+    const rh = await handleOf(reader);
+    expect((r.data as any).channel.members.items.find((m: any) => m.user.handle === rh)).toMatchObject({ active: false, notify: null, lastSeenSeq: null });
   });
 
   it('a cross-tenant caller who cannot read the host memory sees no membership at all', async () => {

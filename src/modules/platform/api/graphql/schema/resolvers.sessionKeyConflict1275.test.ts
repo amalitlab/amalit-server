@@ -117,15 +117,21 @@ describe('keyVerifier writer inventory (#1275 unreachability premise)', () => {
   const readSources = () => sources('src').map((p) => [p, readFileSync(p, 'utf8')] as const);
 
   it('only birth, promotion and encryption enable assign a verifier (Prisma property or SQL column)', () => {
-    const prismaWrite = /\bkeyVerifier\s*:\s*(makeKeyVerifier\(|null\b|parsedKey)/;
+    const prismaWrite = /\bkeyVerifier\s*:\s*([^\n]*makeKeyVerifier\(|null\b|parsedKey|input\.keyVerifier)/;
     const sqlWrite = /\bkey_verifier\s*=(?!=)/;
     const hits = readSources().flatMap(([p, text]) => text.split('\n')
       .filter((l) => prismaWrite.test(l) || sqlWrite.test(l))
       .map((l) => `${p}: ${l.trim().replace(/\s+/g, ' ')}`));
+    // Birth now goes through the canonical (App, user) holding helper, which writes the verifier its
+    // caller supplies (SECRET mode with a key only); the session resolver still computes it. The offline split
+    // executor births an encrypted destination holding with a verifier from a supplied key. Both new writers set it on
+    // a row they create; neither assigns one to an existing row, so the unreachability premise holds.
     expect(hits.sort()).toEqual([
       'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts: keyVerifier: makeKeyVerifier(key),',
       'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts: key_verifier = ${makeKeyVerifier(key)}, class = \'private\', user_id = ${user.id},',
-      'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts: keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,',
+      'src/modules/platform/admin/appMemberSplitExecutor.ts: target=await tx.memory.create({data:{id,urn,name:\'Member memory\',class:needsEncryption?\'private\':\'personal\',appId,userId:input.ownerUserId,organizationId:tenant.organizationId,ownerUserId:tenant.ownerUserId,createdBy:input.ownerUserId,userMemoryOfAgentId:origin.userMemoryOfAgentId,isEncrypted:needsEncryption,keyVerifier:key?makeKeyVerifier(key):null,vectorIndexEnabled:needsEncryption?false:origin.vectorIndexEnabled,embeddingSource:origin.embeddingSource,appMemberHolding:false}});',
+      'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts: keyVerifier: app.identifyUserMethod === \'SECRET\' && parsedKey ? makeKeyVerifier(parsedKey) : null,',
+      'src/modules/platform/lib/appMemberHolding.ts: isEncrypted: input.encrypted ?? false, keyVerifier: input.keyVerifier ?? null,',
     ]);
   });
 

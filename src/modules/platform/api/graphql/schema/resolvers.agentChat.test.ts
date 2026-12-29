@@ -590,7 +590,7 @@ describe('chatHistory', () => {
     const legacyHome = (await chatNodeByLocOrThrow(db, start.chatId)).memoryId;
     await db.memory.update({
       where: { id: legacyHome },
-      data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION', userMemoryOfAgentId: noAppAgent.id },
+      data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION', userMemoryOfAgentId: noAppAgent.id },
     });
 
     // Verify the holding memory is class='knowledge' — this is the case
