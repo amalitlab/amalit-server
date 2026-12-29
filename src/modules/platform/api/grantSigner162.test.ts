@@ -5,11 +5,13 @@
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
 import { createServer } from '../../../composition/server.js';
 import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { authorizationDenied } from '../../auth/lib/auth/authorizationDenied.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { requireActionIssuer } from '../lib/grants/issuers.js';
@@ -87,8 +89,11 @@ const inOwnRight = () => [['org ADMIN', orgAdmin], ['org OWNER', orgOwner], ['Ap
   ['platform ADMIN who is org ADMIN', platformAndOrgAdmin], ['platform ADMIN who is App owner member', platformAndOwnerMember]] as const;
 const byRoleAlone = () => [['platform ADMIN', platformAdmin], ['platform OWNER', platformOwner]] as const;
 
+/** The issuer gate's caller: a person acting as themselves, as the ceremony's `personContext` builds it (no worker credential). */
+const issuerCtx = (p: Pick<Person, 'id' | 'roles'>) => ({ db, userId: p.id, roles: p.roles }) as unknown as Context;
+
 const sign = (p: Person, action: string, values: unknown, app = appId) =>
-  requireActionIssuer({ db, userId: p.id, roles: p.roles } as unknown as Context, action, app, values)
+  requireActionIssuer(issuerCtx(p), action, app, values)
     .then(() => 'OK', (e: { extensions?: { code?: string } }) => e?.extensions?.code ?? String(e));
 
 async function openRequest(): Promise<string> {
@@ -110,20 +115,16 @@ const post = (id: string, path: string, body: unknown, cookie?: string) => fetch
 
 /** The passkey proof that opens a signing request: the status the person gets. */
 async function prove(requestId: string, who: Person): Promise<number> {
-  const opened = await post(requestId, 'proof/challenge', {});
-  const cookie = (opened.headers.get('set-cookie') ?? '').split(';')[0];
-  const { ceremonyId, challenge } = await opened.json() as { ceremonyId: string; challenge: string };
-  const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
-  return (await post(requestId, 'proof', {
-    ceremonyId, credentialId: who.key.credentialId.toString('base64url'),
-    authenticatorData: a.authenticatorData.toString('base64url'),
-    clientDataJson: a.clientDataJson.toString('base64url'), signature: a.signature.toString('base64url'),
-  }, cookie)).status;
+  return (await proveRaw(requestId, who)).status;
 }
 
-/** The proof of {@link prove}, answered as the wire carries it: the status and the body's exact text. */
+/**
+ * The proof of {@link prove}, answered as the wire carries it: the status and the body's exact text. The challenge step is the
+ * same for everyone (it names no person), so it must open: anything else fails here, not as a confusing later mismatch.
+ */
 async function proveRaw(requestId: string, who: Person): Promise<{ status: number; body: string }> {
   const opened = await post(requestId, 'proof/challenge', {});
+  expect(opened.status, 'proof/challenge').toBe(200);
   const cookie = (opened.headers.get('set-cookie') ?? '').split(';')[0];
   const { ceremonyId, challenge } = await opened.json() as { ceremonyId: string; challenge: string };
   const a = who.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
@@ -137,8 +138,11 @@ async function proveRaw(requestId: string, who: Person): Promise<{ status: numbe
 
 /** The issuer gate's refusal as a GraphQL response carries it: the error's serialized form (message, extensions), or 'OK'. */
 const signRaw = (p: Pick<Person, 'id' | 'roles'>, values: unknown) =>
-  requireActionIssuer({ db, userId: p.id, roles: p.roles } as unknown as Context, ACTION, appId, values)
-    .then(() => 'OK', (e: { toJSON?: () => unknown }) => JSON.stringify(e?.toJSON ? e.toJSON() : String(e)));
+  requireActionIssuer(issuerCtx(p), ACTION, appId, values).then(() => 'OK', (e: unknown) => {
+    // Only a GraphQL error is an answer a caller can receive; anything else fails the test as itself.
+    if (!(e instanceof GraphQLError)) throw e;
+    return JSON.stringify(e.toJSON());
+  });
 
 describe('hadron-internal#162: the signer of bootprompt.compile.approve on an organization\'s App', () => {
   it('a platform role alone is refused at the gate', async () => {
@@ -191,25 +195,26 @@ describe('hadron-internal#162: the signer of bootprompt.compile.approve on an or
   });
 });
 
-// #9370: the refusal of a signer who manages the App by a platform role alone is the refusal of a signer who does not manage it at all, byte
-// for byte (cor:dmo:050:13): no code, message or status tells a platform admin which of the two they are. The code and the status are
-// pinned above ("a platform role alone is refused at the gate / at the ceremony"); these pin the whole answer.
-describe('#9370: a platform role alone is refused exactly as a stranger is', () => {
-  it('at the issuer gate: the same serialized error', async () => {
-    const stranger = await person('nobody-9370', {});
-    const contributor = await person('contributor-9370', { org: 'CONTRIBUTOR' });
+// #9370 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): the refusal of a signer who manages the App by a platform role alone is the
+// refusal of a signer who does not manage it at all, byte for byte: no code, message or status tells a platform admin which of the two
+// they are. The code and the status are pinned above ("a platform role alone is refused at the gate / at the ceremony"); these pin the
+// whole answer, against two non-managers: no role at all, and an org CONTRIBUTOR.
+describe('#9370: a platform role alone is refused exactly as a non-manager is', () => {
+  const nonManagers = async () => [['no role', await person('nobody-9370', {})], ['org CONTRIBUTOR', await person('contributor-9370', { org: 'CONTRIBUTOR' })]] as const;
+
+  it('at the issuer gate: the same serialized error, the shared FORBIDDEN one', async () => {
     const values = { compiledNode: [nodeId] };
-    const strangers = [await signRaw(stranger, values), await signRaw(contributor, values)];
-    expect(strangers[0]).not.toBe('OK');
-    expect(strangers[1]).toBe(strangers[0]);
-    for (const [name, p] of byRoleAlone()) expect(await signRaw(p, values), name).toBe(strangers[0]);
+    const expected = JSON.stringify(authorizationDenied().toJSON());
+    expect(expected).toBe('{"message":"Forbidden","extensions":{"code":"FORBIDDEN"}}');
+    for (const [name, p] of [...await nonManagers(), ...byRoleAlone()]) expect(await signRaw(p, values), name).toBe(expected);
   });
 
-  it('at the signing ceremony: the same status and body', async () => {
-    const stranger = await person('nobody-9370c', {});
-    const request = await openRequest();
-    const refusal = await proveRaw(request, stranger);
-    expect(refusal.status).toBe(403);
-    for (const [name, p] of byRoleAlone()) expect(await proveRaw(request, p), name).toEqual(refusal);
+  it('at the signing ceremony: the same status and body, each on a request of its own', async () => {
+    const answers: Array<readonly [string, { status: number; body: string }]> = [];
+    for (const [name, p] of [...await nonManagers(), ...byRoleAlone()]) answers.push([name, await proveRaw(await openRequest(), p)] as const);
+    const [, first] = answers[0];
+    expect(first.status).toBe(403);
+    expect(JSON.parse(first.body)).toEqual({ error: 'forbidden' });
+    for (const [name, answer] of answers) expect(answer, name).toEqual(first);
   });
 });
