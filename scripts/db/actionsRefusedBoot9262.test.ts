@@ -22,29 +22,34 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ENTRYPOINT = join(ROOT, 'scripts/docker-start.sh');
 const dir = mkdtempSync(join(tmpdir(), 'actions-boot-'));
 const serverLog = join(dir, 'server-started');
+// The boot runs as the single-role owner here (`MIGRATE_DATABASE_URL` unset), so DATABASE_URL is the owner credential the upsert needs.
 const URL_UNDER_TEST = process.env.DATABASE_URL!;
 
 beforeAll(() => {
   const shim = join(dir, 'bin');
   mkdirSync(shim);
-  // The shim for `pnpm`: the real upsert script, no-ops for every other boot step.
+  // The shim for `pnpm`: the real upsert script, no-ops for every other boot step. Nothing from this process is interpolated into the
+  // shell text (#9392, BLIND F12): the checkout, the server marker and the node binary reach the shims as environment variables, quoted there.
+  // With AMALIT_TEST_REFUSED_LINES set, the upsert step instead writes those lines to the refused file and exits 3 (a hostile helper).
   writeFileSync(join(shim, 'pnpm'), `#!/bin/sh
 case "$*" in
   "prisma generate"|"prisma migrate deploy"|tsx\\ scripts/db/revoke-runtime-migrations.ts|tsx\\ scripts/db/verify-runtime-role.ts) exit 0 ;;
-  "tsx scripts/db/upsert-actions.ts") printf 'Done in 215ms using pnpm v11.5.2\\n'; cd "${ROOT}" && exec "${ROOT}node_modules/.bin/tsx" scripts/db/upsert-actions.ts ;;
+  "tsx scripts/db/upsert-actions.ts")
+    if [ -n "$AMALIT_TEST_REFUSED_LINES" ]; then printf '%s\\n' "$AMALIT_TEST_REFUSED_LINES" >"$ACTIONS_REFUSED_FILE"; exit 3; fi
+    printf 'Done in 215ms using pnpm v11.5.2\\n'; cd "$AMALIT_TEST_ROOT" && exec "$AMALIT_TEST_ROOT/node_modules/.bin/tsx" scripts/db/upsert-actions.ts ;;
 esac
 echo "unexpected pnpm call: $*" >&2; exit 99
 `);
   chmodSync(join(shim, 'pnpm'), 0o700);
   writeFileSync(join(shim, 'node'), `#!/bin/sh
-if [ "$*" = "--import tsx src/composition/index.ts" ]; then echo started >> "${serverLog}"; exit 0; fi
-exec ${process.execPath} "$@"
+if [ "$*" = "--import tsx src/composition/index.ts" ]; then echo started >> "$AMALIT_TEST_SERVER_LOG"; exit 0; fi
+exec "$AMALIT_TEST_NODE" "$@"
 `);
   chmodSync(join(shim, 'node'), 0o700);
 });
 afterAll(async () => {
-  rmSync(dir, { recursive: true, force: true });
-  await restore();
+  // restore() reads the database, not the directory; it goes first so a failure in it still leaves the directory removed below.
+  try { await restore(); } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 beforeEach(async () => { await cleanDb(db); await restore(); });
 
@@ -55,10 +60,11 @@ async function restore(): Promise<void> {
   await upsertPlatformActions(db);
 }
 
-function boot(databaseUrl = URL_UNDER_TEST) {
+function boot(refusedLines?: string, databaseUrl = URL_UNDER_TEST) {
   rmSync(serverLog, { force: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, DATABASE_URL: databaseUrl, TMPDIR: dir, SERVER_ALLOCATOR: 'system' };
+  const env: NodeJS.ProcessEnv = { ...process.env, AMALIT_TEST_ROOT: ROOT, AMALIT_TEST_SERVER_LOG: serverLog, AMALIT_TEST_NODE: process.execPath, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, DATABASE_URL: databaseUrl, TMPDIR: dir, SERVER_ALLOCATOR: 'system' };
   delete env.MIGRATE_DATABASE_URL;
+  if (refusedLines !== undefined) env.AMALIT_TEST_REFUSED_LINES = refusedLines; else delete env.AMALIT_TEST_REFUSED_LINES;
   delete env.NODE_ENV;
   const run = spawnSync('sh', [ENTRYPOINT], { encoding: 'utf8', env, cwd: ROOT, timeout: 120_000 });
   return { ...run, served: existsSync(serverLog) && readFileSync(serverLog, 'utf8').includes('started') };
@@ -90,9 +96,32 @@ describe('#9262 a changed meaning stops the boot', () => {
     expect(await rows()).toEqual(before); // the drifted row keeps its tuple; app.members is NOT re-inserted
   }, 180_000);
 
+  // #9392 (LOCAL F2 on #9298): docker-start.sh prints a refused name only after a shape check, because the helper's own output is never
+  // shown (a URL could reach it). The helper here is hostile: it writes a connection string, extra tokens and an unknown field into the file.
+  it('a hostile refused file: only a well-formed action and a whitelisted field are printed, nothing else reaches the output', async () => {
+    const lines = [
+      'workers.staff summaryTemplate',                           // well-formed: printed
+      'postgresql://owner:pw@db.internal/hadron summaryTemplate', // a URL as the action: the shape check drops it
+      'app.members summaryTemplate trailing words',              // extra tokens: dropped
+      'app.members notAField',                                   // an unknown field: dropped
+      'bad;name summaryTemplate',                                // a character outside the shape: dropped
+      'memory.write maxUses',                                    // well-formed: printed
+    ].join('\n');
+    const run = boot(lines);
+    expect(run.status).not.toBe(0);
+    expect(run.served).toBe(false);
+    const refusals = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.refused'));
+    expect(refusals.map((l) => l.split(':')[0])).toEqual([
+      'db.actions_upsert.refused action=workers.staff field=summaryTemplate',
+      'db.actions_upsert.refused action=memory.write field=maxUses',
+    ]);
+    const out = `${run.stdout}${run.stderr}`;
+    for (const hostile of ['postgresql://', 'owner:pw', 'db.internal', 'trailing', 'notAField', 'bad;name']) expect(out).not.toContain(hostile);
+  }, 180_000);
+
   it('an upsert that fails with no refusal to name (an unreachable database): the boot stops and says what to do, once, with no connection string (#9392)', () => {
     const url = 'postgresql://nobody:secret-pw@127.0.0.1:1/nowhere?connect_timeout=2';
-    const run = boot(url);
+    const run = boot(undefined, url);
     expect(run.status).not.toBe(0);
     expect(run.served).toBe(false);
     const lines = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.no_refusal_named'));

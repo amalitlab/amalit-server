@@ -581,7 +581,7 @@ async function bareHandleApp(ctx: ContextBase, ref: string): Promise<string | nu
     // Decided by HOW MANY Apps the caller belongs to and nothing else: never by whether any task has this number
     // (otherwise the refusal would say where a task exists).
     throw taskError('TASK_HANDLE_QUALIFY',
-      'You belong to more than one App, so a bare handle is ambiguous. Qualify it: hrn:agenttask:<app-urn>:at<number>.', { taskId: ref });
+      'You belong to more than one App, so a bare handle is ambiguous. Qualify it: ama:agenttask:<app-urn>:at<number>.', { taskId: ref });
   }
   return apps[0] ?? null;
 }
@@ -4020,8 +4020,9 @@ export async function logStalledHorizon(db: Context['db'], appId: string): Promi
   const startedAt = now;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    // #9320: the age is double precision, not int4 (an int4 holds 24.8 days of ms and fails 22003 past it); not bigint,
-    // which Prisma returns as a BigInt that JSON.stringify throws on. heldBack stays an int.
+    // #9320: the age is double precision, not int4: an int4 holds 24.8 days of milliseconds and fails with 22003
+    // past that. It is not bigint either, because Prisma returns a BigInt and JSON.stringify throws on one.
+    // heldBack stays an int.
     const [row] = await Promise.race([
       db.$queryRaw<{ heldBack: number; oldestAgeMs: number | null }[]>`
         SELECT count(*)::int AS "heldBack",

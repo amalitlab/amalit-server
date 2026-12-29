@@ -19,7 +19,7 @@ import { withReadableTask, withReadableApp } from './resolvers.agentTask.js';
 export const agenttaskKind: UrnKind = {
   typeWord: 'agenttask',
   async resolveForCaller(ctx, { baseUrn }) {
-    // #3878 (hrn:node:hadronmemory.com:specs:cor:urn:010:01; ruling 0278): hrn:agenttask:<root>:<app-slug>:<handle>,
+    // #3878 (hrn:node:hadronmemory.com:specs:cor:urn:010:01; ruling 0278): ama:agenttask:<root>:<app-slug>:<handle>,
     // the URN AgentTask.urn emits (handle in lower case); the HANDLE is read in either case, the App part as written. The leaf is the HANDLE only: the
     // task-id leaf was never built and no qualified task-id URN resolves (cor:urn:010:01), so the wider task
     // reference form (targetHasKindForm) is not inherited. The App is resolved by reference, so a renamed App's

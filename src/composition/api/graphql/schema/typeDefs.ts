@@ -604,7 +604,7 @@ const restTypeDefs = `#graphql
   type GlobalSearchHit {
     entityType: SearchEntityType!
     id: ID!
-    "#3950: for an agentTask, the URN AgentTask.urn serves (hrn:agenttask:<root>:<app-slug>:<handle>, handle in lower case), null only when its App's urn cannot compose one; matched as a case-insensitive, separator-agnostic substring (hrn:node:hadronmemory.com:specs:cor:api:050:01)."
+    "#3950: for an agentTask, the URN AgentTask.urn serves (ama:agenttask:<root>:<app-slug>:<handle>, handle in lower case), null only when its App's urn cannot compose one; matched as a case-insensitive, separator-agnostic substring (hrn:node:hadronmemory.com:specs:cor:api:050:01)."
     urn: String
     name: String
     description: String
@@ -12531,11 +12531,15 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
-    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
-    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
-    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
-    keeps the read mark.
+    Join a Channel yourself. The checks run in this order: a caller who cannot read the host memory gets CHANNEL_NOT_FOUND;
+    in a private memory only its owner may join (CHANNEL_MEMBER_PRIVATE_MEMORY); then only someone who may write the host
+    memory joins, and one who can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED). A Worker never joins by itself
+    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN).
+    Joining again is a no-op that returns the row. After leaving, or after a removal by anyone, joining restores the row and
+    keeps the read mark; a removal is no sanction, because blocking a person is not built. Whether a person who returns keeps
+    a muted state (canPost false) they had before is not decided yet. The answer is always the row as it stands: if the
+    membership changes while it is being restored, the call is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, and
+    sending it again is safe.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
@@ -15554,13 +15558,13 @@ const restTypeDefs = `#graphql
     number within each parent down to it (hrn:node:hadronmemory.com:specs:cor:agt:050:01). "AT0" is the reserved
     project "No project": a task made with no project is AT0.<n>. An alias for the id, which stays canonical; every
     task operation that takes a task id also takes the handle. Immutable: parentage is fixed at creation. A person who
-    belongs to several Apps qualifies it with the task's urn, hrn:agenttask:<app-urn>:at3.405, where the App URN is the
+    belongs to several Apps qualifies it with the task's urn, ama:agenttask:<app-urn>:at3.405, where the App URN is the
     App's urn (as written; only the handle is read in either case). The handle is not the number of any GitHub issue the task's source names.
     """
     handle: String!
     """
-    #3878: this task's URN, hrn:agenttask:<root>:<app-slug>:<handle>, for example
-    hrn:agenttask:hadronmemory.com:hadron-dev-team:at3.405 (hrn:node:hadronmemory.com:specs:cor:urn:010:01). Computed
+    #3878: this task's URN, ama:agenttask:<root>:<app-slug>:<handle>, for example
+    ama:agenttask:hadronmemory.com:hadron-dev-team:at3.405 (hrn:node:hadronmemory.com:specs:cor:urn:010:01). Computed
     when read from the App's current urn and the handle, never stored; emitted with the handle in lower case, while
     the handle field and every display keep AT3.405. Query.resolveUrn reads the handle in either case (the App part is matched as written, by reference), behind this task's
     own read gate, and an old App spelling still resolves after the App is renamed. Null only when the App's urn
@@ -15704,7 +15708,7 @@ const restTypeDefs = `#graphql
     PULL_REQUEST
     "A node URN (hrn:node:...)."
     NODE
-    "An agent-task URN (hrn:agenttask:<root>:<app-slug>:<task id or handle>), never a bare handle."
+    "An agent-task URN (ama:agenttask:<root>:<app-slug>:<task id or handle>), never a bare handle."
     TASK
     "An absolute http or https URL."
     URL
@@ -15798,7 +15802,7 @@ const restTypeDefs = `#graphql
 
     Other events: availability.changed; assignment.queued, assignment.matched (the platform's assignment,
     hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live
-    key; never the label or a key); host.operation.succeeded, host.operation.failed
+    key, and for host.updated "changes": each setting that changed with its old and new value (#9345); never the label or a key); host.operation.succeeded, host.operation.failed
     (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer
     taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes
     the task's assignee).
@@ -16169,6 +16173,8 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Whether the host delivers wakes to its workers. Null: the default, on."
     deliveryEnabled: Boolean
+    "amalit-server#9345 — whether the host brings a worker's existing worktree back to a clean base when it starts the worker (hrn:node:hadronmemory.com:specs:cor:agt:070:06). Null and false both mean off. Set by whoever manages the App, never by a host key; it never lifts that rule's refusals."
+    resetWorktreeOnStart: Boolean
     createdAt: DateTime!
     updatedAt: DateTime!
   }
@@ -16198,6 +16204,8 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Null for the default."
     deliveryEnabled: Boolean
+    "Null for the default, off. Whoever manages the App sets it; a host key is refused."
+    resetWorktreeOnStart: Boolean
   }
 
   "amalit-server#8997 — redeemRelaunchGrant's input: the grant, the host that relaunches, and the session it is bound to."

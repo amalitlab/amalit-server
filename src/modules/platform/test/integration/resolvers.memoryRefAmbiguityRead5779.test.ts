@@ -276,7 +276,7 @@ describe('#5779: an App key, with a branch-only claimant', () => {
   let branchMarks: string[];
 
   /** A memory reference in the bare form a node reference is built from. */
-  const bare = (r: string) => r.replace(/^hrn:mem:/, '');
+  const bare = (r: string) => r.replace(/^(?:ama|hrn):mem:/, '');
   const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
   async function kgql(query: string, ref: string): Promise<string> {
     const res = await apollo.executeOperation({ query, variables: { r: ref } }, { contextValue: { db, ...keyAuth() } as unknown as Context });

@@ -47,7 +47,7 @@ describe('#3707: the shipped platform list', () => {
 
 describe('#3707: the deploy upsert writes both rows, and a second run changes nothing', () => {
   it('a first upsert inserts both rows with the declared terms', async () => {
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 13, unchanged: 0 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: PLATFORM_ACTIONS.length, unchanged: 0 });
     const rows = await seeded();
     expect(rows.map((r) => r.name)).toEqual(['schedule.create', 'webhook.create']);
     for (const r of rows) {
@@ -61,7 +61,7 @@ describe('#3707: the deploy upsert writes both rows, and a second run changes no
     await upsertPlatformActions(db);
     const first = await seeded();
     await new Promise((r) => setTimeout(r, 25));
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: 13 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: PLATFORM_ACTIONS.length });
     expect(await seeded()).toEqual(first);
   });
 

@@ -109,10 +109,13 @@ run_setup db.runtime_role.revoke_failed "$migration_url" pnpm tsx scripts/db/rev
 # #3668: the platform's actions are written ONLY here, as the owner, never by the running server. Idempotent; never deletes.
 # #9262 (cor:acl:140:02): an action's meaning never changes under its name, so a definition that differs from its stored row is
 # refused: the step writes nothing (the helper exits 3) and boot stops (exit 1), and the action and field are named here, once
-# each. Recovery: nothing was written, so the image before this one boots against the same table: roll back to it. If the CODE
-# changed a meaning, ship it as a new action name. If the STORED ROW was changed outside a deploy (the code is the source), a
+# each. Recovery: nothing was written to `actions`, so the image before this one boots against the same table: roll back to it.
+# That rollback holds only while the previous image tolerates the schema this boot already migrated (`migrate deploy` ran above and
+# is not undone), so a migration that the previous image cannot read is not a migration to ship in the same release as a meaning
+# change. If the CODE changed a meaning, ship it as a new action name. If the STORED ROW was changed outside a deploy (the code is the source), a
 # recorded decision restores it, as a production write with its own register grant; scripts/db/check-action-drift.ts names the
-# rows and fields read-only first.
+# rows and fields read-only first (it exits 0 when rows are only missing: a missing name is no drift, the deploy inserts it, and the
+# `db.actions_drift.missing` lines still name it; it exits 3 only for a changed meaning).
 actions_refused_file=$(mktemp "${TMPDIR:-/tmp}/hadron-actions-refused.XXXXXX")
 trap 'rm -f "$startup_log" "$refused_file" "$failed_file" "$actions_refused_file"' EXIT
 ACTIONS_REFUSED_FILE=$actions_refused_file

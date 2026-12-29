@@ -23,7 +23,7 @@ describe('applyPlatformVariables', () => {
   const values = {
     'worker.name': 'Ada', 'worker.role': 'coordinator', 'agent.name': 'Coord',
     'worker.reportsTo.name': 'Bo', 'worker.signature': 'sig', 'worker.trailer': 'trl',
-    'worker.url': 'https://p/x', 'worker.memory': 'hrn:mem:acme.com:m', 'session.llmModel': 'm-1',
+    'worker.url': 'https://p/x', 'worker.memory': 'ama:mem:acme.com:m', 'session.llmModel': 'm-1',
   };
 
   it('fills the whole closed set and leaves everything else as written', () => {
@@ -116,7 +116,7 @@ describe('composeWorkerPrompt — filled at each bind', () => {
     await db.worker.update({ where: { id: w.id }, data: { reportsToWorkerId: boss.id } });
     const row = await db.worker.findUniqueOrThrow({ where: { id: w.id } });
     const url = await (resolvers as any).Worker.portalUrl(row, {}, ctx(userId));
-    expect(url).toMatch(/^https:\/\/portal\.test\/app\/u\/hrn:worker:/);
+    expect(url).toMatch(/^https:\/\/portal\.test\/app\/u\/ama:worker:/);
     // The same link the worker read prints, not a rebuilt one.
     expect(await prompt(w.id, { llmModel: 'claude-x' })).toBe(`Ada|coordinator|PV Agent|Bo|[— [Ada, coordinator](${url}) · claude-x]|[Worker: Ada (coordinator) <${url}>]|${url}|claude-x`);
   });

@@ -4598,7 +4598,7 @@ export const coreTypeDefs = `#graphql
 
     The merge commits in batches, and is resumable. A refusal raised after
     some batches committed (#1686) says so: it carries
-    extensions.partialMerge { applied, relocated, folded, edgesMoved,
+    extensions.partialMerge { applied, relocated, channelsMoved, folded, edgesMoved,
     edgesDropped, remainingSourceNodes, sourceIntact, remedy } and keeps its
     own code, or is MERGE_PARTIALLY_APPLIED (with causeCode) when the cause
     was untyped. The source memory is never deleted by a refused merge;

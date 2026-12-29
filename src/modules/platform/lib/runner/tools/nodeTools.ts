@@ -173,6 +173,10 @@ export const amalitCreateNode: RunToolDef = {
     // create gate rejects live-loc collisions (NodeLocConflictError) and
     // resurrects soft-deleted ones — duplicating the check here would run
     // before its auth and leak node existence in unwritable memories.
+    // #9040: a create onto a soft-deleted loc is therefore the run creating a node: the revived row is the run's, stamped
+    // literal below (`data`), so an include tag in it is text, never live. That is by design, covered by the literal-node exception
+    // of cor:dmo:150:03 ("the nodes an agent run creates"); no row of that spec says it separately. Who may create at that loc,
+    // a tombstone of a person's page included, is decided by the write gate in writeNodeCore, not by this rule.
     try {
       const written = await writeNodeCore(
         {

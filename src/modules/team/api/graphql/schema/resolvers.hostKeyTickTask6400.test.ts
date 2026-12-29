@@ -26,7 +26,7 @@ let f: Awaited<ReturnType<typeof tickFixture2733>>;
 let taskUrn: string;
 beforeEach(async () => {
   f = await tickFixture2733();
-  taskUrn = 'hrn:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733;
+  taskUrn = 'ama:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733;
 });
 afterEach(() => vi.restoreAllMocks());
 

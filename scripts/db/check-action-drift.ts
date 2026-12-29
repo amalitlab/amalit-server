@@ -8,9 +8,10 @@
  *
  * A run against production needs its own register grant, like any production read.
  *
- * Exit codes: 0 no drift (missing names are inserted by the deploy and are no drift: a run that finds rows only missing exits 0), 1 failed (the line
- * names a class, `connect`, `query` or `other`, and nothing of the error), 2 no database URL, 3 drift found. It
- * prints action names, field names and counts only, never a URL, a value or an error body.
+ * Exit codes: 0 no drift, 1 failed (the line names a class, `connect`, `query` or `other`, and nothing of the error), 2 no database URL,
+ * 3 drift found. Exit 0 also when rows are ONLY MISSING: the deploy inserts a missing name and a missing name is no drift, so read the
+ * `db.actions_drift.missing` lines (and `missing=` in the summary) as well as the exit code to see what a deploy would add; only a changed
+ * meaning exits 3. It prints action names, field names and counts only, never a URL, a value or an error body.
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
