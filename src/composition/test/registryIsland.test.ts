@@ -87,7 +87,7 @@ describe('#8921 the registry settings and a server', () => {
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
     try {
       const { port } = http.address() as { port: number };
-      const res = await fetch(`http://127.0.0.1:${port}/fed/push`, {
+      const res = await realFetch(`http://127.0.0.1:${port}/fed/push`, { // the test's own call to its own listener, not an outbound one
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ changes: ['x'] }),
       });
       expect(res.status).toBe(404);

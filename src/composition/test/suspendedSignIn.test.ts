@@ -10,16 +10,9 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
 
-const sendMagicLinkMock = vi.hoisted(() => vi.fn());
-vi.mock('../../modules/auth/auth/email.js', async (importOriginal) => {
-  const mod = await importOriginal<typeof import('../../modules/auth/auth/email.js')>();
-  return { ...mod, sendMagicLink: sendMagicLinkMock };
-});
-const googleIdentity = vi.hoisted(() => ({ value: null as null | { sub: string; email: string | null; emailVerified: boolean; name: string | null; picture: string | null; authTime: number | null } }));
-vi.mock('../../modules/auth/auth/google.js', async (importOriginal) => {
-  const mod = await importOriginal<typeof import('../../modules/auth/auth/google.js')>();
-  return { ...mod, exchangeGoogleCode: vi.fn(async () => 'id-token'), verifyGoogleIdToken: vi.fn(async () => googleIdentity.value) };
-});
+// Only the mail SDK is stubbed: the sender, the routes and the sign-in are the real ones.
+const sendMock = vi.hoisted(() => vi.fn());
+vi.mock('resend', () => ({ Resend: class { emails = { send: sendMock }; } }));
 
 const { db } = await import('../../shared/integrations/db/client.js');
 const { redirectLogOutput } = await import('../../shared/lib/log/index.js');
@@ -38,8 +31,6 @@ const ID = 'ab'.repeat(16);
 const EMAIL = 'suspendme@example.test';
 
 beforeAll(async () => {
-  vi.stubEnv('GOOGLE_CLIENT_ID', 'g-id');
-  vi.stubEnv('GOOGLE_CLIENT_SECRET', 'g-secret');
   server = createHttpServer(await createServerOnCleanDb());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -47,11 +38,13 @@ beforeAll(async () => {
 afterAll(async () => { await closeServerIfStarted(server); vi.unstubAllEnvs(); });
 beforeEach(async () => {
   ctx = await joinFake();
-  sendMagicLinkMock.mockReset();
-  sendMagicLinkMock.mockResolvedValue(undefined);
+  sendMock.mockReset();
+  sendMock.mockResolvedValue({ data: { id: 'sent' }, error: null });
   resetSignInGateLogForTests();
-  vi.stubEnv('GOOGLE_CLIENT_ID', 'g-id');
-  vi.stubEnv('GOOGLE_CLIENT_SECRET', 'g-secret');
+  vi.stubEnv('RESEND_API_KEY', 're_test_8929');
+  vi.stubEnv('EMAIL_FROM', 'Amalit <noreply@example.test>');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-id');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret');
   vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'block');
 });
 afterEach(() => { leaveFake(); });
@@ -72,18 +65,24 @@ const verifyLink = (token: string, returnTo?: string) =>
   fetch(`${base}/auth/email/verify?token=${token}${returnTo ? `&return_to=${encodeURIComponent(returnTo)}` : ''}`, { redirect: 'manual' });
 const sessionCookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith('amalit_token=') && !c.startsWith('amalit_token=;'));
 
-/** Walks Google's sign-in: start, then the callback with the state the server minted. */
-async function googleSignIn(sub: string): Promise<Response> {
-  googleIdentity.value = { sub, email: EMAIL, emailVerified: true, name: 'Sue', picture: null, authTime: null };
-  const start = await fetch(`${base}/auth/google?return_to=${encodeURIComponent('/oauth/authorize?client_id=x')}`, { redirect: 'manual' });
+/** Walks GitHub's sign-in: start, then the callback with the state the server minted. GitHub's two answers are stubbed at the network. */
+async function githubSignIn(githubId: number): Promise<Response> {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === 'https://github.com/login/oauth/access_token') return Response.json({ access_token: 'gh-token' });
+    if (url === 'https://api.github.com/user') return Response.json({ id: githubId, login: 'sue-gh', name: 'Sue', avatar_url: 'https://example.test/a.png' });
+    return inner(input, init);
+  }) as typeof fetch;
+  const start = await fetch(`${base}/auth/github?return_to=${encodeURIComponent('/oauth/authorize?client_id=x')}`, { redirect: 'manual' });
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
-  return fetch(`${base}/auth/google/callback?code=c&state=${state}`, { redirect: 'manual' });
+  return fetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
 }
 
 describe('on a server set to block', () => {
-  it('a flagged id cannot start a new sign-in: by a magic link (portal and Option-C) and by Google', async () => {
+  it('a flagged id cannot start a new sign-in: by a magic link (portal and Option-C) and by GitHub', async () => {
     await userWithIdentity(ID, 'sue');
-    await db.user.update({ where: { identityId: ID }, data: { email: EMAIL, googleId: 'g-sue' } });
+    await db.user.update({ where: { identityId: ID }, data: { email: EMAIL, githubId: 8929001 } });
     await suspend();
 
     const portal = await verifyLink(await emailToken({ email: EMAIL, bound: true }));
@@ -95,9 +94,9 @@ describe('on a server set to block', () => {
     expect(optionC.status).toBe(403);
     expect(sessionCookie(optionC)).toBeUndefined();
 
-    const google = await googleSignIn('g-sue');
-    expect(google.status).toBe(403);
-    expect(sessionCookie(google)).toBeUndefined();
+    const github = await githubSignIn(8929001);
+    expect(github.status).toBe(403);
+    expect(sessionCookie(github)).toBeUndefined();
   });
 
   it('an account that is not flagged signs in, and lifting the flag lets the flagged one in again', async () => {
@@ -192,6 +191,6 @@ describe('asking for a link', () => {
     expect(suspended).toEqual(plain);
     expect(unknown).toEqual(plain);
     expect(plain.status).toBe(200);
-    expect(sendMagicLinkMock).toHaveBeenCalledTimes(3);
+    expect(sendMock).toHaveBeenCalledTimes(3); // a mail goes out for each of the three asks: the suspended account is treated as any other
   });
 });

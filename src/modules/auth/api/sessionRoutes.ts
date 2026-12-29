@@ -4,12 +4,12 @@
  * `src/composition/server.ts` and moved here unchanged; `auth`'s manifest names the mount (`module.ts`,
  * `routes.session`) and the composition calls it where the routes stood.
  */
-import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import type { Express } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { signJwt, verifyAuthenticatedJwt } from '../auth/index.js';
 import { redeemLoginCode } from '../auth/authHandoff.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 
 export function mountSessionRoutes(app: Express): void {

@@ -12,10 +12,13 @@ import { describe, expect, it } from 'vitest';
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const REPO = resolve(SRC, '..');
 
-/** A file that completes a new sign-in by a person, with the least number of gate calls it must hold. */
+/**
+ * A file that completes a new sign-in by a person, with the least number of gate calls it must hold. A call is `assertMayStartSignIn(` or the
+ * file's own `answerIfSuspended(` (which wraps it and answers the refusal), counted once for each use and once for the wrapper's own call.
+ */
 const GATED: Record<string, number> = {
-  'src/modules/auth/api/providerSignInRoutes.ts': 3, // GitHub, Google, Apple: each issues a cookie (Option-C) or a handoff code after one user resolution
-  'src/modules/auth/api/emailSignInRoutes.ts': 2, // the demo door (POST /auth/email/code) and the magic link's verify (Option-C and the portal handoff)
+  'src/modules/auth/api/providerSignInRoutes.ts': 4, // GitHub, Google, Apple: each issues a cookie (Option-C) or a handoff code after one user resolution; 3 uses + the wrapper
+  'src/modules/auth/api/emailSignInRoutes.ts': 3, // the demo door (POST /auth/email/code) and the magic link's verify (Option-C and the portal handoff); 2 uses + the wrapper
   'src/modules/auth/api/passkeySignInRoutes.ts': 1, // after the assertion is proven, inside its transaction
   'src/modules/auth/api/sessionRoutes.ts': 1, // POST /auth/session: the redemption of a handoff code
   'src/modules/auth/auth/devLogin.ts': 1,
@@ -38,7 +41,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 const CALL = /(?<!function\s)(?<![.\w])(signJwt|issueLoginCode)\s*\(/g;
-const GATE = /\bassertMayStartSignIn\s*\(/g;
+const GATE = /(?<!function\s)\b(?:assertMayStartSignIn|answerIfSuspended)\s*\(/g;
 const count = (re: RegExp, text: string) => [...text.matchAll(re)].length;
 
 const callers = sourceFiles(SRC)
