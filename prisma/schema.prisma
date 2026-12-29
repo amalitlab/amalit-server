@@ -2128,12 +2128,16 @@ model Session {
   /// could not be classified. A worker's family is its live bound session's.
   /// A matching input only, never an authorization input: it is self-declared.
   family            String?
-  /// #2252 — when `llmModel` was last SELF-REPORTED (start, resume, or an
-  /// updateSession carrying a model; a repeat of the same model counts). Null
+  /// #2252 — when `llmModel` was last reported: by the session itself (start, resume, or an updateSession carrying
+  /// a model; a repeat of the same model counts) or, #9336, by its host (then when the host saw it). Null
   /// for a session that never reported, including every row from before this
   /// column: no historical backfill. Not `updated_at`, which unrelated writes
-  /// move. Describes a self-report, not verified detection.
+  /// move. Describes a report, not verified detection.
   modelReportedAt   DateTime?         @map("model_reported_at")
+  /// #9336 (hrn:node:hadronmemory.com:specs:cor:agt:060:04) — which report `llmModel` and `family` come from: an opaque
+  /// value replaced by every accepted report of either (start, resume, updateSession, a host's report). A host report names
+  /// the value it held before it read the session and is discarded when it has moved. Null until something reported.
+  modelReportVersion String?          @map("model_report_version")
   /// #4291 — the effort this session runs at, as the launcher applied it and the session reported it (start, resume or
   /// updateSession). Null until reported; NOT_APPLICABLE for a family with no effort control. A report, never a control.
   effort            EffortLevel?
@@ -10107,7 +10111,8 @@ model HostKeyUse {
   /// App's host registrations or host-operations listing, read with the key;
   /// #2931: its host's tickers, `count` the rows returned) |
   /// `session` (#1969: a refused session write, always with a refusedCode; #4292: also
-  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0) |
+  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0; #9336:
+  /// reportHostSessionModel, `count` 1 when the report was applied, else 0, refusals with their code) |
   /// `wake_ack` (#5799: `acknowledgeWakes`, `count` the proofs newly acknowledged, never the unchanged ones; `read` also
   /// records `dueWakes`, `count` the distinct workers shown, null when refused) |
   /// `read` (#5810: also the App's task, event, roster, usage and grant reads and `globalSearch`, `count` the rows returned, 0 for an

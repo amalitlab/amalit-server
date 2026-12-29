@@ -1657,6 +1657,50 @@ async function askerAppFilterId(ctx: Context, ref: string): Promise<FilterId> {
   return app && await canReadApp(ctx, app) ? id : NOTHING;
 }
 
+/**
+ * #4428 §5, #9340 — the readable memories a question-log listing covers: exactly one of appRef and memoryRef; an unknown or
+ * unreadable scope is no memory at all, so nothing tells them apart. The one gate `questionLogs` and the MCP page both use.
+ */
+async function questionLogScopeMemoryIds(args: { appRef?: string | null; memoryRef?: string | null }, ctx: Context): Promise<string[]> {
+  if ((args.appRef == null) === (args.memoryRef == null)) {
+    throw new GraphQLError('Give exactly one of appRef and memoryRef.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  let memoryIds: string[];
+  if (args.appRef != null) {
+    memoryIds = await readableAppMemoryIds(ctx, args.appRef);
+  } else {
+    let memory: { id: string };
+    try {
+      memory = await resolveMemoryRef(ctx.db, args.memoryRef!);
+    } catch (error) {
+      if (error instanceof EntityNotFoundError) return [];
+      throw error;
+    }
+    memoryIds = (await isMemoryReadableCached(ctx, memory.id)) ? [memory.id] : [];
+  }
+  return memoryIds;
+}
+
+/**
+ * #9340 (cor:api:120:04) — one page of the question logs `questionLogs` lists, for the MCP tool: counted and read in SQL, so
+ * more logs than the GraphQL field's cap answer a page with their total instead of a refusal. Ordered by memory id, loc, then
+ * node id (the last key is unique). The GraphQL field keeps its cap and its refusal.
+ */
+export async function questionLogsPage(
+  args: { appRef?: string | null; memoryRef?: string | null },
+  ctx: Context,
+  page: { limit: number; offset: number },
+): Promise<{ items: QuestionLogView[]; total: number }> {
+  const memoryIds = await questionLogScopeMemoryIds(args, ctx);
+  if (memoryIds.length === 0) return { items: [], total: 0 };
+  const where = { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } };
+  const [total, rows] = await Promise.all([
+    ctx.db.node.count({ where }),
+    ctx.db.node.findMany({ where, select: LOG_ROW_SELECT, orderBy: [{ memoryId: 'asc' }, { loc: 'asc' }, { id: 'asc' }], skip: page.offset, take: page.limit }),
+  ]);
+  return { items: rows.map((row) => ({ row, data: parseLogData(row) })), total };
+}
+
 export const questionQueries = {
   /** §6.1a — a log's settings, under its memory's read gate. Null when missing or unreadable. */
   questionLog: (_: unknown, { ref }: { ref: string }, ctx: Context) => loadLogView(ctx, ref),
@@ -1829,22 +1873,7 @@ export const questionQueries = {
    * of appRef and memoryRef; an unknown or unreadable scope answers [] so nothing tells them apart.
    */
   questionLogs: async (_: unknown, args: { appRef?: string | null; memoryRef?: string | null }, ctx: Context): Promise<QuestionLogView[]> => {
-    if ((args.appRef == null) === (args.memoryRef == null)) {
-      throw new GraphQLError('Give exactly one of appRef and memoryRef.', { extensions: { code: 'BAD_USER_INPUT' } });
-    }
-    let memoryIds: string[];
-    if (args.appRef != null) {
-      memoryIds = await readableAppMemoryIds(ctx, args.appRef);
-    } else {
-      let memory: { id: string };
-      try {
-        memory = await resolveMemoryRef(ctx.db, args.memoryRef!);
-      } catch (error) {
-        if (error instanceof EntityNotFoundError) return [];
-        throw error;
-      }
-      memoryIds = (await isMemoryReadableCached(ctx, memory.id)) ? [memory.id] : [];
-    }
+    const memoryIds = await questionLogScopeMemoryIds(args, ctx);
     if (memoryIds.length === 0) return [];
     const rows = await ctx.db.node.findMany({
       where: { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } },
