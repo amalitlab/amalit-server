@@ -238,7 +238,12 @@ async function collect(tx:Tx,input:SplitGroupInput){
   if(externalReferences.length || decryptedForeignReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',[...new Set([...externalReferences,...decryptedForeignReferences].map(n=>n.id))]);
   if(opaqueReferences.length)block('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED',sourceAssets.map(a=>a.id));
   // QAKP "creating" (cor:cht:010:02): a share of an old memory stays only on the memory of the App that created it.
-  // The creating App is the proof's own disposition; every other App's new memory starts unshared.
+  // The creating App is the proof's own disposition; every other App's new memory starts unshared. QAKP's ground is that
+  // nobody gains access, and an App has ONE new memory per person: it also takes that App's nodes from the person's other old
+  // memories and may be an existing holding. So a live share is carried only when everything that ends up on that memory,
+  // and everything already on it, was shared with the same person on the same terms (QANW decides the wider rule; Victor's
+  // interim ruling on #9346). An ended share gives no access and counts as no share; it is carried as it stands.
+  const now=Date.now(),liveShare=(s:{endsAt:Date|null})=>!s.endsAt || s.endsAt.getTime()>now;
   const landed=new Map<string,{share:typeof shares[number];sourceIds:string[]}>();
   for(const s of shares){
     const creating=input.proofs.find(p=>p.sourceMemoryId===s.memoryId)?.provenance.creatingApp;
@@ -252,9 +257,35 @@ async function collect(tx:Tx,input:SplitGroupInput){
       continue;
     }
     landed.set(key,{share:s,sourceIds:[s.memoryId]});
-    const holding=memories.find(m=>m.appMemberHolding && m.appId===keptOnAppId);
-    const there=holding?destShares.find(d=>d.memoryId===holding.id && d.granteeId===s.granteeId):undefined;
-    if(holding && there && !sameShareTerms(there,s))block('SOURCE_SHARE_CONFLICT',[s.memoryId,holding.id]);
+  }
+  for(const [key,{share:kept,sourceIds:keptSources}] of landed){
+    if(!liveShare(kept))continue;
+    const appId=key.slice(0,key.indexOf(':'));
+    const holding=memories.find(m=>m.appMemberHolding && m.appId===appId);
+    const contributors=new Set<string>([...keptSources,
+      ...manifest.nodes.filter(n=>n.appId===appId).map(n=>n.sourceMemoryId),
+      ...manifest.assets.filter(x=>x.appId===appId).map(x=>x.sourceMemoryId)]);
+    const unsafe=new Set<string>();
+    for(const id of contributors){
+      const own=shares.find(x=>x.memoryId===id && x.granteeId===kept.granteeId);
+      if(!own || !liveShare(own) || !sameShareTerms(own,kept))unsafe.add(id);
+    }
+    if(holding && nodes.some(n=>n.memoryId===holding.id)){
+      const there=destShares.find(d=>d.memoryId===holding.id && d.granteeId===kept.granteeId);
+      if(!there || !liveShare(there) || !sameShareTerms(there,kept))unsafe.add(holding.id);
+    }else if(holding){
+      const there=destShares.find(d=>d.memoryId===holding.id && d.granteeId===kept.granteeId);
+      if(there && !sameShareTerms(there,kept))unsafe.add(holding.id);
+    }
+    // The new memory is private (no share can reach it) when any of its sources is encrypted, and it belongs to the App's
+    // organization, which must be the one the old memories were judged in: a share must not turn live across tenants.
+    const assigned=sources.filter(s=>contributors.has(s.id) || input.proofs.some(p=>p.sourceMemoryId===s.id && p.provenance.creatingApp?.appId===appId));
+    if(assigned.some(s=>s.isEncrypted) || holding?.isEncrypted || holding?.class==='private')for(const id of [...contributors])unsafe.add(id);
+    const app=await tx.app.findUnique({where:{id:appId},select:{organizationId:true,ownerUserId:true}});
+    const origin=assigned[0]??sources[0];
+    const destOrg=holding?holding.organizationId:(app && origin.userMemoryOfAgentId?(await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId)).organizationId:null);
+    for(const id of contributors)if(sources.find(s=>s.id===id)?.organizationId!==destOrg)unsafe.add(id);
+    if(unsafe.size)block('SOURCE_SHARE_CONFLICT',[...new Set([...unsafe,...keptSources])]);
   }
   manifest.shares.sort((a,b)=>a.sourceMemoryId.localeCompare(b.sourceMemoryId) || a.granteeId.localeCompare(b.granteeId));
   if(configs.length)block('SOURCE_CONFIG_DISPOSITION_REQUIRED',sourceIds);

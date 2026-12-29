@@ -210,10 +210,17 @@ caller read another tenant's data.
   `shares` lists each share, the App that keeps it and the Apps whose memory the person no
   longer reaches: read it with the owner before you apply, because those chats vanish for
   the grantee. The old memory's own share rows stay on the retired memory. A new holding
-  inherits no subscriptions, integrations or licence grants. `SOURCE_SHARE_CONFLICT` means
-  two old memories shared with one person would land on one new memory with different roles,
-  grantors or end times (or a share already there differs): settle the terms on one of them
-  and preview again. Memory configuration rows (`memory_configs`) are still refused with
+  inherits no subscriptions, integrations or licence grants. `SOURCE_SHARE_CONFLICT` means the share cannot be carried safely (the final rule is Holger's, QANW).
+  An App has one new memory per person, so a live share is carried only when everything that
+  ends up on that memory, and everything already on it, was shared with the same person on the
+  same terms. It refuses when: another old memory of the person lands there and is not shared
+  with that person on the same grantor, role and end time (including a chat that moves in from
+  another App's old memory); the App already has a memory for the person with content that is
+  not shared the same way; the new memory would be private (an encrypted source or holding),
+  where no share reaches; or the new memory belongs to another organization than the old one
+  (a share could turn from inert to live). A share that has ended gives no access and counts
+  as no share. To clear it, share the other memories on the same terms, or end the share on
+  the old memory, and preview again. Memory configuration rows (`memory_configs`) are still refused with
   `SOURCE_CONFIG_DISPOSITION_REQUIRED`; the operator removes the configuration, or records
   it elsewhere to set again on the new memory, then previews again.
 - **Boot takes table locks.** The first migration adds a `CHECK` constraint and a
