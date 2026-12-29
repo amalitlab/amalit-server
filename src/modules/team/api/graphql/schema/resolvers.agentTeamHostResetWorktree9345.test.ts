@@ -121,7 +121,7 @@ describe('#9345 resetWorktreeOnStart', () => {
     expect((await stored('mac1')).resetWorktreeOnStart).toBeNull();
   });
 
-  it('a non-boolean value is refused by the schema type, and omitted keeps the stored value', async () => {
+  it('an update that omits it keeps the stored value', async () => {
     await join({ hostId: 'mac1' });
     await update({ hostId: 'mac1', resetWorktreeOnStart: true });
     await update({ hostId: 'mac1', label: 'Mac2' });
