@@ -31,6 +31,8 @@ vi.mock('../../../lib/emailClient.js', () => ({
 
 import { runEmailOperation, deleteToolConnection } from '../../../lib/emailClient.js';
 import { chatToolTeardownIdle } from '../../../lib/chatToolTeardown.js';
+/** #6917: the tool delete is the recorded intent's first attempt, after the commit; wait for it before reading what the tool was asked. */
+const toolDeleteAttempted = chatToolTeardownIdle;
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -239,7 +241,7 @@ describe('connection management stays org-ADMIN', () => {
 
     async function expectUntouched() {
       const row = await db.exchangeConnection.findUniqueOrThrow({ where: { id: connectionId } });
-      await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
+      await toolDeleteAttempted();
       expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
       return row;
     }
@@ -282,7 +284,7 @@ describe('connection management stays org-ADMIN', () => {
       const nonAdmin = await run(DELETE(connectionId), { userId: owner.id, roles: ['READER'] });
       expect(denial(unknown)).toEqual([['Forbidden', 'FORBIDDEN']]);
       expect(denial(unknown)).toEqual(denial(nonAdmin));
-      await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
+      await toolDeleteAttempted();
       expect(vi.mocked(deleteToolConnection)).not.toHaveBeenCalled();
     });
 
@@ -303,7 +305,7 @@ describe('connection management stays org-ADMIN', () => {
       const first = await run(DELETE(connectionId), { userId: orgAdmin.id, roles: ['READER'] });
       expect(first.errors).toBeUndefined();
       const stamped = await db.exchangeConnection.findUniqueOrThrow({ where: { id: connectionId } });
-      await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
+      await toolDeleteAttempted();
       expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledTimes(1);
 
       const again = await run(DELETE(connectionId), { userId: orgAdmin.id, roles: ['READER'] });
@@ -311,7 +313,7 @@ describe('connection management stays org-ADMIN', () => {
       const after = await db.exchangeConnection.findUniqueOrThrow({ where: { id: connectionId } });
       expect(after.deletedAt).toEqual(stamped.deletedAt);
       expect(after.deletedBy).toBe(stamped.deletedBy);
-      await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
+      await toolDeleteAttempted();
       expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledTimes(1);
     });
 
@@ -342,7 +344,7 @@ describe('connection management stays org-ADMIN', () => {
         const results = await Promise.all([a, b]);
         expect(results.filter((r) => !r.errors)).toHaveLength(1);
         expect(denial(results.find((r) => r.errors)!)).toEqual([['Forbidden', 'FORBIDDEN']]);
-        await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
+        await toolDeleteAttempted();
         expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledTimes(1);
       } finally {
         // Release the holder first so every waiter can finish, then drain every request that was started.
@@ -379,7 +381,7 @@ describe('connection management stays org-ADMIN', () => {
     expect(r.errors).toBeUndefined();
     const row = await db.exchangeConnection.findUniqueOrThrow({ where: { id: connectionId } });
     expect(row.deletedAt).not.toBeNull();
-    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
+    await toolDeleteAttempted();
     expect(vi.mocked(deleteToolConnection)).toHaveBeenCalledWith('ms-exchange', 'tool-conn-1');
   });
 });

@@ -34,8 +34,8 @@ const ids: Record<string, string> = {};
 const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const mcp = (tool: string, params: Record<string, unknown>) =>
   createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
-const childUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
-const baseUrn = (loc: string) => `hrn:node:${engineer.memUrn}:${loc}`;
+const childUrn = (loc: string) => `ama:node:${backend.memUrn}:${loc}`;
+const baseUrn = (loc: string) => `ama:node:${engineer.memUrn}:${loc}`;
 
 async function agent(slug: string, baseId?: string) {
   const memUrn = `${org.urn}:${slug}-system`;
@@ -183,7 +183,7 @@ describe('MCP — the same edges', () => {
     expect(out).toContain('Related:');
     expect(out).toContain(childUrn('tasks:open-pr'));
     expect(out).toContain(baseUrn('tasks:ship'));
-    expect(out).toContain(`hrn:node:${openMem.urn}:docs:open`);
+    expect(out).toContain(`ama:node:${openMem.urn}:docs:open`);
     expect(out).not.toContain(baseUrn('tasks:open-pr'));
     expect(out).not.toContain(baseUrn('prompts:boot'));
     expect(out).not.toContain('docs:closed');
@@ -194,8 +194,8 @@ describe('MCP — the same edges', () => {
   it('amalit_get_nodes (explicit and prefix) and amalit_find_nodes brief, the same', async () => {
     for (const out of [
       await mcp('amalit_get_nodes', { refs: [childUrn('processes:release')] }),
-      await mcp('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
-      await mcp('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, brief: true }),
+      await mcp('amalit_get_nodes', { memoryUrn: `ama:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
+      await mcp('amalit_find_nodes', { query: '*', memoryUrn: `ama:mem:${backend.memUrn}`, brief: true }),
     ]) {
       expect(out).toContain(childUrn('tasks:open-pr'));
       expect(out).toContain(baseUrn('tasks:ship'));

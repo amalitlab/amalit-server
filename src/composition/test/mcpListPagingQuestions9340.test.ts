@@ -35,7 +35,7 @@ async function logs(n: number, from = 0) {
   for (let i = from; i < from + n; i++) made.push((await M.createQuestionLog(null, { memoryRef: memory.id, loc: `q${pad(i)}`, defaultDeciders: [admin] }, as())).row.id);
   return made;
 }
-const logLocs = (text: string) => [...text.matchAll(/:q(\d{3}) ·|prefix [^·]+· hrn:node:[^·]*:q(\d{3}) ·/g)].map((m) => m[1] ?? m[2]);
+const logLocs = (text: string) => [...text.matchAll(/:q(\d{3}) ·|prefix [^·]+· (?:ama|hrn):node:[^·]*:q(\d{3}) ·/g)].map((m) => m[1] ?? m[2]);
 
 describe('#9340 amalit_list_question_logs is paged in SQL', () => {
   it('201 logs answer a page with total 201 (the GraphQL cap of 200 is not a refusal here); a walk shows every log once; GraphQL still refuses', async () => {

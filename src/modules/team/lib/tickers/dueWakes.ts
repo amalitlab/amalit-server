@@ -705,7 +705,7 @@ export async function computeDueWakes(args: {
         const types = liveEventTypes(s.ticker.eventReasons);
         if (k === null || k <= (tickAckOf.get(`${w.id}:${s.ticker.id}`)?.lastAckedTick ?? 0) || types.length === 0) return [];
         const since = s.ticker.eventSince && s.ticker.eventSince.getTime() > s.createdAt.getTime() ? s.ticker.eventSince : s.createdAt;
-        return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole }];
+        return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole, ownTasksOnly: s.ticker.eventOwnTasksOnly }];
       }),
     }));
     for (const [workerId, list] of await pendingSubscribedEventWakes(db, app.id, forEventSubs)) {

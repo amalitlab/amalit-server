@@ -118,10 +118,10 @@ it('a match whose claim moved, or an interrupted one not yet recovered, records 
   expect(await latest()).toEqual([]);
   // an attempt whose claim state moved (a sweep took the task) neither starts nor writes
   await db.agentTask.update({ where: { id: t.id }, data: { matchClaimedAt: new Date(Date.now() - 1000) } });
-  await matchTaskNow(db, t.id, new Date(), new Date(Date.now() - 5000));
+  await matchTaskNow(db, t.id, new Date(), { claim: new Date(Date.now() - 5000) });
   expect(await latest()).toEqual([]);
   // the same attempt with the right claim does decide
-  await matchTaskNow(db, t.id, new Date(), (await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).matchClaimedAt!);
+  await matchTaskNow(db, t.id, new Date(), { claim: (await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).matchClaimedAt! });
   expect((await latest())[0]).toMatchObject({ role: 'engineer', outcome: 'NO_WORKER' });
 });
 

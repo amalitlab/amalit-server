@@ -22,7 +22,7 @@ import { afterEach } from 'vitest';
 afterEach(() => { if (saved === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = saved; });
 
 const pad = (i: number) => String(i).padStart(3, '0');
-const appsOf = (text: string) => [...text.matchAll(/\*\*hrn:app:[^*]*?:(home|away)(\d{3})\*\*/g)].map((m) => `${m[1]}${m[2]}`);
+const appsOf = (text: string) => [...text.matchAll(/\*\*(?:ama|hrn):app:[^*]*?:(home|away)(\d{3})\*\*/g)].map((m) => `${m[1]}${m[2]}`);
 const cutLine = (text: string) => text.split('\n').filter((l) => l.startsWith('[cut]') || l.startsWith('[end]'));
 
 const HOME = 12;
@@ -119,7 +119,7 @@ describe('#9340 amalit_list_apps is paged; each caller\'s total is the list it c
     expect(text).toContain('1 accessible app:');
     expect(appsOf(text)).toEqual([made[3]!.label]);
     expect(cutLine(text)).toEqual([]);
-    expect(await srv.callToolText('amalit_list_apps', { offset: 5 })).toContain('offset 5 is past the end of this list (1 apps)');
+    expect(await srv.callToolText('amalit_list_apps', { offset: 5 })).toContain('offset 5 is past the end of this list (1 entry)');
   }, 120_000);
 
   it('limit above the cap is the cap, below 1 is 1; an offset past the Int bound is refused', async () => {

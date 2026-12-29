@@ -362,6 +362,7 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'ClaimContextResetInput.resetId': 'a context reset has no URN or resolver',
   'RegisterContextResetRecoveryInput.resetId': 'a context reset has no URN or resolver',
   'AuthorizeContextResetStopInput.resetId': 'a context reset has no URN or resolver',
+  'ReportContextResetClearedInput.resetId': 'a context reset has no URN or resolver',
   'ReportContextResetRelaunchedInput.resetId': 'a context reset has no URN or resolver',
   'ReportContextResetRelaunchFailedInput.resetId': 'a context reset has no URN or resolver',
   'AssignHostWorkerInput.hostId': "the host's token within the App (the one its key's host:operate scope names); no resolver",

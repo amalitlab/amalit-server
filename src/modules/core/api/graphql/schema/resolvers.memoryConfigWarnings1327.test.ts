@@ -85,7 +85,7 @@ async function mkMemory(data: Record<string, unknown>) {
 }
 async function mkTask(memoryId: string, memUrn: string, loc: string) {
   const n = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, isRunnable: true } });
-  return { id: n.id, urn: `hrn:node:${memUrn}:${loc}` };
+  return { id: n.id, urn: `ama:node:${memUrn}:${loc}` };
 }
 
 beforeEach(async () => {

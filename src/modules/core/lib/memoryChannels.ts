@@ -15,7 +15,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { coreNeeds, type MemoryChannel } from '../needs.js';
 import { COMMENT_NODE_TYPE } from './comments/index.js';
-import { LocProtectedError, locsOverlap, protectedHoldsRow, protectedLocsIn } from './protectedLoc.js';
+import { LocProtectedError, locsOverlap, protectedLocsIn } from './protectedLoc.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
@@ -99,7 +99,9 @@ export async function refuseMergeChannelCollisions(db: Reader, ends: MergeEnds):
       select: { loc: true },
       orderBy: { loc: 'asc' },
     });
-    if (hit && protectedHoldsRow(entry, hit.loc, 'merge')) throw new LocProtectedError(hit.loc, entry, 'merge');
+    // #9191 (item 7): the query already says "at or under the address", which is all `protectedHoldsRow` asks for a `merge` (a dead
+    // Channel keeps only its strict descendants for the cleanup ops, and a merge is not one), so a hit refuses with no second predicate.
+    if (hit) throw new LocProtectedError(hit.loc, entry, 'merge');
   }
   return channels;
 }

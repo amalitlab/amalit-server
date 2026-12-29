@@ -161,7 +161,7 @@ describe('#2931 admit — a live host key reads its own host workers\' tickers (
   it('P2: ticker(ref) reads a host-subscribed ticker by id and by URN; any other answers null', async () => {
     expect((await ticker(keyCtx(hostKey), shared.id))?.id).toBe(shared.id);
     const urn = await F.Ticker.urn(await db.ticker.findUnique({ where: { id: shared.id } }), {}, ctx(admin.id));
-    expect(urn).toMatch(/^hrn:ticker:/);
+    expect(urn).toMatch(/^ama:ticker:/);
     expect((await ticker(keyCtx(hostKey), urn))?.id).toBe(shared.id);
     for (const t of [kitOnly, adaEnded, adaDeleted, onY]) expect(await ticker(keyCtx(hostKey), t.id)).toBeNull();
     expect(await ticker(keyCtx(hostKey), 'no-such-ticker')).toBeNull();
@@ -188,7 +188,7 @@ describe('#2931 admit — a live host key reads its own host workers\' tickers (
 
 describe('#2931 refusals, byte-identical to a non-participant\'s', () => {
   it('G1: the host key on another App\'s ref, or an unknown ref, is refused as a non-participant is', async () => {
-    for (const ref of [appY.id, appY.urn, 'hrn:app:nowhere.example:none']) {
+    for (const ref of [appY.id, appY.urn, 'ama:app:nowhere.example:none']) {
       const today = await refusal(tickers(ctx(outsider.id), ref));
       expect(today.extensions).toMatchObject({ code: 'APP_NOT_FOUND' });
       expect(await refusal(tickers(keyCtx(hostKey), ref))).toEqual(today);
@@ -406,8 +406,8 @@ describe('#2931 the nested surface is no wider than today (executable schema)', 
     const asMember = await run(api, `query($r:String!){ ticker(ref:$r){ owner { id name urn } subscribers { items { createdBy { id name urn } } } } }`, ctx(member.id), { r: shared.id });
     expect((viaTicker.data as any).ticker.owner).toEqual((asMember.data as any).ticker.owner);
     expect(items[0].createdBy).toEqual((asMember.data as any).ticker.subscribers.items[0].createdBy);
-    // #5319: a person owner reads hrn:user:<handle> (it read null before); the key and the member still read the same owner.
-    expect((viaTicker.data as any).ticker.owner).toMatchObject({ id: admin.id, urn: expect.stringMatching(/^hrn:user:hk-admin-\d+$/) });
+    // #5319: a person owner reads ama:user:<handle> (it read null before); the key and the member still read the same owner.
+    expect((viaTicker.data as any).ticker.owner).toMatchObject({ id: admin.id, urn: expect.stringMatching(/^ama:user:hk-admin-\d+$/) });
   });
 
   it('a subscription\'s ticker, read back through the key, still lists only the host\'s workers', async () => {

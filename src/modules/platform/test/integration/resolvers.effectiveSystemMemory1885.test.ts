@@ -87,8 +87,8 @@ describe('S1 — findNodes over the child returns its effective memory', () => {
     const res = await find(reader);
     const byId = new Map(res.hits.map((h: any) => [h.node.id, h.node]));
     const release = byId.get(ids.engRelease) as any;
-    expect(N.inheritedFrom(release)).toEqual({ agentId: engineer.id, agentUrn: `hrn:agent:${engineer.urn}` });
-    expect(await N.urn(release, {}, ctx(reader))).toBe(`hrn:node:${engineer.memUrn}:processes:release`);
+    expect(N.inheritedFrom(release)).toEqual({ agentId: engineer.id, agentUrn: `ama:agent:${engineer.urn}` });
+    expect(await N.urn(release, {}, ctx(reader))).toBe(`ama:node:${engineer.memUrn}:processes:release`);
     expect(N.inheritedFrom(byId.get(ids.backOwn))).toBeNull();
   });
 
@@ -118,8 +118,8 @@ describe('a bare loc read in the child\'s memory', () => {
   it('reads through to the base\'s node, under its own address, marked', async () => {
     const got = await read('processes:release');
     expect(got.id).toBe(ids.engRelease);
-    expect(N.inheritedFrom(got)).toEqual({ agentId: engineer.id, agentUrn: `hrn:agent:${engineer.urn}` });
-    expect(await N.urn(got, {}, ctx(reader))).toBe(`hrn:node:${engineer.memUrn}:processes:release`);
+    expect(N.inheritedFrom(got)).toEqual({ agentId: engineer.id, agentUrn: `ama:agent:${engineer.urn}` });
+    expect(await N.urn(got, {}, ctx(reader))).toBe(`ama:node:${engineer.memUrn}:processes:release`);
   });
 
   it('the child\'s own node wins, a base boot prompt is not there, and a missing loc is null', async () => {
@@ -147,10 +147,10 @@ describe('P2-3 (Diego, #1891) — nodeBatch explicit refs read through the child
   it('a child URN reads the inherited node, marked; the base URN and base PK stay refused; a boot prompt is unavailable', async () => {
     const r = await Q.nodeBatch(null, {
       refs: [
-        `hrn:node:${backend.memUrn}:processes:release`,
-        `hrn:node:${backend.memUrn}:tasks:open-pr`,
-        `hrn:node:${backend.memUrn}:prompts:boot`,
-        `hrn:node:${engineer.memUrn}:tasks:ship`,
+        `ama:node:${backend.memUrn}:processes:release`,
+        `ama:node:${backend.memUrn}:tasks:open-pr`,
+        `ama:node:${backend.memUrn}:prompts:boot`,
+        `ama:node:${engineer.memUrn}:tasks:ship`,
         ids.engOpenPr,
       ],
     }, ctx(reader));
@@ -158,34 +158,34 @@ describe('P2-3 (Diego, #1891) — nodeBatch explicit refs read through the child
     expect(N.inheritedFrom(r.nodes[0])?.agentId).toBe(engineer.id);
     expect(N.inheritedFrom(r.nodes[1])).toBeNull();
     expect(r.unavailable).toEqual(expect.arrayContaining([
-      `hrn:node:${backend.memUrn}:prompts:boot`, `hrn:node:${engineer.memUrn}:tasks:ship`, ids.engOpenPr,
+      `ama:node:${backend.memUrn}:prompts:boot`, `ama:node:${engineer.memUrn}:tasks:ship`, ids.engOpenPr,
     ]));
   });
 });
 
 describe('a full node URN in the child\'s memory', () => {
   it('reads through to the inherited node in the same order MCP does: own, then moved, then inherited', async () => {
-    const got = await Q.node({}, { ref: `hrn:node:${backend.memUrn}:processes:release` }, ctx(reader));
+    const got = await Q.node({}, { ref: `ama:node:${backend.memUrn}:processes:release` }, ctx(reader));
     expect(got.id).toBe(ids.engRelease);
     expect(N.inheritedFrom(got)?.agentId).toBe(engineer.id);
-    expect((await Q.node({}, { ref: `hrn:node:${backend.memUrn}:tasks:open-pr` }, ctx(reader))).id).toBe(ids.backOpenPr);
-    expect(await Q.node({}, { ref: `hrn:node:${backend.memUrn}:prompts:boot` }, ctx(reader))).toBeNull();
+    expect((await Q.node({}, { ref: `ama:node:${backend.memUrn}:tasks:open-pr` }, ctx(reader))).id).toBe(ids.backOpenPr);
+    expect(await Q.node({}, { ref: `ama:node:${backend.memUrn}:prompts:boot` }, ctx(reader))).toBeNull();
   });
 
   it('a child URN the reader cannot read reads nothing', async () => {
     const outsider = (await db.user.create({ data: { handle: `eff-out-${n}`, roles: ['READER'] } })).id;
-    expect(await Q.node({}, { ref: `hrn:node:${backend.memUrn}:processes:release` }, ctx(outsider))).toBeNull();
+    expect(await Q.node({}, { ref: `ama:node:${backend.memUrn}:processes:release` }, ctx(outsider))).toBeNull();
   });
 });
 
 describe('S7 — never a base\'s other content', () => {
   it('engineer\'s overridden tasks:open-pr is refused by its own URN', async () => {
-    expect(await Q.node({}, { ref: `hrn:node:${engineer.memUrn}:tasks:open-pr` }, ctx(reader))).toBeNull();
+    expect(await Q.node({}, { ref: `ama:node:${engineer.memUrn}:tasks:open-pr` }, ctx(reader))).toBeNull();
   });
 
   it('the base\'s own URN of an inherited node is gated on the base memory until the A/B ruling', async () => {
     // Option (B) behaviour, the seam's current answer (team chat #10938/#10940).
-    expect(await Q.node({}, { ref: `hrn:node:${engineer.memUrn}:processes:release` }, ctx(reader))).toBeNull();
+    expect(await Q.node({}, { ref: `ama:node:${engineer.memUrn}:processes:release` }, ctx(reader))).toBeNull();
   });
 });
 
@@ -275,7 +275,7 @@ it('nodeBatch rechecks inherited eligibility after identity selection and before
     }
     return result;
   }) as typeof original);
-  const refs = [`hrn:node:${backend.memUrn}:processes:release`, `hrn:node:${backend.memUrn}:tasks:ship`];
+  const refs = [`ama:node:${backend.memUrn}:processes:release`, `ama:node:${backend.memUrn}:tasks:ship`];
   try {
     const result = await Q.nodeBatch({}, { refs }, ctx(reader));
     expect(inserted).toBe(true);

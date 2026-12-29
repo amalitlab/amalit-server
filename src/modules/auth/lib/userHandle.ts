@@ -163,6 +163,20 @@ export async function generateUniqueHandle(
   db: HandleProbeDb,
   opts: { seeds?: Array<string | null | undefined>; fallback?: string } = {},
 ): Promise<string> {
+  for await (const candidate of handleCandidates(db, opts)) return candidate;
+  throw new Error('generateUniqueHandle: could not find a free handle');
+}
+
+/**
+ * amalit-server#8924: the candidates {@link generateUniqueHandle} would return, in its order, one at a time: each seed base
+ * that is free here, then up to 25 random ones. A caller that has to ask something else about a candidate (the registry:
+ * `reserveGeneratedHandle`) takes the next one when the answer is no; the first candidate is what `generateUniqueHandle` returns.
+ * A candidate is free HERE when it is yielded; nothing is held, so the caller's own claim (the unique index, the reservation) is the guard.
+ */
+export async function* handleCandidates(
+  db: HandleProbeDb,
+  opts: { seeds?: Array<string | null | undefined>; fallback?: string } = {},
+): AsyncGenerator<string, void, void> {
   const bases: string[] = [];
   for (const seed of [...(opts.seeds ?? []), opts.fallback]) {
     const base = sanitizeHandleSeed(seed);
@@ -171,7 +185,7 @@ export async function generateUniqueHandle(
 
   // 1. A free, readable, seed-derived handle is ideal.
   for (const base of bases) {
-    if (!(await isHandleTaken(db, base))) return base;
+    if (!(await isHandleTaken(db, base))) yield base;
   }
 
   // 2. Collision or no usable seed: random entropy, never a sequential suffix.
@@ -192,9 +206,8 @@ export async function generateUniqueHandle(
       if (e instanceof NeedsNotComposedError) throw e;
       legal = null;
     }
-    if (legal && !(await isHandleTaken(db, legal))) return legal;
+    if (legal && !(await isHandleTaken(db, legal))) yield legal;
   }
-  throw new Error('generateUniqueHandle: could not find a free handle');
 }
 
 /** DB surface for {@link ensureUserHandle}: the handle probe, the `user`

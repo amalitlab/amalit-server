@@ -321,6 +321,11 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
 
       let content = text;
       if (spec.mode === 'append') {
+        // #9040: this read is outside the writer's transaction; the write below is judged against the locked row (the include policy
+        // reads `current.content` under the lock). A concurrent edit between the two can therefore make a legitimate append REFUSED
+        // (RUN_INCLUDE_TAG_REFUSED), and the append, built from this older text, can overwrite that edit (as it always could).
+        // It fails closed: the stale read can only make the write refused, never admit a live include tag. Reading under the lock
+        // would change behaviour and is its own issue.
         const existing = await db.node.findUnique({
           where: { loc_memoryId: { loc: targetLoc, memoryId: targetMemoryId } },
           select: { content: true, deletedAt: true },

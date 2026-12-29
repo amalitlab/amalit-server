@@ -136,7 +136,7 @@ it.each(['urn', 'eventCodeUrn', 'actionUrn'])('preserves a non-null computed %s 
   const parent = await createDbNode(db, { memoryId: memory.id, loc: 'parent' });
   const entry = await createDbNode(db, { memoryId: memory.id, loc: 'register:task.run', content: 'entry' });
   await db.edge.create({ data: { memoryId: memory.id, loc: 'entry', sourceId: parent.id, targetId: entry.id } });
-  const expected = { id: entry.id, [field]: field === 'urn' ? `hrn:node:${memory.urn}:register:task.run` : `hrn:eventcode:${stored.urn}:task.run` };
+  const expected = { id: entry.id, [field]: field === 'urn' ? `ama:node:${memory.urn}:register:task.run` : `ama:eventcode:${stored.urn}:task.run` };
   const result = await execute(`query($refs:[ID!]){nodeBatch(refs:$refs){nodes{outgoingEdges{small:target{id ${field}} body:target{id ${field} content}}}}}`, { refs: [parent.id] });
   expect(result.nodeBatch.nodes[0].outgoingEdges).toEqual([{ small: expected, body: { ...expected, content: 'entry' } }]);
 });

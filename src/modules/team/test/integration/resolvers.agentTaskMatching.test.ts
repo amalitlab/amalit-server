@@ -249,7 +249,7 @@ describe('teamRoster — order, audience, shape', () => {
     expect(r.appId).toBe(app.id);
     expect(r.workers.map((e: { name: string }) => e.name)).toEqual(['Anne', 'Kit']);
     const party = F.TeamRosterEntry.worker(r.workers[0]);
-    expect(party).toEqual({ kind: 'WORKER', id: w.Anne.id, name: 'Anne', urn: `hrn:worker:${appUrn.replace(':team', '')}:team:anne` });
+    expect(party).toEqual({ kind: 'WORKER', id: w.Anne.id, name: 'Anne', urn: `ama:worker:${appUrn.replace(':team', '')}:team:anne` });
   });
 
   it('reads with the App\'s task audience: an outsider gets APP_NOT_FOUND, like an absent App', async () => {

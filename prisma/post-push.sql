@@ -878,6 +878,11 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
 \ir agent-task-waiting-invariants.sql
 
+-- #9338: the App's optional wait before a queued task goes up a model tier (0 to 10080 minutes, null = none). Built validated
+-- here; migration 20261229110000_agent_task_escalation_wait carries the same text with the CHECK NOT VALID, and 20261229110100
+-- validates it (pinned by src/modules/proj/lib/agentTasks/escalationWait9338.test.ts).
+\ir agent-task-escalation-wait-invariants.sql
+
 -- #6834: an edge's type is never blank. Built validated here; migration 20261222120000_edge_type_not_blank carries the same text
 -- with both CHECKs NOT VALID and 20261222120100 validates them (pinned by src/composition/test/edgeTypeCheck6834.test.ts).
 \ir edge-type-invariants.sql
@@ -1314,6 +1319,11 @@ COMMIT;
 -- amalit-server#8887 (#6382 C3b): the register's rules as member rows (and the mark function's replacement: a mark-made row is a left row).
 -- One source, shared verbatim with migration 20261228180000_channel_member_register. After channel-member-marks-invariants.sql.
 \ir channel-member-register-invariants.sql
+
+-- amalit-server#6332 Slice A (A1): the chatbot's saved values (the place rules, the key charset, one value per place, the
+-- Worker fence). One source, shared verbatim with migration 20261229150000_chatbot_values. After
+-- worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir chatbot-value-invariants.sql
 
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql

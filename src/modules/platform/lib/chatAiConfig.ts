@@ -82,17 +82,36 @@ export async function listChatAiConfigChoices(db: Db, appId: string): Promise<Ch
     db.aiServiceConfig.findMany({
       where: { appId, enabled: true },
       select: { id: true, name: true, provider: true, model: true },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      orderBy: CHOICE_ORDER,
     }),
   ]);
-  return [
-    { value: CHAT_AI_CONFIG_DEFAULT_CHOICE, name: CHAT_AI_CONFIG_DEFAULT_CHOICE, provider: null, model: null, isDefault: true, isAppChatbotConfig: false, toolChoice: null },
-    ...own.map((c) => ({
-      value: c.id, name: c.name, provider: c.provider, model: c.model, isDefault: false,
-      isAppChatbotConfig: c.id === app?.chatbotAiConfigId,
-      toolChoice: chatToolChoiceFor(c.provider, c.model),
-    })),
-  ];
+  return [defaultChoice(), ...own.map((c) => ownChoice(c, app?.chatbotAiConfigId))];
+}
+
+const CHOICE_ORDER = [{ name: 'asc' as const }, { id: 'asc' as const }];
+const defaultChoice = (): ChatAiConfigChoice =>
+  ({ value: CHAT_AI_CONFIG_DEFAULT_CHOICE, name: CHAT_AI_CONFIG_DEFAULT_CHOICE, provider: null, model: null, isDefault: true, isAppChatbotConfig: false, toolChoice: null });
+const ownChoice = (c: { id: string; name: string; provider: string; model: string }, chatbotAiConfigId: string | null | undefined): ChatAiConfigChoice => ({
+  value: c.id, name: c.name, provider: c.provider, model: c.model, isDefault: false,
+  isAppChatbotConfig: c.id === chatbotAiConfigId,
+  toolChoice: chatToolChoiceFor(c.provider, c.model),
+});
+
+/**
+ * #9341: one page of {@link listChatAiConfigChoices}, with its total. The built-in `default` choice is row 0 and counts; the
+ * App's own enabled configs follow in (name, id) order. The window is cut in the database, never in memory.
+ */
+export async function listChatAiConfigChoicesPage(db: Db, appId: string, window: { take: number; skip: number }) {
+  const where = { appId, enabled: true };
+  const own = await db.aiServiceConfig.count({ where });
+  const withDefault = window.skip === 0 && window.take > 0;
+  const ownTake = withDefault ? window.take - 1 : window.take;
+  const rows = ownTake === 0 ? [] : await db.aiServiceConfig.findMany({
+    where, select: { id: true, name: true, provider: true, model: true }, orderBy: CHOICE_ORDER,
+    take: ownTake, skip: Math.max(0, window.skip - 1),
+  });
+  const app = rows.length ? await db.app.findUnique({ where: { id: appId }, select: { chatbotAiConfigId: true } }) : null;
+  return { items: [...(withDefault ? [defaultChoice()] : []), ...rows.map((c) => ownChoice(c, app?.chatbotAiConfigId))], total: own + 1 };
 }
 
 /**

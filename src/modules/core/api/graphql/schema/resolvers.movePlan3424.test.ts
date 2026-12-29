@@ -19,17 +19,17 @@ beforeEach(async () => {
   memory = (await createDbOrgAndGraph(db, { orgName: 'plan3424', graphName: 'plan', visibility: 'PUBLIC' })).graph;
 });
 afterEach(() => vi.restoreAllMocks());
-const targetUrn = (loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const targetUrn = (loc: string) => `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 describe('planNodeMove #3424', () => {
   it('lists stable IDs and rebased URNs in loc order without changing rows or revisions', async () => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     const child = await createDbNode(db, { memoryId: memory.id, loc: 'a:b' });
     const before = await db.node.findMany({ where: { memoryId: memory.id }, orderBy: { id: 'asc' } });
     const revisions = await db.nodeRevision.count();
-    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:z` }, context());
+    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z` }, context());
     expect(plan.nodes).toEqual([
-      { id: root.id, currentUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:a`, newUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:z` },
-      { id: child.id, currentUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:a:b`, newUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:z:b` },
+      { id: root.id, currentUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:a`, newUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z` },
+      { id: child.id, currentUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:a:b`, newUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z:b` },
     ]);
     expect(plan.totalCount).toBe(2);
     expect(plan.truncated).toBe(false);
@@ -42,7 +42,7 @@ describe('planNodeMove #3424', () => {
   it('discloses a bounded result with the full count', async () => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     await createDbNode(db, { memoryId: memory.id, loc: 'a:b' });
-    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:z`, limit: 1 }, context());
+    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:z`, limit: 1 }, context());
     expect(plan.nodes).toHaveLength(1);
     expect(plan.totalCount).toBe(2);
     expect(plan.truncated).toBe(true);
@@ -50,7 +50,7 @@ describe('planNodeMove #3424', () => {
   it.each(['a:b', 'taken'])('raises the real move refusal for %s without revisions', async target => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     await createDbNode(db, { memoryId: memory.id, loc: 'taken' });
-    const args = { sourceRef: root.id, targetUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${target}` };
+    const args = { sourceRef: root.id, targetUrn: `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${target}` };
     const revisions = await db.nodeRevision.count();
     const moveError = await M.moveNode(null, args, context()).catch((e: unknown) => e);
     expect(moveError.extensions.code).toBe(target === 'a:b' ? 'BAD_USER_INPUT' : 'NODE_ALREADY_EXISTS');
@@ -210,7 +210,7 @@ describe('planNodeMove #3424', () => {
     await createDbAppMember(db, app.id, userId, 'member');
     const root = await M.createNode(null, { input: { install: { appRef: app.id, agentRef: agent.id }, loc: 'a', name: 'A' } }, context());
     const mem = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
-    const args = { sourceRef: root.id, targetUrn: `hrn:node:${mem.urn}:z` };
+    const args = { sourceRef: root.id, targetUrn: `ama:node:${mem.urn}:z` };
     const transaction = db.$transaction.bind(db);
     const sql: string[] = [];
     vi.spyOn(db, '$transaction').mockImplementation((async (work: any, options: any) => transaction(async tx => {
@@ -266,7 +266,7 @@ describe('planNodeMove #3424', () => {
     const dest = (await createDbOrgAndGraph(db, { orgName: 'dest3424', graphName: 'dest', visibility: 'PUBLIC' })).graph;
     await db.urnAlias.create({ data: { entityType: 'MEMORY', entityId: dest.id, urn: memory.urn, reason: 'RENAME' } });
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a', content: '[[a]]' });
-    const args = { sourceRef: root.id, targetUrn: `hrn:node:${dest.urn}:z` };
+    const args = { sourceRef: root.id, targetUrn: `ama:node:${dest.urn}:z` };
     const plan = await M.planNodeMove(null, args, context());
     expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: root.id } })).toBe(0);
     const moved = await M.moveNode(null, args, context());
@@ -287,7 +287,7 @@ describe('planNodeMove #3424', () => {
     const key = await db.userApiKey.create({ data: { userId, keyHash: generateId(), keyPreview: '3424', oauthScopes: [] } });
     const signIn = await db.signIn.create({ data: { userId, method: 'email', expiresAt: new Date(Date.now() + 60_000) } });
     const ctx: Context = { ...context(), ...(credential === 'key' ? { apiKeyId: key.id } : { signInId: signIn.id }) };
-    const args = { sourceRef: root.id, targetUrn: `hrn:node:${mem.urn}:z` };
+    const args = { sourceRef: root.id, targetUrn: `ama:node:${mem.urn}:z` };
     const before = await db.node.findUniqueOrThrow({ where: { id: root.id } });
     const plan = await M.planNodeMove(null, args, ctx);
     expect(plan.nodes).toMatchObject([{ id: root.id, newUrn: args.targetUrn }]);

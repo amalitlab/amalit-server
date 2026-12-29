@@ -11,7 +11,7 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 beforeEach(async () => { await cleanDb(db); });
 
 const pad = (i: number) => String(i).padStart(3, '0');
-const urnsOf = (text: string) => [...text.matchAll(/\*\*hrn:mem:[^*]*?:m(\d{3})\*\*/g)].map((m) => Number(m[1]));
+const urnsOf = (text: string) => [...text.matchAll(/\*\*(?:ama|hrn):mem:[^*]*?:m(\d{3})\*\*/g)].map((m) => Number(m[1]));
 const cutLine = (text: string) => text.split('\n').filter((l) => l.startsWith('[cut]') || l.startsWith('[end]'));
 
 async function fixture(owned: number) {

@@ -96,7 +96,7 @@ const keys: Record<'owner' | 'member' | 'outsider', string> = { owner: '', membe
 const users: Record<'owner' | 'member' | 'outsider', string> = { owner: '', member: '', outsider: '' };
 // Filled by the tests in order: each later test reads what an earlier one made.
 const made: { orgId?: string; docs?: { id: string; urn: string }; install?: { id: string; urn: string }; upgradeId?: string } = {};
-const nodeUrn = (loc: string): string => `${made.docs!.urn.replace('hrn:mem:', 'hrn:node:')}:${loc}`;
+const nodeUrn = (loc: string): string => `${made.docs!.urn.replace('ama:mem:', 'ama:node:')}:${loc}`;
 
 beforeAll(async () => {
   http = httpServer(await createServerOnCleanDb());
@@ -124,12 +124,12 @@ describe('#6153 an organization with zero Apps uses memory', () => {
   it('writes, reads, searches, links, moves, deletes and restores nodes in a knowledge memory of the organization', async () => {
     const O = keys.owner;
     const org = (await ok(O, 'mutation { createOrganization(name: "Memory Only Co", urn: "memonly.example") { id urn } }')).createOrganization;
-    expect(org.urn).toBe('hrn:org:memonly.example');
+    expect(org.urn).toBe('ama:org:memonly.example');
     made.orgId = org.id;
     expect((await ok(O, 'mutation($o: ID!, $u: ID!) { addOrgMember(orgRef: $o, userRef: $u, role: CONTRIBUTOR) { role } }', { o: org.id, u: users.member })).addOrgMember).toEqual({ role: 'CONTRIBUTOR' });
 
     const docs = (await ok(O, 'mutation($o: ID) { createMemory(orgRef: $o, name: "Product Docs", slug: "docs", memoryClass: knowledge) { id urn class } }', { o: org.id })).createMemory;
-    expect(docs).toMatchObject({ urn: 'hrn:mem:memonly.example:docs', class: 'knowledge' });
+    expect(docs).toMatchObject({ urn: 'ama:mem:memonly.example:docs', class: 'knowledge' });
     made.docs = docs;
 
     const create = async (loc: string, name: string, content: string): Promise<{ id: string; urn: string; loc: string; revision: number }> =>
@@ -175,7 +175,7 @@ describe('#6153 an organization with zero Apps uses memory', () => {
     const O = keys.owner;
     const X = keys.outsider;
     const notes = (await ok(O, 'mutation($o: ID) { createMemory(orgRef: $o, name: "Team Notes", slug: "notes", memoryClass: group) { id urn } }', { o: made.orgId })).createMemory;
-    expect(notes.urn).toBe('hrn:mem:memonly.example:notes');
+    expect(notes.urn).toBe('ama:mem:memonly.example:notes');
     await ok(O, 'mutation($i: CreateNodeInput!) { createNode(input: $i) { loc } }', { i: { memoryRef: notes.id, loc: 'n1', name: 'Note', content: 'A shared note.' } });
     const read = 'query($r: ID!, $m: ID) { node(ref: $r, memoryRef: $m) { loc content } }';
 
@@ -189,7 +189,7 @@ describe('#6153 an organization with zero Apps uses memory', () => {
   it("shares a person's own memory, which has no organization, with one other person", async () => {
     const O = keys.owner;
     const mine = (await ok(O, 'mutation { createMemory(name: "My Notes", slug: "mine", memoryClass: personal) { id urn } }')).createMemory;
-    expect(mine.urn).toBe('hrn:mem:mo-owner:mine');
+    expect(mine.urn).toBe('ama:mem:mo-owner:mine');
     await ok(O, 'mutation($i: CreateNodeInput!) { createNode(input: $i) { loc } }', { i: { memoryRef: mine.id, loc: 'p1', name: 'Mine', content: 'Private thought.' } });
     const read = 'query($r: ID!, $m: ID) { node(ref: $r, memoryRef: $m) { loc content } }';
 
@@ -214,10 +214,10 @@ describe('#6153 an organization with zero Apps uses memory', () => {
     await mcp(O, { jsonrpc: '2.0', method: 'notifications/initialized' }, session);
 
     const whoami = await tool(O, session, 'amalit_whoami', {});
-    expect(whoami).toContain('signed in as: @mo-owner — orgs: hrn:org:memonly.example (Memory Only Co)');
+    expect(whoami).toContain('signed in as: @mo-owner — orgs: ama:org:memonly.example (Memory Only Co)');
     expect(whoami).toContain('You have no open sessions.');
     const memories = await tool(O, session, 'amalit_list_memories', {});
-    for (const urn of ['hrn:mem:memonly.example:docs', 'hrn:mem:memonly.example:notes', 'hrn:mem:mo-owner:mine']) expect(memories).toContain(urn);
+    for (const urn of ['ama:mem:memonly.example:docs', 'ama:mem:memonly.example:notes', 'ama:mem:mo-owner:mine']) expect(memories).toContain(urn);
 
     expect(await tool(O, session, 'amalit_create_node', { urn: nodeUrn('guides:mcp'), name: 'Via MCP', content: 'Written through the MCP door.' })).toContain(`Node saved: ${nodeUrn('guides:mcp')}`);
     expect(await tool(O, session, 'amalit_get_node', { urn: nodeUrn('guides:mcp') })).toContain('Written through the MCP door.');

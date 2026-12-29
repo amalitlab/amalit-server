@@ -21,11 +21,12 @@
 import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-lib-js';
 
 /**
- * The scheme of every URN the server writes: still `hrn:` (hadron-server#4534, PR 2). The library's composers write
- * `ama:`; `./urn.js` turns that back into this scheme, so the server reads `ama:` before any client sends it and writes
- * it only in a later step.
+ * The scheme of every URN the server writes: `ama:`, the library's canonical scheme (hadron-server#7852, step 3 of #4534).
+ * Two things stay `hrn:` on purpose: an automation pin keeps `hrn:` inside its hash (`automationPin1719.test.ts`, block
+ * `#4534`), and a URN already stored is not rewritten; both are read as before, and `./urn.js` reads `hrn:` and `urn:`
+ * input as it did.
  */
-export const EMITTED_SCHEME: string = PRE_RENAME_SCHEME;
+export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
 
 /**
  * `ama:` is the scheme after the rename to Amalit and `hrn:` the one before it; both are read forever. This is the step the
@@ -57,6 +58,29 @@ export const CURRENT_SCHEME_PATTERN = oneOf(CURRENT_SCHEMES);
 export const inEmittedScheme = (urn: string): string => {
   const other = CURRENT_SCHEMES.find((scheme) => scheme !== EMITTED_SCHEME && urn.startsWith(`${scheme}:`));
   return other === undefined ? urn : `${EMITTED_SCHEME}${urn.slice(other.length)}`;
+};
+
+/**
+ * The scheme an automation pin keeps inside its hash (hadron-server#4534 plan, PR 2; #7852): a pin hashed under `hrn:`
+ * must keep verifying, so the server writes `ama:` everywhere except here. A pin's URNs are not rewritten when read.
+ */
+export const PIN_SCHEME: string = PRE_RENAME_SCHEME;
+
+/** `urn` under the scheme a pin keeps, when it starts with another current scheme (`ama:node:x` → `hrn:node:x`); other text as it is. */
+export const inPinScheme = (urn: string): string => {
+  const other = CURRENT_SCHEMES.find((scheme) => scheme !== PIN_SCHEME && urn.startsWith(`${scheme}:`));
+  return other === undefined ? urn : `${PIN_SCHEME}${urn.slice(other.length)}`;
+};
+
+/**
+ * `urn` under every current scheme, the one the server writes first (`ama:asset:x` → `ama:asset:x`, `hrn:asset:x`). For code
+ * that looks for a URN it knows in text a person or an older server stored: a stored URN keeps the scheme it was written
+ * under (#7852), so a search by the emitted spelling alone misses every reference stored before the switch.
+ */
+export const inEachCurrentScheme = (urn: string): string[] => {
+  const emitted = inEmittedScheme(urn);
+  const colon = emitted.indexOf(':');
+  return [emitted, ...CURRENT_SCHEMES.filter((scheme) => scheme !== EMITTED_SCHEME).map((scheme) => `${scheme}${emitted.slice(colon)}`)];
 };
 
 /** What a URN of `type` that the server writes starts with, both colons included. */

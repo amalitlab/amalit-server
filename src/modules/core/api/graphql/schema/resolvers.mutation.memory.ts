@@ -540,6 +540,7 @@ export const memoryMutations = {
         throw withPartialMerge(e, {
           applied: true,
           relocated: merged.relocatedCount,
+          channelsMoved: merged.channelsMovedCount,
           folded: merged.foldedCount,
           edgesMoved: merged.edgesMovedCount,
           edgesDropped: merged.edgesDroppedCount,
