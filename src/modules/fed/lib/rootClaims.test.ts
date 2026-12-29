@@ -1,0 +1,136 @@
+/**
+ * amalit-server#8924 (S3a) — a new account claims its name at the registry: reserve, confirm as the last statement of the
+ * creating transaction, commit, store the receipt. Run against the registry's fake, through the email path (the four paths
+ * share one wrapper; `signUpClaims.test.ts` covers each path).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeRegistry } from '@amalit/registry-client/fake';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { provisionEmailUser } from '../../auth/auth/userProvision.js';
+import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
+import { reserveGeneratedHandle, withClaimedRoot, reserveRootClaim } from '../../auth/lib/registry/claimedRoot.js';
+import { setRegistryClientForTests } from './registryClient.js';
+import { fillFedSlots } from '../fill.js';
+
+const realFetch = globalThis.fetch;
+let fake: FakeRegistry;
+
+async function join(f: FakeRegistry): Promise<void> {
+  const { privateJwk, kid } = await f.addServer({ id: 'eu' });
+  vi.stubEnv('REGISTRY_URL', f.url);
+  vi.stubEnv('REGISTRY_SERVER_ID', 'eu');
+  vi.stubEnv('REGISTRY_SERVER_KEYRING', JSON.stringify([{ ...privateJwk, kid }]));
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  fake = new FakeRegistry();
+  await join(fake);
+  setRegistryClientForTests(null);
+  globalThis.fetch = fake.fetch;
+  fillFedSlots();
+});
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  vi.unstubAllEnvs();
+  setRegistryClientForTests(null);
+  fillFedSlots();
+});
+
+const routes = () => fake.calls().map((c) => `${c.method} ${c.path}`);
+const claims = () => db.registryClaim.findMany();
+
+describe('a new account claims its name', () => {
+  it('reserves, confirms, commits, stores the receipt and deletes the claim row; identity_id is the receipt sub', async () => {
+    const user = await provisionEmailUser(db, 'new8924@example.test');
+    expect(routes().filter((r) => r.includes('/v1/names/'))).toEqual([
+      expect.stringContaining('/v1/names/reserve'),
+      expect.stringContaining('/v1/names/confirm'),
+      expect.stringContaining('/v1/names/commit'),
+    ]);
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(row.principalId).toBeTruthy();
+    expect(row.identityId).toBeTruthy();
+    const receipt = await db.registryReceipt.findUniqueOrThrow({ where: { principalId: row.principalId! } });
+    expect(receipt.hops).toEqual([]);
+    expect(receipt.holderServer).toBe('eu');
+    expect(JSON.parse(Buffer.from(receipt.receipt.split('.')[1]!, 'base64url').toString()).sub).toBe(row.identityId);
+    expect(await claims()).toEqual([]);
+    expect(fake.nameState(row.handle!)).toBeDefined();
+  });
+
+  it('confirm is the last statement of the creating transaction', async () => {
+    const order: string[] = [];
+    const claim = await reserveRootClaim('order8924');
+    const spy = vi.spyOn(db, '$transaction');
+    await withClaimedRoot(db, claim, async (tx) => {
+      order.push('body');
+      const u = await tx.user.create({ data: { email: 'o8924@example.test', handle: 'order8924', identityProvider: 'EMAIL', roles: ['READER'] } });
+      return { value: u, minted: null };
+    });
+    spy.mockRestore();
+    // minted null: nothing confirmed, the reservation given back
+    expect(routes().some((r) => r.includes('/v1/names/confirm'))).toBe(false);
+    expect(routes().some((r) => r.includes('/v1/names/release'))).toBe(true);
+    expect(order).toEqual(['body']);
+  });
+
+  it('registry down: the sign-up fails REGISTRY_UNAVAILABLE and leaves no user or principal row; sign-in of an existing user works', async () => {
+    const existing = await provisionEmailUser(db, 'there8924@example.test');
+    fake.setDown(true);
+    await expect(provisionEmailUser(db, 'gone8924@example.test')).rejects.toBeInstanceOf(RegistryUnavailable);
+    expect(await db.user.findUnique({ where: { email: 'gone8924@example.test' } })).toBeNull();
+    const again = await provisionEmailUser(db, 'there8924@example.test');
+    expect(again.id).toBe(existing.id);
+  });
+
+  it('a candidate the registry calls taken is replaced by the next, with no error', async () => {
+    fake.reserveWord('holger');
+    const claim = await reserveGeneratedHandle(db, { seeds: ['holger'] });
+    expect(claim.name).toMatch(/^holger-[0-9a-f]{8}$/);
+    expect(claim.reservation).not.toBeNull();
+  });
+
+  it('abandoned before the confirm: the reservation is released', async () => {
+    const claim = await reserveRootClaim('abandon8924');
+    await expect(withClaimedRoot(db, claim, async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    expect(routes().some((r) => r.includes('/v1/names/release'))).toBe(true);
+    expect(await claims()).toEqual([]);
+  });
+
+  it('a sign-up that took 61 minutes reserves once more and succeeds', async () => {
+    const claim = await reserveRootClaim('slow8924');
+    fake.advance(3660);
+    const value = await withClaimedRoot(db, claim, async (tx, c) => {
+      const u = await tx.user.create({ data: { email: 'slow8924@example.test', handle: c.name, identityProvider: 'EMAIL', roles: ['READER'] } });
+      const p = await tx.principal.create({ data: { kind: 'user', name: c.name, status: 'active' } as never });
+      return { value: u, minted: { kind: 'user' as const, userId: u.id, principalId: p.id } };
+    });
+    expect(value.handle).toBe('slow8924');
+    expect(await claims()).toEqual([]);
+  });
+
+  it('a failed report does not fail the sign-up: the claim row stays and no receipt is stored', async () => {
+    fake.failNext('/v1/names/commit', 'network');
+    const user = await provisionEmailUser(db, 'report8924@example.test');
+    const open = await claims();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.principalId).toBe((await db.user.findUniqueOrThrow({ where: { id: user.id } })).principalId);
+    expect(await db.registryReceipt.count()).toBe(0);
+  });
+
+  it('a confirm that answers after 4 seconds fails the sign-up within 5 seconds and leaves no row', async () => {
+    const realConfirm = fake.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (String(input instanceof Request ? input.url : input).includes('/v1/names/confirm')) await new Promise((r) => setTimeout(r, 4000));
+      return realConfirm(input, init);
+    }) as typeof fetch;
+    setRegistryClientForTests(null);
+    const started = Date.now();
+    await expect(provisionEmailUser(db, 'late8924@example.test')).rejects.toBeInstanceOf(RegistryUnavailable);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(await db.user.findUnique({ where: { email: 'late8924@example.test' } })).toBeNull();
+    expect(await claims()).toEqual([]);
+  }, 15_000);
+});

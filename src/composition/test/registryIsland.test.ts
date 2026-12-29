@@ -8,7 +8,9 @@ import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { authNeeds } from '../../modules/auth/needs.js';
-import { provisionEmailUser } from '../../modules/auth/auth/userProvision.js';
+import { provisionEmailUser, resolveGithubUser } from '../../modules/auth/auth/userProvision.js';
+import { resolveGoogleUser } from '../../modules/auth/auth/google.js';
+import { resolveAppleUser } from '../../modules/auth/auth/apple.js';
 import { getRegistryClient, setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
 import { fillFedSlots } from '../../modules/fed/fill.js';
 import { createServer } from '../server.js';
@@ -49,6 +51,18 @@ describe('#8921 the registry settings and a server', () => {
     expect(authNeeds.use('registryMode')()).toBe('island');
     expect(getRegistryClient()).toBeNull();
     await provisionEmailUser(db, 'island8921@example.test');
+    // amalit-server#8924: the four sign-up paths create their users, with a name and a principal, and call nobody.
+    await resolveGoogleUser({ sub: 'g8924i', email: 'g8924i@example.test', emailVerified: true, name: 'Ivy Island', picture: null, authTime: null });
+    await resolveAppleUser({ sub: 'a8924i', email: 'a8924i@example.test', emailVerified: true, isPrivateEmail: false } as never, 'Ian Island');
+    await resolveGithubUser(db, { id: 892499, login: 'island8924', name: 'Isla', avatar_url: 'https://example.test/a.png' });
+    const made = await db.user.findMany({ where: { OR: [{ googleId: 'g8924i' }, { appleId: 'a8924i' }, { githubId: 892499 }, { email: 'island8921@example.test' }] } });
+    expect(made).toHaveLength(4);
+    for (const u of made) {
+      expect(u.handle).toBeTruthy();
+      expect(u.principalId).toBeTruthy();
+      expect(u.identityId).toBeNull();
+    }
+    expect(await db.registryClaim.count()).toBe(0);
     expect(outbound).toEqual([]);
   });
 
