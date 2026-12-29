@@ -33,6 +33,8 @@ import {
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { runAfterCommit } from '../../../lib/runAfterCommit.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
+import { registryModeOn, reserveRenameClaim, reserveRootClaim, withClaimedRoot, type RootClaim } from '../../../lib/registry/claimedRoot.js';
+import { RenameRaced } from '../../../lib/registry/renameRefusals.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
@@ -177,8 +179,14 @@ export const orgMutations = {
       // ONE transaction so a handle can never diverge from the URNs that embed
       // it (a half-rename would orphan `@<old>:…` App/Agent/Memory URNs).
       const userId = ctx.userId;
-      return ctx.db
-        .$transaction(async (tx) => {
+      // amalit-server#8926: in registry mode a handle change is a claim of the new name with the old name's receipt, offered only on the
+      // server that holds it. The current handle is read under the lock below, so it is read once more BEFORE the transaction to reserve
+      // the new name; the transaction checks that nothing moved in between.
+      const before = newHandle ? await ctx.db.user.findUnique({ where: { id: userId }, select: { handle: true, principalId: true } }) : null;
+      const beforeHandle = normalizeHandleOrNull(before?.handle ?? null);
+      return (async () => {
+        const claim: RootClaim = newHandle && before && newHandle !== beforeHandle ? await reserveRenameClaim(newHandle, before.principalId) : { name: newHandle ?? '', reservation: null };
+        return withClaimedRoot(ctx.db, claim, async (tx) => {
           // Lock the user row FOR UPDATE before reading the current handle, so a
           // concurrent updateMyProfile can't let us read a stale handle and then
           // skip / mis-target the propagation (gemini review, #686 — mirrors the
@@ -200,13 +208,19 @@ export const orgMutations = {
           // propagation uses to skip the entry_node_urn rewrites.
           const oldHandle = normalizeHandleOrNull(current.handle);
           const renaming = !!newHandle && newHandle !== oldHandle;
+          // A rename that was not reserved (the handle changed between the read and the lock), or one that moved on meanwhile.
+          if (registryModeOn() && ((renaming && !claim.reservation) || (claim.reservation && (oldHandle !== beforeHandle || (current.principal_id ?? null) !== (before?.principalId ?? null))))) {
+            throw new RenameRaced();
+          }
           // #692: on a handle change, mint the NEW root's principal first
           // (fail-safe), tombstone the OLD name, and re-point the user.
           let principalData: { principalId?: string } = {};
+          let newPrincipalId: string | null = null;
           if (renaming) {
             const principal = await mintPrincipal(tx, { kind: 'user', name: newHandle });
-            if (current.principal_id) await releasePrincipal(tx, current.principal_id);
+            if (current.principal_id) await releasePrincipal(tx, current.principal_id, { reason: 'rename' });
             principalData = { principalId: principal.id };
+            newPrincipalId = principal.id;
           }
           // #2868: the pool mint above only sees REGISTERED owners. A User whose
           // `principal_id` is NULL still holds its handle through the
@@ -234,9 +248,9 @@ export const orgMutations = {
           if (renaming) {
             await runOwnerRootRenamed(tx, { owner: { kind: 'user', id: userId }, oldRoot: oldHandle, newRoot: newHandle });
           }
-          return updated;
-        })
-        .catch(rethrowRootNameErrors);
+          return { value: updated, minted: renaming && newPrincipalId ? { kind: 'user' as const, userId, principalId: newPrincipalId } : null };
+        });
+      })().catch(rethrowRootNameErrors);
     },
 
     updateUserRoles: async (
@@ -485,8 +499,10 @@ export const orgMutations = {
       validateOrgRoot(urn);
       // #692: mint the org's principal (cross-kind pool uniqueness) and create
       // the org + owner in ONE transaction, so a name can never be half-claimed.
-      const org = await ctx.db
-        .$transaction(async (tx) => {
+      // amalit-server#8926: on a server that has joined a registry, the URN SLUG (never the display name) is reserved first and confirmed
+      // as the transaction's last statement; on an island this is the transaction as it was.
+      const org = await reserveRootClaim(urn)
+        .then((claim) => withClaimedRoot(ctx.db, claim, async (tx) => {
           const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
           const created = await tx.organization
             .create({
@@ -503,8 +519,8 @@ export const orgMutations = {
               data: { organizationId: created.id, userId: ctx.userId, role: 'OWNER', canInvite: true, createdBy: ctx.userId },
             });
           }
-          return created;
-        })
+          return { value: created, minted: { kind: 'org' as const, principalId: principal.id } };
+        }))
         .catch(rethrowRootNameErrors);
       return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_OWN_INCLUDE });
     },
@@ -570,21 +586,33 @@ export const orgMutations = {
       // urn INSIDE the transaction (FOR UPDATE) so a concurrent rename can't make
       // the rewrite source stale, then rewrite the children in the same tx so
       // they commit (or roll back) together.
-      return ctx.db
-        .$transaction(async (tx: Prisma.TransactionClient) => {
+      // amalit-server#8926: in registry mode a rename of the slug is a claim of the new one with the old name's receipt. The old slug is
+      // read under the lock below, so it is read once more BEFORE the transaction to reserve the new name; the transaction checks that
+      // nothing moved in between. The display-name path above makes no registry call.
+      const before = await ctx.db.organization.findUnique({ where: { id: resolvedId }, select: { urn: true, principalId: true } });
+      return (async () => {
+        // No reservation when nothing changes name (an update of the same slug, with other settings): no registry call.
+        const claim: RootClaim = before && before.urn !== urn ? await reserveRenameClaim(urn, before.principalId) : { name: urn, reservation: null };
+        return withClaimedRoot(ctx.db, claim, async (tx: Prisma.TransactionClient) => {
           const [locked] = await tx.$queryRaw<{ urn: string; principal_id: string | null }[]>`
             SELECT urn, principal_id FROM organizations WHERE id = ${resolvedId} FOR UPDATE
           `;
           const oldUrn = locked?.urn;
           const renaming = !!oldUrn && oldUrn !== urn;
+          // A rename that was not reserved (the organization changed between the read and the lock), or one that moved on meanwhile.
+          if (registryModeOn() && ((renaming && !claim.reservation) || (claim.reservation && (locked?.urn !== before?.urn || (locked?.principal_id ?? null) !== (before?.principalId ?? null))))) {
+            throw new RenameRaced();
+          }
           // #692: on a rename, mint the NEW root's principal first (fail-safe —
           // a taken name rolls back before we touch the old), then tombstone the
           // OLD name (kept reserved), then re-point the org.
           let updateData: Prisma.OrganizationUncheckedUpdateInput = data;
+          let newPrincipalId: string | null = null;
           if (renaming) {
             const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-            if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id);
+            if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id, { reason: 'rename' });
             updateData = { ...data, principalId: principal.id };
+            newPrincipalId = principal.id;
           }
           const updated = await tx.organization
             .update({
@@ -603,9 +631,9 @@ export const orgMutations = {
               actor: ctx.userId ?? ctx.clientId ?? null,
             });
           }
-          return updated;
-        })
-        .catch(rethrowRootNameErrors);
+          return { value: updated, minted: renaming && newPrincipalId ? { kind: 'org' as const, principalId: newPrincipalId } : null };
+        });
+      })().catch(rethrowRootNameErrors);
     },
 
     deleteOrganization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
