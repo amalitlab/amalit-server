@@ -37,6 +37,10 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * Coming back after a removal (QAMC = no, Holger 2026-12-28, amalit-server#9244): anyone whose row was removed may come
  * back, by themself or by a writer's add, whoever removed them. DEFERRED, not a bug: Holger will rule on how a person is
  * blocked; a block belongs in the restoring write below, so a removal racing the return is judged in the same statement.
+ *
+ * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
+ * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
+ * then removed, or one who left, comes back paused. Only `updateChannelMember` ends a pause, under its rule.
  */
 export async function ensureChannelMember(
   db: DbClient,
@@ -54,7 +58,6 @@ export async function ensureChannelMember(
       data: {
         removedAt: null,
         removedBy: null,
-        active: true,
         canPost: settings.canPost,
         ...(settings.notify ? { notify: settings.notify } : {}),
         addedBy: settings.addedBy,

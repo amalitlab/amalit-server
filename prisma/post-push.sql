@@ -1309,6 +1309,10 @@ COMMIT;
 -- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
 \ir channel-member-marks-invariants.sql
 
+-- amalit-server#9212: who paused a Channel member (the trigger that clears the record on an active row). One source, shared verbatim
+-- with migration 20261228230000_channel_member_paused_by_9212.
+\ir channel-member-pause-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql

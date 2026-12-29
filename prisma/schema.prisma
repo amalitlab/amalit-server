@@ -9776,6 +9776,11 @@ model ChannelMember {
   updatedAt          DateTime      @updatedAt @map("updated_at")
   removedAt          DateTime?     @map("removed_at")
   removedBy          String?       @map("removed_by")
+  /// #9212: the person who paused this member (`active` false), or acted for the Worker that did; NULL while active (trigger).
+  /// A paused row with no record (before #9212, or the previous image's pause) reads as paused by someone else.
+  pausedBy           String?       @map("paused_by")
+  /// #9212: set when a Worker paused (a worker session's act); the member paused themself when this is the row's Worker.
+  pausedByWorkerId   String?       @map("paused_by_worker_id")
 
   channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)

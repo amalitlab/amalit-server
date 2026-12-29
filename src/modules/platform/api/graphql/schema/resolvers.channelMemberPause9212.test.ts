@@ -28,6 +28,8 @@ const asWorker = (holder: Row, worker: Row) =>
   ctx(holder.id, { workerCredential: { id: generateId(), sessionId: generateId(), workerId: worker.id } } as Partial<Context>);
 const code = (p: Promise<unknown>, c: string) => expect(p).rejects.toMatchObject({ extensions: { code: c } });
 const join = (who: Row) => M.joinChannel({}, { channelRef: pc.id }, ctx(who.id));
+/** #9244 (QALG): a reader may not join, so a reader's membership is a writer's add. */
+const addReader = () => M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(owner.id));
 const setActive = (memberId: string, active: boolean, c: Context) => M.updateChannelMember({}, { memberId, active }, c);
 const row = (id: string) => db.channelMember.findUniqueOrThrow({ where: { id } });
 
@@ -55,7 +57,7 @@ beforeEach(async () => {
 
 describe('#9212 a pause someone else made is ended only by another person who may write the host memory (QALU)', () => {
   it('paused by a writer, the member cannot end it: CHANNEL_MEMBER_PAUSED, and nothing is written', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(owner.id));
     expect(await row(r.id)).toMatchObject({ active: false, pausedBy: owner.id, pausedByWorkerId: null });
     await code(setActive(r.id, true, ctx(reader.id)), 'CHANNEL_MEMBER_PAUSED');
@@ -70,26 +72,26 @@ describe('#9212 a pause someone else made is ended only by another person who ma
   });
 
   it('the refusal holds the rest of the write too: a notify change in the same call is not made', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(owner.id));
     await code(M.updateChannelMember({}, { memberId: r.id, active: true, notify: 'NONE' }, ctx(reader.id)), 'CHANNEL_MEMBER_PAUSED');
     expect(await row(r.id)).toMatchObject({ active: false, notify: 'ALL' });
   });
 
   it('another writer ends it, and the record of who paused is cleared', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(owner.id));
     expect(await setActive(r.id, true, ctx(writer.id))).toMatchObject({ active: true, pausedBy: null, pausedByWorkerId: null });
   });
 
   it('the writer who paused may end their own pause of someone else', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(owner.id));
     expect(await setActive(r.id, true, ctx(owner.id))).toMatchObject({ active: true });
   });
 
   it('a member re-pausing does not turn someone else\'s pause into their own', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(owner.id));
     await setActive(r.id, false, ctx(reader.id));
     expect(await row(r.id)).toMatchObject({ active: false, pausedBy: owner.id });
@@ -97,7 +99,7 @@ describe('#9212 a pause someone else made is ended only by another person who ma
   });
 
   it('a writer pausing a member who paused themself makes it the writer\'s pause', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(reader.id));
     await setActive(r.id, false, ctx(owner.id));
     expect(await row(r.id)).toMatchObject({ active: false, pausedBy: owner.id });
@@ -105,7 +107,7 @@ describe('#9212 a pause someone else made is ended only by another person who ma
   });
 
   it('a row paused before #9212 (no record of who paused) reads as paused by a writer', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await db.channelMember.update({ where: { id: r.id }, data: { active: false } });
     expect(await row(r.id)).toMatchObject({ pausedBy: null, pausedByWorkerId: null });
     await code(setActive(r.id, true, ctx(reader.id)), 'CHANNEL_MEMBER_PAUSED');
@@ -121,7 +123,7 @@ describe('#9212 a pause someone else made is ended only by another person who ma
 
 describe('#9212 Proposed (Victor, for Holger): a member who paused themself may end that pause', () => {
   it('paused by oneself, ended by oneself', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     expect(await setActive(r.id, false, ctx(reader.id))).toMatchObject({ active: false, pausedBy: reader.id });
     expect(await setActive(r.id, true, ctx(reader.id))).toMatchObject({ active: true, pausedBy: null });
   });
@@ -160,15 +162,15 @@ describe('#9212 a Worker member, and a member acting through a Worker', () => {
 
 describe('#9212 the way around: leaving, removal and joining again keep a pause', () => {
   it('Proposed: leave and join again after someone else\'s pause: still paused, and still not the member\'s to end', async () => {
-    const r = await join(reader);
+    const r = await join(writer);
     await setActive(r.id, false, ctx(owner.id));
-    await M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    expect(await join(reader)).toMatchObject({ id: r.id, removedAt: null, active: false, pausedBy: owner.id });
-    await code(setActive(r.id, true, ctx(reader.id)), 'CHANNEL_MEMBER_PAUSED');
+    await M.leaveChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    expect(await join(writer)).toMatchObject({ id: r.id, removedAt: null, active: false, pausedBy: owner.id });
+    await code(setActive(r.id, true, ctx(writer.id)), 'CHANNEL_MEMBER_PAUSED');
   });
 
   it('paused, then removed, then added back by a writer: comes back paused (QAMC lets a removed member come back)', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(owner.id));
     await M.removeChannelMember({}, { memberId: r.id }, ctx(owner.id));
     expect(await M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(writer.id))).toMatchObject({
@@ -184,17 +186,17 @@ describe('#9212 the way around: leaving, removal and joining again keep a pause'
   });
 
   it('a member who paused themself and left comes back paused, and may end it', async () => {
-    const r = await join(reader);
-    await setActive(r.id, false, ctx(reader.id));
-    await M.leaveChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    expect(await join(reader)).toMatchObject({ active: false, pausedBy: reader.id });
-    expect(await setActive(r.id, true, ctx(reader.id))).toMatchObject({ active: true });
+    const r = await join(writer);
+    await setActive(r.id, false, ctx(writer.id));
+    await M.leaveChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    expect(await join(writer)).toMatchObject({ active: false, pausedBy: writer.id });
+    expect(await setActive(r.id, true, ctx(writer.id))).toMatchObject({ active: true });
   });
 });
 
 describe('#9212 the decision and the write are one: a pause that lands first wins', () => {
   it('a member ending their own pause waits for a writer\'s pause that holds the row, then is refused', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(reader.id));
     const pg = new Client({ connectionString: process.env.DATABASE_URL });
     await pg.connect();
@@ -226,7 +228,7 @@ describe('#9212 the schema: expand-safe', () => {
   });
 
   it('the previous image ends a pause without clearing who paused: the record goes, so its next pause reads as someone else\'s', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await setActive(r.id, false, ctx(reader.id));
     await db.$executeRaw`UPDATE channel_members SET active = true WHERE id = ${r.id}`;
     expect(await row(r.id)).toMatchObject({ active: true, pausedBy: null, pausedByWorkerId: null });
@@ -235,13 +237,13 @@ describe('#9212 the schema: expand-safe', () => {
   });
 
   it('an active row never keeps a record of who paused, also on insert', async () => {
-    const r = await join(reader);
+    const r = await addReader();
     await db.$executeRaw`UPDATE channel_members SET paused_by = ${owner.id} WHERE id = ${r.id}`;
     expect((await row(r.id)).pausedBy).toBeNull();
   });
 
   it('the migration file, run whole, twice, keeps paused rows paused with no record (read as a writer\'s pause)', async () => {
-    const paused = await join(reader);
+    const paused = await addReader();
     const live = await join(writer);
     await db.channelMember.update({ where: { id: paused.id }, data: { active: false } });
     const pg = new Client({ connectionString: process.env.DATABASE_URL });

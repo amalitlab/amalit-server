@@ -12361,7 +12361,10 @@ const restTypeDefs = `#graphql
 
     """
     #8888 (#6382 C4): change a member row. The member (a person, on their own row) or anyone who can write the host
-    memory may; a person who cannot write it cannot set their own \`canPost\` to true.
+    memory may; a person who cannot write it cannot set their own \`canPost\` to true. #9212: \`active\` false pauses
+    the member. A pause someone else made is ended (\`active\` true) only by another person who may write the host
+    memory, never by the member (CHANNEL_MEMBER_PAUSED, and nothing in the call is written); a member who paused
+    themself may end that pause. Leaving and joining again keeps a pause.
     """
     updateChannelMember(memberId: ID!, notify: ChannelNotify, canPost: Boolean, active: Boolean): ChannelMember!
 
