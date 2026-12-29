@@ -976,6 +976,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_registry_state_single_row",
+      "kind": "check-constraint",
+      "file": "registry-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_relaunch_stuck_episodes_shape",
       "kind": "check-constraint",
       "file": "relaunch-stuck-invariants.sql",
@@ -1189,6 +1195,12 @@
       "name": "chk_user_deletion_reason",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_users_identity_id_format",
+      "kind": "check-constraint",
+      "file": "registry-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {

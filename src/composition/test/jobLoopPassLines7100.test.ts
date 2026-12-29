@@ -65,6 +65,7 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startEmbeddingWorkerLoop: { file: 'src/modules/core/services/embedding/dispatcher.ts', constant: 'EMBEDDING_WORKER_JOB', job: 'embedding-worker' },
   startAppRunSweepLoop: { file: 'src/modules/platform/jobs/appRuns.ts', constant: 'APP_RUN_SWEEP_JOB', job: 'app-run-sweep' },
   startSchedulerLoop: { file: 'src/modules/platform/jobs/scheduler.ts', constant: 'SCHEDULER_JOB', job: 'scheduler' },
+  startRegistryRowSweepLoop: { file: 'src/modules/fed/jobs/sweepRegistryRows.ts', constant: 'REGISTRY_ROW_SWEEP_JOB', job: 'registry-row-sweep' },
   // #7098
   startTaskStallEvaluatorLoop: { file: 'src/modules/proj/jobs/taskStallEvaluator.ts', constant: 'TASK_STALL_JOB', job: 'task-stall' },
   startTaskMatcherLoop: { file: 'src/modules/proj/jobs/taskMatcher.ts', constant: 'TASK_MATCHER_JOB', job: 'task-matcher' },

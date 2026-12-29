@@ -1366,5 +1366,8 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
 -- hadron-internal#267: the trigger detachment record's kind, re-attach pair and one-open-row index.
 \ir trigger-detachment-invariants.sql
 
+-- amalit-server#8922: registry storage checks. One source, shared verbatim with migration 20261229040000_registry_storage.
+\ir registry-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql
