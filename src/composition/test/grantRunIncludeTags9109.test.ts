@@ -46,12 +46,12 @@ async function world(opts: { withUser?: boolean; prefix?: string } = {}) {
   // A memory of another organization the run can't read: a tag naming it must be refused as a missing one is.
   const other = await db.organization.create({ data: { name: 'Else', urn: 'else.test' } });
   const secret = await db.memory.create({ data: { name: 'S', urn: 'else.test:s', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id } as never });
-  await db.node.create({ data: { memoryId: secret.id, loc: 'hidden', name: 'hidden', content: 'H-BODY' } });
+  const hidden = await db.node.create({ data: { memoryId: secret.id, loc: 'hidden', name: 'hidden', content: 'H-BODY' } });
   const ctx = { workerCredential: null, db, userId: user.id, roles: [] } as Context;
   const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Gr', cron: '* * * * *', entryNodeUrn: 'hrn:node:grant.test:flow:entry', runAsSelf: true } }, ctx);
   const run = await mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, agentId: agent.id, ...(withUser ? { userId: user.id } : {}), triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
   expect(run.userId ?? null).toBe(withUser ? user.id : null);
-  return { run, memory, b };
+  return { run, memory, b, hidden };
 }
 
 type W = Awaited<ReturnType<typeof world>>;
@@ -107,7 +107,7 @@ describe('#9109: a userless run under a write grant', () => {
 
     it('keeps a tag whose target the run cannot read: accepted, its edge stays, and no new edge is made', async () => {
       const w = await world();
-      const hidden = await db.node.findFirstOrThrow({ where: { loc: 'hidden' } });
+      const { hidden } = w;
       const page = await put(w, 'out:p', `Mine ${HIDDEN}`);
       await holdEdge(w, page.id, hidden.id);
       expect(await write(w, 'out:p', `Rewritten ${HIDDEN}`)).toMatchObject({ ok: true });
