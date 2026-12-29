@@ -21,6 +21,7 @@ import {
   CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS,
   attemptChatToolTeardown,
   chatToolTeardownSweepTick,
+  recordMailboxTeardown,
 } from './chatToolTeardown.js';
 
 vi.mock('@sentry/node', async (original) => ({ ...(await original<typeof import('@sentry/node')>()), captureMessage: vi.fn() }));
@@ -145,6 +146,19 @@ describe('#6917 (clause 2): a recorded teardown never removes a connection a liv
     expect(await attemptChatToolTeardown(db, id, T0)).toBe('skipped');
     expect(await db.chatToolTeardownIntent.findUnique({ where: { id } })).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  it('the record itself refuses an id a live row of that provider holds, and records one a soft-deleted row held', async () => {
+    const live = await liveRow('ms-exchange', 'live-held');
+    expect(await db.$transaction((tx) => recordMailboxTeardown(tx, { connectionId: live.id, provider: 'ms-exchange', toolConnectionId: 'live-held' }))).toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(0);
+    await db.exchangeConnection.update({ where: { id: live.id }, data: { deletedAt: new Date() } });
+    expect(await db.$transaction((tx) => recordMailboxTeardown(tx, { connectionId: live.id, provider: 'ms-exchange', toolConnectionId: 'live-held' })))
+      .toMatchObject({ kind: 'ms-exchange', toolConnectionId: 'live-held' });
+    // A provider no tool serves records nothing (no tool could confirm it); a row with no tool connection records nothing.
+    expect(await db.$transaction((tx) => recordMailboxTeardown(tx, { connectionId: live.id, provider: 'unknown-tool', toolConnectionId: 'x' }))).toBeNull();
+    expect(await db.$transaction((tx) => recordMailboxTeardown(tx, { connectionId: live.id, provider: 'gmail', toolConnectionId: null }))).toBeNull();
+    expect(await db.chatToolTeardownIntent.count()).toBe(1);
   });
 
   it('a soft-deleted row holding the id does not protect it; a live row of ANOTHER provider with the same id does not either', async () => {
