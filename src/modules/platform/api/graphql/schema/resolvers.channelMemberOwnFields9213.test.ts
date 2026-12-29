@@ -86,8 +86,8 @@ describe('#9213 Channel.members: a member read position and notify are the membe
 
   it('a cross-tenant caller who cannot read the host memory sees no membership at all', async () => {
     const ch = await db.channel.findUniqueOrThrow({ where: { id: pc.id } });
-    expect(await ChannelF.members(ch, { first: 50 }, ctx(stranger.id)).catch(() => 'refused')).toBe('refused');
-    expect(await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(stranger.id)).catch(() => 'refused')).toBe('refused');
+    await expect(ChannelF.members(ch, { first: 50 }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
+    await expect(Q.myChannelMembership({}, { channelRef: pc.id }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
   });
 });
 
@@ -141,5 +141,16 @@ describe('#9213 every mutation answer that returns a membership', () => {
     expect(await view(row, ctx(owner.id))).toEqual(NULLED);
     const asWorker = { ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as unknown as Context;
     expect(await view(row, asWorker)).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+  });
+
+  it('LOCAL F1: a Worker caller does not see another Worker\'s row, and a caller with no identity sees nothing', async () => {
+    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: workerA.agentId, name: 'Bo', slug: 'bo' } });
+    const rowA = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
+    const rowB = await M.addChannelMember({}, { channelRef: pc.id, workerRef: other.id, notify: 'NONE' }, ctx(owner.id));
+    const asA = { ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as unknown as Context;
+    expect(await view(rowA, asA)).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    expect(await view(rowB, asA)).toEqual(NULLED);
+    // No caller at all (F2): never the caller's own row.
+    expect(await view(rowA, ctx(undefined))).toEqual(NULLED);
   });
 });
