@@ -165,7 +165,7 @@ describe('#7169 — the mention keys stay exact', () => {
   it('an encrypted channel has no keys', async () => {
     const e = await makeChannel('e');
     const info = { id: e.memoryId, isEncrypted: true };
-    sessionKeyCache.set(generateId(), e.memoryId, generateDataKey());
+    sessionKeyCache.set(generateId(), e.memoryId, generateDataKey(), { memoryClass: 'private' });
     await db.memory.update({ where: { id: e.memoryId }, data: { isEncrypted: true } });
     const sealed = (d: object) => encryptNodeFields({ data: d as never }, info).data as object;
     // A token with a '-', which the standard base64 alphabet (A-Z a-z 0-9 + / =) that encryptNodeFields writes never holds

@@ -18,6 +18,7 @@ const PRIVATE_LABEL = 'team2-private';
 
 // [workflow, job, runs-on, postgres service image, POSTGRES_DB] on main at ea2e73acc, before this change.
 const PUBLIC: Array<[string, string, string, string | null, string | null]> = [
+  ['action-meanings', 'action-meanings', 'ubuntu-latest', null, null], // #9262, added after ea2e73acc: a git-only check, no service
   ['conflict-markers', 'conflict-markers', 'ubuntu-latest', null, null],
   ['core-level-tests', 'core-level-tests', 'ubuntu-latest', 'pgvector/pgvector:pg17', 'hadron_test'],
   ['db-ops-budget', 'db-ops-budget', 'ubuntu-latest', 'pgvector/pgvector:pg17', 'hadron_test'],

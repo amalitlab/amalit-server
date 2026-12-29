@@ -21,7 +21,9 @@ import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/r
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { questionFieldResolvers, questionMutations, questionQueries, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
+import { cutLineOf, listOffsetRefusal, MCP_LIST_PAGE_SHAPE, pageOfList, pastEndLine } from '../../core/lib/mcpListPage.js';
+import { normalizeFindNodesPaging } from '../../core/lib/findNodesPaging.js';
+import { questionFieldResolvers, questionLogsPage, questionMutations, questionQueries, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
@@ -35,7 +37,6 @@ type Input = Record<string, unknown>;
 // Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
 // src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
-  questionLogs: Resolver<{ appRef?: string | null; memoryRef?: string | null }, QuestionLogView[]>;
   question: Resolver<{ ref?: string | null; code?: string | null; logRef?: string | null }, QuestionView | null>;
   questions: Resolver<Input, { items: QuestionView[]; total: number }>;
 }>()(questionQueries);
@@ -53,6 +54,8 @@ const L = questionFieldResolvers.QuestionLog as unknown as Record<string, (v: Qu
 export const MCP_ANSWER_VIA = 'MCP';
 /** How many earlier answer entries a read prints before summarising the rest. */
 const EARLIER_ENTRIES_SHOWN = 5;
+/** The most questions one `amalit_list_questions` page shows (cor:dmo:140:09); a larger `limit` is served as this. */
+const QUESTIONS_PAGE_MAX = 50;
 const NO_LOG = 'This App has no question log yet. A manager of the memory or an owner of the App creates one (portal: the App\'s Questions tab; CLI: amalit question log create).';
 /** One answer for a question that is missing and one the caller cannot read: the resolver returns null for both. */
 const NOT_FOUND_TEXT = '[question_not_found] No readable question.';
@@ -215,12 +218,19 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     'List the question logs of an App or a memory (cor:dmo:140:09): one line per log with its name, code prefix, URN and memory. '
       + 'Use a log\'s URN as logRef in amalit_ask_question. Needs read access to the memory.',
     SHAPE_HADRON_LIST_QUESTION_LOGS,
-    async ({ appRef, memoryRef }) => run(async (ctx) => {
-      const logs = await Q.questionLogs({}, { appRef: appRef ?? null, memoryRef: memoryRef ?? null }, ctx);
-      if (!logs.length) return NO_LOG;
+    async ({ appRef, memoryRef, limit, offset }) => run(async (ctx) => {
+      // #9340 (cor:api:120:04): a page, counted and read in SQL; more logs than GraphQL's cap answer a page with their total.
+      const pastBound = listOffsetRefusal(offset);
+      if (pastBound) throw new GraphQLError(pastBound, { extensions: { code: 'BAD_USER_INPUT' } });
+      const paging = normalizeFindNodesPaging(limit, offset);
+      const { items: logs, total } = await questionLogsPage({ appRef: appRef ?? null, memoryRef: memoryRef ?? null }, ctx, paging);
+      if (total === 0) return NO_LOG;
+      const page = { rows: logs, total, limit: paging.limit, offset: paging.offset, first: paging.offset + 1, last: paging.offset + logs.length, pastEnd: logs.length === 0 };
+      if (page.pastEnd) return pastEndLine(page, 'question logs');
       const lines = await Promise.all(logs.map(async (l) =>
         `- ${L.name(l, {}, ctx)} · prefix ${L.prefix(l, {}, ctx)} · ${await (L.urn(l, {}, ctx) as Promise<string>)} · memory ${L.memoryId(l, {}, ctx)}`));
-      return `${logs.length} question log${logs.length === 1 ? '' : 's'}:\n${lines.join('\n')}`;
+      const note = cutLineOf(page);
+      return `${total} question log${total === 1 ? '' : 's'}:\n${lines.join('\n')}${note ? `\n${note}` : ''}`;
     }),
   );
 
@@ -257,9 +267,18 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     async (args) => run(async (ctx) => {
       // #5280: the GraphQL filter is `assigneeRef` (id or hrn:user: URN); this tool keeps its `assigneeId` name.
       const { assigneeId, ...rest } = pick(args as Input, LIST_FIELDS) as Input & { assigneeId?: unknown };
-      const page = await Q.questions({}, assigneeId === undefined ? rest : { ...rest, assigneeRef: assigneeId }, ctx);
+      // #9340 (cor:api:120:04): 51 or more is served as 50 (never refused), 0 or less as 1; the answer names the next offset when cut.
+      const pastBound = listOffsetRefusal(rest.offset as number | undefined);
+      if (pastBound) throw new GraphQLError(pastBound, { extensions: { code: 'BAD_USER_INPUT' } });
+      const paging = normalizeFindNodesPaging(rest.limit as number | undefined, rest.offset as number | undefined);
+      const asked = { ...rest, limit: Math.min(paging.limit, QUESTIONS_PAGE_MAX), offset: paging.offset };
+      const page = await Q.questions({}, assigneeId === undefined ? asked : { ...asked, assigneeRef: assigneeId }, ctx);
+      if (page.items.length === 0 && page.total > 0) {
+        return pastEndLine({ rows: [], total: page.total, limit: asked.limit, offset: asked.offset, first: asked.offset + 1, last: asked.offset, pastEnd: true }, 'questions');
+      }
       const lines = await Promise.all(page.items.map((v) => questionLine(v, ctx)));
-      return [`${page.items.length} of ${page.total}`, ...lines].join('\n');
+      const note = cutLineOf({ rows: page.items, total: page.total, limit: asked.limit, offset: asked.offset, first: asked.offset + 1, last: asked.offset + page.items.length, pastEnd: false });
+      return [`${page.items.length} of ${page.total}`, ...lines, ...(note ? [note] : [])].join('\n');
     }),
   );
 
@@ -354,6 +373,7 @@ const QUESTION_FIELDS = {
 const SHAPE_HADRON_LIST_QUESTION_LOGS = {
   appRef: z.string().optional().describe('The App whose question logs to list: its URN or id. Give this or memoryRef.'),
   memoryRef: z.string().optional().describe('The memory whose question logs to list: its URN or id. Give this or appRef.'),
+  ...MCP_LIST_PAGE_SHAPE,
 };
 
 const SHAPE_HADRON_ASK_QUESTION = {
@@ -383,8 +403,8 @@ const SHAPE_HADRON_LIST_QUESTIONS = {
   unassigned: z.boolean().optional().describe('Only questions routed to no one.'),
   answeredSince: z.string().optional().describe('Only questions answered at or after this ISO date-time: with askedByMe, your pull for new answers.'),
   sort: SORT.optional().describe('The order. Default PORTAL_DEFAULT.'),
-  limit: z.number().int().min(0).max(50).optional().describe('Questions per page (default 20, max 50).'),
-  offset: z.number().int().nonnegative().optional().describe('Page offset.'),
+  limit: z.number().int().optional().describe('Questions per page: an integer, 1 to 50 (default 20); more than 50 is served as 50, less than 1 as 1. A list that is cut ends with a [cut] line naming the next offset.'),
+  offset: MCP_LIST_PAGE_SHAPE.offset,
 };
 
 /** The amend fields the resolver CLEARS on null (amendQuestion); every other field ignores null, so only these accept it. */

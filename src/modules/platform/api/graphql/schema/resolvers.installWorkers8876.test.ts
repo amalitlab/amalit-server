@@ -15,6 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { installWorkersHooks } from '../../../lib/installWorkers.js';
+import { awaitExtendedAdvisoryWaiters } from '../../../../../shared/test/advisoryWaiter.js';
 import { publishAgentImport } from '../../../controller/operations/publishAgentImport.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
@@ -456,8 +457,8 @@ describe('the pair lock serializes every act on a pair\'s Workers (#8920 E003 P2
       await other.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`install-workers:${appId}:${agentId}`]);
       let done = false;
       const running = act().then((v) => { done = true; return v; }, (e) => { done = true; throw e; });
-      await new Promise((r) => setTimeout(r, 750));
-      const waited = !done;
+      // #9112: the wait read from pg_locks (the act's backend queued on this key), not inferred from a 750 ms window.
+      const waited = await awaitExtendedAdvisoryWaiters(db, `install-workers:${appId}:${agentId}`, 1, () => done);
       await other.query('COMMIT');
       await running;
       return waited;
@@ -529,5 +530,105 @@ describe('the pair lock serializes every act on a pair\'s Workers (#8920 E003 P2
       await other.end();
     }
     expect((await liveOf(a.id)).map((w) => w.id)).toEqual([iris.id]);
+  });
+});
+
+describe('a reinstall\'s revived names are judged one App at a time (#9112 item 1, QAHH)', () => {
+  const namesKey = () => `install-workers-revive-names:${app.id}`;
+  // The App keeps a main Agent, so its installs take the App anchor shared and meet at the names lock. With no main Agent they take
+  // it exclusive (#8875) and queue before reaching it: the race this lock is for needs an App that has one.
+  beforeEach(async () => { await install((await agent('Main')).id); });
+  /** Hold the App's revive-names lock on another connection while `run` starts the acts, then release it. */
+  async function holdingNamesLock<T>(run: (other: Client) => Promise<T>): Promise<T> {
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [namesKey()]);
+      return await run(other);
+    } finally {
+      await other.query('ROLLBACK').catch(() => undefined);
+      await other.end();
+    }
+  }
+  /** An Agent of the App whose only named Worker, `name`, an uninstall retired (UNINSTALL); the name is free again (#8884). */
+  async function uninstalledWith(agentName: string, name: string) {
+    const a = await agent(agentName);
+    await install(a.id);
+    const w = await cast(a.id, name);
+    await uninstall(a.id);
+    return { agent: a, worker: w };
+  }
+
+  it('two reinstalls in one App that revive one name: both wait on the lock, both succeed, the name is kept once', async () => {
+    const one = await uninstalledWith('Alpha', 'Iris');
+    const two = await uninstalledWith('Beta', 'Iris');
+    const { queued, codes } = await holdingNamesLock(async (other) => {
+      let done = 0;
+      const acts = [codeOf(install(one.agent.id)), codeOf(install(two.agent.id))].map((p) => p.finally(() => { done++; }));
+      // Removing the lock (the mutant) leaves no waiter here: both judge the name against what neither has committed yet.
+      const queued = await awaitExtendedAdvisoryWaiters(db, namesKey(), 2, () => done > 0);
+      await other.query('COMMIT');
+      return { queued, codes: await Promise.all(acts) };
+    });
+    expect(queued).toBe(true);
+    expect(codes).toEqual(['OK', 'OK']);
+    const revived = await db.worker.findMany({ where: { id: { in: [one.worker.id, two.worker.id] } } });
+    expect(revived.every((w) => w.retiredAt === null)).toBe(true);
+    expect(revived.map((w) => w.name).sort()).toEqual(['Iris', null]);
+  }, 20_000);
+
+  it('a reinstall racing a cast of that name: the cast queues behind the reinstall and is refused; the revive keeps it', async () => {
+    const one = await uninstalledWith('Alpha', 'Iris');
+    const b = await agent('Beta');
+    await install(b.id);
+    const codes = await holdingNamesLock(async (other) => {
+      let reinstalled = false;
+      const reinstall = codeOf(install(one.agent.id)).finally(() => { reinstalled = true; });
+      // The reinstall now holds the App row FOR SHARE and waits on the names lock.
+      expect(await awaitExtendedAdvisoryWaiters(db, namesKey(), 1, () => reinstalled)).toBe(true);
+      let castDone = false;
+      const casting = codeOf(cast(b.id, 'Iris')).finally(() => { castDone = true; });
+      // Until the cast queues or ends. Two guards hold it back, either one enough: its exclusive App anchor (against the install's
+      // shared one) and lockWorkerNames' FOR NO KEY UPDATE (against the install's FOR SHARE on the App row).
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        // Waiters besides the reinstall's one on the names lock: the cast, on the anchor or on the App row.
+        const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+            WHERE NOT l.granted AND a.datname = current_database()
+              AND (l.locktype IN ('tuple', 'transactionid') OR (l.locktype = 'advisory' AND l.objsubid = 2))`;
+        if (n > 0 || castDone || Date.now() > deadline) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await other.query('COMMIT');
+      return [await reinstall, await casting];
+    });
+    // With both guards removed the cast commits Iris first and the revived Worker comes back nameless (['OK', 'OK']).
+    expect(codes).toEqual(['OK', 'WORKER_NAME_TAKEN']);
+    expect(await db.worker.findUniqueOrThrow({ where: { id: one.worker.id } })).toMatchObject({ retiredAt: null, name: 'Iris' });
+    expect((await liveOf(b.id)).map((w) => w.name)).toEqual([null]);
+  }, 20_000);
+});
+
+describe('two revived Workers of one pair with one name: the first in id order keeps it (#9112 item 2)', () => {
+  it('the second comes back nameless, slug kept, and the revive commits (no 23505)', async () => {
+    // No writer makes this today (a reinstall revives one pair; a cast and a rename refuse a name a live Worker holds), so the rows
+    // are written directly: the keep-first branch of revivedNamesTaken stays as the guard for rows that predate those rules.
+    const a = await agent('Alpha');
+    await install(a.id);
+    await uninstall(a.id);
+    const make = (id: string) => db.worker.create({
+      data: {
+        ...WORKER_SIGNATURE_DEFAULTS, id, appId: app.id, agentId: a.id, name: 'Iris', slug: `iris-${id.toLowerCase()}`, runBy: 'PLATFORM',
+        retiredAt: new Date(), retiredReason: 'UNINSTALL', createdBy: admin.id,
+      },
+    });
+    const [first, second] = [generateId(), generateId()].sort();
+    await make(second);
+    await make(first);
+    expect(await codeOf(install(a.id))).toBe('OK');
+    expect(await db.worker.findUniqueOrThrow({ where: { id: first } })).toMatchObject({ retiredAt: null, name: 'Iris' });
+    expect(await db.worker.findUniqueOrThrow({ where: { id: second } })).toMatchObject({ retiredAt: null, name: null, slug: `iris-${second.toLowerCase()}` });
   });
 });

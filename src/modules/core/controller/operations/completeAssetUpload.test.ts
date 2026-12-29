@@ -237,7 +237,7 @@ describe('completeAssetUpload', () => {
     });
     const keyB64 = generateDataKey().raw.toString('base64');
     const key = parseDataKey(keyB64);
-    sessionKeyCache.set(generateId(), memory.id, key);
+    sessionKeyCache.set(generateId(), memory.id, key, { memoryClass: 'private' });
 
     const entry = buildEntry();
     headObjectMock.mockResolvedValueOnce({

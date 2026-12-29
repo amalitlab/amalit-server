@@ -15,10 +15,15 @@ import { createServer } from '../server.js';
 import { createMemoryOnlyServer } from '../memoryOnly/server.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 
 /** Empty the worker database, then build the app. */
 export async function createServerOnCleanDb(): Promise<Express> {
   await cleanDb(db);
+  // #9262 (cor:acl:140:02): a server never starts before the deploy has written the platform's actions (docker-start.sh runs the
+  // upsert before it serves), and grant creation, the issuer gate and the ceremony read an action only while its stored row matches
+  // the code. So the fixture does what the deploy does; without it a file that runs first in a fresh worker database sees no actions.
+  await upsertPlatformActions(db);
   return createServer();
 }
 

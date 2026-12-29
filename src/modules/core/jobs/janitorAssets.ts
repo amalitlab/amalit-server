@@ -72,7 +72,7 @@ export async function runAssetJanitor(
       // delete the bytes without their key); the next scheduled run
       // tries again.
       const sessionKey = asset.memory.isEncrypted
-        ? sessionKeyCache.getByMemoryId(asset.memory.id)
+        ? sessionKeyCache.keyForServerWork(asset.memory.id)
         : null;
       let plainStorageKey: string;
       try {

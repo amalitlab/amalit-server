@@ -222,7 +222,7 @@ describe('read-state', () => {
     const encMem = await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:sealed`, name: 'sealed', class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
-    sessionKeyCache.set('rs-encrypted', encMem.id, generateDataKey());
+    sessionKeyCache.set('rs-encrypted', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const made = await ensureChannelWithRoot(db, { memoryId: encMem.id, loc: 'chats:sealed', name: 'sealed', createdBy: admin.id });
     await db.registerEntry.create({
       data: { id: generateId(), appId: app.id, channelId: made.channel.id, attendeeAgentId: agent.id, role: 'BOTH', mentionOnly: true },
@@ -294,7 +294,7 @@ describe('read-state', () => {
     const encMem = await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:sealed-w`, name: 'sealed-w', class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
-    sessionKeyCache.set('rs-encrypted-w', encMem.id, generateDataKey());
+    sessionKeyCache.set('rs-encrypted-w', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const made = await ensureChannelWithRoot(db, { memoryId: encMem.id, loc: 'chats:sealed', name: 'sealed', createdBy: admin.id });
     await db.registerEntry.create({
       data: { id: generateId(), appId: app.id, channelId: made.channel.id, attendeeAgentId: agent.id, role: 'BOTH', mentionOnly: false },

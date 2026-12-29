@@ -3,6 +3,7 @@ Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
 BEGIN
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
 Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
+MemoryShare.count {"where":{"memoryId":"<MEMORY>"}}
 Node.findFirst {"select":{"id":true},"where":{"memoryId":"<MEMORY>","role":"question.log"}}
 Memory.updateMany {"data":{"isEncrypted":true,"keyVerifier":"<opaque>","updatedBy":"<OWNER>"},"where":{"id":"<MEMORY>","isEncrypted":false}}
 Node.updateMany {"data":{"approvalHash":null},"where":{"approvalHash":{"not":null},"memoryId":"<MEMORY>"}}

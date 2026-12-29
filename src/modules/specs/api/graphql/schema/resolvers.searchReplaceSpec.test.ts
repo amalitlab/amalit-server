@@ -443,7 +443,7 @@ describe('searchReplaceInSpecNodes', () => {
     const dataKey = Buffer.alloc(32, 9).toString('base64');
     await encryptWithSecret(null, { memoryRef: privateDraft.id, dataKey }, ctx());
     const key = parseDataKey(dataKey);
-    sessionKeyCache.set('spec-replace-test', privateDraft.id, key);
+    sessionKeyCache.set('spec-replace-test', privateDraft.id, key, { memoryClass: 'private' });
 
     const input = request([spec.id], {
       memoryRef: privateDraft.id, fields: ['content', 'abstract'],

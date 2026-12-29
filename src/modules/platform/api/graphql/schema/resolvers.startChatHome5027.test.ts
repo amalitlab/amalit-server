@@ -398,7 +398,7 @@ describe('#5027 (g) an encrypted personal home', () => {
   it('works with a cached key, and answers MEMORY_ENCRYPTED_NO_KEY without one, writing nothing', async () => {
     const personal = await appUserMemory('personal');
     await db.memory.update({ where: { id: personal }, data: { isEncrypted: true } });
-    sessionKeyCache.set(generateId(), personal, generateDataKey());
+    sessionKeyCache.set(generateId(), personal, generateDataKey(), { memoryClass: 'private' });
     const started = await start(as(ann), { memoryRef: personal });
     expect((await chatNodeByLocOrThrow(db, started.chatId)).memoryId).toBe(personal);
     sessionKeyCache.clear();
