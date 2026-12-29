@@ -274,8 +274,9 @@ describe('#3878 a legacy App urn, and the hint texts\' placeholder spelling', ()
     let e: GraphQLError | undefined;
     try { await Q.agentTask({}, { ref: 'AT0.1' }, as(alice)); } catch (err) { e = err as GraphQLError; }
     expect(e?.extensions?.code).toBe('TASK_HANDLE_QUALIFY');
-    expect(e?.message).toContain('ama:agenttask:<app-urn>:at<number>');
-    expect(typeDefs).not.toMatch(/ama:agenttask:<app-urn>:AT/);
+    // The hint's example is prose and still spells the pre-rename scheme; the lower-case rule is the pin.
+    expect(e?.message).toMatch(/(?:ama|hrn):agenttask:<app-urn>:at<number>/);
+    expect(typeDefs).not.toMatch(/(?:ama|hrn):agenttask:<app-urn>:AT/);
   });
 });
 
