@@ -36,6 +36,8 @@ const report = (extra: Record<string, unknown> = {}) =>
 const resets = () => db.contextReset.findMany({ where: { workerId: F.kit.id }, orderBy: { requestedAt: 'asc' } }) as Promise<any[]>;
 const ops = () => db.hostOperation.findMany({ where: { workerId: F.kit.id, type: 'worker.reset-context' } });
 
+afterEach(() => { __contextResetTesting.capToClearingHosts = undefined; });
+
 beforeEach(async () => {
   // #9333 (acceptance line 28, deliberate change to this file): production issues no context-cap reset to a clearing host until the
   // handoff question is settled. These tests drive the cap protocol, so they open the seam; the describe at the end pins the refusal.
@@ -398,14 +400,14 @@ describe('what the pass decides, and fair rotation across bounded passes (Diego 
 
 describe('#9333: no context-cap reset to a clearing host; a task-end reset still goes', () => {
   it('a capped, idle worker on a clearing host is issued none, and no failed row either', async () => {
-    __contextResetTesting.capToClearingHosts = false;
+    __contextResetTesting.capToClearingHosts = undefined;
     await report();
     expect(await contextCapTick(db)).toBe(0);
     expect(await resets()).toHaveLength(0);
     expect(await ops()).toHaveLength(0);
   });
   it('a task-end reset is still issued to the same clearing host', async () => {
-    __contextResetTesting.capToClearingHosts = false;
+    __contextResetTesting.capToClearingHosts = undefined;
     await M.updateAgent({}, { ref: F.agentId, resetContextAfterTask: true }, ctx(F.manager.id));
     const t = await F.startedTask();
     await F.finish(t.id);
