@@ -105,4 +105,41 @@ describe('#8921 registry settings', () => {
     expect(messageOf(full({ REGISTRY_URL: `http://${marker}` }))).not.toMatch(/marker/i);
     expect(messageOf(full({ REGISTRY_SERVER_ID: marker }))).not.toContain(marker);
   });
+
+  // #9288 item 2: the reader keeps its answer for as long as the three raw values (and NODE_ENV) stay what they were.
+  describe('#9288 activeRegistryConfig keeps its answer while its inputs stand', () => {
+    it('answers the same object for the same values, even from another env object', () => {
+      const a = activeRegistryConfig(full());
+      expect(a).not.toBeNull();
+      expect(activeRegistryConfig(full())).toBe(a);
+      expect(activeRegistryConfig(full({ REGISTRY_URL: ' https://registry.example ' }))).toBe(a);
+    });
+
+    it('answers anew when any one of the three values changes', () => {
+      const a = activeRegistryConfig(full());
+      const url = activeRegistryConfig(full({ REGISTRY_URL: 'https://other.example' }));
+      expect(url).not.toBe(a);
+      expect(url?.url).toBe('https://other.example');
+      const id = activeRegistryConfig(full({ REGISTRY_SERVER_ID: 'us' }));
+      expect(id?.serverId).toBe('us');
+      const ring = activeRegistryConfig(full({ REGISTRY_SERVER_KEYRING: JSON.stringify([second]) }));
+      expect(ring?.keys[0].kid).toBe(second.kid);
+      expect(activeRegistryConfig(full())?.keys[0].kid).toBe(first.kid);
+    });
+
+    it('a value that becomes unset or malformed is not answered from the memory', () => {
+      expect(activeRegistryConfig(full())).not.toBeNull();
+      expect(activeRegistryConfig({})).toBeNull();
+      expect(activeRegistryConfig(full())).not.toBeNull();
+      expect(activeRegistryConfig(full({ REGISTRY_SERVER_KEYRING: 'not json' }))).toBeNull();
+      expect(() => activeRegistryConfig({ ...full({ REGISTRY_SERVER_KEYRING: 'not json' }), NODE_ENV: 'production' })).toThrow(/REGISTRY_SERVER_KEYRING/);
+    });
+
+    it('NODE_ENV is an input: the same text is refused in production and allowed outside it', () => {
+      const env = full({ REGISTRY_URL: 'http://localhost:4000' });
+      expect(activeRegistryConfig(env)).not.toBeNull();
+      expect(() => activeRegistryConfig({ ...env, NODE_ENV: 'production' })).toThrow(/https/);
+      expect(activeRegistryConfig(env)).not.toBeNull();
+    });
+  });
 });
