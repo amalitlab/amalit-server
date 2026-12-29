@@ -234,29 +234,25 @@ describe('the inert step', () => {
     });
 
   it.each([['mcp_servers', 'url'], ['ai_service_configs', 'endpoint']])('writes an inert address for an address whose user-info cannot be told from query or path text (%s.%s)', async (table, column) => {
-    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b', 'https://u:p/ss@host.test/x', '//u:p/ss@host.test/x', 'u:p/ss@host.test/x', 'https://u:p?x/y@host.test/z', ' https://u:p@host.test/x'];
+    const ambiguous = ['https://u:p#x@host.test/p', 'https://TOKEN#x@host', 'https://host.test?e=a@b.test', 'https://host.test#a@b', 'host.test?x=a@b', 'https://u:p/ss@host.test/x', '//u:p/ss@host.test/x', 'u:p/ss@host.test/x', 'https://u:p?x/y@host.test/z', 'https://u:p#x/y@host.test', 'https://Zm9v/YmFy@host.test/x', 'https://tok?x/y@host.test', 'tok/e@host.test/x', 'https://u:123/ss@host.test/x', ' https://u:p@host.test/x'];
     for (const input of ambiguous) await seed(table!, { [column!]: input });
     expect(runInert().status).toBe(0);
     const rows = await db.$queryRawUnsafe<Array<{ v: string }>>(`SELECT "${column}" AS v FROM ${table}`);
     expect(rows.map((r) => r.v)).toEqual(ambiguous.map(() => 'https://inert.invalid/'));
   });
 
-  it('writes an inert address for a digits-only user-info that holds a / where the path is dropped', async () => {
-    await seed('mcp_servers', { url: 'https://u:123/ss@host.test/x' });
-    expect(runInert().status).toBe(0);
-    expect(await one('mcp_servers', 'url')).toBe('https://inert.invalid/');
-  });
-
   it('strips the user-info of a scheme-less and a scheme-relative address, and a query or fragment on a bare host', async () => {
     const odd: Array<[string, string]> = [
-      ['http://tok@host.test:8080/a@b?k=v', 'http://host.test:8080/a@b'],
+      ['http://tok@host.test:8080/a?k=v', 'http://host.test:8080/a'],
+      ['http://tok@host.test:8080/a@b?k=v', 'https://inert.invalid/'],
       ['https://host.test?key=SECRET', 'https://host.test'],
       ['https://host.test#frag', 'https://host.test'],
       ['host.test/path?key=SECRET', 'host.test/path'],
       ['user:pw@host.test/x', 'host.test/x'],
       ['//user:pw@host.test/x', '//host.test/x'],
-      ['https://host.test/a?e=a@b', 'https://host.test/a'],
-      ['https://medium.com/@user/post', 'https://medium.com/@user/post'],
+      ['https://host.test/a?e=a@b', 'https://inert.invalid/'],
+      ['https://medium.com/@user/post', 'https://inert.invalid/'],
+      ['http://ollama_svc:11434/v1', 'http://ollama_svc:11434/v1'],
     ];
     for (const [input] of odd) await seed('ai_service_configs', { endpoint: input });
     expect(runInert().status).toBe(0);

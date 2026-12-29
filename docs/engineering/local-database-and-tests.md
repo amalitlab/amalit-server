@@ -250,7 +250,7 @@ its name rule reach.
   user-info, query and fragment (a key can ride in any of them; for the path see "Still unsafe"); `strip-url-path`, the same without the path
   (`mcp_servers.url`, `webfetch_poll_bindings.url`: hook addresses, bot tokens and a hosted tool's secret segment live there); an address that is
   not a plain scheme-and-host form once its user-info is stripped (an `@` that could be user-info or query or path text, a `/`, `?` or `#`
-  in the user-info, leading whitespace) is replaced by `https://inert.invalid/`; `empty-array`; `delete-rows`.
+  in the user-info, an `@` left after the user-info strip such as `/@user` in a path, leading whitespace, a host outside letters, digits, `.`, `-` and `_`) is replaced by `https://inert.invalid/`; `empty-array`; `delete-rows`.
 - **Left, with the reason.** A column that holds a name, a flag, a count or data stays and says why on its line. The content and asset
   bytes of an `is_encrypted` memory are data and stay as restored, and so does free-form Json (`ai_service_configs.params`, `secrets.metadata`,
   `secret_change_requests.metadata`, `auth_handoff_codes.login_evidence`): no rule reads Json content, so a person who knows of a credential

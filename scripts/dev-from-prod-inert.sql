@@ -78,17 +78,16 @@ BEGIN
       -- fragment go. A user-info part is read up to the end of the authority, which a /, ? or # ends. The result must then be a plain
       -- scheme-and-host form (a host name or bracketed address, a numeric port); anything else is not guessed at and becomes
       -- https://inert.invalid/. That covers an @ that could be user-info or query text, a user-info part holding / ? or #, leading
-      -- whitespace and a scheme-less oddity. (An honest @ in a path, such as /@user, is kept where the path is kept.) Where the path is
-      -- dropped, any @ the user-info strip did not consume also makes the address inert.
+      -- whitespace and a scheme-less oddity. Any @ the user-info strip did not consume (an @ in a path, such as /@user, too) also makes the address
+      -- inert: a user-info part that holds a / cannot be told from a path, so no guess is made.
       EXECUTE format($f$UPDATE public.%1$I SET %2$I = CASE
           WHEN %2$I ~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/]*@' AND %2$I !~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@' THEN 'https://inert.invalid/'
-          WHEN %4$L = 'strip-url-path' AND %2$I ~ '@' AND %2$I !~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@[^@]*$' THEN 'https://inert.invalid/'
-          WHEN (%3$s) !~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?(/|$)' THEN 'https://inert.invalid/'
+          WHEN %2$I ~ '@' AND %2$I !~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@[^@]*$' THEN 'https://inert.invalid/'
+          WHEN (%3$s) !~ '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?(/|$)' THEN 'https://inert.invalid/'
           ELSE %3$s END WHERE %2$I IS NOT NULL$f$, r.t, r.c,
         CASE WHEN r.a = 'strip-url-path'
           THEN format($g$regexp_replace(regexp_replace(%1$I, '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@', '\1'), '^((([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*).*$', '\1')$g$, r.c)
-          ELSE format($g$regexp_replace(regexp_replace(%1$I, '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@', '\1'), '[?#].*$', '')$g$, r.c) END,
-        r.a);
+          ELSE format($g$regexp_replace(regexp_replace(%1$I, '^(([A-Za-z][A-Za-z0-9+.-]*:)?//)?[^/?#]*@', '\1'), '[?#].*$', '')$g$, r.c) END);
     ELSIF r.a = 'empty-array' THEN
       EXECUTE format('UPDATE public.%I SET %I = ''{}'' WHERE %I IS NOT NULL', r.t, r.c, r.c);
     ELSE
