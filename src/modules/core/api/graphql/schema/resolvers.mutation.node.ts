@@ -33,11 +33,14 @@ import {
   lockMemoryConfigShared,
   mergedGovernedState,
   mayChangeGovernance,
+  coordinationSetOf,
+  outsideCoordinationSet,
   governedKindsOf,
   GOVERNED_KINDS,
   type GovernedKind,
   type GovernedContext,
   type GovernedMerge,
+  type NodeWriteMode,
 } from '../../../lib/governedRole.js';
 import { taskIndexEdge, withTaskSkillExport } from '../../../lib/taskCreateExtras.js';
 import type { TaskIndexInput, TaskSkillExportInput } from '../../../needs.js';
@@ -329,7 +332,6 @@ export async function deleteEdgeInDoorTx(
 // the GraphQL surface. Every single-write invariant lives here once:
 // per-memory write auth, encryption (decrypt→mutate→re-encrypt), NodeRevision
 // snapshot, abstractOriginHash recompute, re-embed enqueue, git mirror.
-type NodeWriteMode = 'create' | 'update' | 'upsert';
 /** NodeInput with `name` optional — update mode preserves it on omit (D4). */
 type NodeWriteInput = Omit<NodeInput, 'name'> & { name?: string };
 
@@ -1246,11 +1248,12 @@ async function writeNodeCoreRaw(
       const participatesInGovernance = mayChangeGovernance(mode, input, opts?.ownsKind);
       async function lockWriteMemories(tx: Prisma.TransactionClient): Promise<void> {
         if (resolvedEdges === null && !participatesInGovernance) return;
-        const memoryIds = [input.memoryId, ...inlineEdgeTargets.map((target) => target.memoryId)];
+        const memoryIds = coordinationSetOf(input.memoryId, inlineEdgeTargets.map((target) => target.memoryId));
         const declared = opts?.transaction?.coordinationMemories;
-        if (declared && memoryIds.some(id => !declared.includes(id))) {
+        if (declared && outsideCoordinationSet(declared, memoryIds).length > 0) {
           // An endpoint moved after the outer preflight. Never append a key after the caller's loc/node locks.
-          throw new GraphQLError('An inline edge target moved while the write waited; re-read and retry.', {
+          // #4676 F4: the text names what happened (outside the declared set); the code is unchanged and pinned.
+          throw new GraphQLError('An inline edge target is in a memory this write did not declare up front (it moved while the write waited); re-read and retry.', {
             extensions: { code: 'NODE_WRITE_CONFLICT' },
           });
         }
@@ -2440,7 +2443,7 @@ async function updateNodeCore(
 async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
   ownsKind?: GovernedKind): Promise<string[]> {
   if (!mayChangeGovernance('update', input, ownsKind) && input.edges === undefined) return [];
-  const ids = new Set([memoryId]);
+  const endpointMemoryIds: string[] = [];
   for (const edge of input.edges ?? []) {
     let id: string;
     try {
@@ -2460,9 +2463,9 @@ async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string,
         extensions: { code: 'NODE_NOT_FOUND' },
       });
     }
-    ids.add(target.memoryId);
+    endpointMemoryIds.push(target.memoryId);
   }
-  return [...ids];
+  return coordinationSetOf(memoryId, endpointMemoryIds); // #4676 F4: the one definition, shared with the writer
 }
 
 /**
