@@ -23,6 +23,18 @@ export class AccountSuspended extends GraphQLError {
   }
 }
 
+/**
+ * Is a merge of these two accounts refused because the registry suspended one of them (`MERGE_ACCOUNT_SUSPENDED`)? On a server whose policy
+ * is `block`, yes when either row has `registry_suspended_at` set: the suspension mark goes with the merged-away account, so a merge
+ * would let a suspended person sign in again through the other. With `ignore` a suspension blocks no sign-in, so it blocks no merge; on an
+ * island the column is never set. Reads the two rows the caller already holds: no query and no registry call.
+ */
+export function mergeBlockedBySuspension(source: { registrySuspendedAt: Date | null }, target: { registrySuspendedAt: Date | null }): boolean {
+  if (authNeeds.use('registryMode')() === 'island') return false;
+  if (registrySuspensionPolicy() === 'ignore') return false;
+  return source.registrySuspendedAt !== null || target.registrySuspendedAt !== null;
+}
+
 const SKIPPED_LINE_EVERY_MS = 60_000;
 let lastSkippedLineAt: number | null = null;
 

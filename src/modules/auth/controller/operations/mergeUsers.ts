@@ -10,6 +10,7 @@ import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChain
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
+import { mergeBlockedBySuspension } from '../../lib/registry/signInGate.js';
 import { isDeadlock, waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
 import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock.js';
@@ -572,6 +573,12 @@ async function runMergeTxn(
     if (livePasskeys > 0) {
       throw new GraphQLError('The source account still holds a passkey. Revoke its passkeys before merging.',
         { extensions: { code: 'MERGE_SOURCE_HAS_PASSKEYS', passkeyCount: livePasskeys } });
+    }
+    // amalit-server#8929 (cor:api:010:02, Decided): a suspended account is not merged, on a server whose policy is `block`. Judged on the two rows held
+    // FOR UPDATE above, so a suspension that arrives between the approval and now refuses the merge; before the consent is consumed, so a
+    // refusal spends no approval (it rolls the whole transaction back in any case).
+    if (mergeBlockedBySuspension(source, target)) {
+      throw new GraphQLError('An account the registry suspended cannot be merged.', { extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
     }
     await assertSourceActorRowsFresh(tx, db, sourceUserId);
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
