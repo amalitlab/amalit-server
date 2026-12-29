@@ -13461,7 +13461,7 @@ const restTypeDefs = `#graphql
     FR-015 — re-attaches automatically if the user later rejoins the same
     App.
 
-    Accepts the entity's ID or URN.
+    appRef takes an App's id or URN; userRef takes a user's id, handle or hrn:user:<handle> URN (an email is refused).
     """
     removeAppMember(
       "#764 — the App as an id / URN."
@@ -16977,11 +16977,32 @@ const restTypeDefs = `#graphql
     tasks: [TeamRosterPersonTask!]!
   }
 
+  "#9337 — one row of TeamRoster.freeByTier: a model tier, the workers free now under it, and all workers under it."
+  type TeamRosterTierCount {
+    """
+    low, mid or high; null is the row of workers with no model reported, or one the platform cannot place. Such a worker
+    is matched only to tasks with no minimum tier.
+    """
+    tier: String
+    "Workers under this tier that are free for work now (hrn:node:hadronmemory.com:specs:cor:agt:060:05)."
+    free: Int!
+    "All workers of the roster under this tier: the totals of the four rows add up to the roster's rows."
+    total: Int!
+  }
+
   "#1707 — the team roster of one App."
   type TeamRoster {
     appId: ID!
     asOf: DateTime!
     workers: [TeamRosterEntry!]!
+    """
+    #9337 (hrn:node:hadronmemory.com:specs:cor:agt:060:04, Proposed): workers free now and in total, by the tier matching
+    uses. Always four rows, in the order low, mid, high, null, zero ones included. A worker with no bound session is counted
+    by its last-used model, or its host assignment's when it has none recorded, so it can count under a tier its own row
+    does not show. A worker no live host can launch counts under null and is never free. A task's own run settings are not
+    considered. Read under the roster's own gate.
+    """
+    freeByTier: [TeamRosterTierCount!]!
     """
     #7038: the people holding open tasks of the App, the one whose oldest open task is oldest first (ties by user id), at most 50.
     Returned only to a reader who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21); any other reader gets an

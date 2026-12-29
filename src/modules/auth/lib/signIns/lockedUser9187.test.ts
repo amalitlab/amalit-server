@@ -4,8 +4,10 @@
  * 1. Order: the account's authority anchor first, then the user row. A transaction holds the user row; `finishConnect`
  *    must be seen waiting on that row while it already holds the advisory anchor (the merge-side pin is in
  *    `finishConnectMerge9145.test.ts`). With the two lines swapped it waits on the row holding no anchor.
- * 2. `FOR UPDATE`, not `FOR SHARE`: while `finishConnect` holds the row (parked on its leg row, which it locks after
- *    `lockedUser`), a `FOR SHARE NOWAIT` read of the user row is refused. Under `FOR SHARE` it would be granted.
+ * 2. `FOR UPDATE`, not a weaker lock: while `finishConnect` holds the row (parked on its leg row, which it locks after
+ *    `lockedUser`), a `FOR KEY SHARE NOWAIT` read of the user row is refused. `FOR KEY SHARE` conflicts only with
+ *    `FOR UPDATE`, so the probe is granted under `FOR NO KEY UPDATE`, `FOR SHARE` and `FOR KEY SHARE` alike (a `FOR SHARE`
+ *    probe could not tell `FOR UPDATE` from `FOR NO KEY UPDATE`: #9313).
  *
  * Test-only: no source changes.
  */
@@ -13,6 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { authorityAnchorDomain } from '../auth/authorityAnchors.js';
 import { confirmFreshSignIn, recordIdpSignIn } from '../passkeys/freshSignIn.js';
 import { beginConnect, finishConnect, recordConnectCallback } from './signInLinks.js';
 
@@ -44,15 +47,23 @@ function hold(body: (tx: Tx) => Promise<unknown>) {
   return { isReady, release, done };
 }
 
-/** The backends of this database waiting on a lock, each with whether it holds an advisory lock: polled, no sleep. */
-async function waiters(ms = 5_000): Promise<Array<{ pid: number; holdsAdvisory: boolean }>> {
+/**
+ * The backends of this database waiting on a lock, each with whether it holds THIS account's authority anchor (the advisory
+ * lock `pg_advisory_xact_lock(hashtext(authorityAnchorDomain('user')), hashtext(id))`, a two-integer key: classid, objid, held
+ * EXCLUSIVE: a shared anchor does not count):
+ * polled, no sleep. An advisory lock of another kind or account does not count (#9313).
+ */
+async function waiters(userId: string, ms = 5_000): Promise<Array<{ pid: number; holdsAnchor: boolean }>> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    const rows = await db.$queryRaw<Array<{ pid: number; holds_advisory: boolean }>>`
-      SELECT DISTINCT w.pid, EXISTS (SELECT 1 FROM pg_locks a WHERE a.pid = w.pid AND a.granted AND a.locktype = 'advisory') AS holds_advisory
+    const rows = await db.$queryRaw<Array<{ pid: number; holds_anchor: boolean }>>`
+      SELECT DISTINCT w.pid, EXISTS (
+          SELECT 1 FROM pg_locks a
+           WHERE a.pid = w.pid AND a.granted AND a.locktype = 'advisory' AND a.mode = 'ExclusiveLock' AND a.objsubid = 2
+             AND a.classid = hashtext(${authorityAnchorDomain('user')})::oid AND a.objid = hashtext(${userId})::oid) AS holds_anchor
         FROM pg_locks w JOIN pg_stat_activity s ON s.pid = w.pid
        WHERE NOT w.granted AND s.datname = current_database() AND w.pid <> pg_backend_pid()`;
-    if (rows.length) return rows.map((r) => ({ pid: r.pid, holdsAdvisory: r.holds_advisory }));
+    if (rows.length) return rows.map((r) => ({ pid: r.pid, holdsAnchor: r.holds_anchor }));
     await new Promise((r) => setTimeout(r, 25));
   }
   return [];
@@ -76,33 +87,33 @@ describe('#9187 lockedUser on the connection side', () => {
     const row = hold(async (tx) => { await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`; });
     await row.isReady;
     const result = finish();
-    const seen = await waiters();
+    const seen = await waiters(id);
     row.release();
     await row.done;
     expect(await result).toEqual({ ok: true });
-    // One waiter, finishConnect, on the user row, already holding the advisory anchor.
+    // One waiter, finishConnect, on the user row, already holding this account's anchor.
     expect(seen).toHaveLength(1);
-    expect(seen[0].holdsAdvisory).toBe(true);
+    expect(seen[0].holdsAnchor).toBe(true);
   }, 30_000);
 
-  it('locks the user row FOR UPDATE: a FOR SHARE reader cannot get it while finishConnect holds it', async () => {
+  it('locks the user row FOR UPDATE: a FOR KEY SHARE reader cannot get it while finishConnect holds it', async () => {
     const id = await user({ appleId: 'a-1' });
     const finish = await connectionAwaitingConfirm(id);
     // Park finishConnect after lockedUser: its next statement locks the leg row, which this transaction holds.
     const leg = hold(async (tx) => { await tx.$queryRaw`SELECT id FROM provider_link_legs WHERE user_id = ${id} FOR UPDATE`; });
     await leg.isReady;
     const result = finish();
-    const seen = await waiters();
+    const seen = await waiters(id);
     let shareRefused: string | null = null;
     try {
-      await db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR SHARE NOWAIT`; });
+      await db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR KEY SHARE NOWAIT`; });
     } catch (err) {
       shareRefused = String((err as { meta?: { code?: string } }).meta?.code ?? (err as Error).message);
     }
     leg.release();
     await leg.done;
     expect(seen).toHaveLength(1); // finishConnect, parked on the leg row with the user row in hand
-    // 55P03 lock_not_available: the row is held FOR UPDATE, which conflicts with FOR SHARE (FOR SHARE would not).
+    // 55P03 lock_not_available: FOR KEY SHARE conflicts only with FOR UPDATE (FOR NO KEY UPDATE, FOR SHARE and FOR KEY SHARE grant it).
     expect(shareRefused).toMatch(/55P03|could not obtain lock/);
     expect(await result).toEqual({ ok: true });
   }, 30_000);
