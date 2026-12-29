@@ -416,13 +416,15 @@ describe('#3829: the post-wait judgments, each pinned where it alone catches the
     expect(await rowCount()).toBe(0);
   });
 
-  it('E: a parameter of a type the creator has no rule for is refused, even for an id-shaped value (fail closed)', async () => {
+  it('E: an action only the table holds, with a parameter of a type the creator has no rule for, is refused (fail closed)', async () => {
+    // #9262 (cor:acl:140:02): the code list is the source of an action's definition, so a row no code declares is an unknown action
+    // (it used to reach the type check and answer GRANT_VALUES_INVALID). Either way nothing is written.
     const action = 'test.s1a.untyped3829';
     await db.$executeRawUnsafe(
       `INSERT INTO actions (name, source, parameters, enforcement, issuer_rule, summary_template, created_at, updated_at)
        VALUES ($1, 'PLATFORM', '[{"name":"note","type":"string"}]'::jsonb, 'RECORDED_ONLY', 'TEST_ONLY', 'test', now(), now())`, action);
     const r = await asWorker(selfInput({ action, values: { note: generateId() } }));
-    expect(code(r)).toBe('GRANT_VALUES_INVALID');
+    expect(code(r)).toBe('GRANT_ACTION_UNKNOWN');
     expect(await rowCount()).toBe(0);
   });
 });

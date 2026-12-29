@@ -74,17 +74,21 @@ describe('#3834 grant write bounds over real GraphQL', () => {
     for (const id of values.entryNode) expect(JSON.stringify(r.errors)).not.toContain(id);
     expect(await counts()).toEqual(before);
   });
-  it('bounds each parameter separately, not the sum of lists', async () => {
-    // Synthetic two-parameter declaration exercises the generic per-parameter rule; no registry change ships.
+  it('#9262 (cor:acl:140:02): a declaration that only the table holds is no definition: refused before any bound, nothing written', async () => {
+    // This case used to widen schedule.create in the table to two list parameters, to show each is bounded on its own. Since #9262
+    // creation reads the code list's definition, and only while the stored row matches it, so a synthetic declaration can no longer
+    // stand in. The per-parameter bound is the loop over the definition's parameters; no shipped action has two list parameters.
     const parameters = [{ name: 'entryNode', type: 'node-ref', refusesWildcard: true }, { name: 'otherNode', type: 'node-ref', refusesWildcard: true }];
+    const shipped = (await db.$queryRaw<Array<{ p: unknown }>>`SELECT parameters AS p FROM actions WHERE name='schedule.create'`)[0].p;
     await db.$executeRaw`UPDATE actions SET parameters=${JSON.stringify(parameters)}::jsonb WHERE name='schedule.create'`;
-    const values = { entryNode: ids(100), otherNode: ids(100) };
-    const r = await create(input({ values }));
-    expect(r.errors).toBeUndefined(); expect(r.data.createGrant.values).toEqual(values);
-    const before = await counts();
-    const refused = await create(input({ values: { ...values, otherNode: ids(101) } }));
-    expect(refused.errors?.[0]?.extensions.code).toBe('GRANT_VALUES_INVALID');
-    expect(await counts()).toEqual(before);
+    try {
+      const before = await counts();
+      const r = await create(input({ values: { entryNode: ids(100), otherNode: ids(100) } }));
+      expect(r.errors?.[0]?.extensions.code).toBe('GRANT_ACTION_UNKNOWN');
+      expect(await counts()).toEqual(before);
+    } finally {
+      await db.$executeRaw`UPDATE actions SET parameters=${JSON.stringify(shipped)}::jsonb WHERE name='schedule.create'`;
+    }
   });
   it('an already-stored oversized grant keeps its exact terms and can still request a signature', async () => {
     const reason = 'legacy reason '.repeat(200), values = { entryNode: ids(101) };

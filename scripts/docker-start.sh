@@ -106,15 +106,32 @@ done
 # Default ACLs can grant this table when Prisma first creates it. Revoke only
 # after migrate, before verification, using the owner connection (no psql).
 run_setup db.runtime_role.revoke_failed "$migration_url" pnpm tsx scripts/db/revoke-runtime-migrations.ts || exit 1
-# #3668: the platform's actions are written ONLY here, as the owner, never by the running server. Idempotent; the list is empty in S1a.
-run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/upsert-actions.ts || exit 1
+# #3668: the platform's actions are written ONLY here, as the owner, never by the running server. Idempotent; never deletes.
+# #9262 (cor:acl:140:02): an action's meaning never changes under its name, so a definition that differs from its stored row is
+# refused: the step writes nothing and boot stops (exit 3), and the action and field are named here, once each. Nothing was
+# written, so the image before this one boots against the same table: roll back to it, or ship the change as a new action name.
+actions_refused_file=$(mktemp "${TMPDIR:-/tmp}/hadron-actions-refused.XXXXXX")
+trap 'rm -f "$startup_log" "$refused_file" "$failed_file" "$actions_refused_file"' EXIT
+ACTIONS_REFUSED_FILE=$actions_refused_file
+export ACTIONS_REFUSED_FILE
+if ! run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/upsert-actions.ts; then
+  # Only well-formed action and field names are printed (the helper's own output, which a URL could reach, is never shown).
+  while read -r refused_action refused_field refused_rest; do
+    [ -z "$refused_rest" ] || continue
+    case $refused_action in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+    case $refused_field in source|parameters|tool|enforcement|issuerRule|summaryTemplate|maxUses|lifetimeSeconds) ;; *) continue ;; esac
+    echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image, or ship the change under a new name" >&2
+  done <"$actions_refused_file"
+  exit 1
+fi
+unset ACTIONS_REFUSED_FILE
 # R3: verifier failure is deliberately warn-only during phase 1.
 if ! run_setup db.runtime_role.verify_failed "$migration_url" pnpm tsx scripts/db/verify-runtime-role.ts; then
   echo 'db.runtime_role.verify_warning: phase-1 warning; continuing' >&2
 fi
-rm -f "$startup_log" "$refused_file" "$failed_file"
+rm -f "$startup_log" "$refused_file" "$failed_file" "$actions_refused_file"
 trap - EXIT INT TERM HUP QUIT
-unset migration_url setup_url startup_log startup_umask refused_file failed_file
+unset migration_url setup_url startup_log startup_umask refused_file failed_file actions_refused_file
 # Epic #7095: run the server, and none of the steps above, on jemalloc: musl's allocator doubles the CPU of Prisma's engine
 # threads. SERVER_ALLOCATOR=system (a restart, no rebuild) goes back to musl's. A missing library never stops boot.
 server_allocator=jemalloc
