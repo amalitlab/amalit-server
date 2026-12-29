@@ -3984,11 +3984,13 @@ export async function logStalledHorizon(db: Context['db'], appId: string): Promi
   const startedAt = now;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
+    // #9320: the age is double precision, not int4 (an int4 holds 24.8 days of ms and fails 22003 past it); not bigint,
+    // which Prisma returns as a BigInt that JSON.stringify throws on. heldBack stays an int.
     const [row] = await Promise.race([
       db.$queryRaw<{ heldBack: number; oldestAgeMs: number | null }[]>`
         SELECT count(*)::int AS "heldBack",
                CASE WHEN min(created_at) IS NULL THEN NULL
-                    ELSE round(extract(epoch FROM ((clock_timestamp() AT TIME ZONE 'UTC') - min(created_at))) * 1000)::int END AS "oldestAgeMs"
+                    ELSE round(extract(epoch FROM ((clock_timestamp() AT TIME ZONE 'UTC') - min(created_at))) * 1000)::double precision END AS "oldestAgeMs"
         FROM agent_team_events
         WHERE app_id = ${appId} AND tx_id >= ${thisDatabaseEventHorizon()}`,
       // Baylor F2: bounded — the probe's promise settles at 5 s even if its statement never returns (the

@@ -69,7 +69,8 @@ beforeEach(async () => {
 
 describe('#9213 Channel.members: a member read position and notify are the member\'s own', () => {
   beforeEach(async () => {
-    await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
+    // #9247 (#9244): a person who can only read the host memory cannot join; a writer adds them (canPost false).
+    await M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(owner.id));
     await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
     await db.channelMember.updateMany({ where: { userId: reader.id }, data: { lastSeenSeq: 4, notify: 'MENTIONS' } });
   });
@@ -151,32 +152,33 @@ describe('#9213 every mutation answer that returns a membership', () => {
     expect(await view(row, ctx(writer.id))).toEqual({ notify: 'NONE', lastSeenSeq: 9 });
   });
 
+  // #9247 (#9244): joining needs write access, so the joiner in these cases is the writer.
   it('joinChannel: the joiner sees both on their own row', async () => {
-    const row = await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    expect(await view(row, ctx(reader.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    const row = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    expect(await view(row, ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
   });
 
   it('updateChannelMember by a writer SETS another member\'s notify but the answer shows null', async () => {
-    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
+    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
     const row = await M.updateChannelMember({}, { memberId: mine.id, notify: 'NONE' }, ctx(owner.id));
     expect(await view(row, ctx(owner.id))).toEqual(NULLED);
     expect((await db.channelMember.findUniqueOrThrow({ where: { id: mine.id } })).notify).toBe('NONE');
     // The member then sees what was set on their own row.
-    expect(await view(await rowOf(reader.id), ctx(reader.id))).toMatchObject({ notify: 'NONE' });
+    expect(await view(await rowOf(writer.id), ctx(writer.id))).toMatchObject({ notify: 'NONE' });
   });
 
   it('updateChannelMember by the member: the answer shows their own fields', async () => {
-    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    const row = await M.updateChannelMember({}, { memberId: mine.id, notify: 'MENTIONS' }, ctx(reader.id));
-    expect(await view(row, ctx(reader.id))).toEqual({ notify: 'MENTIONS', lastSeenSeq: 9 });
+    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    const row = await M.updateChannelMember({}, { memberId: mine.id, notify: 'MENTIONS' }, ctx(writer.id));
+    expect(await view(row, ctx(writer.id))).toEqual({ notify: 'MENTIONS', lastSeenSeq: 9 });
   });
 
   it('myChannelMembership and myChannels return the caller\'s own rows with both fields', async () => {
-    await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    const mine = await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id));
-    expect(await view(mine, ctx(reader.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
-    const page = await Q.myChannels({}, {}, ctx(reader.id));
-    expect(await view(page.items[0], ctx(reader.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    const mine = await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(writer.id));
+    expect(await view(mine, ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    const page = await Q.myChannels({}, {}, ctx(writer.id));
+    expect(await view(page.items[0], ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
   });
 
   it('a Worker\'s own row is the Worker\'s: its holder reading it sees null, the Worker caller sees both', async () => {

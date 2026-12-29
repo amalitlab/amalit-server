@@ -285,11 +285,16 @@ describe('#9071: the narrowed list', () => {
   });
 });
 
-/** #9071 item 3: a signing call under an OAuth-scoped credential is confined by the session like any other. */
+/**
+ * #9071 item 3, #9118 item 2: a signing call under an OAuth-scoped credential from a session of another App makes no request.
+ * What this pins is the MCP node gate: it refuses the node before the GraphQL session rule is reached, so the row stays green
+ * with that rule switched off, and nothing in it is specific to OAuth (the credential is only carried through). The GraphQL
+ * session rule is pinned on its own in `sessionConfinesGraphql9120.test.ts`.
+ */
 describe('#9071: signing under an OAuth-scoped credential', () => {
   const oauth: Partial<AuthContext> = { oauthScopes: ['mcp'], oauthClientId: 'client-9071', signInCredential: undefined };
 
-  it('requests a signature with no session, and none from a session of another App', async () => {
+  it('requests a signature with no session; from a session of another App the MCP node gate refuses it before the GraphQL session rule', async () => {
     const { urn } = await appAMemory('personal');
     const refused = await createTestableMcpServer(userSelecting(appB.id, { ...oauth, sessionId: 'bound-9041' })).callToolText('amalit_request_signature', { nodeRef: urn });
     expect(refused).not.toMatch(/Signing request \S+\nState: open/);
