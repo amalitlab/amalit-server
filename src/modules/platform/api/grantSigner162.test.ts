@@ -209,6 +209,8 @@ describe('#9370: a platform role alone is refused exactly as a non-manager is', 
     for (const [name, p] of [...await nonManagers(), ...byRoleAlone()]) expect(await signRaw(p, values), name).toBe(expected);
   });
 
+  // The wire answer. The ceremony turns every refusal the gate raises into its one uniform 403 (`mayIssue`, then `refuse()`), so this
+  // goes red only when the refusal is dropped; a refusal that differs in message or code is caught by the gate pin above.
   it('at the signing ceremony: the same status and body, each on a request of its own', async () => {
     const answers: Array<readonly [string, { status: number; body: string }]> = [];
     for (const [name, p] of [...await nonManagers(), ...byRoleAlone()]) answers.push([name, await proveRaw(await openRequest(), p)] as const);
