@@ -79,9 +79,10 @@ export async function confirmRootInTx(
  */
 export async function reportRoot(db: PrismaClient, reservation: RootReservation | null): Promise<void> {
   if (!reservation) return;
-  const { receipt } = await callRegistry((c) => c.commit(reservation.token));
+  // Before the commit, so a server that cannot name its holder does not commit what it could not store.
   const holderServer = activeRegistryConfig()?.serverId;
   if (!holderServer) throw new Error('the registry settings are gone: the receipt cannot name its holder'); // the claim row stays for S3b
+  const { receipt } = await callRegistry((c) => c.commit(reservation.token));
   await db.$transaction(async (tx) => {
     const claim = await tx.registryClaim.findUnique({ where: { reservation: reservation.token } });
     if (!claim) return;

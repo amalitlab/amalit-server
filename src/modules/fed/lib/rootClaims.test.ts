@@ -14,6 +14,7 @@ import { RootNameInvalidError } from '../../auth/lib/principal/mintPrincipal.js'
 import { RegistryClientError } from '@amalit/registry-client';
 import { getRegistryClient, setRegistryClientForTests } from './registryClient.js';
 import { fillFedSlots } from '../fill.js';
+import { reportRoot } from './rootClaims.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -251,6 +252,15 @@ describe('a new account claims its name', () => {
     });
     expect(value.handle).toBe('slow8924');
     expect(await claims()).toEqual([]);
+  });
+
+  it('a report for a claim row that names no principal refuses and leaves the row for S3b', async () => {
+    const claim = await reserveRootClaim('nopr8924');
+    await getRegistryClient()!.confirm({ reservation: claim.reservation!.token, kind: 'user' });
+    await db.registryClaim.create({ data: { reservation: claim.reservation!.token, name: 'nopr8924', kind: 'user' } });
+    await expect(reportRoot(db, claim.reservation)).rejects.toThrow('names no principal');
+    expect(await claims()).toHaveLength(1);
+    expect(await db.registryReceipt.count()).toBe(0);
   });
 
   it('a failed report does not fail the sign-up: the claim row stays and no receipt is stored', async () => {
