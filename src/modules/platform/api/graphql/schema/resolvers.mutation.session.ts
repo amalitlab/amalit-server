@@ -1965,9 +1965,20 @@ export const sessionMutations = {
               });
             }
 
+            // hadron-internal#290 (QAOS = no): the record of who force-released this name is read from the LOCKED worker row,
+            // in the claim's own transaction, so a release and a take cannot interleave. Whoever released it, and does not own
+            // its working memory, may not take it until another person has held it (every claim clears the record below).
+            const [lockedRelease] = await tx.$queryRaw<Array<{ released_by_user_id: string | null }>>`
+              SELECT released_by_user_id FROM workers WHERE id = ${claimWorkerId} FOR UPDATE`;
+            if (lockedRelease?.released_by_user_id === ctx.userId) {
+              throw new GraphQLError(
+                'You released this name, and you do not own its working memory, so you cannot take it until another person has held it.',
+                { extensions: { code: 'WORKER_RELEASED_BY_CALLER', workerId: claimWorkerId } },
+              );
+            }
             const claimed = await tx.worker.updateMany({
               where: { id: claimWorkerId, heldByUserId: null },
-              data: { heldByUserId: ctx.userId, heldAt: new Date() },
+              data: { heldByUserId: ctx.userId, heldAt: new Date(), releasedByUserId: null },
             });
             // LOSING the race must refuse, not proceed. Both callers read
             // `heldByUserId: null` and cleared the liveness check; the

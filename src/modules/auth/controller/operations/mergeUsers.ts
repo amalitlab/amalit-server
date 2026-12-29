@@ -838,6 +838,8 @@ async function runMergeTxn(
     // WORKER_HELD on names held by what is, by construction, the same person
     // (PR #1052 review, Codex P1).
     await tx.$executeRaw`UPDATE workers SET held_by_user_id = ${targetUserId} WHERE held_by_user_id = ${sourceUserId}`;
+    // hadron-internal#290: the record of who force-released a name moves with the account, like the hold.
+    await tx.$executeRaw`UPDATE workers SET released_by_user_id = ${targetUserId} WHERE released_by_user_id = ${sourceUserId}`;
 
     await tx.$executeRaw`DELETE FROM pending_setups s USING pending_setups t
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId}`;
