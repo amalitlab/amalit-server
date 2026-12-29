@@ -16,6 +16,15 @@ export function isRunPrincipal(auth: { clientId?: string | null }): boolean {
   return auth.clientId?.startsWith(RUN_CLIENT_PREFIX) === true;
 }
 
+/**
+ * A headless AppRun acting for its App alone: the run client id, an App, and NO user, session or impersonation. A user-backed run
+ * carries its user's authority and gains nothing from a `memory.write` grant (#5404). #9109: moved down from
+ * `platform/lib/grants/writeGrant.ts` (which re-exports it), so `core`'s node write door can hold such a run to its grant's edges.
+ */
+export function isUserlessRunPrincipal(auth: { clientId?: string | null; userId?: string | null; appId?: string | null; sessionId?: string | null; impersonation?: unknown }): boolean {
+  return isRunPrincipal(auth) && !auth.userId && !!auth.appId && !auth.sessionId && !auth.impersonation;
+}
+
 /** One definition of the authority carried by a headless activation or setup. */
 /**
  * #5077: a run of an App a person owns has no organization; its principal then carries none, as that App's key does

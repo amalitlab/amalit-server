@@ -539,6 +539,37 @@ export async function sendPasskeyRegisteredNotice(to: string, n: PasskeyNoticeCo
   await sendAcked({ from: mailSender(), to, subject, html });
 }
 
+export interface TriggerDetachedNoticeContent {
+  organizationName: string;
+  entries: Array<{ kind: 'schedule' | 'webhook' | 'poll'; label: string; entryNodeUrn: string }>;
+}
+
+/**
+ * hadron-internal#267: tell an organization's owner that triggers of the organization were switched off because the Memory
+ * of their entry node had been transferred away. Pure, so its escaping is pinned without a mail provider: the organization
+ * name, the trigger labels and the entry URNs are tenant input and are escaped. It names the organization's own triggers and
+ * its own address for each entry, and nothing about who holds the Memory now.
+ */
+export function triggerDetachedNoticeEmail(n: TriggerDetachedNoticeContent): { subject: string; html: string } {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const noun = { schedule: 'Schedule', webhook: 'Webhook', poll: 'Web poll' } as const;
+  const items = n.entries.map((e) => `<li>${noun[e.kind]} <strong>${esc(e.label)}</strong>, entry node <code>${esc(e.entryNodeUrn)}</code></li>`).join('\n');
+  return {
+    subject: `Triggers of ${n.organizationName.replace(/[\r\n]+/g, ' ')} were switched off`,
+    html: `<p>${n.entries.length === 1 ? 'A trigger' : `${n.entries.length} triggers`} of the organization <strong>${esc(n.organizationName)}</strong> on ${brandNameHtml()} ${n.entries.length === 1 ? 'was' : 'were'} switched off, because the Memory that holds ${n.entries.length === 1 ? 'its' : 'each'} entry node was transferred out of the organization:</p>
+<ul>
+${items}
+</ul>
+<p>They no longer run. Contact ${brandNameHtml()} support to have a trigger switched on again.</p>`,
+  };
+}
+
+/** Send the notice. Throws when the provider refuses, so the caller can count a failure. */
+export async function sendTriggerDetachedNotice(to: string, n: TriggerDetachedNoticeContent): Promise<void> {
+  const { subject, html } = triggerDetachedNoticeEmail(n);
+  await sendAcked({ from: mailSender(), to, subject, html });
+}
+
 export async function verifyMagicLink(
   token: string,
   db: PrismaClient,

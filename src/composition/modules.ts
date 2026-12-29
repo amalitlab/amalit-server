@@ -7,9 +7,10 @@ import type { ModuleManifest } from '../shared/lib/moduleManifest.js';
 import { authModule } from '../modules/auth/module.js';
 import { coreModule } from '../modules/core/module.js';
 import { specsModule } from '../modules/specs/module.js';
+import { fedModule } from '../modules/fed/module.js';
 
 /** Each manifest under its module's name, with its exact types. */
-export const moduleManifests = { auth: authModule, core: coreModule, specs: specsModule } as const;
+export const moduleManifests = { auth: authModule, core: coreModule, specs: specsModule, fed: fedModule } as const;
 
 /**
  * The same manifests as a list, lowest module first. The ORDER is the meaning of "below" for the module endpoints: a module's
@@ -29,5 +30,5 @@ export const modules: readonly ModuleManifest[] = Object.values(moduleManifests)
 export const INSTALLED_MODULE_NAMES: readonly string[] = [
   // The modules with a manifest come from `moduleManifests`, so a new manifest cannot be left off this list (#7717 F7).
   ...Object.keys(moduleManifests),
-  'platform', 'proj', 'team', 'chatbot', 'analytics', 'fed', 'billing', 'gh',
+  'platform', 'proj', 'team', 'chatbot', 'analytics', 'billing', 'gh',
 ];
