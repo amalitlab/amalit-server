@@ -10,6 +10,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { provisionEmailUser } from '../../auth/auth/userProvision.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { reserveGeneratedHandle, withClaimedRoot, reserveRootClaim } from '../../auth/lib/registry/claimedRoot.js';
+import { RootNameInvalidError } from '../../auth/lib/principal/mintPrincipal.js';
 import { setRegistryClientForTests } from './registryClient.js';
 import { fillFedSlots } from '../fill.js';
 
@@ -60,20 +61,76 @@ describe('a new account claims its name', () => {
     expect(fake.nameState(row.handle!)).toBeDefined();
   });
 
-  it('confirm is the last statement of the creating transaction', async () => {
+  it('confirm is the last statement of the creating transaction: the body has ended and its rows are not yet visible', async () => {
     const order: string[] = [];
+    const seen: Record<string, number> = {};
+    const inner = fake.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (String(input instanceof Request ? input.url : input).includes('/v1/names/confirm')) {
+        order.push('confirm');
+        seen.usersAtConfirm = await db.user.count({ where: { email: 'o8924@example.test' } }); // outside the transaction: uncommitted
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    setRegistryClientForTests(null);
     const claim = await reserveRootClaim('order8924');
-    const spy = vi.spyOn(db, '$transaction');
-    await withClaimedRoot(db, claim, async (tx) => {
-      order.push('body');
-      const u = await tx.user.create({ data: { email: 'o8924@example.test', handle: 'order8924', identityProvider: 'EMAIL', roles: ['READER'] } });
-      return { value: u, minted: null };
+    await withClaimedRoot(db, claim, async (tx, c) => {
+      const u = await tx.user.create({ data: { email: 'o8924@example.test', handle: c.name, identityProvider: 'EMAIL', roles: ['READER'] } });
+      const p = await tx.principal.create({ data: { kind: 'user', name: c.name, status: 'active' } as never });
+      await tx.user.update({ where: { id: u.id }, data: { principalId: p.id } });
+      order.push('body-end');
+      return { value: u, minted: { kind: 'user' as const, userId: u.id, principalId: p.id } };
     });
-    spy.mockRestore();
-    // minted null: nothing confirmed, the reservation given back
-    expect(routes().some((r) => r.includes('/v1/names/confirm'))).toBe(false);
-    expect(routes().some((r) => r.includes('/v1/names/release'))).toBe(true);
-    expect(order).toEqual(['body']);
+    expect(order).toEqual(['body-end', 'confirm']);
+    expect(seen.usersAtConfirm).toBe(0);
+    const row = await db.user.findUniqueOrThrow({ where: { email: 'o8924@example.test' } });
+    expect(row.identityId).toBeTruthy(); // set after the confirm, in the same transaction
+  });
+
+  it('a name the registry calls invalid reaches the caller as RootNameInvalidError, and nothing is held', async () => {
+    await expect(reserveRootClaim('Not A Name!')).rejects.toBeInstanceOf(RootNameInvalidError);
+    expect(await claims()).toEqual([]);
+  });
+
+  it('the local commit fails after the confirm: no user, no claim row, and the name is free again after the window', async () => {
+    // A proxy whose transaction throws after the callback (the confirm) has returned.
+    const failing = new Proxy(db, {
+      get(t, p) {
+        if (p === '$transaction') {
+          return (cb: (tx: never) => Promise<unknown>) =>
+            t.$transaction(async (tx) => {
+              await cb(tx as never);
+              throw new Error('commit failed');
+            });
+        }
+        const v = Reflect.get(t, p, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    }) as typeof db;
+    const second = await reserveRootClaim('late8924d');
+    await expect(
+      withClaimedRoot(failing, second, async (tx, c) => {
+        const u = await tx.user.create({ data: { email: 'lc2-8924@example.test', handle: c.name, identityProvider: 'EMAIL', roles: ['READER'] } });
+        const p = await tx.principal.create({ data: { kind: 'user', name: c.name, status: 'active' } as never });
+        return { value: u, minted: { kind: 'user' as const, userId: u.id, principalId: p.id } };
+      }),
+    ).rejects.toThrow('commit failed');
+    expect(await db.user.findUnique({ where: { email: 'lc2-8924@example.test' } })).toBeNull();
+    expect(await db.registryClaim.count({ where: { name: 'late8924d' } })).toBe(0);
+    // The wrapper gives the reservation back; if the registry kept it, its 15-minute window frees it.
+    fake.advance(901);
+    expect(fake.nameState('late8924d')).toBe('free');
+  });
+
+  it('a confirm whose answer was lost fails the sign-up with nothing local, and the name is free after the window', async () => {
+    fake.failNext('/v1/names/confirm', 'drop-answer');
+    await expect(provisionEmailUser(db, 'drop8924@example.test')).rejects.toBeInstanceOf(RegistryUnavailable);
+    expect(await db.user.findUnique({ where: { email: 'drop8924@example.test' } })).toBeNull();
+    expect(await claims()).toEqual([]);
+    expect(await db.principal.count()).toBe(0);
+    fake.advance(3660);
+    const again = await provisionEmailUser(db, 'drop8924@example.test');
+    expect(again.email).toBe('drop8924@example.test');
   });
 
   it('registry down: the sign-up fails REGISTRY_UNAVAILABLE and leaves no user or principal row; sign-in of an existing user works', async () => {

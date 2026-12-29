@@ -21,15 +21,9 @@ export async function assertNoRegistryRowsWithoutSettings(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   if (activeRegistryConfig(env)) return;
-  let holds: boolean;
-  try {
-    holds = await holdsRegistryRows(db);
-  } catch {
-    // A database that cannot be read at boot is the readiness probe's and the first query's to report, as for every other
-    // boot step; this check answers only from rows it can read.
-    console.warn('registry.boot_check_skipped: the database could not be read.');
-    return;
-  }
+  // A database that cannot be read cannot show that this server is an island, so the question is not answered "no": the error
+  // propagates and production does not start (outside production too, as every other boot step that reads the database does).
+  const holds = await holdsRegistryRows(db);
   if (!holds) return;
   const message =
     'This server has joined the registry (its database holds receipts or open claims) but REGISTRY_URL, REGISTRY_SERVER_ID and ' +
