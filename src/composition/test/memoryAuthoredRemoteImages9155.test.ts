@@ -141,6 +141,10 @@ describe('#9155 setting it', () => {
     }
     // hadron-internal#131: a run never reaches a private memory, so the manage gate refuses it first and the setter answers as for a missing memory.
     await expect(set(mem.id, false, ctxOf(owner.id, { clientId: 'run:abc' } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+    // The setter's own refusal of a run, behind a gate that admits it: a personal memory of the run's user (cor:acl:040:02).
+    const personal = await make('personal');
+    await expect(set(personal.id, false, ctxOf(owner.id, { clientId: 'run:abc' } as never))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: personal.id } })).toBe(0);
     await expect(set(mem.id, false, ctxOf(owner.id, { impersonation: { actorUserId: other.id } } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
     expect(await view(mem.id)).toEqual({ enabled: true, isSet: false });
     expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);
