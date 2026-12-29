@@ -297,7 +297,7 @@ describe('parity: items are the same with and without total, at a batch size tha
       await db.node.update({ where: { id: m.id }, data: { data: data as never } });
     }
     const key = generateDataKey();
-    sessionKeyCache.set('ms-2980', memory.id, key);
+    sessionKeyCache.set('ms-2980', memory.id, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
     for (const m of await db.node.findMany({ where: { memoryId: memory.id, nodeType: 'chat-message' } })) {
       const enc = encryptNodeFieldsWithKey({ content: m.content ?? null, data: (m.data ?? null) as unknown }, key);

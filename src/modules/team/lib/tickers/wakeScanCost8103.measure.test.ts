@@ -194,7 +194,7 @@ describe.skipIf(!on)('#8103 wake scan cost on the mention-key index', () => {
     // Seal one envelope with a key that is dropped before the read: every row holds that ciphertext, the memory is marked encrypted.
     const info = { id: ch.memoryId, isEncrypted: true };
     const session = generateId();
-    sessionKeyCache.set(session, ch.memoryId, generateDataKey());
+    sessionKeyCache.set(session, ch.memoryId, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ data: { mentions: ['zed'], authorWorkerId: null } as never }, info).data as object;
     sessionKeyCache.clear();
     await db.memory.update({ where: { id: ch.memoryId }, data: { isEncrypted: true } });

@@ -266,7 +266,7 @@ describe('#1663 review — encrypted memories (local P2-2)', () => {
     const target = await db.node.create({
       data: { id: generateId(), memoryId: enc.id, loc: 'e:1', name: 'Title e:1', ...encryptNodeFieldsWithKey({ content: 'Body e:1' }, key) },
     });
-    sessionKeyCache.set('comment-test', enc.id, key);
+    sessionKeyCache.set('comment-test', enc.id, key, { memoryClass: 'private' });
     try {
       const hashSpy = vi.spyOn(approvalHash, 'computeApprovalHash');
       const c = await M.createComment(null, { targetRef: target.id, body: 'private feedback', quote: 'quoted' }, as());
@@ -309,7 +309,7 @@ describe('#1663 review — encrypted memories (local P2-2)', () => {
       id: generateId(), memoryId: enc.id, loc: 'e:old', name: 'Old revision target',
       ...encryptNodeFieldsWithKey({ content: 'first secret' }, key),
     } });
-    sessionKeyCache.set('comment-old-revision', enc.id, key);
+    sessionKeyCache.set('comment-old-revision', enc.id, key, { memoryClass: 'private' });
     try {
       await M.updateNode(null, { input: { ref: target.id, content: 'second secret' } }, as());
       expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).revSeq).toBe(2);
@@ -363,7 +363,7 @@ describe('#1663 review — encrypted memories (local P2-2)', () => {
     sessionKeyCache.clear();
     expect((await errorOf(M.createComment(null, { targetRef: target.id, body: 'x', anchorRevision: 1 }, as()))).extensions)
       .toMatchObject({ code: 'COMMENT_ANCHOR_REVISION_UNAVAILABLE' });
-    sessionKeyCache.set('comment-test-src', src.id, key);
+    sessionKeyCache.set('comment-test-src', src.id, key, { memoryClass: 'private' });
     try {
       const c = await M.createComment(null, { targetRef: target.id, body: 'x', anchorRevision: 1 }, as());
       expect(c.anchorApprovalHash).toBe(computeApprovalHash({ title: 'Title e:2', abstract: null, content: 'Body e:2' }));

@@ -4343,7 +4343,7 @@ const restTypeDefs = `#graphql
     """
     model: String
     """
-    #2252 — when model was self-reported (a bind, a resume or an updateSession carrying a model; a repeat of the
+    #2252 — when model was reported (by the session: a bind, a resume or an updateSession carrying a model; or, #9336, by its host; a repeat of the
     same model counts). Null when the session never reported one. A report time, not verified detection.
     """
     modelReportedAt: DateTime
@@ -10332,6 +10332,15 @@ const restTypeDefs = `#graphql
     """
     reportHostOperation(input: ReportHostOperationInput!): HostOperation!
     """
+    #9336 — a host says which model a session it runs really uses (hrn:node:hadronmemory.com:specs:cor:agt:070:04, hrn:node:hadronmemory.com:specs:cor:agt:060:04).
+    An App key's host:operate scope only. The session must be open, of the key's App and either started by this host for the
+    platform or of a worker the platform placed on it (while hostSetupSource is SERVER); a host's own registration is no
+    proof. Every other session answers SESSION_NOT_FOUND. The newest information counts, whoever reports it: see applied.
+    An applied report sets the session's model, family and modelReportedAt and the worker's last-used model and family,
+    never the effort, and is not session activity. Every call is a recorded use of the key (hrn:node:hadronmemory.com:specs:cor:agt:070:07).
+    """
+    reportHostSessionModel(input: ReportHostSessionModelInput!): HostSessionModelReport!
+    """
     #4292 — a host ends an open session of a SHORT_LIVED worker it runs (#6211: the worker's effective lifecycle, its own
     when set, else that of the Agent its session was bound under), after proving that no agent runs in the
     worker's worktree (reason AGENT_ABSENT); the backstop when the platform's worker.end never came or already failed
@@ -12261,7 +12270,9 @@ const restTypeDefs = `#graphql
     updateChatTitle(chatId: String!, title: String!): Boolean!
     """
     Soft-delete a saved chat and all its messages. Requires current write access
-    to its host memory.
+    to its host memory. A delete that races a turn, or whose scope (the rows, their
+    role or isRunnable) changed under the chat-root lock, fails closed with
+    CHAT_TURN_BUSY (retryable: true) and deletes nothing; delete again.
     """
     deleteChat(chatId: String!): Boolean!
 
@@ -12403,11 +12414,11 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4): join a Channel yourself. Anyone who can read the host memory may join. A person who
-    can only read it joins with \`canPost\` false. A Worker never joins by itself
-    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins. Joining again is a no-op that
-    returns the row; after leaving, it restores the row and keeps the read mark. A person removed by someone else
-    cannot join again by themself (CHANNEL_MEMBER_REMOVED); someone who may write the host memory adds them back.
+    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
+    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
+    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
+    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
+    keeps the read mark.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
@@ -13469,7 +13480,7 @@ const restTypeDefs = `#graphql
     FR-015 — re-attaches automatically if the user later rejoins the same
     App.
 
-    Accepts the entity's ID or URN.
+    appRef takes an App's id or URN; userRef takes a user's id, handle or hrn:user:<handle> URN (an email is refused).
     """
     removeAppMember(
       "#764 — the App as an id / URN."
@@ -14882,6 +14893,12 @@ const restTypeDefs = `#graphql
     wouldBeReason: DesiredStateReason
     "The worker's open session (not ended), or null. Open, not live: a quiet session is still open."
     openSessionId: ID
+    """
+    #9336: the version of openSessionId's model report, for reportHostSessionModel's observedVersion. Take it BEFORE reading
+    the session's file. Given only to the host's own key, and only for a session it may report on (hrn:node:hadronmemory.com:specs:cor:agt:070:04);
+    null for every other reader and session, and until something reported a model or family.
+    """
+    modelReportVersion: String
     "The model family the host registered the worker to run as."
     family: String!
     "The worker's existing worktrees on this host, as the host names them; empty when it has none."
@@ -16275,6 +16292,28 @@ const restTypeDefs = `#graphql
     replayed: Boolean!
   }
 
+  "#9336: what a host saw a session run: its model, family and when."
+  input ReportHostSessionModelInput {
+    appRef: String!
+    sessionId: ID!
+    "Not blank, at most 200 characters."
+    llmModel: String!
+    "Optional. Given, it wins; otherwise it is worked out from the model, and a model no family is known for leaves the recorded one."
+    family: String
+    "When the host saw the model. A time ahead of the server counts as now. It is compared with the server time of a report by the session, so a host whose clock runs behind has its report refused until its clock passes that time."
+    observedAt: DateTime!
+    "The modelReportVersion the host held BEFORE it read the session's file; omit it when that was null."
+    observedVersion: String
+  }
+
+  "#9336: whether a host's model report was applied."
+  type HostSessionModelReport {
+    "False when the report was outdated: a newer one had arrived, or it is about an earlier moment. Nothing was written."
+    applied: Boolean!
+    "The session's version now: the one to send with the next report."
+    modelReportVersion: String
+  }
+
   input ReportHostOperationInput {
     appRef: String!
     id: ID!
@@ -16995,11 +17034,32 @@ const restTypeDefs = `#graphql
     tasks: [TeamRosterPersonTask!]!
   }
 
+  "#9337 — one row of TeamRoster.freeByTier: a model tier, the workers free now under it, and all workers under it."
+  type TeamRosterTierCount {
+    """
+    low, mid or high; null is the row of workers with no model reported, or one the platform cannot place. Such a worker
+    is matched only to tasks with no minimum tier.
+    """
+    tier: String
+    "Workers under this tier that are free for work now (hrn:node:hadronmemory.com:specs:cor:agt:060:05)."
+    free: Int!
+    "All workers of the roster under this tier: the totals of the four rows add up to the roster's rows."
+    total: Int!
+  }
+
   "#1707 — the team roster of one App."
   type TeamRoster {
     appId: ID!
     asOf: DateTime!
     workers: [TeamRosterEntry!]!
+    """
+    #9337 (hrn:node:hadronmemory.com:specs:cor:agt:060:04, Proposed): workers free now and in total, by the tier matching
+    uses. Always four rows, in the order low, mid, high, null, zero ones included. A worker with no bound session is counted
+    by its last-used model, or its host assignment's when it has none recorded, so it can count under a tier its own row
+    does not show. A worker no live host can launch counts under null and is never free. A task's own run settings are not
+    considered. Read under the roster's own gate.
+    """
+    freeByTier: [TeamRosterTierCount!]!
     """
     #7038: the people holding open tasks of the App, the one whose oldest open task is oldest first (ties by user id), at most 50.
     Returned only to a reader who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21); any other reader gets an

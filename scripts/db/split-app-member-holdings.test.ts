@@ -16,6 +16,8 @@ describe('offline split failure codes',()=>{
   expect(splitFailureCode({code:'P2028',message:'secret'})).toBe('SPLIT_TRANSACTION_TIMEOUT');
   expect(splitFailureCode({code:'P2010',meta:{code:'55P03'}})).toBe('SPLIT_LOCK_UNAVAILABLE');
   expect(splitFailureCode(new Error('STALE_SPLIT_PROOF'))).toBe('STALE_SPLIT_PROOF');
+  // #9361: the executor's typed refusal of its NOWAIT table fence is printed as it is, not reduced to SPLIT_LOCK_UNAVAILABLE.
+  expect(splitFailureCode(new Error('SPLIT_TABLES_BUSY'))).toBe('SPLIT_TABLES_BUSY');
   expect(splitFailureCode(new Error('password=hunter2'))).toBe('SPLIT_OPERATION_FAILED');
  });
 });

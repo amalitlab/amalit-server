@@ -214,7 +214,7 @@ describe('#1141 — an ENCRYPTED chat root round-trips instead of being written 
     await db.memory.update({ where: { id: memEnc.id }, data: { isEncrypted: true } });
     // Seed the key the way an unlocked session does, so the write goes through
     // the same `sessionKeyCache` lookup production uses.
-    sessionKeyCache.set('test-session', memEnc.id, generateDataKey());
+    sessionKeyCache.set('test-session', memEnc.id, generateDataKey(), { memoryClass: 'private' });
 
     // Convert the existing plaintext blob through the real encryption path, so
     // the envelope is the shape production writes rather than one built here.

@@ -1,0 +1,37 @@
+name: Action Meanings
+
+# amalit-server#9262 (QAAI = A, cor:acl:140:02): an action's meaning never changes under its name. The record of every action's
+# meaning, src/modules/platform/lib/grants/platformActionMeanings.json, is append-only ACROSS commits: this check compares it at the
+# PR's head with the merge base (or a merge group's base and head) by git alone and fails, naming the action, when a recorded entry
+# changed or is gone. Its in-commit twin is actionMeaningSnapshot9262.test.ts. Logic: scripts/check-action-meanings.mjs.
+#
+# It reads the repository only: no GitHub API, no secrets, a read-only token. If it cannot read a commit it says so and fails.
+#
+# This repository is public, so the job stays inside workflow-guard: `pull_request` and `merge_group` only (never
+# `pull_request_target` or `workflow_run`), a GitHub-hosted runner, no secrets.
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  action-meanings:
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the check reads the base and the head commits
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Recorded action meanings are unchanged
+        run: node scripts/check-action-meanings.mjs

@@ -122,7 +122,7 @@ beforeEach(async () => {
   const key = parseDataKey(Buffer.alloc(32, 11).toString('base64'));
   await db.memory.update({ where: { id: encrypted.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
   await db.node.update({ where: { loc_memoryId: { loc: 'snippet', memoryId: encrypted.id } }, data: encryptNodeFieldsWithKey({ content: T.encrypted }, key) as never });
-  sessionKeyCache.set('fi-4689', encrypted.id, key);
+  sessionKeyCache.set('fi-4689', encrypted.id, key, { memoryClass: 'private' });
 
   for (const slot of SLOTS) await mkNode(runMemId, taskOf(slot), `${slot}[${tag(slot)}] end {{subject}}`, { isRunnable: true });
 });

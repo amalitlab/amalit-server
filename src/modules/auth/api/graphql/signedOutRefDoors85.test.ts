@@ -103,6 +103,7 @@ const PINNED_DOORS = [
   'reportContextResetRelaunched',
   'reportExternalTasks',
   'reportHostOperation',
+  'reportHostSessionModel',
   'restartWorkerSession',
   'revokeAgentOrgGrant',
   'revokeAppGrant',
