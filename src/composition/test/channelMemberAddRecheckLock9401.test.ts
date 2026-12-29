@@ -42,12 +42,14 @@ function gate() {
   return { open, opened, reach, reached };
 }
 
-/** Lock waits in this database by a backend other than ours. */
+/**
+ * Lock waits by backends connected to this test database, other than ours. By the backend's database, not the lock's: a
+ * transaction-id wait carries no database, so filtering on `pg_locks.database` would count another run's waits on the cluster.
+ */
 async function waiters(): Promise<number> {
   const [row] = await db.$queryRaw<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM pg_locks l
-    WHERE NOT l.granted AND l.pid <> pg_backend_pid()
-      AND (l.database IS NULL OR l.database = (SELECT oid FROM pg_database WHERE datname = current_database()))`;
+    SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+    WHERE NOT l.granted AND l.pid <> pg_backend_pid() AND a.datname = current_database()`;
   return row!.n;
 }
 
