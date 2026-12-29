@@ -143,7 +143,7 @@ export function normalizeTaskReferences(input: unknown): TaskReference[] {
 const KIND_FORM: Record<TaskReferenceKind, string> = {
   issue: 'an absolute https URL',
   pull_request: 'an absolute https URL',
-  node: 'a node URN (hrn:node:…)',
+  node: 'a node URN (ama:node:…)',
   task: 'an agent-task URN (ama:agenttask:…)',
   url: 'an absolute http or https URL',
 };

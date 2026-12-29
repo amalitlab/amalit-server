@@ -1,10 +1,10 @@
 /**
- * hadron-server#3669 — `hrn:action` becomes `hrn:eventcode` (ruling 0240 point 12; old links name nothing,
+ * hadron-server#3669 — the type word `action` becomes `eventcode` (the old link is `hrn:action:…`; ruling 0240 point 12; old links name nothing,
  * ruling 0251; hrn:node:hadronmemory.com:specs:cor:urn:010:01, hrn:node:hadronmemory.com:specs:cor:agt:110).
  *
  * The CHECKED gate (Xanthos, 2026-11-26) decided the names: `resolveUrn` answers `kind: "eventcode"`;
  * `eventCodeUrn` is added on `Node` and on `ActionRegisterIndexEntry`, and `actionUrn` stays on both as a
- * `@deprecated` alias returning the same `ama:eventcode` value, so an installed CLI or portal that still selects
+ * `@deprecated` alias returning the same eventcode URN (written `ama:` since #7852), so an installed CLI or portal that still selects
  * it keeps working. Its added acceptance, pinned here red first: `resolveUrn` on an old `hrn:action:…` of a real
  * entry returns null (never an error naming the type), and `actionUrn` equals `eventCodeUrn` on both types.
  *

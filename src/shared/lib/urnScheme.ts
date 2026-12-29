@@ -78,8 +78,8 @@ export const inPinScheme = (urn: string): string => {
  * under (#7852), so a search by the emitted spelling alone misses every reference stored before the switch.
  */
 export const inEachCurrentScheme = (urn: string): string[] => {
-  const colon = urn.indexOf(':');
   const emitted = inEmittedScheme(urn);
+  const colon = emitted.indexOf(':');
   return [emitted, ...CURRENT_SCHEMES.filter((scheme) => scheme !== EMITTED_SCHEME).map((scheme) => `${scheme}${emitted.slice(colon)}`)];
 };
 
