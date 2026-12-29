@@ -10,10 +10,21 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { withLockHolders } from '../../../shared/test/lockWait.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
+
+// #9356: the executor's NOWAIT table lock refuses with 55P03 when a writer holds a listed table, and vitest cuts a Prisma error to its
+// first line ("Invalid `prisma.$executeRawUnsafe()` invocation"). Every apply here reports the whole failure: on a 55P03 the holders
+// of the tables on a separate connection (`withLockHolders`), on any other Prisma error its code, meta and cause. It reports; it does
+// not retry, wait or change the refusal (the lock stays NOWAIT; #9361 is the production order).
+const applyMemberSplitGroup=(d:typeof db,input:Parameters<typeof applySplitRaw>[1])=>
+ withLockHolders(d,'org_members',()=>applySplitRaw(d,input)).catch((e:any)=>{
+  if(typeof e?.message==='string'&&e.message.includes('lock holders on ')||(e?.code===undefined&&e?.meta===undefined))throw e;
+  throw new Error(`${e.message}\nprisma code=${e.code} meta=${JSON.stringify(e.meta)} cause=${String(e.cause)}`,{cause:e});
+ });
 let owner: string, source: string, a: string, b: string, root: string, child: string;
 let proofs: any[];
 beforeEach(async()=>{
