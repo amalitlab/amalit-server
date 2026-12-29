@@ -164,8 +164,11 @@ describe('agentTeamHostsPage', () => {
     const key = await mkHostKey(app.id, 'orca1');
     await db.appKeyScope.updateMany({ where: { appKeyId: key.id }, data: { revokedAt: new Date(), revokedByUserId: manager.id } });
     const was = await refusal(Q.agentTeamHosts({}, { appRef: app.id }, keyCtx(key, app.id)));
-    if (was) expect(await refusal(page(keyCtx(key, app.id)))).toEqual(was);
-    else expect((await page(keyCtx(key, app.id))).total).toBe((await Q.agentTeamHosts({}, { appRef: app.id }, keyCtx(key, app.id))).length);
+    // The old field's answer is FORBIDDEN (agentTeamHosts: "a revoked grant: FORBIDDEN, as hostSetup answers"); both must give it.
+    expect(was).not.toBeNull();
+    expect(JSON.stringify(was)).toContain('FORBIDDEN');
+    expect(await refusal(page(keyCtx(key, app.id)))).toEqual(was);
+    expect(await refusal(page(keyCtx(key, app.id), { limit: 0 }))).toEqual(was);
   });
 });
 
@@ -354,6 +357,21 @@ describe('attendeeRegisterPage', () => {
     expect(rows.map((r) => r.channel?.id)).toEqual(old.map((r: any) => r.channel?.id));
     expect(new Set(rows.map((r) => r.channel?.id)).size).toBe(25);
     await sizeEdges((a) => page(asManager, a), 25);
+  });
+
+  it('a deleted Channel stays a row (disclosed, not dropped), so total counts what the old field lists', async () => {
+    // resolveRegister never drops a collected row for readability: a deleted or unreadable Channel is listed with a disclosure
+    // flag. So the window is counted before the rows are resolved and the page can never come up short of its total.
+    await seedChannels(5);
+    const gone = await db.channel.findFirstOrThrow({ where: { name: 'c2' }, select: { id: true } });
+    await db.channel.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+    const asManager = ctx(manager.id);
+    const old = await Q.attendeeRegister({}, { workerRef: worker.id }, asManager);
+    const p = await page(asManager, { limit: 50 });
+    expect(p.total).toBe(old.length);
+    expect(p.items).toHaveLength(old.length);
+    expect(p.items.map((r) => r.channel?.id)).toEqual(old.map((r: any) => r.channel?.id));
+    expect(p.items.find((r) => r.channel?.id === gone.id)).toBeDefined();
   });
 
   it('a foreign or nonexistent attendee, and a caller outside the App, get the empty page (the old field gives [])', async () => {

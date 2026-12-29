@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
+import { generateId } from '../../../shared/lib/id.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from './schema/resolvers.js';
 import { TICKER_TEMPLATES_MAX } from '../../../modules/team/api/graphql/schema/resolvers.agentTickerTemplate.js';
@@ -49,12 +50,18 @@ describe('#9341 §3: lists bounded by construction stay unpaged, and the bound i
     expect(rows).toHaveLength(APP_KEY_SCOPES.length);
   });
 
-  it('quotaCounters: at most two scopes (an org and its App) times the four counter actions', () => {
-    // resolveQuotaScopes returns the org and, with an appRef, the App (a user ref stands alone); ensureQuotaRowsForScope seeds
-    // exactly these four actions, in the one window.
-    const scopes = 2;
-    const actions = ['run.execute', 'llm.tokens', 'sms.send', 'email.send'];
-    expect(scopes * actions.length).toBeLessThanOrEqual(BOUND);
+  it('quotaCounters: the widest answer (an org and its App) is the four counter actions twice, and not past the bound', async () => {
+    // The real resolver, the widest ref it takes (orgRef with appRef: two scopes), so a new counter action or a third scope
+    // that pushes the answer past the bound turns this red.
+    await cleanDb(db);
+    const org = await db.organization.create({ data: { id: generateId(), name: 's5-q-org', urn: 's5-q-org' } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 's5-q-app', urn: 's5-q-org::s5-q-app' } });
+    const admin = await db.user.create({ data: { githubId: 9_341_002, githubUsername: 's5-q-admin', roles: ['READER'] }, select: { id: true } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+    const ctx = { db, userId: admin.id, roles: ['READER'], workerCredential: null } as unknown as Context;
+    const rows = await Q.quotaCounters({}, { orgRef: org.id, appRef: app.id }, ctx);
+    expect(rows).toHaveLength(8);
+    expect(rows.length).toBeLessThanOrEqual(BOUND);
   });
 
   describe('rateLimitPolicies: one row for each of the five RATE_CLASSES', () => {
