@@ -44,7 +44,10 @@ describe('the registry boot check', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(assertNoRegistryRowsWithoutSettings(db, { NODE_ENV: 'test' } as NodeJS.ProcessEnv)).resolves.toBeUndefined();
     expect(warn.mock.calls.flat().join(' ')).toContain('REGISTRY_SERVER_KEYRING');
+    // The call site: createServer itself runs the check (a mutant that drops the call from server.ts must fail here).
+    warn.mockClear();
     await expect(createServer()).resolves.toBeDefined();
+    expect(warn.mock.calls.flat().join(' ')).toContain('registry.settings_missing');
     warn.mockRestore();
   });
 

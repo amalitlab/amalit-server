@@ -76,7 +76,7 @@ describe('a new account claims its name', () => {
     setRegistryClientForTests(null);
     const claim = await reserveRootClaim('order8924');
     const statements: string[] = [];
-    let seen = 0;
+    let txCount = 0;
     const recording = new Proxy(db, {
       get(t, p) {
         if (p !== '$transaction') {
@@ -85,7 +85,7 @@ describe('a new account claims its name', () => {
         }
         return (cb: (tx: never) => Promise<unknown>) =>
           t.$transaction((tx) => {
-            if (seen++ > 0) return cb(tx as never); // the report's own transaction, after the commit, is not the creating one
+            if (txCount++ > 0) return cb(tx as never); // the report's own transaction, after the commit, is not the creating one
             const wrap = (target: any, path: string): any =>
               new Proxy(target, {
                 get(o, k) {
