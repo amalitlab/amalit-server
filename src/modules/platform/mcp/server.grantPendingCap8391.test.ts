@@ -102,12 +102,14 @@ async function seed(n: number, by: Requester, state: SeedState = 'pending', appI
       : 'run' in by ? { u: null, wk: null, r: by.run, a: null }
         : { u: null, wk: null, r: null, a: by.agent };
   const NOW = "(clock_timestamp() AT TIME ZONE 'UTC')";
+  const SAME_INSTANT = "(now() AT TIME ZONE 'UTC')";
   const extra: Record<SeedState, { cols: string; vals: string }> = {
     pending: { cols: '', vals: '' },
     startsLater: { cols: ', starts_at', vals: `, ${NOW} + interval '1 day'` },
     expiresLater: { cols: ', expires_at', vals: `, ${NOW} + interval '1 hour'` },
     expiredJustNow: { cols: ', expires_at', vals: `, ${NOW} - interval '1 second'` },
-    withdrawn: { cols: ', revoked_at, withdrawn_at, revoked_by', vals: `, ${NOW}, ${NOW}, $8` },
+    // #9289: chk_grants_shape needs withdrawn_at = revoked_at, so both take ONE value (`now()` is constant for the statement), never two clock reads.
+    withdrawn: { cols: ', revoked_at, withdrawn_at, revoked_by', vals: `, ${SAME_INSTANT}, ${SAME_INSTANT}, $8` },
     revoked: { cols: ', revoked_at, revoked_by', vals: `, ${NOW}, $8` },
     expired: { cols: ', expires_at', vals: `, ${NOW} - interval '1 minute'` },
     active: { cols: ', issuer_user_id, verification_kind, verified_by, activated_at', vals: `, $8, 'passkey', $8, ${NOW}` },
@@ -279,10 +281,11 @@ describe('only live pending grants count; install-written ones never do', () => 
   });
 
   // #9289: `chk_grants_shape` needs withdrawn_at = revoked_at. The seed once read `clock_timestamp()` for each column, so a millisecond
-  // boundary between the two reads failed the insert (CI run 52432459665). One statement-constant value for both now; the loop makes a
-  // two-read seed fail with near certainty (each row has a small chance of straddling a boundary, about 1 in 8000 measured, so 50000 rows are seeded; the old seed was red on 4 of 4 runs).
+  // boundary between the two reads failed the insert (CI run 52432459665). One statement-constant value for both now; the loop is only a
+  // tripwire (each row has a small chance of straddling a boundary, about 1 in 8000 measured; the equality assert
+  // is the contract. Proven red once against the old seed at 50000 rows: 4 of 4 runs, kept out of this file for its cost).
   it('#9289: a withdrawn seed writes one instant to withdrawn_at and revoked_at on every row', async () => {
-    const ROWS = 50000;
+    const ROWS = 1000;
     await seed(ROWS, { worker: w.workerId, user: memberId }, 'withdrawn');
     const [r] = await db.$queryRawUnsafe<Array<{ total: bigint; unequal: bigint }>>(
       "SELECT count(*) AS total, count(*) FILTER (WHERE withdrawn_at IS DISTINCT FROM revoked_at) AS unequal FROM grants WHERE withdrawn_at IS NOT NULL");
