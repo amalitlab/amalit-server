@@ -245,7 +245,7 @@ pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--
 `scripts/dev-from-prod-inert.sql` in one transaction. Every column that holds a credential is made inert, so the copy holds no
 credential that opens another system, by construction and whatever key the local server runs with. The list is
 `scripts/dev-from-prod-credential-columns.tsv`: each credential-like column (a name with `encrypt`, `_enc`, `cipher`, `secret`,
-`token`, `passw`, `private_key`, `key_material`, `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier` or `credential`, not ending in
+`token`, `passw`, `private_key`, `key_material`, `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier`, `credential` or `slug`, not ending in
 `_hash`, `_id`, `_ids`, `_preview` or `_at`, and no token count) is either *made inert* (`null`; `value`, a fixed text, where a constraint
 demands a value; `random`, a new unique value; `delete-rows`) or *left*, with the reason. A column on neither list stops the run, and the
 copy is dropped: a new migration that adds such a column must add a line to the list (`scripts/dev-from-prod-inert.test.ts` fails

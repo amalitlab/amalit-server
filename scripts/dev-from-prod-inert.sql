@@ -36,13 +36,13 @@ BEGIN
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'dev-from-prod: credential list entries with an unknown action or no reason: %', bad; END IF;
 
   -- 2b. Every credential-like column of the copy is on the list. The rule: the name holds encrypt, _enc at its end, cipher, secret,
-  --     token, passw, private_key, key_material, wrapped_key, api_key, signing_key, salt, verifier or credential, and does not end in
+  --     token, passw, private_key, key_material, wrapped_key, api_key, signing_key, salt, verifier, credential or slug, and does not end in
   --     _hash, _id, _ids, _preview or _at and does not hold "tokens" (a count).
   SELECT string_agg(c.table_name || '.' || c.column_name, ', ' ORDER BY c.table_name, c.column_name) INTO bad
     FROM information_schema.columns c
     JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
    WHERE c.table_schema = 'public' AND c.table_name <> '_prisma_migrations'
-     AND c.column_name ~* '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential)'
+     AND c.column_name ~* '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential|slug)'
      AND c.column_name !~* '(_hash$|_id$|_ids$|_preview$|_at$|tokens)'
      AND NOT EXISTS (SELECT 1 FROM credential_columns l WHERE l.table_name = c.table_name AND l.column_name = c.column_name);
   IF bad IS NOT NULL THEN

@@ -14,7 +14,7 @@ import { cleanDb } from '../src/shared/test/helpers.js';
 const LIST = readFileSync('scripts/dev-from-prod-credential-columns.tsv', 'utf8').split('\n').filter(Boolean)
   .map((line) => { const [table, column, action, why] = line.split('\t'); return { table, column, action: action!, why: why ?? '' }; });
 const RULE = {
-  yes: '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential)',
+  yes: '(encrypt|_enc$|cipher|secret|token|passw|private_key|key_material|wrapped_key|api_key|signing_key|salt|verifier|credential|slug)',
   no: '(_hash$|_id$|_ids$|_preview$|_at$|tokens)',
 };
 const PROD_VALUE = 'PROD-VALUE-THAT-OPENS-ANOTHER-SYSTEM';
@@ -39,6 +39,7 @@ const SHAPE: Record<string, Record<string, unknown>> = {
   secret_change_requests: { operation: 'DELETE', state: 'open' },
   secret_root_check: { id: 1, check_value: 'ab'.repeat(32) },
   secret_versions: { version_no: 1, size_bytes: 0, key_version: 1 },
+  pending_login_states: { provider: 'github' },
 };
 
 /** One row of `table`, every required column filled by its type, then the table's shape and `values` on top; foreign keys are not followed. */
@@ -85,6 +86,8 @@ const SEEDS: Record<string, Record<string, unknown>> = {
   resend_senders: { api_key_encrypted: PROD_VALUE },
   secrets: { owner_type: 'user', value_encrypted: PROD_VALUE },
   stamp_signing_keys: { key_material: PROD_VALUE },
+  user_invitations: { slug: PROD_VALUE },
+  pending_login_states: { state: PROD_VALUE },
 };
 
 const LEFT_OUT = ['secret_versions', 'secret_app_keys', 'secret_change_requests', 'secret_root_check'];
@@ -93,7 +96,7 @@ const clean = async () => {
   await cleanDb(db);
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-    for (const t of [...LEFT_OUT, 'agent_webhooks', 'email_verification_tokens', 'stamp_signing_keys', 'home_assistant_instances', 'pending_setups', 'resend_senders', 'passkey_registration_notices', 'exchange_connections', 'mcp_servers', 'ai_service_configs', 'secrets', 'memories']) {
+    for (const t of [...LEFT_OUT, 'agent_webhooks', 'email_verification_tokens', 'stamp_signing_keys', 'home_assistant_instances', 'pending_setups', 'resend_senders', 'passkey_registration_notices', 'exchange_connections', 'mcp_servers', 'ai_service_configs', 'secrets', 'memories', 'user_invitations', 'pending_login_states']) {
       await tx.$executeRawUnsafe(`DELETE FROM ${t}`);
     }
   });
@@ -157,6 +160,18 @@ describe('the inert step', () => {
     expect(runInert().status).toBe(0);
     const rows = await db.$queryRawUnsafe<Array<{ secret: string }>>('SELECT secret FROM agent_webhooks');
     expect(new Set(rows.map((x) => x.secret)).size).toBe(2);
+  });
+
+  it('keeps the invitation rows and gives each a new unique bearer value; deletes the sign-ins in flight', async () => {
+    await seed('user_invitations', { slug: 'real-slug-one' });
+    await seed('user_invitations', { slug: 'real-slug-two' });
+    await seed('pending_login_states', { state: 'live-state' });
+    expect(runInert().status).toBe(0);
+    const rows = await db.$queryRawUnsafe<Array<{ slug: string }>>('SELECT slug FROM user_invitations');
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((x) => x.slug)).size).toBe(2);
+    expect(rows.map((x) => x.slug).filter((x) => x.startsWith('real-slug'))).toEqual([]);
+    expect(await db.$queryRawUnsafe('SELECT 1 FROM pending_login_states')).toEqual([]);
   });
 
   it('leaves a NULL column NULL and does not turn an App secret into a value', async () => {
