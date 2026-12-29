@@ -692,9 +692,9 @@ describe('encryptMemory', () => {
     expect(encrypted.id).toBe(session.memoryId);
   });
 
-  it('rejects an owner encrypting a class=personal memory (#516 grandfather retired)', async () => {
-    // A plaintext USER_ID memory is class='personal'. Pre-#516 an App key could
-    // grandfather-encrypt it; now 'private' is the only encryptable class.
+  it('the strict owner encrypts a class=personal memory (#6909; the #516 refusal is superseded)', async () => {
+    // A plaintext USER_ID memory is class='personal'. #516 made 'private' the only encryptable class; #6909 part 1 (QON A)
+    // lets the strict owner encrypt a personal memory again. The owning App's completion still covers private only.
     const session = await resolvers.Mutation.startAgentSession(
       {},
       { agentRef: agent.id, externalUserId: 'mm-personal' },
@@ -710,7 +710,7 @@ describe('encryptMemory', () => {
         { memoryRef: session.memoryId!, dataKey: key },
         await sessionOwnerCtx(plaintextApp.id, session.id),
       ),
-    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    ).resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
   });
 });
 
