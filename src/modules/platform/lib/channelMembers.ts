@@ -9,7 +9,7 @@
  * - A new member's read mark starts at the Channel's head (#8887's rule for every act that adds a Worker, applied to
  *   people too, so a newcomer is not handed the whole history as unread).
  */
-import { Prisma, type ChannelMember, type ChannelNotify } from '../../../generated/prisma/index.js';
+import type { ChannelMember, ChannelNotify, Prisma } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
@@ -37,6 +37,11 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * Coming back after a removal (QAMC = no, Holger 2026-12-28, amalit-server#9244): anyone whose row was removed may come
  * back, by themself or by a writer's add, whoever removed them. DEFERRED, not a bug: Holger will rule on how a person is
  * blocked; a block belongs in the restoring write below, so a removal racing the return is judged in the same statement.
+ *
+ * #9401: the doors call this inside their transaction, under the host memory's structure key and its row FOR SHARE
+ * (`addUnderHostLocks` in `resolvers.channelMembers.ts`), so a new row is never written between a merge's or a transfer's
+ * member recheck and its move. In a transaction a failed INSERT ends it, so a second add of the same participant is an
+ * INSERT that does nothing on the unique (ON CONFLICT DO NOTHING), then a read of the row that is there.
  */
 export async function ensureChannelMember(
   db: DbClient,
@@ -66,25 +71,20 @@ export async function ensureChannelMember(
     });
     return db.channelMember.findUniqueOrThrow({ where: { id: existing.id } });
   }
-  try {
-    return await db.channelMember.create({
-      data: {
-        channelId: head.channelId,
-        ...(who.userId ? { userId: who.userId } : { workerId: who.workerId! }),
-        canPost: settings.canPost,
-        ...(settings.notify ? { notify: settings.notify } : {}),
-        lastSeenSeq: head.lastSeq,
-        channelIncarnation: head.incarnation,
-        addedBy: settings.addedBy,
-      },
-    });
-  } catch (e) {
-    // Two joins at once: the unique decides, and the second answers with the first's row.
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      return db.channelMember.findUniqueOrThrow({ where });
-    }
-    throw e;
-  }
+  // Two joins at once: the unique decides, and the second answers with the first's row.
+  await db.channelMember.createMany({
+    data: [{
+      channelId: head.channelId,
+      ...(who.userId ? { userId: who.userId } : { workerId: who.workerId! }),
+      canPost: settings.canPost,
+      ...(settings.notify ? { notify: settings.notify } : {}),
+      lastSeenSeq: head.lastSeq,
+      channelIncarnation: head.incarnation,
+      addedBy: settings.addedBy,
+    }],
+    skipDuplicates: true,
+  });
+  return db.channelMember.findUniqueOrThrow({ where });
 }
 
 /** End a membership, keeping the row (and its read mark). False when there was no active row to end. */

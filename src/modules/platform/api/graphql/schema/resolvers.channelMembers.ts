@@ -19,6 +19,8 @@
  * - Coming back after a removal (QAMC = no, Holger 2026-12-28, amalit-server#9244): a removed person may join or add
  *   themself again, whoever removed them. How a person is blocked is DEFERRED (Holger), not built and not a bug.
  * - Membership never grants (cor:dmo:090:04): posting stays gated on the memory; C5 (#8889) adds the member check.
+ * - #9401: every add (join, add a person, add a Worker) writes under the lock a merge's and a transfer's member recheck
+ *   holds, and judges the private-memory rule again under it (`addUnderHostLocks`).
  */
 import { GraphQLError } from 'graphql';
 import type { Channel, ChannelMember, ChannelNotify, Prisma } from '../../../../../generated/prisma/index.js';
@@ -34,6 +36,7 @@ import { resolveReadableWorkerRef, workerNotFound } from './resolvers.worker.js'
 import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 import { memberAgent, memberUser, memberWorker, memoCallerWorkerId } from './resolvers.channelMembers.loaders.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import {
   type Participant,
   ensureChannelMember,
@@ -144,6 +147,64 @@ async function hostMemory(ctx: Context, memoryId: string) {
   return ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { class: true, userId: true } });
 }
 
+type Gate = Awaited<ReturnType<typeof gateChannel>>;
+type Host = { class: string; userId: string | null };
+
+/** D-004: in a private memory, a person other than the owner is never a member. Asked before the lock and again under it. */
+function refusePrivateHost(host: Host, userId: string, message: string): void {
+  if (host.class === 'private' && host.userId !== userId) throw memberCode('CHANNEL_MEMBER_PRIVATE_MEMORY', message);
+}
+const JOIN_PRIVATE = 'Only the owner may join a Channel in a private memory.';
+const ADD_PRIVATE = 'Only Workers, or the owner, may be added to a Channel in a private memory.';
+
+/** The gate's no-match answer (`cor:api:140:03`), for a Channel deleted, or its memory deleted, before the lock. */
+const channelNoMatch = () => memberCode('CHANNEL_NOT_FOUND', 'No match for channelRef.');
+
+/** The Channel moved to another memory (a merge) between the gate and the lock: the door starts again on its new host. */
+class HostMoved extends Error {}
+const MAX_HOST_ATTEMPTS = 3;
+
+/**
+ * #9401 (refs #9191, #8892): the write of every member add, under the lock a merge's and a transfer's member recheck holds,
+ * so a person is never added between that recheck and the move into a private memory (D-004).
+ *
+ * - A merge's Channel phase holds both memories' structure keys across its recheck (`refuseChannelMembers`) and the move.
+ * - A transfer holds the memory row FOR UPDATE across its recheck (`transferPreview`) and the class change.
+ *
+ * So the add takes the host's structure key, then the memory row FOR SHARE: the existing order (structure key, memory
+ * row, then a path lock) of `deleteMemory` and the post (#9191 item 1). It takes no path lock, so a post in flight (row
+ * FOR SHARE, then `<loc>:messages`) does not hold it up. Under the locks it judges again what those acts change: the
+ * Channel is still live and still in that memory, and the host's class and owner (`write` gets them). An act that wins
+ * the lock first is seen; an add that wins it first is seen by the act's recheck, which refuses.
+ *
+ * `prepare` runs the door's own checks against a gate (outside the transaction: the gates read through their own
+ * clients) and answers the write. A Channel a merge moved since the gate is judged again from the gate on its new host.
+ */
+async function addUnderHostLocks(
+  ctx: Context,
+  open: () => Promise<Gate>,
+  prepare: (gate: Gate) => Promise<(tx: Prisma.TransactionClient, host: Host) => Promise<ChannelMember>>,
+): Promise<ChannelMember> {
+  for (let attempt = 1; ; attempt++) {
+    const gate = await open();
+    const write = await prepare(gate);
+    try {
+      return await ctx.db.$transaction(async (tx) => {
+        await lockMemoryStructure(tx, gate.memoryId);
+        const [host] = await tx.$queryRaw<{ class: string; user_id: string | null; deleted_at: Date | null }[]>`
+          SELECT class::text AS class, user_id, deleted_at FROM memories WHERE id = ${gate.memoryId} FOR SHARE`;
+        const channel = await tx.channel.findUnique({ where: { id: gate.channelId }, select: { memoryId: true, deletedAt: true } });
+        if (!host || host.deleted_at || !channel || channel.deletedAt) throw channelNoMatch();
+        if (channel.memoryId !== gate.memoryId) throw new HostMoved();
+        return write(tx, { class: host.class, userId: host.user_id });
+      }, { timeout: 60_000, maxWait: 15_000 });
+    } catch (e) {
+      if (!(e instanceof HostMoved)) throw e;
+      if (attempt >= MAX_HOST_ATTEMPTS) throw channelNoMatch();
+    }
+  }
+}
+
 /** One page of member rows, oldest first, with Workers the licence filter hides left out. */
 async function memberPage(
   ctx: Context,
@@ -232,18 +293,19 @@ export const channelMemberMutations = {
     if (await callerWorkerId(ctx)) {
       throw memberCode('CHANNEL_MEMBER_WORKER_CANNOT_JOIN', 'A Worker never joins a Channel by itself; someone who may write the host memory adds it.');
     }
-    const gate = await gateChannel(ctx, channelRef);
-    const memory = await hostMemory(ctx, gate.memoryId);
-    if (memory.class === 'private' && memory.userId !== userId) {
-      throw memberCode('CHANNEL_MEMBER_PRIVATE_MEMORY', "Only the owner may join a Channel in a private memory.");
-    }
-    // QALG (#9244): only someone who may write the host memory joins. After the read gate, so a caller who cannot read
-    // the memory has had the Channel's no-match answer and learns nothing from this code.
-    if (!gate.canPost) {
-      throw memberCode('CHANNEL_MEMBER_WRITE_REQUIRED', 'Only someone who may write the host memory may join this Channel.');
-    }
-    // QAMC = no (#9244): a removed person may come back by themself; the block is deferred (ensureChannelMember).
-    return ensureChannelMember(ctx.db, gate, { userId }, { canPost: true, addedBy: userId });
+    return addUnderHostLocks(ctx, () => gateChannel(ctx, channelRef), async (gate) => {
+      refusePrivateHost(await hostMemory(ctx, gate.memoryId), userId, JOIN_PRIVATE);
+      // QALG (#9244): only someone who may write the host memory joins. After the read gate, so a caller who cannot read
+      // the memory has had the Channel's no-match answer and learns nothing from this code.
+      if (!gate.canPost) {
+        throw memberCode('CHANNEL_MEMBER_WRITE_REQUIRED', 'Only someone who may write the host memory may join this Channel.');
+      }
+      // QAMC = no (#9244): a removed person may come back by themself; the block is deferred (ensureChannelMember).
+      return async (tx, host) => {
+        refusePrivateHost(host, userId, JOIN_PRIVATE);
+        return ensureChannelMember(tx, gate, { userId }, { canPost: true, addedBy: userId });
+      };
+    });
   },
 
   leaveChannel: async (_: unknown, { channelRef }: { channelRef: string }, ctx: Context): Promise<boolean> => {
@@ -268,41 +330,43 @@ export const channelMemberMutations = {
     ctx: Context,
   ): Promise<ChannelMember> => {
     const callerId = requireWritingCaller(ctx);
-    const gate = await gateChannel(ctx, args.channelRef);
-    if (!!args.userRef === !!args.workerRef) {
-      throw memberCode('BAD_USER_INPUT', 'Name exactly one of userRef and workerRef.');
-    }
-    // Adding someone else is a write to the host memory.
-    if (!gate.canPost) throw forbiddenError();
-    const notify = args.notify ?? undefined;
-    if (args.workerRef) {
-      await requireSeatUntouched(ctx, gate.channelId);
-      const { worker } = await resolveReadableWorkerRef(ctx, args.workerRef);
-      const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true } });
-      // Plan 4.4: a Worker the licence filter hides is one the caller cannot name.
-      if (!(await workerLicenceFilter(ctx.db)(row))) throw workerNotFound(args.workerRef);
-      return ensureChannelMember(ctx.db, gate, { workerId: row.id }, { notify, canPost: args.canPost ?? true, addedBy: callerId });
-    }
-    const userRef = args.userRef!.trim();
-    let userId: string;
-    try {
-      ({ id: userId } = await resolveUserRef(ctx.db, userRef));
-    } catch (e) {
-      // Only a ref that names nobody is USER_NOT_FOUND; a database fault propagates (Jimmy's BLIND P2 2).
-      if (!(e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError)) throw e;
-      throw memberCode('USER_NOT_FOUND', 'No match for userRef.');
-    }
-    const memory = await hostMemory(ctx, gate.memoryId);
-    if (memory.class === 'private' && memory.userId !== userId) {
-      throw memberCode('CHANNEL_MEMBER_PRIVATE_MEMORY', 'Only Workers, or the owner, may be added to a Channel in a private memory.');
-    }
-    // The person is judged as themself, by the same gate: one who cannot read the memory (a deleted organization
-    // membership among the reasons) is not added, and one who can only read it is added unable to post.
-    const theirCanPost = await personCanPost(ctx, userId, gate.channelId);
-    if (theirCanPost === null) throw memberCode('FORBIDDEN', 'That person cannot read the host memory, so they cannot be a member.');
-    // QAMC = no (#9244, Victor's FIT 1): adding yourself after a removal brings you back, as joining does, the worker
-    // session's holder included; the block is deferred (ensureChannelMember).
-    return ensureChannelMember(ctx.db, gate, { userId }, { notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId });
+    return addUnderHostLocks(ctx, () => gateChannel(ctx, args.channelRef), async (gate) => {
+      if (!!args.userRef === !!args.workerRef) {
+        throw memberCode('BAD_USER_INPUT', 'Name exactly one of userRef and workerRef.');
+      }
+      // Adding someone else is a write to the host memory.
+      if (!gate.canPost) throw forbiddenError();
+      const notify = args.notify ?? undefined;
+      if (args.workerRef) {
+        await requireSeatUntouched(ctx, gate.channelId);
+        const { worker } = await resolveReadableWorkerRef(ctx, args.workerRef);
+        const row = await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { id: true, appId: true } });
+        // Plan 4.4: a Worker the licence filter hides is one the caller cannot name.
+        if (!(await workerLicenceFilter(ctx.db)(row))) throw workerNotFound(args.workerRef);
+        // A Worker may be a member in a private memory (D-004); it still writes under the locks, as every add does.
+        return (tx) => ensureChannelMember(tx, gate, { workerId: row.id }, { notify, canPost: args.canPost ?? true, addedBy: callerId });
+      }
+      const userRef = args.userRef!.trim();
+      let userId: string;
+      try {
+        ({ id: userId } = await resolveUserRef(ctx.db, userRef));
+      } catch (e) {
+        // Only a ref that names nobody is USER_NOT_FOUND; a database fault propagates (Jimmy's BLIND P2 2).
+        if (!(e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError)) throw e;
+        throw memberCode('USER_NOT_FOUND', 'No match for userRef.');
+      }
+      refusePrivateHost(await hostMemory(ctx, gate.memoryId), userId, ADD_PRIVATE);
+      // The person is judged as themself, by the same gate: one who cannot read the memory (a deleted organization
+      // membership among the reasons) is not added, and one who can only read it is added unable to post.
+      const theirCanPost = await personCanPost(ctx, userId, gate.channelId);
+      if (theirCanPost === null) throw memberCode('FORBIDDEN', 'That person cannot read the host memory, so they cannot be a member.');
+      // QAMC = no (#9244, Victor's FIT 1): adding yourself after a removal brings you back, as joining does, the worker
+      // session's holder included; the block is deferred (ensureChannelMember).
+      return async (tx, host) => {
+        refusePrivateHost(host, userId, ADD_PRIVATE);
+        return ensureChannelMember(tx, gate, { userId }, { notify, canPost: (args.canPost ?? true) && theirCanPost, addedBy: callerId });
+      };
+    });
   },
 
   updateChannelMember: async (
