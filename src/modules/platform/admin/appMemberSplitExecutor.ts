@@ -271,13 +271,14 @@ async function collect(tx:Tx,input:SplitGroupInput){
     const holding=memories.find(m=>m.appMemberHolding && m.appId===appId);
     const contributors=new Set<string>([...keptSources,
       ...manifest.nodes.filter(n=>n.appId===appId).map(n=>n.sourceMemoryId),
-      ...manifest.assets.filter(x=>x.appId===appId).map(x=>x.sourceMemoryId)]);
+      ...manifest.assets.filter(x=>x.appId===appId).map(x=>x.sourceMemoryId),
+      ...manifest.assetCopies.filter(x=>x.appId===appId).map(x=>x.sourceMemoryId)]);
     const unsafe=new Set<string>();
     for(const id of contributors){
       const own=shares.find(x=>x.memoryId===id && x.granteeId===kept.granteeId);
       if(!own || !liveShare(own) || !sameShareTerms(own,kept))unsafe.add(id);
     }
-    if(holding && nodes.some(n=>n.memoryId===holding.id)){
+    if(holding && (nodes.some(n=>n.memoryId===holding.id) || assets.some(a=>a.memoryId===holding.id))){
       const there=destShares.find(d=>d.memoryId===holding.id && d.granteeId===kept.granteeId);
       if(!there || !liveShare(there) || !sameShareTerms(there,kept))unsafe.add(holding.id);
     }else if(holding){

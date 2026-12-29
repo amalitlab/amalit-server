@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -301,6 +302,37 @@ describe('#9130 row 8: a share survives a split only on the memory of the App th
     proofs.push({ sourceMemoryId: s2, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source2' }, chats: [] } });
     await share(source, ben, 'reader', NEXT_YEAR);
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
+  });
+
+  it('a contributor from another App shared on different terms (reader against writer) is refused', async () => {
+    const s2 = await secondSource(b, a);
+    await share(source, ben, 'writer', NEXT_YEAR);
+    await share(s2, ben, 'reader', NEXT_YEAR);
+    await refused();
+  });
+
+  it('an existing App memory that holds only a file and is not shared: refused', async () => {
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const h = await db.memory.create({ data: { name: 'held', urn: `${org.urn}:held`, class: 'personal', organizationId: org.id, userId: owner, createdBy: owner, appId: a, appMemberHolding: true, userMemoryOfAgentId: agentId } });
+    await db.asset.create({ data: { memoryId: h.id, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    await refused();
+  });
+
+  it('an unshared old memory whose file is copied into the creating App\'s memory (a note of each old memory uses it): refused', async () => {
+    const s2 = await secondSource(b);
+    const asset = await db.asset.create({ data: { memoryId: s2, filename: 'shared.bin', mimeType: 'application/octet-stream', sizeBytes: 4, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    // the shared old memory's own note (it goes to App A) and the other old memory's note (App B) both use the file
+    for (const n of await db.node.findMany({ where: { memoryId: { in: [s2, source] }, loc: { in: ['note', 'note2'] } } })) await db.node.update({ where: { id: n.id }, data: { data: { asset: { id: asset.id } } } });
+    await share(source, ben, 'reader', NEXT_YEAR);
+    const bytes = new Map<string, Buffer>([[asset.storageKey, Buffer.from('data')]]);
+    const objects = {
+      digest: async (key: string) => { const b2 = bytes.get(key); return b2 ? { sha256: createHash('sha256').update(b2).digest('hex'), size: b2.length } : null; },
+      copy: async (from: string, to: string) => { bytes.set(to, Buffer.from(bytes.get(from)!)); },
+      remove: async (key: string) => { bytes.delete(key); },
+    };
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs, objects } as never);
+    expect(p.manifest.assetCopies.length).toBeGreaterThan(0);
     expect(p.manifest.blockers.map(x => x.code)).toContain('SOURCE_SHARE_CONFLICT');
   });
 
