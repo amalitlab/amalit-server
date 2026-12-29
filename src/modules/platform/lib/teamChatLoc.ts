@@ -88,4 +88,5 @@ export const excludeTeamChat: Prisma.NodeWhereInput = {
  * evaluates it per row, so it cannot go stale between building the filter and
  * running it, and it enumerates nothing.
  */
-export const excludeChannelRoots: Prisma.NodeWhereInput = { channel: null };
+// #8890: a chatbot chat's own Channel (`AGENT_CHAT`) is the chat, so only a team Channel's root (`CHAT`) is excluded.
+export const excludeChannelRoots: Prisma.NodeWhereInput = { NOT: { channel: { is: { kind: 'CHAT' } } } };

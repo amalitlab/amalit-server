@@ -20,6 +20,7 @@ Node.findUnique {"where":{"id":"<ROOT>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
 Node.findUnique {"where":{"id":"<ROOT>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<ROOT>"}}}
 ChatRootEngineState.update {"data":{"state":{"__enc":"<opaque>"}},"where":{"chatRootNodeId":"<ROOT>"}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
 $executeRaw {"sql":"UPDATE chat_turns SET result = NULL WHERE id = ANY(?::text[])","values":[["<TURN_PLAIN>"]]}
@@ -35,6 +36,7 @@ Node.findUnique {"where":{"id":"<PLAIN>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
 Node.findUnique {"where":{"id":"<PLAIN>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<PLAIN>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<PLAIN>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<PLAIN>"}}
 Node.update {"data":{"abstract":null,"content":"<opaque>","data":null,"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<PLAIN>"}}
 COMMIT
@@ -49,6 +51,7 @@ Node.findUnique {"where":{"id":"<ROOT>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
 Node.findUnique {"where":{"id":"<ROOT>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<ROOT>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
 COMMIT
 BEGIN
@@ -61,6 +64,7 @@ Node.findUnique {"where":{"id":"<PLAIN>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
 Node.findUnique {"where":{"id":"<PLAIN>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<PLAIN>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<PLAIN>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<PLAIN>"}}
 COMMIT
 NodeRevision.findMany {"orderBy":{"id":"asc"},"select":{"id":true,"nodeId":true},"take":200,"where":{"OR":[{"memoryId":"<MEMORY>"},{"memoryId":null,"node":{"memoryId":"<MEMORY>"}}]}}

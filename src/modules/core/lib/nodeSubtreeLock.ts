@@ -152,6 +152,11 @@ export interface LockOpts {
    */
   owns?: ProtectedSource;
   /**
+   * #8890: the chat root whose own Channel this caller writes; only that Channel is skipped (see `assertLocWritable`).
+   * A chatbot chat's surface passes it instead of `owns`, which would skip every Channel.
+   */
+  ownsChannelRoot?: string;
+  /**
    * The verb this caller is performing, for the refusal message and — since
    * #1198 — for the REMEDY, which must not name an authoring door that cannot
    * do what was asked. Defaults to each helper's own verb.
@@ -165,7 +170,7 @@ export interface LockOpts {
 }
 
 async function guard(tx: Prisma.TransactionClient, memoryId: string, locs: string[], op: string, opts?: LockOpts) {
-  await assertLocWritable(tx, memoryId, locs, op, opts?.owns);
+  await assertLocWritable(tx, memoryId, locs, op, opts?.owns, opts?.ownsChannelRoot);
 }
 
 export async function lockAncestorsForCreate(

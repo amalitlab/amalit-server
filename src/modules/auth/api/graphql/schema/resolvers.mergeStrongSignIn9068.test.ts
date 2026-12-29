@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { waitForRowLockWaiter } from '../../../../../shared/test/rowLockWaiter.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { orgQueries } from './resolvers.query.org.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
@@ -284,7 +285,8 @@ describe('#9133 (BLIND item 6): outcomes the first suite left open', () => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${p.s.id} FOR UPDATE`;
       await tx.user.update({ where: { id: p.s.id }, data: { googleId: 'g-concurrent' } });
       merge = p.execute().then(() => undefined, (e) => e);
-      await new Promise((r) => setTimeout(r, 400));
+      // Commit only once the merge's backend is blocked on the source row (#9177): a fixed sleep passes without proof when it starts late.
+      await waitForRowLockWaiter(db);
     });
     expect(await merge).toMatchObject(refused);
     await p.nothingMoved();

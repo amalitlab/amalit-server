@@ -111,6 +111,10 @@ it('restoring an actual legacy revision cannot roll back the counter; real conte
     const revision = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: r.id }, orderBy: { revNo: 'asc' } });
     expect(revision.data).toMatchObject({ messageCount: 40 });
     expect((await post(r)).seq).toBe(41);
+    // #8890: the post adopted the chat, and its Channel holds its root against a generic restore.
+    await expect(nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx)).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
+    // A chat no turn has adopted yet has no Channel: there the restore runs, and still cannot roll the counter back.
+    await db.channel.deleteMany({ where: { chatRootNodeId: r.id } });
     await nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx);
     expect((await readChatCounters(db, [await db.node.findUniqueOrThrow({ where: { id: r.id } })])).get(r.id)?.messageCount).toBe(41);
     expect((await post(r)).seq).toBe(42);

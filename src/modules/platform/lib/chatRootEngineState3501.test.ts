@@ -239,6 +239,10 @@ it('7: actual revision restore rewinds title, but myChats and the next turn reta
   const revision = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: root.id }, orderBy: { revNo: 'asc' } });
   await updateChatRootData(db, root, enc(), d => ({ ...d, stageName: 'live-stage' }));
   await reconcile();
+  // #8890: the chat's turn adopted it, and its Channel holds its root against a generic restore.
+  await expect(nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx)).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
+  // A chat no turn has adopted yet has no Channel: there the restore runs, as #3501 pins it.
+  await db.channel.deleteMany({ where: { chatRootNodeId: root.id } });
   await nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx);
   expect((await raw()).data).toMatchObject({ title: 'Before' });
   const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
@@ -365,6 +369,9 @@ it('11: encrypted clone, transfer and memory merge retain their existing typed r
 it.each(['row', 'legacy', 'absent'] as const)('11: collision preserves target %s engine and cascades source without a future source seed', async kind => {
   const { mergeMemoryGraph } = await import('../../core/controller/operations/mergeMemories.js');
   await updateChatRootData(db, root, enc(), d => ({ ...d, stageName: 'source-stage' }));
+  // A source chat no turn has adopted since #8890 (no Channel): its root folds onto the target's as #3501 pins it. An adopted
+  // one is a Channel, and a merge refuses the collision at its address (#8892).
+  await db.channel.deleteMany({ where: { chatRootNodeId: root.id } });
   const own = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
   const target = await db.memory.create({ data: { id: generateId(), organizationId: own.organizationId, name: 'target', urn: `engine3501:collision-${generateId()}`, class: 'knowledge' } });
   const targetData = kind === 'absent' ? { title: 'Target' } : { title: 'Target', conversationName: 'target-conversation', stageName: 'target-stage' };
