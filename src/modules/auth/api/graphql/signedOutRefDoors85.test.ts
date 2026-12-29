@@ -98,6 +98,7 @@ const PINNED_DOORS = [
   'removeOrgMember',
   'reportAccountLoginExpiry',
   'reportContextResetAgentStopped',
+  'reportContextResetCleared',
   'reportContextResetRelaunchFailed',
   'reportContextResetRelaunched',
   'reportExternalTasks',
