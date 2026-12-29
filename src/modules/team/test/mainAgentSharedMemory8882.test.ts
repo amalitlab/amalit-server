@@ -7,7 +7,7 @@
  * by no one else (QAHJ = A). The builder's questions (issuecomment-8112182250): handoffs and shed checkpoints take the
  * same prefix, `Worker.stateNoteUrn` names the note, and a missing shared memory is find-or-created at bind.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addInstallWorker } from '../../platform/test/installWorker.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
 import { usesSharedWorkspace } from '../../platform/lib/workerWorkspace.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
-import { ensureWorkerMemoryForBind, workerPlatformValues, WORKER_MEMORY_UNSET } from '../../platform/api/graphql/schema/resolvers.worker.js';
+import { ensureWorkerMemoryForBind, ensureWorkerWorkspace, workerPlatformValues, WORKER_MEMORY_UNSET } from '../../platform/api/graphql/schema/resolvers.worker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -322,14 +322,13 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     const nodes = () => db.node.count({ where: { memoryId: sharedId } });
     const before = await nodes();
     // The write side: a session that does start, and then ends with a handoff, still writes nothing into the foreign row.
-    const s = await start(ada.id).catch(() => null);
-    if (s) await end(s.id, 'ada handoff').catch(() => null);
+    await expect(start(ada.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_MEMORY_UNAVAILABLE' } });
     expect(await nodes()).toBe(before);
     expect((await row(ada.id)).memoryId).toBeNull();
     expect((await db.memory.findUniqueOrThrow({ where: { id: sharedId } })).organizationId).toBe(other.id);
   });
 
-  it('12b. an uninstall that nulls App.mainAgentId leaves a former main-Agent Worker with its own memory at its next bind', async () => {
+  it('12b. an App whose mainAgentId is null leaves a former main-Agent Worker with its own memory at its next bind', async () => {
     const ada = await cast('Ada');
     await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
     expect(await W.memoryId(await row(ada.id), {}, ctx(adminId))).toBeNull();
@@ -340,15 +339,39 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', (await db.memory.findUniqueOrThrow({ where: { id: own! } })).urn));
   });
 
-  it('21. a soft-deleted shared row is no workspace: reads answer null, and a bind writes no node into it', async () => {
+  it('21. a soft-deleted shared row is no workspace to read; a bind restores that same row and uses it', async () => {
     const ada = await cast('Ada');
     await db.memory.update({ where: { id: sharedId }, data: { deletedAt: new Date() } });
     expect(await W.memoryId(await row(ada.id), {}, ctx(adminId))).toBeNull();
-    const nodes = () => db.node.count({ where: { memoryId: sharedId } });
-    const before = await nodes();
-    await start(ada.id).catch(() => null);
-    expect(await nodes()).toBe(before);
+    // find-or-create restores the tombstoned pairing (the unique key spans soft-deleted rows): no second row, no own memory.
+    const before = await db.memory.count({ where: { appId, sharedMemoryOfAgentId: mainAgentId } });
+    const s = await start(ada.id);
+    expect(await db.memory.count({ where: { appId, sharedMemoryOfAgentId: mainAgentId } })).toBe(before);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: sharedId } })).deletedAt).toBeNull();
     expect((await row(ada.id)).memoryId).toBeNull();
+    expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', sharedUrn));
+  });
+
+  it('21c. a main-Agent Worker whose shared memory cannot be made is refused with the shared-memory wording', async () => {
+    await db.memory.delete({ where: { id: sharedId } });
+    const ada = await cast('Ada');
+    await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
+    await expect(ensureWorkerWorkspace(ctx(adminId), ada.id)).rejects.toMatchObject({
+      message: expect.stringContaining('shared memory'),
+      extensions: { code: 'WORKER_MEMORY_UNAVAILABLE' },
+    });
+  });
+
+  it('21b. a Worker of another Agent whose memory cannot be made is refused with the plain wording, not the shared one', async () => {
+    const bob = await cast('Bob', otherAgentId);
+    await db.worker.update({ where: { id: bob.id }, data: { memoryId: null } });
+    vi.spyOn(db, '$transaction').mockRejectedValue(new Error('boom'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const refused = await start(bob.id).then(() => null, (e) => e);
+    vi.restoreAllMocks();
+    expect(refused?.extensions?.code).toBe('WORKER_MEMORY_UNAVAILABLE');
+    expect(refused.message).not.toContain('shared memory');
+    expect(refused.message).toContain('no working memory');
   });
 
   it('22. a Worker id with `_` reads only its own notes: the prefix is literal, never a pattern', async () => {
@@ -357,8 +380,9 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     });
     const odd = await mk('w_a', 'Odd');
     const lookalike = await mk('wxa', 'Lookalike');
-    for (const w of [odd, lookalike]) {
-      await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${w.id}:handoffs:1`, name: 'h', content: `note of ${w.id}` } });
+    // The lookalike's note is the newer one, so a pattern prefix that reached it would be the one `continuity` picks.
+    for (const [w, n] of [[odd, 1], [lookalike, 9]] as const) {
+      await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${w.id}:handoffs:${n}`, name: 'h', content: `note of ${w.id}` } });
     }
     const c = await W.continuity(await row(odd.id), {}, ctx(adminId));
     expect(c.handoff?.content).toBe('note of w_a');
