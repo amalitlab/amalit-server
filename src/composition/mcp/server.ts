@@ -1,7 +1,6 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
@@ -135,10 +134,8 @@ import {
 // #1012 — durable per-client MCP selections (active App / active memory).
 // Spec 049 Phase 1 — the active-organization ladder (D-2026-09-13-003).
 import { resolveActiveOrg, type ActiveOrgResolution } from '../../modules/auth/lib/auth/activeOrg.js';
-// Spec 049 Phase 2 — the scope tools translate resolver refusals by their code.
 // Spec 049 Phase 3 — the search ladder on MCP.
 import { resolveSearchScope, type SearchScopeResolution } from '../../modules/core/lib/scopes.js';
-// Spec 049 Phase 6 — the register block on amalit_whoami's bound rows.
 import {
   resolveNodeRefForAuth,
   safeEmitEntityUrnV2,
@@ -744,9 +741,6 @@ export function createMcpServerInstance(
     },
     appId: () => auth.appId ?? null,
   });
-
-  /** #3082: the 25 disabled team tools of this file register through `off` (see src/shared/mcp/disabledTools.ts). */
-  const off = offTeamTool(server);
 
   // Per-session state — this server instance is built once per MCP session
   // (see the createMcpServerInstance call sites), so this closure variable is
@@ -1736,7 +1730,7 @@ export function createMcpServerInstance(
 
   registerWhoamiTool(server, { ...selectionBase, getActiveMemoryUrn: () => activeMemoryUrn, scopeCtx }); // #46 slice 1
 
-  // ── Channel-addressed chat (spec 049 Phase 8) ─────────────────────────────────
+  // ── Channel-addressed chat ────────────────────────────────────────────────────
 
   const chatCtx = (): Context => ({
     db,
