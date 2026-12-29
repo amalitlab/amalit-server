@@ -10151,7 +10151,7 @@ model Ticker {
   /// #6311: the moment the event codes or their filters last widened. A subscriber is woken only for events at or after the later of this
   /// and its own subscription, so adding a code to a ticker never replays events the subscriber did not agree to. Null until a ticker names a code.
   eventSince        DateTime? @map("event_since")
-  /// #9339 (cor:agt:080:01, Proposed): with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the
+  /// #9339 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed): with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the
   /// matcher gave to another worker, while that assignment stands and the owner has not acted since. False = every task, as before.
   eventOwnTasksOnly Boolean   @default(false) @map("event_own_tasks_only")
   enabled           Boolean   @default(true)

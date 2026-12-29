@@ -109,12 +109,14 @@ it('createAgentTask by a worker with match now: the event names that worker (the
 it('createAgentTasks by a worker (the ordinary batch, one attempt per task after the commit): each event names the caller', async () => {
   await worker('Second', 'reviewer');
   const made = (await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()] }, callerCtx()))) as Array<{ id: string }>;
+  expect(made).toHaveLength(2);
   for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).toMatchObject({ answeredWorkerId: creator.id });
 });
 
 it('createAgentTasks by a worker with distinctAssignees (matched in one transaction): each event names the caller', async () => {
   await worker('Second', 'reviewer');
   const made = (await asWorker(creator.id, () => M.createAgentTasks({}, { appRef: app.id, tasks: [item(), item()], distinctAssignees: true }, callerCtx()))) as Array<{ id: string }>;
+  expect(made).toHaveLength(2);
   for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).toMatchObject({ answeredWorkerId: creator.id });
 });
 
@@ -122,6 +124,7 @@ it('createAgentTasks by a person, both batch paths: no field', async () => {
   await worker('Second', 'reviewer'); await worker('Third', 'reviewer'); await worker('Fourth', 'reviewer');
   for (const distinctAssignees of [undefined, true]) {
     const made = (await M.createAgentTasks({}, { appRef: app.id, tasks: [item()], distinctAssignees }, callerCtx())) as Array<{ id: string }>;
+    expect(made).toHaveLength(1);
     for (const p of await payloadsOf(made.map((t: { id: string }) => t.id))) expect(p).not.toHaveProperty('answeredWorkerId');
   }
 });
