@@ -9,7 +9,7 @@ import { orgMutations } from '../api/graphql/schema/resolvers.mutation.org.js';
 import type { AuthRequest } from '../lib/auth/authRequest.js';
 import { resolveAppleUser } from './apple.js';
 import { resolveGoogleUser } from './google.js';
-import { provisionEmailUser, provisionGithubUser } from './userProvision.js';
+import { provisionEmailUser, resolveGithubUser } from './userProvision.js';
 
 beforeEach(async () => { await cleanDb(db); });
 
@@ -46,7 +46,7 @@ describe('#8923 who sets the email-verified stamp', () => {
   });
 
   it('a GitHub sign-in and an App-created user do not set it', async () => {
-    const github = await provisionGithubUser(db, { id: 8923, login: 'gh8923', name: null, avatar_url: '' });
+    const github = await resolveGithubUser(db, { id: 8923, login: 'gh8923', name: null, avatar_url: '' });
     const owner = await db.user.create({ data: { handle: 'owner8923' } });
     const app = await db.app.create({ data: { name: 'Stamp fixture', urn: 'app8923-owner:fixture', ownerUserId: owner.id } });
     const appUser = await orgMutations.createAppUser({}, { externalId: 'x-8923', name: 'Fixture' },

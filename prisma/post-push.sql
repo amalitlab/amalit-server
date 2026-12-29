@@ -1371,5 +1371,9 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
 -- amalit-server#8922: registry storage checks. One source, shared verbatim with migration 20261229040000_registry_storage.
 \ir registry-invariants.sql
 
+-- amalit-server#8923: an address change empties the email-verified stamp. One source, shared verbatim with migration
+-- 20261229050000_email_verified_stamp.
+\ir registry-stamp-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

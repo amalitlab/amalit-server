@@ -52,6 +52,9 @@ export async function provisionEmailUser(db: PrismaClient, email: string) {
           update: {},
         });
         await ensureUserPrincipal(tx, u);
+        // #8923 (D-2026-12-25-003): the one writer of the stamp. The person completed a sign-in email this server
+        // mailed to this address; no provider or App sign-in comes here.
+        await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${u.id} AND email = ${email}`;
         return u;
       });
     } catch (err) {
