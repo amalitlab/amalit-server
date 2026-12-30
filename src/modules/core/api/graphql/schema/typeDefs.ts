@@ -10,6 +10,8 @@
  *
  * No backticks inside the text except escaped ones (the file is one template literal).
  */
+import { PAGE_ARGS_TEXT } from '../../../../../shared/api/graphql/schema/typeDefs.js';
+
 export const coreTypeDefs = `#graphql
   enum SyncStatus {
     PENDING
@@ -1740,12 +1742,14 @@ export const coreTypeDefs = `#graphql
     memories: [Memory!]!
     subscriptions: [MemorySubscription!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of memories: exactly the rows memories lists, in its
-    order (name, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is
-    served as 200); offset defaults to 0. Never changes what memories answers.
+    One page of memories: exactly the rows memories lists, in its order (name, then id), with 'total' the length of that
+    whole list. ${PAGE_ARGS_TEXT} Never changes what memories answers.
     """
     memoriesPage(limit: Int, offset: Int): OrganizationMemoriesPage!
-    "#9342: one page of subscriptions, in its order (createdAt, then id); see memoriesPage."
+    """
+    One page of subscriptions: exactly the rows subscriptions lists, in its order (createdAt, then id), with 'total' the
+    length of that whole list. ${PAGE_ARGS_TEXT} Never changes what subscriptions answers.
+    """
     subscriptionsPage(limit: Int, offset: Int): OrganizationSubscriptionsPage!
   }
 
@@ -2000,9 +2004,8 @@ export const coreTypeDefs = `#graphql
     updatedAt: DateTime!
     subscriptions: [MemorySubscription!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of subscriptions: exactly the rows subscriptions
-    lists, in its order (createdAt, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts
-    only, over 200 is served as 200); offset defaults to 0. Never changes what subscriptions answers.
+    One page of subscriptions: exactly the rows subscriptions lists, in its order (createdAt, then id), with 'total' the
+    length of that whole list. ${PAGE_ARGS_TEXT} Never changes what subscriptions answers.
     """
     subscriptionsPage(limit: Int, offset: Int): MemorySubscriptionsPage!
     """
@@ -2017,10 +2020,9 @@ export const coreTypeDefs = `#graphql
     """
     shares: [MemoryShare!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of shares: exactly the rows shares lists, in its order
-    (createdAt, then grantee id), with 'total' the length of that whole list. Only the strict owner gets rows; everyone
-    else gets an empty page with total 0, as shares is empty for them. limit defaults to 20 (0 counts only, over 200 is
-    served as 200); offset defaults to 0. Never changes what shares answers.
+    One page of shares: exactly the rows shares lists, in its order (createdAt, then grantee id), with 'total' the
+    length of that whole list. Only the strict owner gets rows; everyone else gets an empty page with total 0, as shares
+    is empty for them. ${PAGE_ARGS_TEXT} Never changes what shares answers.
     """
     sharesPage(limit: Int, offset: Int): MemorySharesPage!
     """

@@ -10,6 +10,8 @@
  *
  * No backticks inside the text (the file is one template literal).
  */
+import { PAGE_ARGS_TEXT } from '../../../../../shared/api/graphql/schema/typeDefs.js';
+
 export const authTypeDefs = `#graphql
   enum Role {
     OWNER
@@ -446,10 +448,9 @@ export const authTypeDefs = `#graphql
     "The roster, read by a person (a member, or a platform admin). An empty list for an App key and for a caller with no user id."
     members: [OrgMember!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of members: exactly the rows members lists, in its
-    order (createdAt, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is
-    served as 200); offset defaults to 0. Where members is empty (an App key, a caller with no user id, an organization closed
-    to the caller) the page is empty with total 0. Never changes what members answers.
+    One page of members: exactly the rows members lists, in its order (createdAt, then id), with 'total' the length of
+    that whole list. ${PAGE_ARGS_TEXT} Where members is empty (an App key, a caller with no user id, an organization
+    closed to the caller) the page is empty with total 0. Never changes what members answers.
     """
     membersPage(limit: Int, offset: Int): OrganizationMembersPage!
     createdAt: DateTime!
