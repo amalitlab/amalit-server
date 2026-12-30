@@ -166,7 +166,7 @@ describe('with nothing filling the slots (a composition without the modules abov
     expect(() => assertRequiredNeedsFilled()).toThrow(NeedsUnfilledError);
   });
 
-  // amalit-server#8921: no erasure asks it until S2b (#8923), so only the start check can miss its filler.
+  // amalit-server#8921: not in SLOTS above, whose cases wrap fillers that leave something to run after the commit.
   it('does not start without the registry rows filler either', () => {
     restore = authNeeds.clearForTests();
     expect(unfilledRequiredNeeds()).toContain('auth.erasePersonRegistryRows');

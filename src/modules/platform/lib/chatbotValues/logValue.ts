@@ -8,14 +8,22 @@
  * that breaks the format throws {@link LogValueMalformed}, whose message names no key and no value.
  */
 
+import { GraphQLError } from 'graphql';
+
 export type LogEntry = { seq: number; at: string; value: unknown };
 export type LogValue = { entries: LogEntry[] };
 
 const ISO_UTC_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-export class LogValueMalformed extends Error {
+/**
+ * A stored log value that breaks the format: stored data a write door should never have let in. Coded
+ * `CHATBOT_LOG_MALFORMED` (#9545); the message and the extensions name the broken rule only, never a key, a value or
+ * a row id. The account merge reads every log before its first write and turns this into its own refusal
+ * (`MERGE_CHATBOT_LOG_MALFORMED`, store.ts).
+ */
+export class LogValueMalformed extends GraphQLError {
   constructor(readonly reason: string) {
-    super(`A stored chatbot log value is malformed (${reason}).`);
+    super(`A stored chatbot log value is malformed (${reason}).`, { extensions: { code: 'CHATBOT_LOG_MALFORMED' } });
     this.name = 'LogValueMalformed';
   }
 }
