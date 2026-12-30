@@ -1,0 +1,85 @@
+/**
+ * amalit-server#8923 (S2b): `users.email_code_verified_at` is set only when a person completes a sign-in email this
+ * server mailed (D-2026-12-25-003), and emptied when the address changes.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { orgMutations } from '../api/graphql/schema/resolvers.mutation.org.js';
+import type { AuthRequest } from '../lib/auth/authRequest.js';
+import { resolveAppleUser } from './apple.js';
+import { resolveGoogleUser } from './google.js';
+import { provisionEmailUser, resolveGithubUser } from './userProvision.js';
+
+beforeEach(async () => { await cleanDb(db); });
+
+const stampOf = async (id: string) =>
+  (await db.user.findUniqueOrThrow({ where: { id }, select: { emailCodeVerifiedAt: true } })).emailCodeVerifiedAt;
+const OLD = new Date('2020-01-01T00:00:00.000Z');
+const stamped = (handle: string, email: string) =>
+  db.user.create({ data: { handle, email, emailCodeVerifiedAt: OLD } });
+
+describe('#8923 who sets the email-verified stamp', () => {
+  it('a completed email sign-in stamps a new user', async () => {
+    const user = await provisionEmailUser(db, 'new8923@example.test');
+    const [{ age }] = await db.$queryRaw<Array<{ age: number }>>`
+      SELECT EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'UTC') - email_code_verified_at))::float8 AS age FROM users WHERE id = ${user.id}`;
+    expect(age).toBeGreaterThanOrEqual(0);
+    expect(age).toBeLessThan(60);
+  });
+
+  it('refreshes the stamp of an existing user', async () => {
+    const existing = await stamped('old8923', 'old8923@example.test');
+    await provisionEmailUser(db, 'old8923@example.test');
+    expect((await stampOf(existing.id))!.getTime()).toBeGreaterThan(OLD.getTime());
+  });
+
+  it('Google and Apple sign-ins never set it', async () => {
+    const google = await resolveGoogleUser({
+      sub: 'g-8923', email: 'g8923@example.test', emailVerified: true, name: 'G', picture: null, authTime: null,
+    });
+    const apple = await resolveAppleUser({ sub: 'a-8923', email: 'a8923@example.test', emailVerified: true, isPrivateEmail: false }, 'A');
+    expect(google.email).toBe('g8923@example.test');
+    expect(apple.email).toBe('a8923@example.test');
+    expect(await stampOf(google.id)).toBeNull();
+    expect(await stampOf(apple.id)).toBeNull();
+  });
+
+  it('a GitHub sign-in and an App-created user do not set it', async () => {
+    const github = await resolveGithubUser(db, { id: 8923, login: 'gh8923', name: null, avatar_url: '' });
+    const owner = await db.user.create({ data: { handle: 'owner8923' } });
+    const app = await db.app.create({ data: { name: 'Stamp fixture', urn: 'app8923-owner:fixture', ownerUserId: owner.id } });
+    const appUser = await orgMutations.createAppUser({}, { externalId: 'x-8923', name: 'Fixture' },
+      { workerCredential: null, db, appId: app.id, roles: [] } as unknown as AuthRequest);
+    expect(await stampOf(github.id)).toBeNull();
+    expect(await stampOf(appUser.id)).toBeNull();
+  });
+
+  it('existing rows start empty', async () => {
+    await db.$executeRaw`INSERT INTO users (id, handle, email, updated_at) VALUES ('u8923raw', 'raw8923', 'raw8923@example.test', now())`;
+    expect(await stampOf('u8923raw')).toBeNull();
+  });
+});
+
+describe('#8923 an address change empties the stamp', () => {
+  it('the stamp is emptied when the address changes, by any statement', async () => {
+    const [changed, removed] = [await stamped('c8923', 'c8923@example.test'), await stamped('r8923', 'r8923@example.test')];
+    await db.$executeRaw`UPDATE users SET email = 'other8923@example.test' WHERE id = ${changed.id}`;
+    await db.$executeRaw`UPDATE users SET email = NULL WHERE id = ${removed.id}`;
+    expect(await stampOf(changed.id)).toBeNull();
+    expect(await stampOf(removed.id)).toBeNull();
+  });
+
+  it('setting the same address again keeps the stamp', async () => {
+    const user = await stamped('s8923', 's8923@example.test');
+    await db.$executeRaw`UPDATE users SET email = 's8923@example.test' WHERE id = ${user.id}`;
+    expect(await stampOf(user.id)).toEqual(OLD);
+  });
+
+  it('a statement that changes the address and sets a new stamp keeps the new stamp', async () => {
+    const user = await stamped('n8923', 'n8923@example.test');
+    const next = new Date('2021-02-03T04:05:06.000Z');
+    await db.user.update({ where: { id: user.id }, data: { email: 'n2-8923@example.test', emailCodeVerifiedAt: next } });
+    expect(await stampOf(user.id)).toEqual(next);
+  });
+});

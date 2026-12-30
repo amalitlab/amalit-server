@@ -3438,6 +3438,9 @@ function closeBareTextareaAtEnd(text: string): string {
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
+ * #9542 — applied once, to the text above the closing rule; it is not idempotent. A second pass on its own output can append another closing
+ * line when the body holds a fence opened in a list item (13 of 300,000 generated bodies). Both callers in `render.ts` run it once and store
+ * nothing it returns; a caller that stores or re-reads the output reopens #9542.
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.

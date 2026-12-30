@@ -10,7 +10,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES, sourceAgentOf } from './appMemberSplitExecutor.js';
 import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
@@ -701,4 +701,16 @@ describe('#9356 a refused table lock names its holders',()=>{
   expect(err.message).toContain('LOCK TABLE org_members');
   expect(err.cause).toBeDefined();
  },30_000);
+});
+
+// #9565: the split's "a source home always has an Agent" assumption (the source query selects userMemoryOfAgentId not null, and
+// chk_memory_personal_agent_id requires it on an App-scoped personal or private memory) is asserted where the Agent is read, so it
+// cannot go stale: a null Agent is a loud error naming the memory, never a conflict judged against null or a stamp of null.
+describe('#9565 a source home with no Agent is refused loudly',()=>{
+ it('returns the source home\'s Agent',()=>{
+  expect(sourceAgentOf({id:'mem-1',userMemoryOfAgentId:'agent-1'})).toBe('agent-1');
+ });
+ it.each([null,undefined,''])('throws SPLIT_SOURCE_AGENT_MISSING, naming the memory, for %j',(missing)=>{
+  expect(()=>sourceAgentOf({id:'mem-1',userMemoryOfAgentId:missing as never})).toThrow(/SPLIT_SOURCE_AGENT_MISSING.*mem-1/);
+ });
 });

@@ -43,8 +43,17 @@ const keyCtx = (keyId: string, appId = app.id): Context => ({ workerCredential: 
 
 const join = (input: Record<string, unknown>, c: Context = ctx(manager.id)) =>
   M.joinAgentTeamHost({}, { input: { appRef: app.id, ...input } }, c);
-const update = (input: Record<string, unknown>, c: Context = ctx(manager.id)) =>
-  M.updateAgentTeamHost({}, { input: { appRef: app.id, ...input } }, c);
+/**
+ * An update, then a 5 ms gap (#9531): `updatedEvents()` orders by `createdAt`, so no two updates may share a millisecond, or the
+ * order falls back to the random id and the positional reads below flake.
+ */
+const update = async (input: Record<string, unknown>, c: Context = ctx(manager.id)) => {
+  try {
+    return await M.updateAgentTeamHost({}, { input: { appRef: app.id, ...input } }, c);
+  } finally {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
 const remove = (input: Record<string, unknown>, c: Context = ctx(manager.id)) =>
   M.removeAgentTeamHost({}, { input: { appRef: app.id, ...input } }, c);
 const host = (hostId: string, c: Context) => Q.agentTeamHost({}, { appRef: app.id, hostId }, c);
