@@ -26,15 +26,14 @@ let holder: Client;
 
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'], workerCredential: null }) as Context;
 
-/** Waits until some backend is blocked on a lock behind the holder; fails loudly when none shows (the write did not wait). */
+/** Waits until a backend is blocked by the holder's own pid; fails loudly when none shows (the write did not wait on the erasure). */
 async function expectWaiter(write: Promise<unknown>): Promise<void> {
+  const { rows: [me] } = await holder.query('SELECT pg_backend_pid() AS pid');
   const probe = new Client({ connectionString: process.env.DATABASE_URL });
   await probe.connect();
   try {
     for (let i = 0; i < 100; i++) {
-      const { rows } = await probe.query(
-        `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid() AND datname = current_database()`,
-      );
+      const { rows } = await probe.query('SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))', [me.pid]);
       if (rows.length) return;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -58,7 +57,7 @@ async function eraseAndCommit(userId: string): Promise<void> {
 const namingTarget = async () =>
   db.channelMember.count({ where: { OR: [{ addedBy: target.id }, { removedBy: target.id }, { pausedBy: target.id }] } });
 
-async function racing(write: () => Promise<unknown>): Promise<void> {
+async function racing(write: () => Promise<unknown>, expected = 'UNAUTHENTICATED'): Promise<void> {
   await holder.query('BEGIN');
   await holder.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [target.id]);
   const pending = write();
@@ -66,7 +65,7 @@ async function racing(write: () => Promise<unknown>): Promise<void> {
   await expectWaiter(pending);
   await eraseAndCommit(target.id);
   const outcome = await settled;
-  expect(outcome).toMatchObject({ extensions: { code: expect.stringMatching(/UNAUTHENTICATED|USER_NOT_FOUND/) } });
+  expect(outcome).toMatchObject({ extensions: { code: expected } });
   expect(await namingTarget()).toBe(0);
 }
 
@@ -93,7 +92,7 @@ afterEach(async () => {
   await holder.end();
 });
 
-describe('#9473 a membership write stamps no id that an erasure in flight has swept', () => {
+describe('#9473 a membership write stamps no id that an erasure in flight has swept', { timeout: 30_000 }, () => {
   it('joinChannel: the joiner is erased first, the join is refused', () =>
     racing(() => M.joinChannel({}, { channelRef: pc.id }, ctx(target.id))));
 
@@ -101,7 +100,7 @@ describe('#9473 a membership write stamps no id that an erasure in flight has sw
     racing(() => M.addChannelMember({}, { channelRef: pc.id, userRef: other.id }, ctx(target.id))));
 
   it('addChannelMember: the added person is erased first, USER_NOT_FOUND', () =>
-    racing(() => M.addChannelMember({}, { channelRef: pc.id, userRef: target.id }, ctx(owner.id))));
+    racing(() => M.addChannelMember({}, { channelRef: pc.id, userRef: target.id }, ctx(owner.id)), 'USER_NOT_FOUND'));
 
   it('updateChannelMember (pause): the pauser is erased first, no paused_by keeps their id', async () => {
     const m = await M.addChannelMember({}, { channelRef: pc.id, userRef: other.id }, ctx(owner.id));
