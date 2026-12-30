@@ -151,7 +151,12 @@ describe('#7241 item 1: what stays as authored', () => {
     }
   });
   it('leaves a body with no such shape as it was', () => {
-    for (const body of ['plain', '- a\n\n  ```\n\nx\n  ```', '```\n\nx\n```', 'x\n\n\n']) expect(neutraliseBodyEnd(body)).toBe(body);
+    for (const body of ['plain', '```\n\nx\n```', 'x\n\n\n']) expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #9514: this body is no #6204 shape and gets no escape, but its last run opens a top-level fence (the item and its fence ended at `x`) that
+  // swallowed the anchor in all three readers; it is now closed by the same run.
+  it('closes the top-level fence after an item\'s fence (#9514)', () => {
+    expect(neutraliseBodyEnd('- a\n\n  ```\n\nx\n  ```')).toBe('- a\n\n  ```\n\nx\n  ```\n```');
   });
 });
 
