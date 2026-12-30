@@ -122,7 +122,7 @@ async function lockName(tx: Prisma.TransactionClient, place: ChatbotValuePlace, 
  * The note of the item a list is talking about, kept with the chat (item 7): `channel.active_<key>` for a channel list, as
  * the spec names it. A person's list keeps it as that person's own note, with the list's share setting, so one person's turn
  * never moves another's (BLIND F7 on #9482); an App or task list keeps it under `active-app_<key>` or `active-task_<key>`,
- * which no field key can spell (a key starts with a letter or digit), so `app.items` and `channel.items` never share one.
+ * which no field key can spell (`isValueKey` reserves `active-`), so `app.items` and `channel.items` never share one.
  * Null when the note's key would break the key rules: then the item must be named.
  */
 function activeNoteOf(write: Pick<ChatbotValueTurnWrite, 'place' | 'key' | 'chat'>): { place: ChatbotValuePlace; key: string } | null {

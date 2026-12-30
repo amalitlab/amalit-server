@@ -6,7 +6,7 @@
  * Acceptance pins of the issue body: 1, 3 (write side), 4, 5, 6, 7, 8, 9, 10, 19, 20, 21, 22 (the people-in-the-chat set,
  * with Victor's three cases) and 24(c). The read side (A3) is not here: until A3 no template reads these rows.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -540,6 +540,37 @@ describe('#6332 A2 the BLIND fixes on #9482 (bf7f28aa)', () => {
     expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
   });
 
+  it('F2 (delta): a value holding a NUL character is NOT_STORED before any write; the rest and the message commit', async () => {
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { 'channel.topic': 'a\u0000b', 'app.plan': { nested: ['ok', 'x\u0000'] }, 'industry': 'rail', 'channel.notes': 'literal \\u0000 text' });
+    expect(reasons(out.unsavedValues)).toEqual({ 'channel.topic': 'NOT_STORED', 'app.plan': 'NOT_STORED' });
+    expect((await rows()).map(r => r.key).sort()).toEqual(['industry', 'notes']);
+    expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
+  });
+
+  // SECURITY P2 on #9482 (Riana): a write the database itself refuses. The value's savepoint is rolled back (or the
+  // message insert would fail on an aborted transaction), and the log line carries the code, never the value.
+  it('F2: a row the database refuses is NOT_STORED; the rest and the message commit; the log never holds the value', async () => {
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION refuse_boom_6332() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.value::text LIKE '%BOOM-SECRET%' THEN RAISE EXCEPTION 'refused' USING ERRCODE = '23514'; END IF; RETURN NEW; END $$`);
+    await db.$executeRawUnsafe('CREATE TRIGGER refuse_boom_6332 BEFORE INSERT OR UPDATE ON chatbot_values FOR EACH ROW EXECUTE FUNCTION refuse_boom_6332()');
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      const chat = await start(ana.id);
+      const out = await turn(ana.id, chat.chatId, { 'channel.topic': 'BOOM-SECRET', industry: 'rail' });
+      expect(reasons(out.unsavedValues)).toEqual({ 'channel.topic': 'NOT_STORED' });
+      expect((await rows()).map(r => [r.key, r.value])).toEqual([['industry', 'rail']]);
+      expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
+      const logged = warn.mock.calls.map(c => c.map(String).join(' '));
+      expect(logged.some(l => l.includes('chatbot_value.not_stored'))).toBe(true);
+      expect(logged.join('\n')).not.toContain('BOOM-SECRET');
+    } finally {
+      warn.mockRestore();
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_boom_6332 ON chatbot_values');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS refuse_boom_6332()');
+    }
+  });
+
   it('F5: the record lists at most 100 names and says how many more were left out', async () => {
     const chat = await start(ana.id);
     const data = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`channel.undeclared${i}`, i]));
@@ -559,6 +590,21 @@ describe('#6332 A2 the BLIND fixes on #9482 (bf7f28aa)', () => {
     expect((await rows()).filter(r => r.shape === 'LIST_ITEM').map(r => [r.scope, r.itemKey, r.value])).toEqual([
       ['APP', 'app-one', 'App one, again'],
       ['CHANNEL', 'chat-one', 'Chat one, again'],
+    ]);
+  });
+
+  // LOCAL P3 on #9482 (George): without the `active-` spelling, an App list `items` and a channel list `app_items` would
+  // share one note (`active_app_items`).
+  it('F7: an App list items and a channel list app_items keep separate notes', async () => {
+    await declare([{ field: 'app.items', store: 'list' }, { field: 'channel.app_items', store: 'list' }]);
+    const chat = await start(ana.id);
+    await turn(ana.id, chat.chatId, { 'app.items': { item: 'new', value: 'App one' } });
+    await turn(ana.id, chat.chatId, { 'channel.app_items': { item: 'new', value: 'Chat one' } });
+    const out = await turn(ana.id, chat.chatId, { 'app.items': 'App one, again', 'channel.app_items': 'Chat one, again' });
+    expect(out.unsavedValues).toEqual([]);
+    expect((await rows()).filter(r => r.shape === 'LIST_ITEM').map(r => [r.key, r.itemKey, r.value])).toEqual([
+      ['app_items', 'chat-one', 'Chat one, again'],
+      ['items', 'app-one', 'App one, again'],
     ]);
   });
 

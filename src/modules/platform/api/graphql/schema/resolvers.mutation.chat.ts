@@ -182,18 +182,27 @@ async function turnFieldsOfChat(
   chatNode: { id: string; memoryId: string },
   chatData: Record<string, unknown>,
 ): Promise<{ fields: TurnFields; agentId: string | null }> {
+  // Its own savepoint (BLIND delta N1 on #9482): a read refused here is undone alone, so the message's transaction can go on.
+  await tx.$executeRaw`SAVEPOINT turn_fields`;
   try {
     const memory = await tx.memory.findUnique({ where: { id: chatNode.memoryId } });
     const agent = memory ? (await resolveChatHomeAgent(tx, memory, ctx, chatNode.id)).agent as { id?: string; systemMemoryId?: string | null } | null : null;
-    if (!agent?.systemMemoryId) return { fields: new Map(), agentId: agent?.id ?? null };
+    if (!agent?.systemMemoryId) {
+      await tx.$executeRaw`RELEASE SAVEPOINT turn_fields`;
+      return { fields: new Map(), agentId: agent?.id ?? null };
+    }
     const script = await loadChatScript(tx, agent.systemMemoryId, (chatData.startedWithRevision as string | null) ?? null);
     const conv = typeof chatData.conversationName === 'string' ? chatData.conversationName : null;
     const stage = await script.node(`conversations:${conv}:${chatData.stageName as string}`);
     const stageData = (stage?.data as Record<string, unknown> | undefined) ?? {};
-    return { fields: await resolveTurnFields(script, conv, stageData), agentId: agent.id ?? null };
+    const fields = await resolveTurnFields(script, conv, stageData);
+    await tx.$executeRaw`RELEASE SAVEPOINT turn_fields`;
+    return { fields, agentId: agent.id ?? null };
   } catch (e) {
-    if (e instanceof GraphQLError) return { fields: new Map(), agentId: null };
-    throw e;
+    if (!(e instanceof GraphQLError)) throw e;
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT turn_fields`;
+    await tx.$executeRaw`RELEASE SAVEPOINT turn_fields`;
+    return { fields: new Map(), agentId: null };
   }
 }
 

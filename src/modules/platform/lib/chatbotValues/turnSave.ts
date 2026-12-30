@@ -47,17 +47,34 @@ const isUnsavedReason = (reason: string): reason is UnsavedReason => (UNSAVED_RE
 
 /**
  * A write the store could not make, which the turn reports as `NOT_STORED` and goes on (BLIND F2 on #9482): a stored log
- * that fails its shape check, or the database refusing the row (a constraint, a deadlock, a serialization failure). Any
+ * that fails its shape check, or the database refusing the row (invalid data, a constraint, a deadlock, a serialization failure). Any
  * other error is a fault and fails the turn.
  */
+/** Data exceptions, integrity violations, and transaction rollbacks (deadlock, serialization). */
+const REFUSED_SQLSTATE = /^(22|23|40)/;
+
 function storeRefusalCode(e: unknown): string | null {
   if (e instanceof LogValueShapeError) return 'LOG_SHAPE';
   if (e instanceof PrismaRuntime.PrismaClientKnownRequestError) {
     if (['P2002', 'P2003', 'P2004', 'P2034'].includes(e.code)) return e.code;
     const pg = (e.meta as { code?: unknown } | undefined)?.code;
-    if (e.code === 'P2010' && typeof pg === 'string' && /^(23|40)/.test(pg)) return pg;
+    if (e.code === 'P2010' && typeof pg === 'string' && REFUSED_SQLSTATE.test(pg)) return pg;
+  }
+  // A model write the database refuses (a constraint, a trigger, invalid data) reaches here unknown, with the SQLSTATE in
+  // its text only (SECURITY P2 on #9482: a check violation came back as this).
+  if (e instanceof PrismaRuntime.PrismaClientUnknownRequestError) {
+    const pg = /PostgresError \{ code: "([0-9A-Z]{5})"/.exec(e.message)?.[1];
+    if (pg && REFUSED_SQLSTATE.test(pg)) return pg;
   }
   return null;
+}
+
+/** Whether a JSON value holds the NUL character in a string or a key. */
+export function holdsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\u0000');
+  if (Array.isArray(value)) return value.some(holdsNul);
+  if (value !== null && typeof value === 'object') return Object.entries(value).some(([k, v]) => k.includes('\u0000') || holdsNul(v));
+  return false;
 }
 
 export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSaveInput): Promise<{ saved: number; unsaved: UnsavedValue[] }> {
@@ -96,6 +113,9 @@ export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSa
       }
     }
     if (valueBytes(answer.value) > CHATBOT_VALUE_LIMITS.valueBytes) { refuse('OVER_LIMIT'); continue; }
+    // PostgreSQL's jsonb holds no NUL character, so a value with one could only be refused by the database (BLIND delta
+    // on #9482, F2): it is not saved, and said so, before any write.
+    if (holdsNul(answer.value)) { refuse('NOT_STORED'); continue; }
     if (writes.length >= CHATBOT_VALUE_LIMITS.valuesPerTurn) { refuse('OVER_LIMIT'); continue; }
     if (answer.item !== null && answer.item !== 'new' && !isItemKey(answer.item)) { refuse('INVENTED_ITEM_KEY'); continue; }
 
@@ -135,6 +155,7 @@ export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSa
       const code = storeRefusalCode(e);
       if (code === null) throw e;
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT chatbot_value`;
+      await tx.$executeRaw`RELEASE SAVEPOINT chatbot_value`;
       // The code only: an error's message can carry the value.
       console.warn(JSON.stringify({ event: 'chatbot_value.not_stored', code }));
       refuse('NOT_STORED');

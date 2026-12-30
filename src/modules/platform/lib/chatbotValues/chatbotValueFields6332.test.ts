@@ -40,6 +40,9 @@ describe('#6332 A2 the words of a field name', () => {
     [`${urnPrefix('appvalue').toUpperCase()}org:app:plan`, 'UNKNOWN_WORD'],
     // There is no `app.user.x`.
     ['app.user.age', 'UNKNOWN_WORD'],
+    // `active-` starts only the platform's notes (BLIND delta N2 on #9482).
+    ['channel.active-app_items', 'BAD_KEY'],
+    ['Active-x', 'BAD_KEY'],
     ['user.diet.kind', 'BAD_KEY'],
     ['app.user', 'BAD_KEY'],
     ['channel.USER', 'BAD_KEY'],

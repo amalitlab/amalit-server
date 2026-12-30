@@ -52,8 +52,12 @@ export interface TurnField extends FieldWords {
 /** The key rule of `chk_chatbot_value_key` (cor:urn:010:01 slug, no dot, at most 64). */
 const KEY = /^[A-Za-z0-9]([A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$/;
 
+/**
+ * A field's key. `active-` starts only the platform's notes of an App or task list's item being talked about (`store.ts`,
+ * `activeNoteOf`), so no field can spell one (BLIND delta N2 on #9482).
+ */
 export function isValueKey(key: string): boolean {
-  return KEY.test(key) && key.toLowerCase() !== 'user';
+  return KEY.test(key) && key.toLowerCase() !== 'user' && !key.toLowerCase().startsWith('active-');
 }
 
 export function isItemKey(key: string): boolean {
