@@ -9,10 +9,14 @@ Any failure is silence with exit 0.
 
 - Source and tests: this directory. The reminder points the worker at the shed procedure, task
   `base-agent-system:tasks:reset-my-context` (installed as the skill `hadron-reset-context`). The policy numbers are set in
-  this script (`THRESHOLDS`), not in that task, whose own guide figures differ; they were taken from the team shed policy r16,
-  whose task no longer exists, except GLM, which deliberately departs from r16's 100k (next point): Opus 150k, Sonnet 100k, GLM 50k reclaimable;
-  reclaimable = occupied context minus a fixed 67k floor. After the first fire the reminder escalates once: Opus and Sonnet
-  after 50k more, GLM after 20k more.
+  this script (`THRESHOLDS`, whose comment names the source of each), not in that task: Opus 150k, Sonnet 100k, GLM 50k
+  (next point), Fable 100k and Haiku 100k (#9476) reclaimable; reclaimable = occupied context minus a fixed 67k floor. After
+  the first fire the reminder escalates once: GLM after 20k more, every other family after 50k more. Any other model is silent.
+- **Fable and Haiku** (#9476): 100k is Holger's 2026-10-28 figure for "other models" in the shed task; a higher number needs his
+  word first. Both run a 1M window that no launcher here caps. Fable auto-compacts at about 367k occupied (22 compactions on
+  orca1, 2026-12-10 to 2026-12-28: `preTokens` min 366,899, median 369,685), far above its fire (167k) and escalation (217k).
+  Haiku has no compaction on record (467 transcripts); the largest Haiku context seen without one is 228,655, above its
+  escalation. When one is measured, re-check both numbers against it (the test holds both figures).
 - **Why GLM differs** (#4518, 2026-11-19): Claude Code auto-compacts a GLM session at about 167k occupied (92 auto compactions
   measured in `~/.claude-zai` transcripts: `preTokens` min 165k, median 167k; the `claude-glm` 200k window minus its buffer). The
   team policy's 100k GLM threshold is 67k + 100k = 167k occupied, the same point, so the compaction always shed the worker first
@@ -55,3 +59,7 @@ Any failure is silence with exit 0.
   `projects` directory (a wrong `CLAUDE_CONFIG_DIR` shows here); `realpath-file` is any resolve failure other than missing. The path
   rules themselves are unchanged. A wrong config directory is fixed in the hook's environment at installation, never by taking the
   root from the transcript path.
+- **Which model skipped** (#9476). `skip: unknown-model` carries `family=<f>`: `claude-<1 to 12 lowercase letters>` when the
+  model matches `^claude-[a-z]{1,12}-[0-9]`, `gpt`, `kimi`, `gemini` or `glm` when the model is that name or starts with it and
+  `-`, and `other` for everything else (a missing model included). This is the one place the log carries anything derived from
+  the transcript; nothing else of the model string is written.

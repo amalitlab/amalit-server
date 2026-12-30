@@ -999,7 +999,7 @@ describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', 
     write(b, [asst(occ(100_000), { model })]);
     const out = call(b);
     expect(out).not.toBeNull();
-    expect(JSON.parse(out as string).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(33, 100));
+    expect(JSON.parse(out as string).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(100, 100));
   });
 
   it.each([[FABLE], [HAIKU]])('%s escalates once at +50k (the default step), then never again', (model) => {

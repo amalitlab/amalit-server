@@ -18,6 +18,8 @@ export const STOP_REMINDER_TEXT: (reclaimableK: number, thresholdK: number) => s
 export const REMINDER_TEXT: (reclaimableK: number, thresholdK: number) => string;
 export function thresholdFor(model: unknown): number | null;
 export function escalationFor(model: unknown): number;
+export const OTHER_FAMILIES: ReadonlyArray<string>;
+export function modelFamily(model: unknown): string;
 export interface Arm {
   fires: number;
   atReclaimable: number | null;
