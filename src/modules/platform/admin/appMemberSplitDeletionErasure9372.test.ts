@@ -4,7 +4,11 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { collectPersonMemoryAssetKeys, erasePersonMemories } from '../../core/controller/operations/erasePersonMemories.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+
+// #9356 / #9465: every apply here reports the lock holders on a failure; see withSplitRefusalReport.
+const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
 // #9372 (follow-ups to #9371 / #9350). Item 1: a node deleted or undeleted between the preview and the apply changes the
 // row set the proof hash covers, so the apply answers STALE_SPLIT_PROOF. Item 2: erasing a person reaches the memory the split
@@ -152,9 +156,10 @@ describe('#9419 items 2 and 3: the erasure takes a memory the person owns as ten
     expect(await db.asset.count({ where: { id: asset.id } })).toBe(0);
   });
 
-  it('item 2: another person\'s personal memory that carries this person\'s ownerUserId stays, with its nodes and file, and its file key is not collected', async () => {
+  // #9458: the private class too, so narrowing foreignStrictOwner to 'personal' (mutant M5) fails in either function.
+  it.each(['personal', 'private'] as const)('item 2: another person\'s %s memory that carries this person\'s ownerUserId stays, with its nodes and file, and its file key is not collected', async (cls) => {
     const other = await user();
-    const theirs = (await db.memory.create({ data: { name: 'theirs', urn: `t-${generateId()}:theirs`, class: 'personal', userId: other, ownerUserId: owner, createdBy: other, deletedAt: new Date() } })).id;
+    const theirs = (await db.memory.create({ data: { name: 'theirs', urn: `t-${generateId()}:theirs`, class: cls, userId: other, ownerUserId: owner, createdBy: other, deletedAt: new Date() } })).id;
     await db.node.create({ data: { memoryId: theirs, loc: 'n', name: 'n', content: 'x', createdBy: other } });
     const asset = await file(theirs, other);
     // Premise: the ownerUserId clause matches it, so only the foreignStrictOwner exclusion keeps it.

@@ -13,7 +13,6 @@ import { applyMemberSplitGroup as applySplitRaw, previewMemberSplitGroup, SPLIT_
 // #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
 const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
-
 let owner: string, source: string, a: string, b: string, root: string;
 let proofs: any[];
 /** One legacy home: a chat root with `chatNodes` messages below it (App b) and one ordinary note (App a). */

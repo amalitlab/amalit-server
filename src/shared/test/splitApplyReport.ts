@@ -29,7 +29,8 @@ export function withSplitRefusalReport<D extends Reader, A extends unknown[], R>
         }
         holders = JSON.stringify(rows, null, 1) + (truncated ? '\n(truncated)' : '');
       } catch (captureErr) { holders = `(capture failed: ${String((captureErr as Error)?.message ?? captureErr)})`; }
-      throw Object.assign(new Error(`${e.message}\nlock holders on ${tables.join(', ')} at the refusal (#9356):\n${holders}`, { cause: e }), { ...e });
+      const { message: _m, cause: _c, stack: _s, ...own } = { ...e }; // #9465: never let an own `message`/`cause`/`stack` field replace the wrapped ones
+      throw Object.assign(new Error(`${e.message}\nlock holders on ${tables.join(', ')} at the refusal (#9356):\n${holders}`, { cause: e }), own);
     }
     if (!isPrismaError(e)) throw e;
     throw Object.assign(new Error(`${e.message}\nprisma code=${e.code} meta=${JSON.stringify(e.meta)} cause=${String(e.cause)}`, { cause: e }), { code: e.code, meta: e.meta });

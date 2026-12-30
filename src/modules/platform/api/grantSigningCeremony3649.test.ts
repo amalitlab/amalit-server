@@ -17,6 +17,7 @@ import { createServer } from '../../../composition/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph, createDbPersonalMemory } from '../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../shared/test/expiryWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
@@ -172,11 +173,6 @@ async function waitPastExpiry(grantId: string): Promise<void> {
   }
   throw new Error('the grant never expired');
 }
-/**
- * The own budget of a test that waits out a 4 s DB-clock expiry (#9229): the 4 s is the setup margin the wait note above
- * protects, so it stays, and the 5 s default would leave the work either side of the wait only about 1 s.
- */
-const EXPIRY_WAIT_BUDGET_MS = 15_000;
 const unconsumedGrantSign = (userId: string) => db.$queryRawUnsafe<Array<{ n: bigint }>>(
   `SELECT count(*) AS n FROM passkey_ceremonies WHERE purpose = 'GRANT_SIGN' AND user_id = $1 AND consumed_at IS NULL`, userId).then((r) => Number(r[0].n));
 
@@ -627,7 +623,7 @@ describe('refusals at completion are judged before any write', () => {
   it('a grant past its expiry can no longer be signed (ruling 0255 item 16): judged on the clock, terms unchanged', async () => {
     const id = generateId();
     await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, expires_at, created_at, updated_at)
-      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '4 seconds',
+      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '${EXPIRY_MARGIN_SECONDS} seconds',
               (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`,
     id, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
     const req = await openRequest(id);
@@ -643,7 +639,7 @@ describe('refusals at completion are judged before any write', () => {
   it('Anne P2 (#3805): a grant that expires while the completion waits on the credential lock is EXPIRED, judged after the last lock', async () => {
     const id = generateId();
     await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, expires_at, created_at, updated_at)
-      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '4 seconds',
+      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '${EXPIRY_MARGIN_SECONDS} seconds',
               (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`,
     id, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
     const req = await openRequest(id);
