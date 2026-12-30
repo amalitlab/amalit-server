@@ -131,7 +131,11 @@ describe('#9604: a refusal of a person\'s own act names a route that works', () 
 
   it('a run as the holder says the same', async () => {
     const own = { db, userId: holder, roles: [], appId, sessionId: a.sessionId, workerCredential: { id: a.credentialId, sessionId: a.sessionId, workerId: a.workerId } } as unknown as Context;
-    await expect(M.runTask({}, { nodeRef: generateId(), appRef: appId, runAsSelf: true }, own)).rejects.toThrow(/outside a worker worktree.*login session/);
+    const person = { db, userId: holder, roles: ['READER'] } as unknown as Context;
+    const memory = await M.createMemory(null, { orgRef: orgId, name: `m-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person);
+    const node = await db.node.create({ data: { memoryId: memory.id, loc: 'tasks:t', name: 't', content: 'do it', isRunnable: true } });
+    await expect(M.runTask({}, { nodeRef: node.id, appRef: appId, runAsSelf: true }, own)).rejects.toThrow(/may not start a run as its holder\. A person does this with their own credential\..*outside a worker worktree.*login session/);
+    expect(await db.appRun.count()).toBe(0);
   });
 
   it('the named route works: the person\'s own token with no session mints, and the credential minted nothing', async () => {

@@ -35,6 +35,7 @@ import {
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { refusalText } from '../../../../../shared/lib/refEcho.js';
+import { PERSON_ONLY_ROUTE } from '../../../lib/personOnlyRoute.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { canLoadFlowNode } from '../../../lib/runner/loadFlowNode.js';
@@ -338,7 +339,7 @@ function resolveRunAsSelf(ctx: ContextBase, runAsSelf: boolean | null | undefine
   }
   // #1880: such a run IS the person, and outlives the session; a worker session's credential never becomes its holder.
   if (ctx.workerCredential) {
-    throw new GraphQLError("A worker session's credential may not start a run as its holder. A person does this with their own credential.", {
+    throw new GraphQLError(`A worker session's credential may not start a run as its holder. ${PERSON_ONLY_ROUTE}`, {
       extensions: { code: 'FORBIDDEN' },
     });
   }
