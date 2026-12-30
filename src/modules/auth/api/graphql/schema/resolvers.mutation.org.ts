@@ -1215,7 +1215,8 @@ export const orgMutations = {
     ) => {
       await admitWaitingListRate(ctx.db, ctx.limiterIdentity);
       const address = email.trim().toLowerCase();
-      // A repeated address adds no row ; the answer is the same.
+      // A repeated address adds no row and the answer is the same. Sequential calls only: there is no unique index, so two simultaneous
+      // first submissions of one address can still add two rows; the per-address limit bounds how often that can happen.
       if (await ctx.db.waitingListItem.findFirst({ where: { email: address }, select: { id: true } })) return true;
       await ctx.db.waitingListItem.create({
         data: { email: address, requestedFeatures: requestedFeatures ?? null },

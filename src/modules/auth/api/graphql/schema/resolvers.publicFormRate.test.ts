@@ -150,6 +150,24 @@ describe('invitation lookup', () => {
   });
 });
 
+describe('each form counts in its own bucket', () => {
+  it('using one form up for an address leaves the other two open for it, and each still refuses at its own limit', async () => {
+    vi.stubEnv('PUBLIC_FORM_CONTACT_PER_ADDRESS', '2');
+    vi.stubEnv('PUBLIC_FORM_WAITLIST_PER_ADDRESS', '3');
+    vi.stubEnv('PUBLIC_FORM_INVITATION_PER_ADDRESS', '4');
+    const ctx = at('203.0.113.60');
+    for (let i = 0; i < 2; i++) expect(await refusal(contact(ctx, i))).toBe('OK');
+    expect(await refusal(contact(ctx))).toMatchObject({ code: 'RATE_LIMITED' });
+    for (let i = 0; i < 3; i++) expect(await join(ctx, `bk${i}@example.test`)).toBe(true);
+    expect(await refusal(join(ctx, 'bk3@example.test'))).toMatchObject({ code: 'RATE_LIMITED' });
+    for (let i = 0; i < 4; i++) expect(await lookup(ctx)).toBeNull();
+    expect(await refusal(lookup(ctx))).toMatchObject({ code: 'RATE_LIMITED' });
+    // and the contact form, used up first, did not borrow from the others: it is still refused at 2, not at 3 or 4
+    expect(await refusal(contact(ctx))).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the address', () => {
   it('a call with no address the server could read is counted under one shared name, not skipped', async () => {
     vi.stubEnv('PUBLIC_FORM_CONTACT_PER_ADDRESS', '1');
