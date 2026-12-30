@@ -20,7 +20,10 @@ import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../src/modules/platf
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ENTRYPOINT = join(ROOT, 'scripts/docker-start.sh');
-const dir = mkdtempSync(join(tmpdir(), 'actions-boot-'));
+// A long host TMPDIR makes tsx's socket path (under the TMPDIR the boot is given) exceed the platform's limit, so the test fails for a
+// reason that has nothing to do with the boot (#9466). Past this length the directory goes under /tmp instead.
+const SHORT_BASE_LIMIT = 40;
+const dir = mkdtempSync(join(tmpdir().length > SHORT_BASE_LIMIT ? '/tmp' : tmpdir(), 'actions-boot-'));
 const serverLog = join(dir, 'server-started');
 // The boot runs as the single-role owner here (`MIGRATE_DATABASE_URL` unset), so DATABASE_URL is the owner credential the upsert needs.
 const URL_UNDER_TEST = process.env.DATABASE_URL!;
@@ -120,6 +123,8 @@ describe('#9262 a changed meaning stops the boot', () => {
   }, 180_000);
 
   it('an upsert that fails with no refusal to name (an unreachable database): the boot stops and says what to do, once, with no connection string (#9392)', () => {
+    // Depends on the boot order: the shims make every step before the actions upsert a no-op, so the unreachable URL first matters there.
+    // If an earlier step ever stops being a no-op, this fails on that step's output, not on the line asserted below.
     const url = 'postgresql://nobody:secret-pw@127.0.0.1:1/nowhere?connect_timeout=2';
     const run = boot(undefined, url);
     expect(run.status, run.stderr).toBe(1);
