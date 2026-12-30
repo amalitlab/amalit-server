@@ -1436,6 +1436,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const line = text.slice(i, end);
       // Block quote markers do not change what is code inside them.
       const inner = line.replace(/^ {0,3}(?:> ?)+/, '');
+      // #9526 — `inner` without its line's CRLF carriage return, for the patterns that end a line with `[ \t]*$` (a thematic break, a setext
+      // underline): the walk ends a line at LF only, so a CRLF line keeps its CR, and `---\r` would read as paragraph text where `---` is a break.
+      // Only the CR right before the LF (or at the text's end) is dropped; a bare CR inside the line stays the stated limit (#5401).
+      const innerNoCr = inner.endsWith('\r') ? inner.slice(0, -1) : inner;
       let here = containersOf(line);
       const listed = here.list.some((c) => !c.quote);
       // A number other than 1 starts no list in the middle of a paragraph; it is an item only where a list is open already.
@@ -1515,7 +1519,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (depth > listDepth && listCol > 0 && quoteColumns(line, listDepth + 1).marker - quoteColumns(line, listDepth).content < listCol) listCol = -1;
       else if (depth < listDepth) listCol = -1;
       // A line that starts another block closes the item; only a paragraph line may continue it lazily.
-      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(inner))) listCol = -1;
+      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(innerNoCr))) listCol = -1;
       // Inside a deeper quote the item's content is that quote's to measure from.
       const opensQuote = depth > prevDepth;
       // markdown-it reads a line of four or more columns of indent whose first non-blank character is `>` as a quote line, not as indented code, when
@@ -1548,7 +1552,21 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         inDefinition = label !== null;
         if (label !== null && prevBefore !== 'other') definitionLineAt = i;
         lrd = label ? (label[0].length === content.length ? 1 : titleCloser ? 3 : 2) : 0;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|=+[ \t]*$)/.test(inner) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
+        // #9596 — a `=` line underlines a paragraph only where a paragraph of the same containers is directly above it and the line is no lazy one;
+        // anywhere else (the start, after a blank line, a heading, a rule, a fence, a definition, under a lazy line, or at other containers) it is paragraph text.
+        // Where the containers are a quote inside an item the walk does not follow, the line keeps its old reading, as an underline.
+        const underlinesAbove = (): boolean => {
+          if (prevBefore !== 'other') return false;
+          if (!paraSeq.includes('-')) return lineSeq === paraSeq;
+          if (!/^>*-+$/.test(paraSeq)) return true;
+          const lead = paraSeq.replace(/-+$/, '');
+          // A quote inside the item: the walk does not follow its paragraph, so it is an underline when the line before was in a quote already (the old reading), and text when the quote opens on this line.
+          // `opensQuote` (set above for this line) is true when the line's quote depth is deeper than the line before's: the quote starts on this line.
+          if (lineSeq !== lead && lineSeq.startsWith(lead) && /^>+$/.test(lineSeq.slice(lead.length))) return !opensQuote;
+          // The item is open here (nothing between the paragraph line and this one can close it), so `listCol` is the item's content column and needs no `> 0` test.
+          return depth === listDepth && lineCols >= listCol;
+        };
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;

@@ -13,10 +13,11 @@
  *    the transcript tail. If a compact_boundary line is NEWER than that line, the estimate is the boundary's
  *    `postTokens` instead (an older assistant usage is never used after a newer boundary). Both are OCCUPIED
  *    context; reclaimable = max(0, occupied - FLOOR_TOKENS), then compared with the model's policy threshold.
- *  - Policy: claude-opus >= 150k, claude-sonnet >= 100k (team shed policy r16), glm >= 50k reclaimable; any other
- *    model is silent. The GLM value is a DELIBERATE change to r16's glm >= 100k (#4518): 67k + 100k is the measured GLM
- *    auto-compaction point, so r16's value could never fire (see THRESHOLDS). The model is the last assistant line's; a
- *    model change does not erase the arm's fire count.
+ *  - Policy: claude-opus >= 150k, claude-sonnet >= 100k, glm >= 50k, claude-fable and claude-haiku >= 100k reclaimable
+ *    (#9476); any other model is silent, and its skip line names its family (below). The GLM value is a DELIBERATE change
+ *    to the earlier glm >= 100k (#4518): 67k + 100k is the measured GLM auto-compaction point, so that value could never
+ *    fire. The source of each number is in the THRESHOLDS comment. The model is the last assistant line's; a model change
+ *    does not erase the arm's fire count.
  *  - One arm: the threshold fire, then ONE escalation at +escalationFor(model) reclaimable (ESCALATION_TOKENS, 50k, for
  *    Opus and Sonnet; 20k for GLM, so it too lands before the compaction), never a third. An arm resets
  *    on a new session_id (a /clear or a shed relaunch), on a compaction boundary NOT YET CONSUMED (identity kept in
@@ -38,7 +39,10 @@
  *  - Untrusted input: session_id must match ^[A-Za-z0-9-]{8,64}$; transcript_path must resolve (realpath) to a regular
  *    file owned by this user under <CLAUDE_CONFIG_DIR or ~/.claude>/projects; the last TAIL_BYTES are read, and further back (windows of TAIL_BYTES, up to
  *    LOOKBACK_MAX_BYTES in all, and only while LOOKBACK_BUDGET_MS lasts) only when they hold no assistant usage line; the
- *    emitted text, the log and the state never carry transcript text, tool output, usage objects or credentials.
+ *    emitted text, the log and the state never carry transcript text, tool output, usage objects or credentials. ONE
+ *    exception (#9476): the `unknown-model` skip line carries `family=<modelFamily(model)>`, which is derived from the
+ *    model string but bounded to `claude-<1 to 12 lowercase letters>` (only when the model matches CLAUDE_FAMILY), a fixed
+ *    name from OTHER_FAMILIES, or `other`; no other byte of the model string reaches the log.
  *  - One mkdir lock per session serializes BOTH fires and the boundary reset; state is written (atomically) BEFORE
  *    anything is printed, so a crash can cause at most one missed reminder, never a double fire.
  *
@@ -57,14 +61,24 @@ import { pathToFileURL } from 'node:url';
 /** Context occupied by a fresh worker before any work (measured 65.8k-68.4k across four own transcripts). */
 export const FLOOR_TOKENS = 67_000;
 /**
- * [model prefix, reclaimable threshold, optional escalation step]. GLM sessions are capped at a 200k window
+ * [model prefix, reclaimable threshold, optional escalation step]. The source of each number:
+ *  - claude-opus 150k, claude-sonnet 100k: the values the hook shipped with (#2163); Holger's 2026-10-28 guide in the shed
+ *    task (base-agent-system:tasks:reset-my-context) gives about 300k for Opus and 100k for "Sonnet, GLM and other models".
+ *  - claude-fable 100k and claude-haiku 100k (#9476): that guide's "other models" figure; a higher number needs Holger's word.
+ *    Both run a 1M window, uncapped by any launcher here. Fable's compaction point is measured: 22 auto compactions on orca1
+ *    (2026-12-10 to 2026-12-28), preTokens min 366,899, median 369,685; fire at 167k and escalate at 217k occupied, both far
+ *    below it. Haiku's is not measured: none of its 467 transcripts there compacted; the largest Haiku context seen without
+ *    a compaction is 228,655, above the 217k escalation. Both use the default escalation step (ESCALATION_TOKENS).
+ *  - glm 50k, escalating after 20k: measured, as follows. GLM sessions are capped at a 200k window
  * (claude-glm: CLAUDE_CODE_MAX_CONTEXT_TOKENS) and Claude Code auto-compacts them at about 167k occupied (92 auto
  * compactions measured 2026-11-19: preTokens min 165k, median 167k). 67k floor + 100k reclaimable is that same 167k, so
  * a 100k GLM threshold could never fire before the compaction shed the worker mid-task (incident
  * hrn:node:hadronmemory.com:hadron-dev-team-hugo:incidents:2026-11-19-glm-shed-reminder-never-fires). GLM therefore fires
  * at 50k reclaimable (117k occupied, about 50k of runway) and escalates after 20k more (137k occupied).
  */
-export const THRESHOLDS = [['claude-opus', 150_000], ['claude-sonnet', 100_000], ['glm', 50_000, 20_000]];
+export const THRESHOLDS = [
+  ['claude-opus', 150_000], ['claude-sonnet', 100_000], ['glm', 50_000, 20_000], ['claude-fable', 100_000], ['claude-haiku', 100_000],
+];
 export const ESCALATION_TOKENS = 50_000;
 export const HYSTERESIS_TOKENS = 30_000;
 export const MAX_FIRES = 2;
@@ -112,6 +126,24 @@ export function thresholdFor(model) {
   if (typeof model !== 'string') return null;
   for (const [prefix, t] of THRESHOLDS) if (model.startsWith(prefix)) return t;
   return null;
+}
+
+/** The model shape whose family may be logged as itself: `claude-` plus 1 to 12 lowercase letters, then `-` and a digit. */
+const CLAUDE_FAMILY = /^(claude-[a-z]{1,12})-[0-9]/;
+/** Other families the hook names by a fixed value: the model is the name itself or starts with the name and `-`. */
+export const OTHER_FAMILIES = ['gpt', 'kimi', 'gemini', 'glm'];
+
+/**
+ * The family logged on `skip: unknown-model` (#9476), so the next unknown model is visible. The only model-derived text the
+ * log carries, bounded exactly: `claude-<1 to 12 lowercase letters>` when the model matches CLAUDE_FAMILY, a fixed name
+ * from OTHER_FAMILIES, otherwise `other` (also for a missing or non-string model).
+ */
+export function modelFamily(model) {
+  if (typeof model !== 'string') return 'other';
+  const m = model.match(CLAUDE_FAMILY);
+  if (m) return m[1];
+  for (const f of OTHER_FAMILIES) if (model === f || model.startsWith(`${f}-`)) return f;
+  return 'other';
 }
 
 /** Reclaimable growth after the first fire that earns the one escalation; the default unless the model's entry names one. */
@@ -497,7 +529,11 @@ export function run(stdinText, env, opts = {}) {
     const obs = observe(scan, now, tail.startedAtBeginning);
     // Only a Stop judges a finish, and only by its hash: the raw tool-use id is transcript content.
     const finish = isStop && scan.finish ? sha8(scan.finish) : null;
-    if (obs.skip) { skip(obs.skip); return null; }
+    if (obs.skip) {
+      // #9476: name the family (bounded by modelFamily, never the model string) so an unknown model can be attributed.
+      skip(obs.skip === 'unknown-model' ? `unknown-model family=${modelFamily(scan.assistant?.model)}` : obs.skip);
+      return null;
+    }
 
     const dir = join(stateRoot, 'reminder');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
