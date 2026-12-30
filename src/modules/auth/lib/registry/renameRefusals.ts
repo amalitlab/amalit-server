@@ -46,3 +46,10 @@ export class RenameRaced extends GraphQLError {
     super('The name was changed meanwhile. Read it again and retry.', { extensions: { code: 'CONFLICT' } });
   }
 }
+
+/** The registry's confirm of a rename answered an identity id other than the one this server stores for the account: the rename is undone with the transaction. */
+export class RenameIdentityMismatch extends GraphQLError {
+  constructor() {
+    super('The registry answered with another identity for this account, so it was not renamed.', { extensions: { code: 'REGISTRY_IDENTITY_MISMATCH' } });
+  }
+}

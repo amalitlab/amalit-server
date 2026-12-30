@@ -117,7 +117,7 @@ describe('updateOrganization', () => {
     expect(fake.nameState('mine8926')).toBe('active');
   });
 
-  it('a local failure after the confirm releases the reservation and leaves the old name active', async () => {
+  it('a local failure (the alias hook fails the row update before the confirm) releases the reservation and leaves the old name active', async () => {
     const org = await createOrg('fail8926');
     // The alias hook runs inside the transaction before the confirm; a second organization holding the new slug fails the row update.
     await db.organization.create({ data: { name: 'x', urn: 'blocked8926' } });
@@ -227,7 +227,46 @@ describe('updateMyProfile: a handle rename', () => {
     expect(fake.calls().length).toBe(before);
   });
 
-  it('a local failure after the confirm releases the reservation and leaves the old name active', async () => {
+  it('a failure AFTER the confirm (the registry answers another identity than the one stored) undoes the rename: reservation released, old name active, nothing changed', async () => {
+    const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
+    const u = await provisionEmailUser(db, 'im8926@example.test');
+    const before = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    await db.user.update({ where: { id: u.id }, data: { identityId: 'a'.repeat(32) } });
+    const err = await M.updateMyProfile({}, { handle: 'imnew8926' }, ctxOf(u.id)).catch((e: unknown) => e) as any;
+    expect(err.extensions.code).toBe('REGISTRY_IDENTITY_MISMATCH');
+    expect(nameCalls()).toContain('confirm'); // the registry call happened: this is a failure after it
+    expect(fake.nameState(before.handle!)).toBe('active');
+    expect(fake.nameState('imnew8926')).not.toBe('active');
+    const after = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    expect(after.handle).toBe(before.handle);
+    expect(after.principalId).toBe(before.principalId);
+    expect(await db.registryClaim.count()).toBe(0);
+  });
+
+  it('an account with no stored receipt cannot be renamed: REGISTRY_CLAIM_OPEN, no registry call', async () => {
+    const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
+    const u = await provisionEmailUser(db, 'nr8926@example.test');
+    const row = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    await db.registryReceipt.delete({ where: { principalId: row.principalId! } });
+    const before = fake.calls().length;
+    const err = await M.updateMyProfile({}, { handle: 'nrnew8926' }, ctxOf(u.id)).catch((e: unknown) => e) as any;
+    expect(err.extensions.code).toBe('REGISTRY_CLAIM_OPEN');
+    expect(fake.calls().length).toBe(before);
+  });
+
+  it('a revoked holder is shown as revoked, with its own refusal text', async () => {
+    const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
+    const u = await provisionEmailUser(db, 'rv8926@example.test');
+    const row = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    await db.registryReceipt.update({ where: { principalId: row.principalId! }, data: { holderServer: 'us' } });
+    fake.setServerState('us', 'revoked');
+    await saveDirectory(db, JSON.parse(JSON.stringify(fake.directory())), null);
+    const err = await M.updateMyProfile({}, { handle: 'rvnew8926' }, ctxOf(u.id)).catch((e: unknown) => e) as any;
+    expect(err.extensions).toMatchObject({ code: 'RENAME_ON_HOME_SERVER', homeServer: 'us', homeServerState: 'revoked' });
+    expect(err.message).toMatch(/no longer in the registry/);
+  });
+
+  it('a local failure before the confirm (the cascade fails) releases the reservation and leaves the old name active', async () => {
     const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
     const u = await provisionEmailUser(db, 'lf8926@example.test');
     const before = await db.user.findUniqueOrThrow({ where: { id: u.id } });

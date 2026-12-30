@@ -15,7 +15,7 @@ import { authNeeds, type RootReservation } from '../../needs.js';
 import { handleCandidates } from '../userHandle.js';
 import { RootNameInvalidError, RootNameTakenError } from '../principal/mintPrincipal.js';
 import { setUserIdentityId } from './identityColumns.js';
-import { RenameClaimOpen } from './renameRefusals.js';
+import { RenameClaimOpen, RenameIdentityMismatch } from './renameRefusals.js';
 import { ReservationExpired } from './reservationExpired.js';
 
 /** A name and, in registry mode, the reservation that holds it. `reservation` null = this server is an island. */
@@ -120,7 +120,7 @@ export async function confirmClaimInTx(tx: Prisma.TransactionClient, claim: Root
   // A rename keeps the identity id (the registry's new receipt names the same id): an answer that differs from the one stored fails the
   // transaction, so the local rename and the registry's confirm succeed or fail together and an account never changes identity.
   const stored = (await tx.user.findUnique({ where: { id: minted.userId }, select: { identityId: true } }))?.identityId ?? null;
-  if (!identityId || identityId !== stored) throw new Error('registry rename: the identity id of the confirm is not the one stored');
+  if (!identityId || identityId !== stored) throw new RenameIdentityMismatch();
 }
 
 /**
