@@ -159,13 +159,17 @@ export async function writeInstallGrantRequests(
     for (const c of chain) {
       for (const n of nodes) if (n.memoryId === c.systemMemoryId && !nearest.has(n.loc)) nearest.set(n.loc, { ...n, requester: c.id });
     }
+    // amalit-server#9392: `registeredDefinition` is one query per call, and this loop asks once per request node, so a name
+    // many requests share is asked once for the install (one transaction: the row cannot change under it).
+    const registered = new Map<string, boolean>();
     for (const n of nearest.values()) {
       const skip = (reason: SkippedReason) => report.skipped.push({ appId: args.appId, requestNodeId: n.id, reason });
       if (encrypted.has(n.memoryId)) { skip('REQUEST_UNREADABLE'); continue; }
       const p = n.properties && typeof n.properties === 'object' && !Array.isArray(n.properties) ? (n.properties as Record<string, unknown>) : {};
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
       // #9262 (cor:acl:140:02): registered as grant creation reads it, the code list's definition while its stored row matches.
-      if (!(await registeredDefinition(tx, p.action))) { skip('ACTION_NOT_REGISTERED'); continue; }
+      if (!registered.has(p.action)) registered.set(p.action, (await registeredDefinition(tx, p.action)) !== null);
+      if (!registered.get(p.action)) { skip('ACTION_NOT_REGISTERED'); continue; }
       if (p.action === DESCRIBED_ACT_ACTION) { skip('DESCRIBED_ACT'); continue; }
       const startsAt = asDate(p.startsAt); const expiresAt = asDate(p.expiresAt);
       const maxUses = p.maxUses === undefined || p.maxUses === null ? null : p.maxUses;
