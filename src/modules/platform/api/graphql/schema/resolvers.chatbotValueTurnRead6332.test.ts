@@ -385,7 +385,7 @@ describe('#6332 A3 acceptance 11: a flow condition reads by the same rule', () =
 });
 
 describe('#6332 A3 the seats\' findings at cc144bfc', () => {
-  const keyCtx = (keyId: string): Context => ({ db, appId, appKeyId: keyId, roles: [] } as Context);
+  const keyCtx = (keyId: string): Context => ({ db, appId, appKeyId: keyId, roles: [] } as unknown as Context);
 
   async function detour(condition: unknown) {
     await db.edge.create({
