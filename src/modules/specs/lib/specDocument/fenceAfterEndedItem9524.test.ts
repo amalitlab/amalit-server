@@ -50,6 +50,8 @@ describe('#9524 a fence indented 2-3 after a list item has ended', () => {
       expect(out).toBe(`${body}\n${closer}`);
       expect(losers(out)).toEqual([]);
       expect(referencePass(body, () => {})).toBe(out);
+      // #9514's ceilings: a second pass leaves the output as it is.
+      expect(neutraliseBodyEnd(out, () => {})).toBe(out);
     });
   }
 

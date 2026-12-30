@@ -2888,6 +2888,8 @@ function closedPastItems(text: string): boolean {
 /** {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. */
 function closeOnce(text: string): string | null {
   if (closedPastItems(text)) return text;
+  // #9524: this pass's own output (a fence that stands after an ended item, closed) is left as it is by a second pass.
+  if (closeFenceAfterEndedItem(text, fenceHides, true) === SETTLED) return text;
   const main = tryCloseFenceAtEnd(text, true);
   const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
   return closePastItemFence(text, closed) ?? closed;
@@ -3006,6 +3008,9 @@ function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boo
   return marker[1]!.length === 0 && columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) >= content && k < to;
 }
 
+/** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
+const SETTLED = '\u0000settled';
+
 /**
  * #9524 (cor:spc:030:02 (b)) — a fence indented two or three columns that stands at the top level because a list item ended above it (a quote line,
  * a type 6 HTML block, a heading or a rule, or a line under the item's content column) is no fence of that item, though {@link lastFenceInContainer}
@@ -3015,7 +3020,7 @@ function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boo
  * body as it is), and the closer is a bare run of the fence that is open at the end. It is taken only where both walks then find the next anchor
  * live, with an item's continuation-line fences placed in the item ({@link itemContinuationFences}, #7593).
  */
-function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: ReaderModel) => boolean): string {
+function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: ReaderModel) => boolean, settledOnly = false): string {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
   const first = lines.findIndex((l, k) => /^ {2,3}(?:`{3,}|~{3,})/.test(l) && fenceStandsOutsideItem(lines, k));
   if (first === -1) return text;
@@ -3037,6 +3042,17 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
     if (!fence || (fence[1]![0] === '`' && fence[2]!.includes('`'))) return text;
     open = { ch: fence[1]![0]!, len: fence[1]!.length };
+  }
+  if (settledOnly) {
+    // The text's fences are all closed: it is this pass's own output (or a body that ends with its closer). A second pass leaves it as it is when
+    // the readers keep the next anchor with the item's fences placed as the item holds them.
+    if (open !== null) return text;
+    itemContinuationFences = true;
+    try {
+      return !hidden(text, 'commonmark') && !hidden(text, 'marked') ? SETTLED : text;
+    } finally {
+      itemContinuationFences = false;
+    }
   }
   if (open === null) return text;
   const t = `${text}${text.endsWith('\n') ? '' : '\n'}${open.ch.repeat(open.len)}`;
