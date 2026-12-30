@@ -5395,6 +5395,11 @@ export const coreTypeDefs = `#graphql
     promotion keeps the organization root
     (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
 
+    An encrypted promotion refuses APP_MEMBER_HOLDING_MIGRATION_REQUIRED while
+    the user has an App-scoped personal or private holding the offline split has
+    not marked (the question startChat asks); split first, then link. Nothing is
+    written when it refuses (#8859).
+
     Accepts the entity's ID or URN.
     """
     linkMemoryToUser(memoryRef: ID!, externalUserId: String!): Memory!
