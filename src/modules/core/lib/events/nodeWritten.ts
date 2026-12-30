@@ -36,6 +36,7 @@
 
 import { getBusClient } from '../../../../shared/lib/bus/index.js';
 import { runAsSystem } from '../../../../shared/lib/requestActor.js';
+import { requestOperationKeyStorage } from '../../../../shared/lib/requestOperationKey.js';
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../requestKeys.js';
 
 export const NODE_WRITTEN_SUBJECT = 'evt.node.written.v1';
@@ -136,7 +137,10 @@ export async function publishNodeWritten(evt: NodeWrittenEvent): Promise<void> {
   }
 }
 
-/** #9384: run `fn` as nobody and outside the request's key scopes (see the local dispatch above). */
+/**
+ * #9384: run `fn` as nobody and outside the request's key scopes (see the local dispatch above). #9508: the App operation key
+ * (#1796) is one of them: good for that one request and no longer (cor:sec:040:04), so detached work holds none.
+ */
 function runDetachedAsNobody<T>(fn: () => Promise<T>): Promise<T> {
-  return requestKeyStorage.exit(() => requestFirstEncryptionStorage.exit(() => runAsSystem(fn)));
+  return requestKeyStorage.exit(() => requestFirstEncryptionStorage.exit(() => requestOperationKeyStorage.exit(() => runAsSystem(fn))));
 }
