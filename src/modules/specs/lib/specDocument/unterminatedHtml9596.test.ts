@@ -69,6 +69,7 @@ const NOT_UNDERLINED: Array<[string, string, string]> = [
 const UNDERLINES: Array<[string, string]> = [
   ['a paragraph', 'p\n==='],
   ['a paragraph under a quote', '> q\n> ==='],
+  ['a quote paragraph with a lazy line between', '> q\np\n> ==='],
   ['a paragraph in an item', '- b\n  ==='],
   ['a paragraph after a blank line in an item', '- b\n\n  p\n  ==='],
   ['a paragraph after indented code', '    code\np\n==='],
