@@ -25,7 +25,8 @@ const SESSION_TYPES_FOR_TTL: SessionType[] = ['DEVELOPER', 'CHATBOT', 'AUTOMATIO
 /**
  * #6909: what a holding records about its memory when the key is held, so the cache can judge at the point of use who is
  * served (cor:sec:040:02 "the check 'may this person be served' sits where the key is used"). An encrypted memory never
- * changes class (transfer refuses it), so the class read at hold time stays true. The owner is a snapshot: compared on
+ * changes class (no door changes it, #9384), so the class read at hold time stays true, and {@link SessionKeyCache.set}
+ * refuses a re-set that names another one. The owner is a snapshot: compared on
  * every use, it fails closed when ownership moves (a merge or an erasure), and the current owner's own unlock re-records
  * it.
  */
@@ -102,6 +103,20 @@ export function sessionKeyReleasedHint(): string {
   );
 }
 
+/**
+ * #9384 (from #9257's seat finding F10, cor:sec:040:02): a re-set names another class than the held entry's. The class is
+ * fixed by the first holder and never replaced: a `personal` entry turned `private` would be served to every reader the
+ * access gate admits. No door changes an encrypted memory's class (`updateMemory` takes none; merge, transfer and a
+ * system-memory promotion refuse it: `encryptedPersonalHardening9384.test.ts`), so this is a caller holding a stale or
+ * wrong class, and it is refused rather than guessed.
+ */
+export class SessionKeyHoldingClassError extends Error {
+  constructor() {
+    super('Session key conflict: the memory\'s key is already held for another memory class');
+    this.name = 'SessionKeyHoldingClassError';
+  }
+}
+
 /** A different key is already live for the memory: a fixed-text, retryable refusal (#1789), not a fault. */
 export class SessionKeyConflictError extends Error {
   constructor() {
@@ -131,9 +146,12 @@ export class SessionKeyCache {
       if (!existing.key.raw.equals(key.raw)) {
         throw new SessionKeyConflictError();
       }
+      // #9384: judged before the session becomes a holder, so a refused re-set changes nothing.
+      if (existing.holding.memoryClass !== holding.memoryClass) throw new SessionKeyHoldingClassError();
       existing.sessionIds.add(sessionId);
       existing.lastUsedAt = Date.now();
-      // The holder passed the unlock gate against the live row, so its view of the owner is the current one.
+      // The holder passed the unlock gate against the live row, so its view of the owner is the current one. The class
+      // is the same (above): only a personal entry's owner is re-recorded.
       existing.holding = holding;
     } else {
       this.byMemory.set(memoryId, {

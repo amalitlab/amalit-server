@@ -27,7 +27,8 @@ import type { Prisma, Secret } from '../../../../../generated/prisma/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { assertOneRevealPerOperation, type RevealOperationInfo } from '../../../lib/secrets/revealOperationGuard.js';
 import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
-import { pageArgs, pageEnvelope, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -67,7 +68,7 @@ import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIs
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
-import { myReadClients, myReadClientsPage, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
+import { myReadClients, myReadClientsPage, neverAPerson, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 
 function badInput(message: string): GraphQLError {
@@ -707,7 +708,7 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
 export const secretQueries = {
   mySecretReadClients: async (_: unknown, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     // Callers that can never be a person get the empty answer before they reach the limiter, as before #3998 B.
-    if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return [];
+    if (neverAPerson(ctx)) return [];
     await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
     return myReadClients(ctx, args);
   },
@@ -717,7 +718,7 @@ export const secretQueries = {
    * a person (no limiter spent), the same rate admission once per call, and the same rows in the same order.
    */
   mySecretReadClientsPage: async (_: unknown, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
-    if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return pageEnvelope([], 0, pageArgs(args).skip);
+    if (neverAPerson(ctx)) return pageEnvelope([], 0, pageArgs(args).skip);
     await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
     return myReadClientsPage(ctx, args);
   },

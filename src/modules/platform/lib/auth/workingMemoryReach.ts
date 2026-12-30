@@ -14,6 +14,19 @@ import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
  */
 export const isWorkerMemoryOwnerRole = (role: string): boolean => role === 'OWNER';
 
+/** hadron-internal#290: does the caller own the working memories of this App's Workers (the owner of a user-owned App, or the organization's OWNER)? */
+export async function callerOwnsWorkerMemory(
+  db: DbClient,
+  auth: Pick<AuthContext, 'userId' | 'impersonation'> & { membershipReadsCache?: MembershipReads },
+  app: { ownerUserId: string | null; organizationId: string | null },
+): Promise<boolean> {
+  if (!auth.userId) return false;
+  if (app.ownerUserId !== null) return app.ownerUserId === auth.userId;
+  if (app.organizationId === null) return false;
+  const rows = await liveMembershipsOf(db, auth.userId, auth.impersonation?.orgId, auth.membershipReadsCache);
+  return rows.some((m) => m.organizationId === app.organizationId && isWorkerMemoryOwnerRole(m.role));
+}
+
 /**
  * A Worker's working memory is read and written by its current holder and its owner only (cor:acl:010:01 R2, R3, R6):
  * the OWNER of the organization that owns the App (a memory of an organization's App has no owner of its own, so its
