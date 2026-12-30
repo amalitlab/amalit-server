@@ -94,7 +94,7 @@ describe('#9611 what the rows say', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     expect(byClass('CREDENTIALS')).toHaveLength(9);
     expect(byClass('OUTBOUND')).toHaveLength(15);
-    expect(rows('charged')).toHaveLength(24);
+    for (const k of rows('charged')) expect(['CREDENTIALS', 'OUTBOUND'], k).toContain(RATE_CLASS_TABLE.get(k)?.fieldClass);
   });
 });
 

@@ -18,6 +18,7 @@ import { admitRate, COUNT_ONLY_SUFFIX } from '../modules/auth/lib/rateLimit/inde
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { RATE_CLASS_TABLE } from './rateClassTable.js';
+import { withRootFieldClassCharge } from './rateClassCharge.js';
 
 let server: Server | undefined;
 let base = '';
@@ -92,7 +93,8 @@ describe('#9612 every charged field adds one to the OUTBOUND count (acceptance 1
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a mailbox row of #9614 is not counted: the lookup does no database work', async () => {
-    await post('mutation { emailMarkRead(connectionRef:"x",messageId:"x") }').catch(() => undefined);
+    const out = await post('mutation { emailMarkRead(connectionRef:"x",messageId:"x") }');
+    expect(out.errors?.[0]?.extensions?.code, 'the call must pass GraphQL validation to prove anything').not.toBe('GRAPHQL_VALIDATION_FAILED');
     expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'OUTBOUND' } } })).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
@@ -103,6 +105,25 @@ describe('#9612 a call refused before it would send is counted, and sends nothin
     expect(out.errors?.length).toBeGreaterThan(0);
     expect(out.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
     expect(await db.slackConnection.count()).toBe(0);
+    expect(await used('principal')).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9612 what is counted: per key; and a caller with no access (acceptance 3)', () => {
+  it('a call made with a key is counted in the key dimension too (the real row, through the real wrapper)', async () => {
+    const wrapped = withRootFieldClassCharge({ Mutation: { pushMemoryToGit: async () => true } }).Mutation.pushMemoryToGit as (...a: unknown[]) => Promise<unknown>;
+    await wrapped({}, {}, { db, userId, roles: ['ADMIN'], apiKeyId: 'k9612' }, {});
+    expect(await used('key')).toBe(1);
+    expect(await used('principal')).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it('a person with no access to the target: refused by the resolver as before, counted once, nothing written', async () => {
+    const other = await db.user.create({ data: { githubId: 961202, githubUsername: 'rate-class-9612-b', roles: [] } });
+    const otherToken = await signJwt({ sub: other.id, githubId: other.githubId!, githubUsername: other.githubUsername!, roles: [] });
+    const r = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${otherToken}` }, body: JSON.stringify({ query: CHARGED_CALLS.importNode }) });
+    const out = (await r.json()) as { errors?: Array<{ extensions?: Record<string, unknown> }> };
+    expect(out.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    expect(out.errors?.[0]?.extensions?.code).not.toBe('GRAPHQL_VALIDATION_FAILED');
+    expect(await db.node.count()).toBe(0);
     expect(await used('principal')).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
@@ -136,6 +157,7 @@ function policyStoreDown() {
 }
 
 describe('#9612 an unreadable limit store refuses every charged field, even LOG_ONLY (acceptance 5), and nothing is sent', () => {
+  beforeEach(async () => { await db.rateLimitPolicy.update({ where: { fieldClass: 'OUTBOUND' }, data: { enforcementMode: 'LOG_ONLY' } }); });
   it.each(Object.entries(CHARGED_CALLS))('%s: RATE_LIMITED, fieldClass OUTBOUND', async (_name, query) => {
     policyStoreDown();
     const out = await post(query);
