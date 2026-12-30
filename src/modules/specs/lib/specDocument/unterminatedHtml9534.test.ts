@@ -66,7 +66,8 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['an upper-case closing tag', '- a\n</X>\n  ~~~\n````', '````'],
     ['a closing tag with a space before the bracket', '- a\n</x >\n  ~~~\n````', '````'],
   ])('%s', (_name, body, run) => {
-    expect(losers(body)).not.toEqual([]);
+    // Exact: every row loses the anchor in all three readers as written, but the indented-code row, which marked keeps.
+    expect(losers(body)).toEqual(body.startsWith('- b\n      ````x') ? ['commonmark', 'markdownIt'] : all);
     const out = neutraliseBodyEnd(body, quiet);
     expect(out).toBe(`${body}\n${run}`);
     expect(losers(out)).toEqual([]);
@@ -74,6 +75,7 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
 
   // KNOWN LIMITS: shapes the new reading does not model; each comes back as main returns it, with the readers that lose it listed.
   it.each<[string, string, string, string[]]>([
+    ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
     ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```', all],
     ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```', all],
     ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n````', '- a\n<x a="b">\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
