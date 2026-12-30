@@ -3509,7 +3509,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
     if (blank) { htmlBlock = false; blankAbove = true; continue; }
     // An HTML block runs to the next blank line, and every fence line in it is raw HTML (a type 1 to 5 block has its own end: not modelled).
     if (htmlBlock) { blankAbove = false; continue; }
-    if (/^ {0,3}>/.test(line) || /^ {0,3}<(?:script|pre|style|textarea|!|\?)/i.test(line)) return null;
+    // A setext underline ends a paragraph there, so an HTML line after it opens a block of its own: not modelled, like a quote or an HTML block of types 1 to 5.
+    if (/^ {0,3}>/.test(line) || /^ *=+[ \t]*$/.test(line) || /^ {0,3}<(?:script|pre|style|textarea|!|\?)/i.test(line)) return null;
     const tag = HTML_BLOCK_START_LINE.test(line) || HTML_ONE_TAG_LINE.test(trimEndCrAndBlanks(line.replace(/^ {0,3}/, '')));
     const indent = /^ */.exec(line)![0].length;
     const opener = stepFence(line, null);
