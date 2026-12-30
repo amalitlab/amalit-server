@@ -55,7 +55,8 @@ export async function registrySourceUnlinked(
   // Loaded on use: `fed`'s fill is the first import of every script and loads no client (#8004).
   const reader = fresh ?? (await import('../../../shared/integrations/db/client.js')).db;
   let timer: NodeJS.Timeout | undefined;
-  // A read that fails, or that ends after the bound, is "linked". The late result of a read that lost the race is dropped.
+  // A read that fails, or that ends after the bound, is "linked". The late result of a read that lost the race is dropped. That read is
+  // not cancelled: it stays queued for a pool connection and runs, read-only, when one frees; its answer goes nowhere.
   const asked = unlinked(reader, userId, identityId).catch(() => false);
   const bound = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), FRESH_READ_BOUND_MS); });
   try {

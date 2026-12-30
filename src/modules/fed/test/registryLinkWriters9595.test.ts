@@ -3,6 +3,9 @@
  * later slices will). The merge refusal `MERGE_SOURCE_LINKED` keys on the account's identity id, so a writer that is added must
  * follow the rule in the header of `registrySourceUnlinked.ts`. This test fails when production code writes either table outside
  * `ALLOWED_WRITERS`, which is empty; the slice that adds a writer adds its file here, in the same pull request, and cites the rule.
+ *
+ * The scan reads source text, so it has limits: it does not see a schema-qualified or quoted table name in raw SQL, bracket access to the
+ * model, or a helper that takes the model's name as an argument. A slice that writes through such a helper lists the helper's file.
  */
 import { describe, expect, it } from 'vitest';
 import { productionFiles, withoutComments } from '../../../shared/test/sourceScan.js';
