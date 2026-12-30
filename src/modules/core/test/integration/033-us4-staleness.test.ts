@@ -33,7 +33,7 @@ import {
 } from '../../lib/embedding/index.js';
 import { embedNode } from '../../jobs/embedNodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
-import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
 const DIM = 768;

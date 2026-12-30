@@ -184,8 +184,13 @@ export interface AuthNeeds {
   erasePersonRegistryRows: (
     tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,
   ) => Promise<{ linkedServers: string[]; hadReceipt: boolean }>;
-  /** Receipt held here, no link targets, no pending links. Runs in the caller's transaction; writes nothing. */
-  registrySourceUnlinked: (tx: Prisma.TransactionClient, userId: string, identityId: string) => Promise<boolean>;
+  /**
+   * Receipt held here, no link targets, no pending links. Writes nothing. The merge passes its transaction (and its own client as `fresh`,
+   * for the second read); the preview passes the request's client. Fails closed: a second read that cannot be had in time answers false.
+   */
+  registrySourceUnlinked: (
+    client: Prisma.TransactionClient | PrismaClient, userId: string, identityId: string, fresh?: PrismaClient,
+  ) => Promise<boolean>;
   /**
    * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
    * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
