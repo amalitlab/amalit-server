@@ -1029,21 +1029,33 @@ describe('#9491 the memory-only composition is free for the tests of auth and co
     }
   }, SPAWNING_CASE_TIMEOUT_MS);
 
-  it('refuses a file the closure walk would not read before it walks: a folderless .ts or a .tsx the memory-only server imports (#9507 blind N1)', () => {
+  // #9507 blind M1: the refusal does not depend on reach, and that is the guarantee: a file the walk cannot read is
+  // refused before any walk, so it cannot carry an edge the closure misses, imported or not.
+  it('refuses a folderless .ts or a .tsx under src/ before any walk, whether the memory-only server imports it or not (#9507 blind N1, M1)', () => {
     for (const [file, spec] of [
       ['src/stray.ts', '../../stray.js'],
       ['src/modules/core/lib/view.tsx', '../../modules/core/lib/view.js'],
     ]) {
-      const root = fixture({
-        ...MEMORY_ONLY_TREE,
-        [file]: "import { app } from './modules/platform/lib/app.js';\nexport const view = app;\n",
-        'src/modules/platform/lib/app.ts': 'export const app = 1;\n',
-        'src/composition/memoryOnly/server.ts': `import { view } from '${spec}';\nexport const memoryOnly = view;\n`,
-      });
-      try {
-        expect(() => countTree(root), file).toThrow(new RegExp(`src/ holds files this check does not read[^]*  ${file.replace(/[.]/g, '\\.')}\n`));
-      } finally {
-        rmSync(root, { recursive: true, force: true });
+      for (const imported of [true, false]) {
+        const root = fixture({
+          ...MEMORY_ONLY_TREE,
+          [file]: "import { app } from './modules/platform/lib/app.js';\nexport const view = app;\n",
+          'src/modules/platform/lib/app.ts': 'export const app = 1;\n',
+          ...(imported ? { 'src/composition/memoryOnly/server.ts': `import { view } from '${spec}';\nexport const memoryOnly = view;\n` } : {}),
+        });
+        try {
+          let message = '';
+          try {
+            countTree(root);
+          } catch (err) {
+            message = (err as Error).message;
+          }
+          expect(message, `${file} imported=${imported}`).toContain('src/ holds files this check does not read');
+          expect(message, `${file} imported=${imported}`).toContain(`  ${file}\n`);
+          expect(message, `${file} imported=${imported}`).not.toContain('import closure');
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
       }
     }
   });
