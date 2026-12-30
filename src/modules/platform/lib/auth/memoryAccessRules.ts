@@ -91,6 +91,8 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
     reach: async ({ db, caller, onlyIds }) => (await workingMemory()).getWorkerMemoryAccess(db, caller, onlyIds),
+    managesRecord: async ({ db, caller, memoryId, organizationId }) =>
+      (await workingMemory()).orgManagerSeesWorkerRecord(db, caller, memoryId, organizationId),
   },
   personOwnedAppIdMembers: {
     kind: 'app-row',

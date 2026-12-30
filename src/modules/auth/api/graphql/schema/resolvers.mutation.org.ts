@@ -17,8 +17,8 @@ import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/u
 import {
   normalizeHandle,
   normalizeHandleOrNull,
-  generateUniqueHandle,
 } from '../../../lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../../../lib/registry/claimedRoot.js';
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
@@ -1234,25 +1234,33 @@ export const orgMutations = {
       // (that would leak app-internal PII into a global handle). The seed is
       // gated through normalizeHandleOrNull so an illegal value (a name, an
       // email) normalizes to null → bare random, never sanitized into a handle.
-      const handle_ = await generateUniqueHandle(ctx.db, {
-        seeds: [normalizeHandleOrNull(handle)],
-      });
-      // #692: create the app-user + mint its pool principal in one transaction.
-      return ctx.db
-        .$transaction(async (tx) => {
-          const user = await tx.user.create({
-            data: {
-              externalAppId: ctx.appId,
-              externalId,
-              identityProvider: 'APP',
-              handle: handle_,
-              name: name ?? null,
-              createdBy: ctx.appId,
+      // amalit-server#8925 (S3c): the name is reserved at the registry as well (a supplied handle the registry holds falls back to a
+      // random one, exactly as a local collision does), and the transaction confirms it as its last statement. On an island both are no-ops.
+      // App users are claimed as they are: the supplied handle or the generated one, never a temporary handle (P-26).
+      const seeds = [normalizeHandleOrNull(handle)];
+      return reserveGeneratedHandle(ctx.db, { seeds })
+        // #692: create the app-user + mint its pool principal in one transaction.
+        .then((claim) =>
+          withClaimedRoot(
+            ctx.db,
+            claim,
+            async (tx, claimed) => {
+              const user = await tx.user.create({
+                data: {
+                  externalAppId: ctx.appId,
+                  externalId,
+                  identityProvider: 'APP',
+                  handle: claimed.name,
+                  name: name ?? null,
+                  createdBy: ctx.appId,
+                },
+              });
+              const principalId = await ensureUserPrincipal(tx, user);
+              return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
             },
-          });
-          await ensureUserPrincipal(tx, user);
-          return user;
-        })
+            { regenerate: () => reserveGeneratedHandle(ctx.db, { seeds }) },
+          ),
+        )
         .catch(rethrowRootNameErrors);
     },
 

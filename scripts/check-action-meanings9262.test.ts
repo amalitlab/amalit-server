@@ -44,6 +44,17 @@ describe('#9262 the action-meaning record is append-only across commits', () => 
     expect(res.lines).toEqual([expect.stringMatching(/^action a\.one changed meaning in .*new action with a new name/)]);
   });
 
+  it('a name that appears twice in either record is a thrown error, not a quiet collapse to the last (#9392)', () => {
+    const dup = text([A, { ...A, summaryTemplate: 'Do one differently in {app}' }]);
+    expect(() => evaluate({ baseText: text([A]), headText: dup })).toThrow('the head record names a.one twice');
+    expect(() => evaluate({ baseText: dup, headText: text([A]) })).toThrow('the base record names a.one twice');
+    // Through the whole check, a duplicate makes the check fail rather than pass.
+    const r = repo(); r.put(RECORD, text([A])); const base = r.commit('base');
+    r.put(RECORD, dup); const head = r.commit('head');
+    const result = run({ env: { GITHUB_EVENT_NAME: 'pull_request' }, payload: { pull_request: { base: { sha: base }, head: { sha: head } } }, git: r.g });
+    expect(result.ok).toBe(false);
+  });
+
   it('a removed entry, and a removed record, fail', () => {
     const r = repo(); r.put(RECORD, text([A, B])); const base = r.commit('base');
     r.put(RECORD, text([B])); const head = r.commit('head');

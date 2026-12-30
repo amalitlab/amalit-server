@@ -10,6 +10,7 @@ import { erasePersonRegistryRows } from './lib/erasePersonRegistryRows.js';
 import { registrySourceUnlinked } from './lib/registrySourceUnlinked.js';
 import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
 import { provideRootClaimSlots } from './lib/rootClaims.js';
+import { registryRowsWithoutSettings } from './lib/registryBootCheck.js';
 
 export function fillFedSlots(): void {
   authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
@@ -22,4 +23,6 @@ export function fillFedSlots(): void {
   authNeeds.provide('rootHolderServer', 'fed', async () => null);
   authNeeds.provide('registryFeedSilent', 'fed', async () => false);
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);
+  // amalit-server#8925: a host script that writes a name asks this first.
+  authNeeds.provide('registryRowsWithoutSettings', 'fed', (db) => registryRowsWithoutSettings(db));
 }

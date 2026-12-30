@@ -38,6 +38,7 @@ AgentSubscription.deleteMany {"where":{"userId":"<ANA>"}}
 ChannelMember.deleteMany {"where":{"userId":"<ANA>"}}
 ChannelMember.updateMany {"data":{"addedBy":"erased"},"where":{"addedBy":"<ANA>"}}
 ChannelMember.updateMany {"data":{"removedBy":"erased"},"where":{"removedBy":"<ANA>"}}
+ChannelMember.updateMany {"data":{"pausedBy":"erased"},"where":{"pausedBy":"<ANA>"}}
 DashboardWidget.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidgetPreset.deleteMany {"where":{"userId":"<ANA>"}}
 MemoryConfigTemplate.deleteMany {"where":{"ownerUserId":"<ANA>"}}

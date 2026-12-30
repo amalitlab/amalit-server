@@ -154,6 +154,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agent_task_stall_schedule_escalation_wait",
+      "kind": "check-constraint",
+      "file": "agent-task-escalation-wait-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_agent_task_stall_schedule_range",
       "kind": "check-constraint",
       "file": "agent-task-stall-invariants.sql",
@@ -1675,6 +1681,12 @@
       "name": "hadron_boot_prompt_placed",
       "kind": "function",
       "file": "boot-prompt-approval-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_channel_member_pause_record",
+      "kind": "function",
+      "file": "channel-member-pause-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3241,6 +3253,12 @@
       "name": "automation_versions.automation_version_immutable",
       "kind": "trigger",
       "file": "automation-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "channel_members.channel_member_pause_record",
+      "kind": "trigger",
+      "file": "channel-member-pause-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

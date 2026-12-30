@@ -158,6 +158,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
 // (Grant.signatureStatus). Types only, no query or mutation.
 // #7219 adds Query.appWorkerGrants (a manager's read of the AppGrant rows, gated as appGrants) with AppGrantsPage and AppGrantState; no writer.
 // #3690 added createGrant; #4175 and #5525 add install-derived writes and report successors.
+// #9342 adds the page types of the two grant lists (Agent.orgGrantsPage, Organization.agentOrgGrantsPage).
 const BASELINE = [
   'Mutation.addAgentToAppWithGrantReport', 'Mutation.blankGrantUseNote', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
   'Mutation.createConnectionGrant', 'Mutation.createGrant', 'Mutation.createPrincipalGrant', 'Mutation.grantApp', 'Mutation.grantAppKeyScope',
@@ -169,13 +170,13 @@ const BASELINE = [
   'Query.grant', 'Query.grantActions', 'Query.grantSigningRequest', 'Query.grantSigningSelection', 'Query.grants',
   'Query.myGrants', 'Query.principalGrant', 'Query.principalGrants', 'TYPE AccessGrant', 'TYPE ActionRegisterIndexEntry',
   'TYPE ActionRegisterIndexPage', 'TYPE ActionRegisterIndexState', 'TYPE ActionTicket', 'TYPE ActionTicketsPage', 'TYPE AddAgentToAppWithGrantReportPayload',
-  'TYPE AgentOrgGrant', 'TYPE AppGrant', 'TYPE AppGrantName', 'TYPE AppGrantState', 'TYPE AppGrantsPage', 'TYPE AutomationTeamSnapshotGrant', 'TYPE AutomationTeamSnapshotGrantPage',
+  'TYPE AgentOrgGrant', 'TYPE AgentOrgGrantsPage', 'TYPE AppGrant', 'TYPE AppGrantName', 'TYPE AppGrantState', 'TYPE AppGrantsPage', 'TYPE AutomationTeamSnapshotGrant', 'TYPE AutomationTeamSnapshotGrantPage',
   'TYPE CloneAgentWithGrantReportPayload', 'TYPE ConnectionGrant', 'TYPE ConnectionGrantsPage', 'TYPE CreateAgentOrgGrantWithGrantReportPayload', 'TYPE CreateAppWithGrantReportPayload',
   'TYPE CreateGrantInput', 'TYPE EffectiveActionPolicy', 'TYPE Grant', 'TYPE GrantAction', 'TYPE GrantActionParameter',
   'TYPE GrantActionsPage', 'TYPE GrantAnnouncement', 'TYPE GrantCreditsInput', 'TYPE GrantHolderDepartureReason', 'TYPE GrantHolderKind',
   'TYPE GrantSignature', 'TYPE GrantSignatureState', 'TYPE GrantSignatureStatus', 'TYPE GrantSigningRequest', 'TYPE GrantSigningRequestState',
   'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUse', 'TYPE GrantUseReceipt', 'TYPE GrantUsesPage', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
-  'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE PrProtocolAction',
+  'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE OrganizationAgentOrgGrantsPage', 'TYPE PrProtocolAction',
   'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE RedeemLaunchGrantInput', 'TYPE RedeemRelaunchGrantInput', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
   'TYPE TickAction', 'TYPE TickActionState',
 ];

@@ -119,7 +119,8 @@ import {
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
-import { type Context, withoutRequestCaches, pageArgs, pageEnvelope, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { createHash } from 'node:crypto';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
@@ -2196,7 +2197,7 @@ export const agentTaskMutations = {
     // #1707 (cor:agt:060:06): a queued task is matched now, after its create
     // committed; the returned task shows the assignee when one was free.
     // #3816 (V22): a failed match's candidates ride this answer only; they are never stored.
-    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date(), undefined, answeredWorkerOf(p.actor)) : null;
+    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date(), { answeredWorkerId: answeredWorkerOf(p.actor) }) : null;
     if (!input.match && made.queued) await matchAfterChange(ctx.db, p.app.id);
     const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
     // #2694 (cor:agt:020:11 r3): creating a task is the one task write outside `mutateTask`; same rule as there.
@@ -2303,7 +2304,7 @@ export const agentTaskMutations = {
         }
         for (const [i, p] of prepared.entries()) {
           if (!p.input.match) continue;
-          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool, answeredWorkerOf(prepared[i]!.actor));
+          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool, { answeredWorkerId: answeredWorkerOf(prepared[i]!.actor) });
           if ('reason' in outcome) throw taskError('TASK_MATCH_FAILED', 'A task of this distinct batch could not be matched.', { position: i + 1, reason: outcome.reason });
           excluded.add(outcome.workerId);
           matchedFamilies.set(out[i]!.id, outcome.family);
@@ -2318,7 +2319,7 @@ export const agentTaskMutations = {
     for (const [i, m] of made.entries()) {
       if (distinct || !prepared[i]!.input.match) continue;
       try {
-        await matchTaskNow(ctx.db, m.id, new Date(), undefined, answeredWorkerOf(prepared[i]!.actor));
+        await matchTaskNow(ctx.db, m.id, new Date(), { answeredWorkerId: answeredWorkerOf(prepared[i]!.actor) });
       } catch (error) {
         // A committed sibling still owns its one attempt even when an earlier attempt throws.
         // Do not clear the throwing task's reservation: that could cause an automatic retry.

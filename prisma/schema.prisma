@@ -470,6 +470,7 @@ model User {
   /// #1050 — worker names this person HOLDS. Held until released, never freed
   /// by a session ending; one human may hold many.
   heldWorkers                   Worker[]                    @relation("WorkerHolder")
+  releasedWorkers               Worker[]                    @relation("WorkerReleaser")
   /// #1705 — agent tasks this person owns / is assigned.
   ownedAgentTasks               AgentTask[]                 @relation("AgentTaskOwnerUser")
   assignedAgentTasks            AgentTask[]                 @relation("AgentTaskAssigneeUser")
@@ -5035,6 +5036,12 @@ model Worker {
   /// heldByUserId is — holds because it is enforced rather than remembered. A
   /// CHECK cannot do that job: it would make the FK's own SET NULL violate it.
   heldAt            DateTime? @map("held_at")
+  /// hadron-internal#290 (QAOS = no): who force-released this name, while it stays unheld. Written by `releaseWorker` on the
+  /// non-holder path only, and only when the releaser does not own the working memory (`callerOwnsWorkerMemory`); cleared
+  /// by every claim (so the releaser may take the name once another person has held it) and moved with the hold by
+  /// `mergeUsers`. `startSession` refuses the releaser while it is set (WORKER_RELEASED_BY_CALLER). In no GraphQL type and
+  /// no MCP output. The FK clears it with the account.
+  releasedByUserId  String?   @map("released_by_user_id")
   /// Retirement instant — the name stays reserved forever (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
   /// A retired worker stops authoring (team chat's worker-App pin checks
   /// retirement at post time) and refuses new session bindings.
@@ -5116,6 +5123,7 @@ model Worker {
   /// SetNull, not Cascade: a deleted user's held names must be RELEASED, never
   /// take the castings (and their worklog and handoff history) with them.
   heldBy               User?                     @relation("WorkerHolder", fields: [heldByUserId], references: [id], onDelete: SetNull)
+  releasedBy           User?                     @relation("WorkerReleaser", fields: [releasedByUserId], references: [id], onDelete: SetNull)
   sessions             Session[]                 @relation("SessionWorker")
   /// #1077 — every name this worker has had, the current one included.
   names                WorkerName[]
@@ -5155,6 +5163,7 @@ model Worker {
   @@index([agentId])
   /// #1050 — "what does this person hold", across Apps.
   @@index([heldByUserId])
+  @@index([releasedByUserId])
   @@index([reportsToWorkerId])
   @@index([bootPromptNodeId])
   @@map("workers")
@@ -9314,6 +9323,11 @@ model AgentTaskStallSchedule {
   /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
   /// null is the default, 1440 (24 hours).
   waitingMaxMinutes        Int?     @map("waiting_max_minutes")
+  /// #9338 (hrn:node:hadronmemory.com:specs:cor:agt:060:06, Holger QAOA: a setting for each team, off unless turned on) — how
+  /// many minutes a queued task waits for a busy worker of a lower sufficient tier before the matcher gives it to a higher
+  /// tier: 0 to 10080 (chk_agent_task_stall_schedule_escalation_wait); null and 0 are today's behaviour, no wait. The matcher
+  /// reads at most `assignmentMinutes - 2` of it (never below 0), so the wait always ends before the couldn't-be-assigned alarm.
+  escalationWaitMinutes    Int?     @map("escalation_wait_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -9372,6 +9386,9 @@ model HostRegistration {
   /// #2162 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the capability-gated operation types this host declared it performs. A host
   /// is never issued such a type unless its live registration lists it; today that is only `worker.reset-context`.
   capabilities        String[]  @default([])
+  /// #9333 (hrn:node:hadronmemory.com:specs:cor:agt:070:01): whether this host carries out context resets the platform asks for. Off unless whoever manages
+  /// the App turns it on; checked when a reset is issued. A host key never changes it.
+  resetContextEnabled Boolean   @default(false) @map("reset_context_enabled")
 
   app         App                      @relation(fields: [appId], references: [id], onDelete: Cascade)
   workers     HostRegistrationWorker[]
@@ -9529,18 +9546,18 @@ model AccountLogin {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:agt:070:01. Rules: hrn:node:hadronmemory.com:specs:cor:agt:070:04,
 /// hrn:node:hadronmemory.com:specs:cor:agt:070:07. Background: #5209, #5259.
 model AgentTeamHost {
-  id                  String    @id
-  appId               String    @map("app_id")
-  hostId              String    @map("host_id")
-  label               String
-  pollIntervalSeconds Int?      @map("poll_interval_seconds")
-  deliveryEnabled     Boolean?  @map("delivery_enabled")
-  resetWorktreeOnStart Boolean? @map("reset_worktree_on_start")
-  createdByUserId     String?   @map("created_by_user_id")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @default(now()) @map("updated_at")
-  removedAt           DateTime? @map("removed_at")
-  removedByUserId     String?   @map("removed_by_user_id")
+  id                   String    @id
+  appId                String    @map("app_id")
+  hostId               String    @map("host_id")
+  label                String
+  pollIntervalSeconds  Int?      @map("poll_interval_seconds")
+  deliveryEnabled      Boolean?  @map("delivery_enabled")
+  resetWorktreeOnStart Boolean?  @map("reset_worktree_on_start")
+  createdByUserId      String?   @map("created_by_user_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @map("updated_at")
+  removedAt            DateTime? @map("removed_at")
+  removedByUserId      String?   @map("removed_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
@@ -9813,8 +9830,9 @@ enum ChannelNotify {
 /// Relationships: belongs to a Channel and is deleted with it. `userId` is the person (a plain FK: an account's
 /// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
 /// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
-/// `worker_reference_fence_1162`. `addedBy` and `removedBy` are plain User ids (audit stamps; a merge moves them to the
-/// survivor).
+/// `worker_reference_fence_1162`. `addedBy`, `removedBy` and `pausedBy` are plain User ids (audit stamps; a merge moves
+/// them to the survivor, and erasing a person replaces their id on other people's rows with the marker `erased`,
+/// hrn:node:hadronmemory.com:specs:cor:dmo:090:00; #9212 added `pausedBy`).
 ///
 /// Behaviour:
 /// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.
@@ -9849,6 +9867,11 @@ model ChannelMember {
   updatedAt          DateTime      @updatedAt @map("updated_at")
   removedAt          DateTime?     @map("removed_at")
   removedBy          String?       @map("removed_by")
+  /// #9212: the person who paused this member (`active` false), or acted for the Worker that did; NULL while active (trigger).
+  /// A paused row with no record (before #9212, or the previous image's pause) reads as paused by someone else.
+  pausedBy           String?       @map("paused_by")
+  /// #9212: set when a Worker paused (a worker session's act); the member paused themself when this is the row's Worker.
+  pausedByWorkerId   String?       @map("paused_by_worker_id")
 
   channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -10027,6 +10050,8 @@ model ContextReset {
   agentStoppedAt       DateTime? @map("agent_stopped_at")
   relaunchedAt         DateTime? @map("relaunched_at")
   relaunchProcess      Json?     @map("relaunch_process")
+  /// #9333: when the host reported it cleared the conversation in the same process (no stop, no relaunch).
+  clearedAt            DateTime? @map("cleared_at")
   /// When a cancellation found a stop lease outstanding: the mark lifts no earlier than this.
   releasePendingAt     DateTime? @map("release_pending_at")
   endedAt              DateTime? @map("ended_at")

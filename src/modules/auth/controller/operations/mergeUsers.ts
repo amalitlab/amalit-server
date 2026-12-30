@@ -144,8 +144,9 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   node_role_rules: ['created_by', 'updated_by'],
   memory_config_templates: ['created_by', 'updated_by', 'deleted_by'],
   channels: ['created_by', 'updated_by', 'deleted_by'],
-  // #8885: who added a Channel member and who removed one; the member rows themselves move in platform's `usersMerged` handler.
-  channel_members: ['added_by', 'removed_by'],
+  // #8885: who added a Channel member and who removed one; #9212: who paused one. The member rows themselves move in platform's
+  // `usersMerged` handler.
+  channel_members: ['added_by', 'removed_by', 'paused_by'],
   // #6332: who saved and last changed a chatbot value (the turn's person); the value's own person (`user_id`) is Slice B.
   chatbot_values: ['created_by', 'updated_by'],
   dashboard_widgets: ['created_by', 'updated_by'],
@@ -503,6 +504,7 @@ async function assertSourceActorRowsFresh(
   tx: Prisma.TransactionClient,
   db: PrismaClient,
   sourceUserId: string,
+  targetUserId: string,
 ): Promise<void> {
   const rows = Prisma.sql`
     SELECT row_key FROM (
@@ -526,6 +528,10 @@ async function assertSourceActorRowsFresh(
       SELECT 'code:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_codes WHERE user_id = ${sourceUserId}
       UNION ALL
       SELECT 'handoff:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_handoff_codes WHERE user_id = ${sourceUserId}
+      UNION ALL
+      -- #6332 Slice B: a chatbot value about EITHER account written while the merge waited. A missed source value would keep
+      -- naming the merged account, and a missed target value in the same place would break the move on the unique index.
+      SELECT 'chatbot:' || id || ':' || updated_at::text FROM chatbot_values WHERE user_id IN (${sourceUserId}, ${targetUserId})
     ) AS source_actor_rows ORDER BY row_key`;
   const snapshot = await tx.$queryRaw<Array<{ row_key: string }>>(rows);
   const fresh = await db.$queryRaw<Array<{ row_key: string }>>(rows);
@@ -582,7 +588,7 @@ async function runMergeTxn(
       throw new GraphQLError('The source account is connected to another server, so it cannot be merged into another account.',
         { extensions: { code: 'MERGE_SOURCE_LINKED' } });
     }
-    await assertSourceActorRowsFresh(tx, db, sourceUserId);
+    await assertSourceActorRowsFresh(tx, db, sourceUserId, targetUserId);
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
     await assertDashboardTilesFresh(tx, db, sourceUserId, targetUserId);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
@@ -853,6 +859,8 @@ async function runMergeTxn(
     // WORKER_HELD on names held by what is, by construction, the same person
     // (PR #1052 review, Codex P1).
     await tx.$executeRaw`UPDATE workers SET held_by_user_id = ${targetUserId} WHERE held_by_user_id = ${sourceUserId}`;
+    // hadron-internal#290: the record of who force-released a name moves with the account, like the hold.
+    await tx.$executeRaw`UPDATE workers SET released_by_user_id = ${targetUserId} WHERE released_by_user_id = ${sourceUserId}`;
 
     await tx.$executeRaw`DELETE FROM pending_setups s USING pending_setups t
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId}`;

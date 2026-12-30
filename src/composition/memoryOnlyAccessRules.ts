@@ -119,6 +119,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
     reach: async () => [],
+    managesRecord: async () => false,
   },
   personOwnedAppIdMembers: {
     kind: 'app-row',

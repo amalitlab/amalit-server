@@ -1,13 +1,16 @@
 /** #3999; cor:sec:070:02. Request polling and withdrawal disclose only to the requester acting as themselves. */
-import { pageArgs, pageEnvelope, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { GraphQLError } from 'graphql';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
-import { visibleChange, type ChangeRequest } from '../../../lib/secrets/changeRequests.js';
+import { visibleChange, type ChangeRequest, type VisibleChangeRow } from '../../../lib/secrets/changeRequests.js';
 import { signingSurfacePolicy } from '../../../../auth/lib/signing/surface.js';
 import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
 import { appRateIdentity } from './resolvers.secret.js';
 /** The most rows one list answers: above the per-requester caps (2 and 20 per App), so a requester is not cut short in practice. */
 const SECRET_CHANGE_LIST_MAX = 100;
+/** One row of `secretChangeRequestsPage`: `total` on every row, the request columns null on the empty-page row the LEFT JOIN yields. */
+type PageRow = { total: number; now: Date | null } & { [K in keyof VisibleChangeRow]: VisibleChangeRow[K] | null };
 const absent = () => new GraphQLError('Secret change request not found.', { extensions: { code: 'NOT_FOUND' } });
 async function person(ctx: Context) {
  if (!signingSurfacePolicy().signing || ctx.appKeyId) throw absent();
@@ -43,13 +46,14 @@ export const secretChangeQueries = {
   const { take, skip } = pageArgs(a);
   let userId: string;
   try { userId = await person(ctx); } catch (e) { if (e instanceof GraphQLError && e.extensions.code === 'NOT_FOUND') return pageEnvelope([], 0, skip); throw e; }
-  const rows = await ctx.db.$queryRaw<Array<{ total: number } & Partial<ChangeRequest & { now: Date }>>>`WITH t AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now),
+  const rows = await ctx.db.$queryRaw<PageRow[]>`WITH t AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now),
    m AS (SELECT r.id,r.state,r.operation,r.created_at,r.expires_at,t.now FROM secret_change_requests r, t
     WHERE r.requester_id=${userId} AND r.state='open' AND r.expires_at > t.now)
    SELECT c.total, p.* FROM (SELECT count(*)::int AS total FROM m) c
    LEFT JOIN LATERAL (SELECT * FROM m ORDER BY created_at DESC, id DESC LIMIT ${take} OFFSET ${skip}) p ON true`;
   const total = rows[0]?.total ?? 0;
-  const items = rows.filter((r) => r.id !== null && r.id !== undefined).map((r) => visibleChange(r as ChangeRequest, r.now as Date));
+  const items = rows.flatMap((r) => (r.id === null || r.state === null || r.operation === null || r.created_at === null || r.expires_at === null || r.now === null ? []
+    : [visibleChange({ id: r.id, state: r.state, operation: r.operation, created_at: r.created_at, expires_at: r.expires_at }, r.now)]));
   return pageEnvelope(items, total, skip);
  },
 };

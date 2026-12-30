@@ -84,8 +84,10 @@ export async function provisionEmailUser(
     try {
       const existing = await db.user.findUnique({ where: { email } });
       if (existing) {
-        if (opts.spend && !(await opts.spend(db))) throw new MagicLinkSpentError();
+        // The use of the link is inside the transaction (amalit-server#9393), as it is inside the creating one: a write that
+        // fails rolls the use back, so the person may try again with the same link.
         await db.$transaction(async (tx) => {
+          if (opts.spend && !(await opts.spend(tx))) throw new MagicLinkSpentError();
           // #692: an island gives a user that has none its principal; a joined server leaves that to the backfill (S3c, S6).
           if (isIsland()) await ensureUserPrincipal(tx, existing);
           await stampEmailCodeVerified(tx, existing.id, email);

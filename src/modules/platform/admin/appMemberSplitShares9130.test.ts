@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
@@ -7,9 +7,11 @@ import { generateId } from '../../../shared/lib/id.js';
 import { findLiveMemoryShare } from '../../core/lib/memoryShareEnd.js';
 import { granteeShareAccess } from '../../core/lib/auth/granteeShareAccess.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 
-vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+// #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
+const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
 // #9130 row 8 (QAKP "creating", cor:cht:010:02): when an old memory is split, a share stays only on the memory of the
 // App that created the old one. Every other App's new memory starts unshared. A group with a share no longer refuses.

@@ -35,6 +35,7 @@
  * | `rootHolderServer` | Which server holds this name's receipt? | None (`null`): the name is local. |
  * | `registryFeedSilent` | Has the suspension feed been silent too long? | `false`. |
  * | `accountLinkedServers` | The servers this account asked links to. | None. |
+ * | `registryRowsWithoutSettings` | Does the database hold registry receipts or open claims while the registry settings are not set (a joined server that lost them)? A host script asks it before it writes a name (amalit-server#8925). | `false`. |
  *
  * `erasePersonRegistryRows` runs in `auth`'s transaction, which may be run again after a serialization failure: it
  * touches the database only, makes no registry call, and is idempotent on a rerun. `confirmRootInTx` (amalit-server#8924)
@@ -72,7 +73,7 @@
  * | `erasePersonOwnedData` | `platform` | Detaches other people's memories from the person's Apps, collects the file keys of the doomed memories, deletes the person's agent imports, runs, Apps, counters, worker castings and Agents, then their memories. Returns the purge of the file bytes. |
  * | `releasePersonHoldsAndSessions` | `platform` | Clears the worker names the person held and deletes the person's sessions. |
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
- * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups. |
+ * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups; other people's Channel member `added_by`, `removed_by` and `paused_by` naming the person take the marker `erased` (hrn:node:hadronmemory.com:specs:cor:dmo:090:00). |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
  * | `erasePersonRegistryRows` | `fed` | Removes the account's registry rows, while the principal id is still on the row. A merge asks it too, for its source. |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
@@ -193,6 +194,7 @@ export interface AuthNeeds {
   rootHolderServer: (db: PrismaClient, name: string) => Promise<string | null>;
   registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
+  registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
 
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
   userMergeCollisions: (ctx: AuthRequest, sourceId: string, targetId: string) => Promise<UserMergeCollision[]>;
@@ -293,4 +295,5 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   rootHolderServer: { otherwise: async () => null },
   registryFeedSilent: { otherwise: async () => false },
   accountLinkedServers: { otherwise: async () => [] },
+  registryRowsWithoutSettings: { otherwise: async () => false },
 });

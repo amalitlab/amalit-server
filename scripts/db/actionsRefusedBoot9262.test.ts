@@ -5,7 +5,7 @@
  * (a marker line instead of `node --import tsx src/composition/index.ts`).
  *
  * The code list is the shipped one; the stored row is made to differ from it, which is what a deploy of a changed definition meets.
- * The boot exits non-zero, never starts the server, names the action and the field once, prints no connection string, and writes
+ * The boot exits 1, never starts the server, names the action and the field once, prints no connection string, and writes
  * nothing (the drifted row and a missing action stay as they were). With the table in step the same boot serves.
  */
 import { spawnSync } from 'node:child_process';
@@ -60,9 +60,9 @@ async function restore(): Promise<void> {
   await upsertPlatformActions(db);
 }
 
-function boot(refusedLines?: string) {
+function boot(refusedLines?: string, databaseUrl = URL_UNDER_TEST) {
   rmSync(serverLog, { force: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, AMALIT_TEST_ROOT: ROOT, AMALIT_TEST_SERVER_LOG: serverLog, AMALIT_TEST_NODE: process.execPath, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, DATABASE_URL: URL_UNDER_TEST, TMPDIR: dir, SERVER_ALLOCATOR: 'system' };
+  const env: NodeJS.ProcessEnv = { ...process.env, AMALIT_TEST_ROOT: ROOT, AMALIT_TEST_SERVER_LOG: serverLog, AMALIT_TEST_NODE: process.execPath, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, DATABASE_URL: databaseUrl, TMPDIR: dir, SERVER_ALLOCATOR: 'system' };
   delete env.MIGRATE_DATABASE_URL;
   if (refusedLines !== undefined) env.AMALIT_TEST_REFUSED_LINES = refusedLines; else delete env.AMALIT_TEST_REFUSED_LINES;
   delete env.NODE_ENV;
@@ -81,12 +81,12 @@ describe('#9262 a changed meaning stops the boot', () => {
     expect(await rows()).toEqual(before);
   }, 180_000);
 
-  it('a changed meaning: exit non-zero, no server, the action and field named once, no connection string, nothing written', async () => {
+  it('a changed meaning: exit 1, no server, the action and field named once, no connection string, nothing written', async () => {
     await db.$executeRawUnsafe(`UPDATE actions SET summary_template = 'Staff workers in {app}, earlier wording' WHERE name = 'workers.staff'`);
     await db.$executeRawUnsafe(`DELETE FROM actions WHERE name = 'app.members'`);
     const before = await rows();
     const run = boot();
-    expect(run.status).not.toBe(0);
+    expect(run.status, run.stderr).toBe(1);
     expect(run.served).toBe(false);
     const refusals = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.refused'));
     expect(refusals).toHaveLength(1);
@@ -108,7 +108,7 @@ describe('#9262 a changed meaning stops the boot', () => {
       'memory.write maxUses',                                    // well-formed: printed
     ].join('\n');
     const run = boot(lines);
-    expect(run.status).not.toBe(0);
+    expect(run.status, run.stderr).toBe(1);
     expect(run.served).toBe(false);
     const refusals = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.refused'));
     expect(refusals.map((l) => l.split(':')[0])).toEqual([
@@ -117,5 +117,25 @@ describe('#9262 a changed meaning stops the boot', () => {
     ]);
     const out = `${run.stdout}${run.stderr}`;
     for (const hostile of ['postgresql://', 'owner:pw', 'db.internal', 'trailing', 'notAField', 'bad;name']) expect(out).not.toContain(hostile);
+  }, 180_000);
+
+  it('an upsert that fails with no refusal to name (an unreachable database): the boot stops and says what to do, once, with no connection string (#9392)', () => {
+    const url = 'postgresql://nobody:secret-pw@127.0.0.1:1/nowhere?connect_timeout=2';
+    const run = boot(undefined, url);
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.served).toBe(false);
+    const lines = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.no_refusal_named'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('nothing was written');
+    expect(lines[0]).toContain('check-action-drift.ts');
+    expect(run.stderr).not.toMatch(/secret-pw|postgres(ql)?:\/\//);
+    expect(run.stderr).not.toContain('db.actions_upsert.refused action=');
+  }, 180_000);
+
+  it('a refusal that names its action does not also print the generic line', async () => {
+    await db.$executeRawUnsafe(`UPDATE actions SET summary_template = 'earlier wording' WHERE name = 'workers.staff'`);
+    const run = boot();
+    expect(run.stderr).toContain('db.actions_upsert.refused action=workers.staff');
+    expect(run.stderr).not.toContain('no_refusal_named');
   }, 180_000);
 });

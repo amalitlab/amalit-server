@@ -180,6 +180,11 @@ describe('#7106 — a page of workers costs the same statements however many wor
   });
 });
 
+// #9449: a matrix of callers by holders, seeded and read through the real gates: five callers and four kinds of holder. Measured on an idle host
+// the test takes 1.0 to 1.4 s alone; with eight copies of this file running at once beside 24 busy loops on 32 cores it takes 2.4 to 2.7 s;
+// in CI shard 12 of #9399 it ran past 5 s, which could not be reproduced here. Its time is setup and database round trips (not told apart),
+// which a saturated shard stretches, so it gets its own limit (about 10 times the idle time, far below a hang), not a change to the global one.
+const SETUP_MATRIX_TIMEOUT_MS = 15_000;
 describe('#7106 — the page read gives every worker the channels and marks the per-worker read gave it', () => {
   it('for a host key, an org admin, a member, an outsider and a platform admin as caller; members, outsiders, admins and nobody as holders', async () => {
     const team = await teamChannel();
@@ -241,7 +246,7 @@ describe('#7106 — the page read gives every worker the channels and marks the 
     // Mo2's mark is kept, Mo's (older incarnation) is not.
     expect(asKey.workers.find((w) => w.workerId === mo2.id)!.channels.find((c) => c.channelId === team.id)!.mark).toBe(1);
     expect(asKey.workers.find((w) => w.workerId === mo.id)!.channels.find((c) => c.channelId === team.id)!.mark).toBe(0);
-  });
+  }, SETUP_MATRIX_TIMEOUT_MS);
 });
 
 describe('#7106 — an acknowledgement reads the reading right once, however many batches it carries', () => {

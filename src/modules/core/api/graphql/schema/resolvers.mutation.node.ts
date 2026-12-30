@@ -5,7 +5,7 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type WrittenLink } from '../../../lib/reverseEdgeWarning.js';
 import { edgeQueries, edgeMemoriesReadable } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
@@ -379,7 +379,7 @@ export async function classifyFailedUpdate(
  * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
  * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
-export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+export function graphqlReverseEdgeWarnings(ctx: Context, links: WrittenLink[]) {
   return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
     async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)),
     (tx, memories) => edgeMemoriesReadable(withoutRequestCaches(ctx, tx), memories));
@@ -1271,7 +1271,7 @@ async function writeNodeCoreRaw(
       let includeWarningContentSaved = false;
       let includeWarningStoredContent: string | null = null;
       // #6948: the links this write made new (set by replaceInlineEdges, read after the commit).
-      let inlineNewLinks: NewLink[] = [];
+      let inlineWrittenLinks: WrittenLink[] = [];
       // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
@@ -1331,7 +1331,7 @@ async function writeNodeCoreRaw(
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
         if (includeWarningLifetime.graphql) {
           const before = await liveOutgoingLinks(tx, writtenNode.id);
-          inlineNewLinks = resolvedEdges.map((edge, i) => ({
+          inlineWrittenLinks = resolvedEdges.map((edge, i) => ({
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
             heldIn: before.get(linkKey(edge.targetNodeId, edge.name)),
           }));
@@ -2192,9 +2192,9 @@ async function writeNodeCoreRaw(
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
-        if (inlineNewLinks.length && includeWarningLifetime.graphql) {
+        if (inlineWrittenLinks.length && includeWarningLifetime.graphql) {
           const readCtx = { ...ctx, db: pooledDb };
-          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
+          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineWrittenLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
         }
         void publishNodeWritten({
           nodeId: finalNode.id,
@@ -5226,7 +5226,7 @@ export const nodeMutations = {
       // ── Atomic write: revision snapshot → target update → edge re-point →
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
-      let movedLinks: NewLink[] = []; // #6948: the links whose source or target this merge changed
+      let movedLinks: WrittenLink[] = []; // #6948: the links whose source or target this merge changed
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.

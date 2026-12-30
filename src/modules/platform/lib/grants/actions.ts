@@ -375,6 +375,13 @@ function validate(list: readonly ActionDefinition[]): void {
 }
 
 /**
+ * amalit-server#9392: the deploy's write is one transaction of about two round trips per listed action (the insert, then the
+ * comparison), so it grows with the list. Prisma's default interactive-transaction timeout (5 s) is a limit a slow database or a
+ * longer list would meet at boot, as a stop of the deploy with no refusal to read. A minute is far above the work and still a bound.
+ */
+export const UPSERT_TRANSACTION_TIMEOUT_MS = 60_000;
+
+/**
  * The deploy-time writer (#3668), since #9262 (QAAI = A, cor:acl:140:02) insert-only: a new name is inserted, an unchanged one is left
  * untouched (no new tuple version, the same `updated_at`), and an existing name whose stored meaning differs from its definition is
  * REFUSED with {@link ActionMeaningChangedError}, which names every such action and field. Rows absent from `list` are never touched.
@@ -403,5 +410,5 @@ export async function upsertPlatformActions(
     if (changes.length > 0) throw new ActionMeaningChangedError(changes);
     return { inserted, unchanged: list.length - inserted };
   };
-  return '$transaction' in client ? client.$transaction(run) : run(client);
+  return '$transaction' in client ? client.$transaction(run, { timeout: UPSERT_TRANSACTION_TIMEOUT_MS }) : run(client);
 }

@@ -1,4 +1,5 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -73,6 +74,9 @@ import { foreignIncludeReader } from '../../../../core/lib/includes/foreignInclu
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../../core/lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
+import {
+  confirmClaimInTx, inRegistryMode, releaseClaim, reportClaim, reserveGeneratedHandle, type MintedRoot, type RootClaim,
+} from '../../../../auth/lib/registry/claimedRoot.js';
 import { isRoutingName, routingNameOf } from '../../../lib/runner/selectNextEdge.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
@@ -416,9 +420,11 @@ async function requireWorkerVisibleOrNotFound(ctx: Context, appId: string, worke
 }
 
 /** The bind refusals that mean something changed since the start was issued: they fail the start (Holger via Vera #10775). */
-const LAUNCH_STATE_REFUSALS: Record<string, string> = {
+export const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   LAUNCH_REFUSED: 'The hold changed after this start was issued.',
   WORKER_HELD: 'The hold changed after this start was issued.',
+  // hadron-internal#290: a name force-released by the person this start would bind it for is not theirs to take back yet.
+  WORKER_RELEASED_BY_CALLER: 'The hold was released after this start was issued, and may not be taken back by whoever released it.',
   WORKER_TAKEN: 'The worker already has a live session.',
   FORBIDDEN: 'The holder may no longer hold this worker.',
   WORKER_RETIRED: 'The worker was retired.',
@@ -1965,9 +1971,24 @@ export const sessionMutations = {
               });
             }
 
+            // hadron-internal#290 (QAOS = no): the record of who force-released this name is read from the LOCKED worker row,
+            // in the claim's own transaction, so a release and a take cannot interleave. Whoever released it, and does not own
+            // its working memory, may not take it until another person has held it (every claim clears the record below).
+            const [lockedRelease] = await tx.$queryRaw<Array<{ released_by_user_id: string | null }>>`
+              SELECT released_by_user_id FROM workers WHERE id = ${claimWorkerId} FOR UPDATE`;
+            // The bar ends at once for a releaser who now owns the working memory (made the organization's OWNER, or the App
+            // transferred to them): the record may outlive that fact, so ownership is asked at the take as well.
+            if (lockedRelease?.released_by_user_id === ctx.userId
+              && !(app && await callerOwnsWorkerMemory(tx as unknown as Context['db'], ctx, app))) {
+              throw new GraphQLError(
+                'You released this name, and you do not own its working memory, so you cannot take it until another person has held it. ' +
+                  'Ask the organization\'s owner or another member to take it, or cast your own worker.',
+                { extensions: { code: 'WORKER_RELEASED_BY_CALLER', workerId: claimWorkerId } },
+              );
+            }
             const claimed = await tx.worker.updateMany({
               where: { id: claimWorkerId, heldByUserId: null },
-              data: { heldByUserId: ctx.userId, heldAt: new Date() },
+              data: { heldByUserId: ctx.userId, heldAt: new Date(), releasedByUserId: null },
             });
             // LOSING the race must refuse, not proceed. Both callers read
             // `heldByUserId: null` and cleared the liveness check; the
@@ -2712,9 +2733,22 @@ export const sessionMutations = {
       const appId = ctx.appId;
       if (!appId) throw forbiddenError('Forbidden: App Key required');
       const hasSuppliedKey = hasRequestOperationKey();
+      // amalit-server#8925 (S3c): on a server that has joined a registry, an implicit end user's name is reserved BEFORE the
+      // transaction (a network call), only when the user does not exist yet; an existing user, and an island, make no call. The
+      // claim is confirmed as the LAST statement of the whole transaction, reported after the commit, and released when the
+      // transaction fails or created no user. With the registry down a NEW implicit user fails REGISTRY_UNAVAILABLE (P-26 is out of scope).
+      let claim: RootClaim | null = null;
+      if (externalUserId && inRegistryMode()) {
+        const [known, appRow] = await Promise.all([
+          ctx.db.user.findFirst({ where: { externalAppId: appId, externalId: externalUserId, deletedAt: null }, select: { id: true } }),
+          ctx.db.app.findUnique({ where: { id: appId }, select: { createUserPermission: true } }),
+        ]);
+        if (!known && appRow?.createUserPermission === 'IMPLICIT') claim = await reserveGeneratedHandle(ctx.db, {});
+      }
+      let mintedRoot = null as MintedRoot | null;
       // Lock the App before provisioning any dependent row. The lock and all
       // writes commit together, so uninstall cannot pass the check mid-flight.
-      const { session, memoryId, parsedKey, memoryIsEncrypted } = await ctx.db.$transaction(async (tx) => {
+      const txResult = await ctx.db.$transaction(async (tx) => {
         await lockSessionAppActive(tx, appId);
         const app = await tx.app.findUniqueOrThrow({ where: { id: appId } });
 
@@ -2782,7 +2816,12 @@ export const sessionMutations = {
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,
             // externalId), not by handle, and its externalId must not leak into a
             // global handle.
-            const appUserHandle = await generateUniqueHandle(tx);
+            // Registry mode takes the handle the registry confirmed; a user that was not there at the read above but must be
+            // created now (it appeared and went away in between) has no reservation, and the request is retried by the caller.
+            if (inRegistryMode() && !claim) {
+              throw new GraphQLError('The end user changed while the session started; try again.', { extensions: { code: 'CONFLICT' } });
+            }
+            const appUserHandle = claim ? claim.name : await generateUniqueHandle(tx);
             user = await tx.user.create({
               data: {
                 externalAppId: appId,
@@ -2792,7 +2831,8 @@ export const sessionMutations = {
                 createdBy: appId,
               },
             });
-            await ensureUserPrincipal(tx, user); // #692: pool principal
+            const principalId = await ensureUserPrincipal(tx, user); // #692: pool principal
+            if (claim && principalId) mintedRoot = { kind: 'user', userId: user.id, principalId };
           }
           userId = user.id;
         }
@@ -2930,8 +2970,18 @@ export const sessionMutations = {
           },
         });
 
+        // The confirm is the LAST statement of the transaction: nothing after it can fail the commit but the commit itself.
+        if (claim && mintedRoot) await confirmClaimInTx(tx, claim, mintedRoot);
         return { session, memoryId, parsedKey, memoryIsEncrypted };
+      }).catch(async (error: unknown) => {
+        if (claim) await releaseClaim(claim); // the transaction failed: nothing was created, the reservation is given back
+        throw error;
       });
+      if (claim) {
+        if (mintedRoot) await reportClaim(ctx.db, claim);
+        else await releaseClaim(claim); // the user existed after all (a race): nothing was claimed
+      }
+      const { session, memoryId, parsedKey, memoryIsEncrypted } = txResult;
 
       // The cache must only observe a committed session.
       // #6909: a key is held only for an encrypted memory, after its verifier passed. Such a memory is `private` here:

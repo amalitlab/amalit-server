@@ -29,7 +29,10 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { mintUserApiKey } from '../middleware/auth.js';
 import { isHandleTaken, normalizeHandle } from '../lib/userHandle.js';
-import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
+import { ensureUserPrincipal, RootNameInvalidError, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
+import { reserveRootClaim, withClaimedRoot, type RootClaim } from '../lib/registry/claimedRoot.js';
+import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
+import { authNeeds } from '../needs.js';
 import { logUserRolesChanged } from '../lib/auth/userRolesChanged.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../auth/userProvision.js';
 
@@ -186,23 +189,43 @@ export async function mintServiceUser(
   }
   const taken = () => new BootstrapTokenError(`The handle "${handle}" is already taken; refusing to create a service user.`);
 
-  const user = await db
-    .$transaction(async (tx) => {
-      if (await isHandleTaken(tx, handle)) throw taken();
-      const created = await tx.user.create({
-        data: { handle, email: null, name: null, identityProvider: null, roles: ['BILLING'], createdBy: null },
-      });
-      await ensureUserPrincipal(tx, created);
-      return created;
-    })
-    .catch((err: unknown) => {
-      // The pool probe and the inserts are two steps: a concurrent claim of the name loses in the principal pool
-      // (RootNameTakenError) or on the users handle index (a P2002 naming a handle unique). Any other unique
-      // violation is not a taken handle and surfaces as itself (#5090 BLIND P3-8).
-      if (err instanceof RootNameTakenError) throw taken();
-      if (isUniqueViolationOn(err, HANDLE_TARGETS)) throw taken();
-      throw err;
+  // amalit-server#8925: a server that has joined a registry (its database holds receipts or open claims) and runs without the
+  // registry settings would create a name the registry never hears of. This script writes rows, so it refuses in EVERY environment
+  // (a booting server only logs outside production), and before it creates anything.
+  if (await authNeeds.use('registryRowsWithoutSettings')(db)) {
+    throw new BootstrapTokenError(
+      'This server has joined the registry (its database holds receipts or open claims), but REGISTRY_URL, REGISTRY_SERVER_ID and ' +
+        'REGISTRY_SERVER_KEYRING are not set. Run this script with the same three settings as the server; refusing to create a service user.',
+    );
+  }
+
+  // The name is reserved at the registry before the transaction (a no-op on an island) and confirmed as its last statement.
+  let claim: RootClaim;
+  try {
+    claim = await reserveRootClaim(handle);
+  } catch (err) {
+    if (err instanceof RootNameTakenError) throw taken();
+    if (err instanceof RootNameInvalidError) throw new BootstrapTokenError(`"${handle}" is not a legal handle for the registry.`);
+    if (err instanceof RegistryUnavailable) throw new BootstrapTokenError(`REGISTRY_UNAVAILABLE: ${err.message}`);
+    throw err;
+  }
+
+  const user = await withClaimedRoot(db, claim, async (tx, claimed) => {
+    if (await isHandleTaken(tx, handle)) throw taken();
+    const created = await tx.user.create({
+      data: { handle: claimed.name, email: null, name: null, identityProvider: null, roles: ['BILLING'], createdBy: null },
     });
+    const principalId = await ensureUserPrincipal(tx, created);
+    return { value: created, minted: principalId ? { kind: 'user' as const, userId: created.id, principalId } : null };
+  }).catch((err: unknown) => {
+    // The pool probe and the inserts are two steps: a concurrent claim of the name loses in the principal pool
+    // (RootNameTakenError) or on the users handle index (a P2002 naming a handle unique). Any other unique
+    // violation is not a taken handle and surfaces as itself (#5090 BLIND P3-8).
+    if (err instanceof RootNameTakenError) throw taken();
+    if (isUniqueViolationOn(err, HANDLE_TARGETS)) throw taken();
+    if (err instanceof RegistryUnavailable) throw new BootstrapTokenError(`REGISTRY_UNAVAILABLE: ${err.message}`);
+    throw err;
+  });
   logUserRolesChanged({ actor: HOST_SCRIPT_ACTOR, target: user.id, before: [], after: user.roles });
 
   const label = opts.label !== undefined && opts.label !== null && opts.label.length > 0

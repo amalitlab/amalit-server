@@ -132,6 +132,34 @@ describe('agentTaskTreePage', () => {
     expect(await code(M.createAgentTask({}, { input: { parentTaskRef: parent.id, title: 'too deep' } }, ctx(admin.id)))).toBe('TASK_TOO_DEEP');
   });
 
+  // #9421 item 3: a `parent_task_id` cycle (corrupted data; a create cannot make one) must not loop. The `depth < 64` guard is what stops it:
+  // without it the recursive query never ends. The walk goes round the two tasks until the guard, so the page is bounded (65 rows: depths 0 to 64).
+  it('a parent_task_id cycle in corrupted data ends at the depth guard instead of looping', async () => {
+    const root = await db.agentTask.create({ data: { appId: app.id, title: 'root', ownerUserId: admin.id } });
+    const child = await db.agentTask.create({ data: { appId: app.id, title: 'child', ownerUserId: admin.id, parentTaskId: root.id } });
+    // The immutability trigger and the handle CHECK are what keep a real cycle out; both are off for this one update, in one transaction,
+    // and the CHECK is put back from its own catalog definition, to build the corrupted row.
+    const [{ def }] = await db.$queryRaw<{ def: string }[]>`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'chk_agent_tasks_handle' AND conrelid = 'agent_tasks'::regclass`;
+    await db.$transaction([
+      db.$executeRaw`ALTER TABLE agent_tasks DISABLE TRIGGER trg_agent_tasks_number_immutable`,
+      db.$executeRaw`ALTER TABLE agent_tasks DROP CONSTRAINT chk_agent_tasks_handle`,
+      db.$executeRaw`UPDATE agent_tasks SET parent_task_id = ${child.id} WHERE id = ${root.id}`,
+      db.$executeRawUnsafe(`ALTER TABLE agent_tasks ADD CONSTRAINT chk_agent_tasks_handle ${def} NOT VALID`),
+      db.$executeRaw`ALTER TABLE agent_tasks ENABLE TRIGGER trg_agent_tasks_number_immutable`,
+    ]);
+    try {
+      const p = (await treePage(root.id, { limit: 200 }))!;
+      expect(p.total).toBe(65);
+      expect(p.items).toHaveLength(65);
+      expect(p.hasMore).toBe(false);
+      expect(p.items[0]!.id).toBe(root.id);
+    } finally {
+      // The cycle leaves no row behind, so the CHECK can be validated again for the tests after this one.
+      await cleanDb(db);
+      await db.$executeRaw`ALTER TABLE agent_tasks VALIDATE CONSTRAINT chk_agent_tasks_handle`;
+    }
+  }, 30_000);
+
   it('a host key\'s read records one use counting the rows on the page, a limit of 0 included', async () => {
     const root = await seedTree(24);
     const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
