@@ -160,6 +160,7 @@ describe('the slots of `auth`', () => {
       releaseRoot: ['fed'],
       rootHolderServer: ['fed'],
       registryFeedSilent: ['fed'],
+      registryRowsWithoutSettings: ['fed'],
       accountLinkedServers: ['fed'],
     });
   });

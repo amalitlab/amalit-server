@@ -103,6 +103,44 @@ describe('#8887 a row a read mark makes is a left row, not a membership', () => 
   });
 });
 
+describe('#9212 a rule\'s return keeps a pause, and a mark-only row is not a pause (security seat AT50.24.1.3, P2-2)', () => {
+  it('a Worker paused by a writer, its rule deleted and written again: back as a member, still paused by the writer', async () => {
+    const first = await rule({ appId: app.id, attendeeWorkerId: kit.id });
+    await db.channelMember.updateMany({ where: { workerId: kit.id, channelId: other.id }, data: { active: false, pausedBy: manager.id } });
+    await db.registerEntry.delete({ where: { id: first.id } });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ active: false, pausedBy: manager.id });
+    expect((await memberOf(kit.id, other.id))?.removedAt).not.toBeNull();
+    await rule({ appId: app.id, attendeeWorkerId: kit.id });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ removedAt: null, active: false, pausedBy: manager.id });
+  });
+
+  it('a rule-made Worker a writer muted, set to notify NONE and paused keeps the pause through a rule\'s return (the record tells it from a mark-only row)', async () => {
+    const first = await rule({ appId: app.id, attendeeWorkerId: kit.id, role: 'POST' });
+    const row = await memberOf(kit.id, other.id);
+    expect(row).toMatchObject({ addedBy: null, notify: 'NONE' });
+    await db.channelMember.update({ where: { id: row!.id }, data: { canPost: false, active: false, pausedBy: manager.id } });
+    await db.registerEntry.delete({ where: { id: first.id } });
+    await rule({ appId: app.id, attendeeWorkerId: kit.id, role: 'POST' });
+    expect(await memberOf(kit.id, other.id)).toMatchObject({ removedAt: null, active: false, pausedBy: manager.id });
+  });
+
+  it('a person adding a Worker over a mark-only row makes an active member, not a paused one', async () => {
+    await advanceReadState(db, { workerId: kit.id }, team.id, 1);
+    expect(await M.addChannelMember({}, { channelRef: team.id, workerRef: kit.id }, ctx(manager.id))).toMatchObject({
+      removedAt: null, active: true, pausedBy: null,
+    });
+  });
+
+  it('a paused Worker a person removed, added back by a person: still paused', async () => {
+    const added = await M.addChannelMember({}, { channelRef: team.id, workerRef: kit.id }, ctx(manager.id));
+    await M.updateChannelMember({}, { memberId: added.id, active: false }, ctx(manager.id));
+    await M.removeChannelMember({}, { memberId: added.id }, ctx(manager.id));
+    expect(await M.addChannelMember({}, { channelRef: team.id, workerRef: kit.id }, ctx(manager.id))).toMatchObject({
+      removedAt: null, active: false, pausedBy: manager.id,
+    });
+  });
+});
+
 describe('#8887 acceptance: a Worker cast after the step is a member of the App\'s default Channel, at the head', () => {
   it('castWorker adds the Worker, active, can post, notify ALL, its mark at the head and its label the Channel\'s', async () => {
     await addInstallWorker(db, app.id, agentId);

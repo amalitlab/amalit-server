@@ -7,7 +7,11 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { applyMemberSplitGroup, previewMemberSplitGroup, SPLIT_APPLY_TIMEOUT_MS, SPLIT_LOCKED_TABLES, splitApplyTimeoutMs, splitRoots, splitSizing } from './appMemberSplitExecutor.js';
+import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
+import { applyMemberSplitGroup as applySplitRaw, previewMemberSplitGroup, SPLIT_APPLY_TIMEOUT_MS, SPLIT_LOCKED_TABLES, splitApplyTimeoutMs, splitRoots, splitSizing } from './appMemberSplitExecutor.js';
+
+// #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
+const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
 
 let owner: string, source: string, a: string, b: string, root: string;
