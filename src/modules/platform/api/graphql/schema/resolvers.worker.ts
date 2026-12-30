@@ -1558,8 +1558,8 @@ export const workerMutations = {
    * - **The holder**, releasing their own name. No notice owed; they are the
    *   only party losing anything.
    * - **An App/org admin**, force-releasing somebody else's. This exists for
-   *   the case the holding model otherwise strands — a person leaves and their
-   *   names stay held with nobody to release them — and it is the ONE path by which a name changes
+   *   the case the holding model otherwise strands — a person leaves and
+   *   their names have nobody to release them — and it is the ONE path by which a name changes
    *   hands without its holder acting.
    *
    * That second path posts to the team chat, naming who released what and from

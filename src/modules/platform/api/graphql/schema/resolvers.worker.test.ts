@@ -8,7 +8,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * ("Iris") that does attributable work. `castWorker` mints nothing: it casts
  * an EXISTING installed agent under a name, allocating the name against the
  * `workers_app_name_uniq` constraint (the allocation primitive — advance past
- * WORKER_NAME_TAKEN in register mode). Workers retire (name reserved forever);
+ * WORKER_NAME_TAKEN in register mode). Workers retire (the name is free again, #8884);
  * `deleteWorker` is the only removal escape, for a never-used miscast.
  *
  * The auth matrix is tested one case per PRINCIPAL SHAPE
