@@ -13,7 +13,7 @@ import { formatGraphQLError } from '../formatError.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 let org: { id: string; urn: string };
 let graph: { id: string };

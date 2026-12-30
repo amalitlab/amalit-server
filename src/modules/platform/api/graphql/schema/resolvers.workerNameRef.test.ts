@@ -223,7 +223,7 @@ describe('#990 — the staff read gate, and no roster oracle', () => {
 
 describe('#990 — resolution is not authorization', () => {
   it('a retired worker resolves by name, then refuses the BINDING', async () => {
-    // Retirement never frees the name (cor:agt:020:02), so the honest answer
+    // A retired worker's name still leads to it until a live worker takes the name (#8884), so the honest answer
     // is the specific WORKER_RETIRED — far more useful than "not found" for a
     // name the user can still see in the roster.
     const w = await cast('Iris');

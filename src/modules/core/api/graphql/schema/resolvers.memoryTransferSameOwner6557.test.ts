@@ -3,7 +3,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 // #6557: a same-owner apply is refused before `withAuthorizedTx` takes any row lock. Taking the organization and memory FOR SHARE and
 // then upgrading the organization to FOR UPDATE closed a lock cycle with a slug rename (organization SHARE, then memory UPDATE).
