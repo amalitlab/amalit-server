@@ -595,6 +595,8 @@ describe('#6867 module boundary report: tests that import the composition', () =
         total: 5,
         heldFolders: ['auth', 'core'],
         perFolder: { shared: 0, auth: 1, core: 3, specs: 0, platform: 1, proj: 0, team: 0, chatbot: 0, analytics: 0, fed: 0, billing: 0, 'tools/gh': 0 },
+        // #9491: this tree has no memory-only server, so nothing is free
+        memoryOnlyClosure: { compositionFiles: [], escapes: [] },
       });
       expect(r.perFolder.core.tests).toBe(6);
       expect(r.perFolder.composition.tests).toBe(1);
