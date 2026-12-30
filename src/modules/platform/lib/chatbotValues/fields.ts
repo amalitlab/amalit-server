@@ -9,6 +9,8 @@
  * `stage.`), an `hrn:appvalue:` address (acceptance 20: not in Slice A) and a dotted key are not saved and the turn says so.
  */
 
+import { hasAnyScheme } from '../../../../shared/lib/urnScheme.js';
+
 /** Why a value of a turn is not saved (item 6). The record of the turn holds the field name and this, never the value. */
 export const UNSAVED_REASONS = [
   // The field and its answer.
@@ -75,7 +77,7 @@ export function defaultWord(...declared: unknown[]): string {
 
 /** Parse a field name into its words and key, or why it cannot be saved. */
 export function parseFieldWords(name: string, bareWord = 'channel'): FieldWords | { refused: 'UNKNOWN_WORD' | 'BAD_KEY' } {
-  if (name.startsWith('hrn:')) return { refused: 'UNKNOWN_WORD' };
+  if (hasAnyScheme(name)) return { refused: 'UNKNOWN_WORD' };
   const segments = name.split('.');
   let words: Omit<FieldWords, 'key'>;
   let rest: string[];

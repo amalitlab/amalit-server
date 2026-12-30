@@ -9,6 +9,7 @@ import {
   readFieldAnswer, valueBytes, type TurnField,
 } from './fields.js';
 import { appendLogEntries, emptyLog, lastLogEntry, LogValueShapeError, parseLogValue } from './logValue.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 const field = (name: string, extra: Partial<TurnField> = {}): TurnField => {
   const parsed = parseTurnField({ field: name }, 'channel');
@@ -34,6 +35,9 @@ describe('#6332 A2 the words of a field name', () => {
     ['chat.region', 'UNKNOWN_WORD'],
     ['stage.region', 'UNKNOWN_WORD'],
     ['hrn:appvalue:org:app:plan', 'UNKNOWN_WORD'],
+    // Any URN scheme, not only `hrn:` (the emitted one included), and in any case.
+    [`${urnPrefix('appvalue')}org:app:plan`, 'UNKNOWN_WORD'],
+    [`${urnPrefix('appvalue').toUpperCase()}org:app:plan`, 'UNKNOWN_WORD'],
     // There is no `app.user.x`.
     ['app.user.age', 'UNKNOWN_WORD'],
     ['user.diet.kind', 'BAD_KEY'],
