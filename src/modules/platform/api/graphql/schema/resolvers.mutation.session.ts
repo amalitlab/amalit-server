@@ -73,6 +73,9 @@ import { foreignIncludeReader } from '../../../../core/lib/includes/foreignInclu
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../../core/lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
+import {
+  confirmClaimInTx, inRegistryMode, releaseClaim, reportClaim, reserveGeneratedHandle, type MintedRoot, type RootClaim,
+} from '../../../../auth/lib/registry/claimedRoot.js';
 import { isRoutingName, routingNameOf } from '../../../lib/runner/selectNextEdge.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
@@ -2712,9 +2715,22 @@ export const sessionMutations = {
       const appId = ctx.appId;
       if (!appId) throw forbiddenError('Forbidden: App Key required');
       const hasSuppliedKey = hasRequestOperationKey();
+      // amalit-server#8925 (S3c): on a server that has joined a registry, an implicit end user's name is reserved BEFORE the
+      // transaction (a network call), only when the user does not exist yet; an existing user, and an island, make no call. The
+      // claim is confirmed as the LAST statement of the whole transaction, reported after the commit, and released when the
+      // transaction fails or created no user. With the registry down a NEW implicit user fails REGISTRY_UNAVAILABLE (P-26 is out of scope).
+      let claim: RootClaim | null = null;
+      if (externalUserId && inRegistryMode()) {
+        const [known, appRow] = await Promise.all([
+          ctx.db.user.findFirst({ where: { externalAppId: appId, externalId: externalUserId, deletedAt: null }, select: { id: true } }),
+          ctx.db.app.findUnique({ where: { id: appId }, select: { createUserPermission: true } }),
+        ]);
+        if (!known && appRow?.createUserPermission === 'IMPLICIT') claim = await reserveGeneratedHandle(ctx.db, {});
+      }
+      let mintedRoot = null as MintedRoot | null;
       // Lock the App before provisioning any dependent row. The lock and all
       // writes commit together, so uninstall cannot pass the check mid-flight.
-      const { session, memoryId, parsedKey, memoryIsEncrypted } = await ctx.db.$transaction(async (tx) => {
+      const txResult = await ctx.db.$transaction(async (tx) => {
         await lockSessionAppActive(tx, appId);
         const app = await tx.app.findUniqueOrThrow({ where: { id: appId } });
 
@@ -2782,7 +2798,12 @@ export const sessionMutations = {
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,
             // externalId), not by handle, and its externalId must not leak into a
             // global handle.
-            const appUserHandle = await generateUniqueHandle(tx);
+            // Registry mode takes the handle the registry confirmed; a user that was not there at the read above but must be
+            // created now (it appeared and went away in between) has no reservation, and the request is retried by the caller.
+            if (inRegistryMode() && !claim) {
+              throw new GraphQLError('The end user changed while the session started; try again.', { extensions: { code: 'CONFLICT' } });
+            }
+            const appUserHandle = claim ? claim.name : await generateUniqueHandle(tx);
             user = await tx.user.create({
               data: {
                 externalAppId: appId,
@@ -2792,7 +2813,8 @@ export const sessionMutations = {
                 createdBy: appId,
               },
             });
-            await ensureUserPrincipal(tx, user); // #692: pool principal
+            const principalId = await ensureUserPrincipal(tx, user); // #692: pool principal
+            if (claim && principalId) mintedRoot = { kind: 'user', userId: user.id, principalId };
           }
           userId = user.id;
         }
@@ -2930,8 +2952,18 @@ export const sessionMutations = {
           },
         });
 
+        // The confirm is the LAST statement of the transaction: nothing after it can fail the commit but the commit itself.
+        if (claim && mintedRoot) await confirmClaimInTx(tx, claim, mintedRoot);
         return { session, memoryId, parsedKey, memoryIsEncrypted };
+      }).catch(async (error: unknown) => {
+        if (claim) await releaseClaim(claim); // the transaction failed: nothing was created, the reservation is given back
+        throw error;
       });
+      if (claim) {
+        if (mintedRoot) await reportClaim(ctx.db, claim);
+        else await releaseClaim(claim); // the user existed after all (a race): nothing was claimed
+      }
+      const { session, memoryId, parsedKey, memoryIsEncrypted } = txResult;
 
       // The cache must only observe a committed session.
       // #6909: a key is held only for an encrypted memory, after its verifier passed. Such a memory is `private` here:
