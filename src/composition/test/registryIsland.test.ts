@@ -71,7 +71,7 @@ describe('#8921 the registry settings and a server', () => {
       expect(await db.registryClaim.count()).toBe(0);
       expect(outbound).toEqual([]);
     } finally {
-      await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${def!.column_default}`);
+      if (def?.column_default) await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${def.column_default}`);
     }
   });
 
