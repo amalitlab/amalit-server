@@ -3,15 +3,15 @@
  * passkey over HTTP, options then finish. The route hands `bindFirstRegistration` (options) and `finishRegistration` (finish)
  * the RP ID from `passkeyRpId()`; this pins that the two steps use the SAME, current one. A route that passed any other RP ID
  * to either call would count the stale passkey as the user's own and refuse (has-passkey at options, a refusal at finish).
- * The library calls are pinned in registrationOtherRp9438.test.ts; this is the route wiring.
+ * The library calls are pinned in src/modules/auth/lib/passkeys/registrationOtherRp9438.test.ts; this is the route wiring.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServer } from '../../../composition/server.js';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { insertSoftPasskey, softPasskey } from '../test/softPasskey.js';
+import { createServer } from '../server.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
