@@ -62,7 +62,7 @@ describe('applyChanges (item 3)', () => {
     ctx.fake.blockIdentity(id, 'suspended');
     await setCursor(0);
     await ageWord(null);
-    const spy = vi.spyOn(db.registryPendingLink, 'updateMany').mockRejectedValue(new Error('apply failed'));
+    const spy = vi.spyOn(db, '$transaction').mockRejectedValue(new Error('apply failed'));
     await expect(pullFeed(db)).rejects.toThrow('apply failed');
     spy.mockRestore();
     expect((await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).lastRegistryWordAt).toBeNull();
