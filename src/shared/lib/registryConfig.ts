@@ -94,6 +94,24 @@ export function readRegistryConfig(env: NodeJS.ProcessEnv = process.env): Regist
   return { url: parseUrl(url, env.NODE_ENV === 'production'), serverId, keys: parseKeyring(keyring) };
 }
 
+/** What this server does with an identity the registry suspended: refuse its new sign-ins, or ignore the suspension (amalit-server#8929). */
+export type RegistrySuspensionPolicy = 'block' | 'ignore';
+
+/**
+ * `REGISTRY_SUSPENSION_POLICY`: `block` (the default) or `ignore`. Read on every use. **Choice (not in the plan):** the name and the
+ * default; the plan says Amalit-run servers refuse new sign-ins and self-hosters may ignore it. A value that is neither answers `block`
+ * (the refusing side); {@link assertProductionRegistryConfig} refuses to boot production on one.
+ */
+export function registrySuspensionPolicy(env: NodeJS.ProcessEnv = process.env): RegistrySuspensionPolicy {
+  return env.REGISTRY_SUSPENSION_POLICY?.trim().toLowerCase() === 'ignore' ? 'ignore' : 'block';
+}
+
+/** The policy value as written, when it is set and is neither `block` nor `ignore`. */
+function badPolicyValue(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.REGISTRY_SUSPENSION_POLICY?.trim().toLowerCase();
+  return !!raw && raw !== 'block' && raw !== 'ignore';
+}
+
 /**
  * The settings as a running server acts on them. Production throws what {@link readRegistryConfig} throws; elsewhere a
  * half-set or malformed configuration is an island.
@@ -121,6 +139,11 @@ let memo: { inputs: string[]; config: RegistryConfig } | null = null;
 
 /** Production: throws on a half-set or malformed configuration. Elsewhere: warns and the server runs as an island. */
 export function assertProductionRegistryConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (badPolicyValue(env)) {
+    const message = 'REGISTRY_SUSPENSION_POLICY must be block or ignore.';
+    if (env.NODE_ENV === 'production') throw new RegistryConfigError(message);
+    console.warn(`registry.config_ignored: ${message} It is read as block.`);
+  }
   try {
     readRegistryConfig(env);
   } catch (error) {

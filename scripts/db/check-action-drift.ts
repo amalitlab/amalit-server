@@ -22,7 +22,7 @@ export const compareNames = (a: string, b: string): number => (a < b ? -1 : a > 
 
 /**
  * amalit-server#9392: why a check failed, as one word from a closed set, never an error's text (a URL or a value can sit in it):
- * `connect` (the database could not be reached or the URL is not one), `query` (the database answered with an error), `other`.
+ * `connect` (the database could not be reached; a malformed URL is not pinned by a test), `query` (the database answered with an error), `other`.
  */
 export function errorClass(e: unknown): 'connect' | 'query' | 'other' {
   const name = e instanceof Error ? e.name : '';

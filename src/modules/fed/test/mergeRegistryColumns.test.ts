@@ -27,7 +27,14 @@ import {
 
 const REFUSED = { extensions: { code: 'MERGE_SOURCE_LINKED' } };
 
-beforeEach(async () => { await cleanDb(db); await joinRegistry(); });
+beforeEach(async () => {
+  await cleanDb(db);
+  await joinRegistry();
+  // The fixture gives every account with an id a registry suspension flag, to show the merge clears it. A server that blocks (the default,
+  // amalit-server#8929) refuses to merge a suspended account, which mergeUsers.registrySuspended.test.ts pins; these cases are about the
+  // columns, so the policy is `ignore` here.
+  vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'ignore');
+});
 afterEach(() => { vi.unstubAllEnvs(); fillFedSlots(); });
 
 async function pair(sourceState: AccountState, targetState: AccountState = {}) {
@@ -223,5 +230,16 @@ describe('#8923 a merge and the registry columns', () => {
     vi.unstubAllEnvs();
     for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
     await expect(p.execute()).rejects.toMatchObject(REFUSED);
+  });
+
+  // amalit-server#8929 with S2b's fixture shape (an account with an id, a receipt held here and the suspension flag): on the default policy the
+  // server blocks, so the merge that the `ignore` cases above run is refused, the preview says so, and nothing moves.
+  it('on the default policy the same unlinked, suspended source is refused: MERGE_ACCOUNT_SUSPENDED in the preview and at execution, nothing changed', async () => {
+    vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'block'); // the default, said out loud (not unstubbed: that would drop the registry settings joinRegistry stubbed)
+    const p = await pair({ identity: 1, holder: HERE }, { identity: 2, holder: HERE });
+    const before = await registryStateOf(p.s);
+    expect(await p.blockers()).toEqual(['MERGE_ACCOUNT_SUSPENDED']);
+    await expect(p.execute()).rejects.toMatchObject({ extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
+    await p.nothingChanged(before);
   });
 });
