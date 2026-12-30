@@ -30,4 +30,15 @@ describe('private proof-owned shared-file staging',()=>{
   await expect(stageSplitObject(g.store,'source','stage','final',g.expected)).rejects.toThrow('SPLIT_OBJECT_VERIFY_FAILED');
   expect(g.objects.has('final')).toBe(false);
  });
+ it('rechecks the source after the last copy: a source changed by the copy is drift, and the staging is not completed',async()=>{
+  // The first source check precedes the copy and is pinned above; this one is the check after both copies (amalit-server#8859 P3).
+  const f=fixture();const copy=f.store.copy;const removed:string[]=[];const remove=f.store.remove;
+  f.store.remove=async key=>{removed.push(key);await remove(key);};
+  f.store.copy=async(from,to)=>{await copy(from,to);if(to==='final')f.objects.set('source',Buffer.from('changed after the copy'));};
+  await expect(stageSplitObject(f.store,'source','stage','final',f.expected)).rejects.toThrow('SPLIT_SOURCE_OBJECT_DRIFT');
+  // Not completed: the stage copy is not cleaned up, and the source is never deleted or restored by the staging.
+  expect(removed).toEqual([]);
+  expect(f.objects.has('stage')).toBe(true);
+  expect(f.objects.get('source')).toEqual(Buffer.from('changed after the copy'));
+ });
 });

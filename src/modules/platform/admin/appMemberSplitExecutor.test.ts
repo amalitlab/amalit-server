@@ -162,6 +162,29 @@ describe('encrypted migration capability',()=>{
   expect(history.length).toBeGreaterThan(0);
   for(const r of history){expect(r.memoryId).toBe(n.memoryId);expect(decryptNodeFieldsWithKey({...r},newKey).content).toBe('private B message');}
  });
+ // amalit-server#8859 P2: the Agent stamp on a chat root is written under the DESTINATION key (the plaintext case is pinned in
+ // 'lists and resolves the Agent of a migrated legacy chat').
+ it('stamps the chat Agent and App of an encrypted source chat under the destination key, never in plaintext',async()=>{
+  const oldKey=generateDataKey(),newKey=generateDataKey();
+  for(const n of await db.node.findMany({where:{memoryId:source}})){
+   const enc=encryptNodeFieldsWithKey({content:n.content,abstract:n.abstract,data:n.data},oldKey);
+   await db.node.update({where:{id:n.id},data:{content:enc.content,abstract:enc.abstract,data:enc.data as any}});
+  }
+  await db.memory.update({where:{id:source},data:{class:'private',isEncrypted:true,keyVerifier:makeKeyVerifier(oldKey),vectorIndexEnabled:false}});
+  const sourceRow=await db.memory.findUniqueOrThrow({where:{id:source}});
+  const keys=new Map([[source,oldKey],[`app:${a}`,oldKey],[`app:${b}`,newKey]]);
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys});
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,keys,expectedProofHash:p.manifest.proofHash});
+  const row=await db.node.findUniqueOrThrow({where:{id:root}});
+  expect((await db.memory.findUniqueOrThrow({where:{id:row.memoryId}})).isEncrypted).toBe(true);
+  // Stored encrypted: no plaintext Agent or App id anywhere in the row, and the data is only the `__enc` envelope.
+  expect(Object.keys(row.data as object)).toEqual(['__enc']);
+  expect(JSON.stringify(row.data)).not.toContain(sourceRow.userMemoryOfAgentId!);
+  expect(JSON.stringify(row.data)).not.toContain(b);
+  // The stamp decrypts under the destination key and was written with that key only.
+  expect(decryptNodeFieldsWithKey({...row},newKey).data).toMatchObject({scope:'private',agentId:sourceRow.userMemoryOfAgentId,appId:b});
+  expect(()=>decryptNodeFieldsWithKey({...row},oldKey)).toThrow();
+ });
  it('moves channel identity and its address reservation together',async()=>{
   await db.node.update({where:{id:root},data:{nodeType:'chat',data:{}}});
   const channel=await db.channel.create({data:{memoryId:source,loc:'chat:anywhere',name:'channel',chatRootNodeId:root,createdBy:owner}});
@@ -582,6 +605,23 @@ it('counts a content-only file reference inside a verified encrypted foreign mem
  const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[foreign.id,key]])});
  expect(preview.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[row.id]});
  expect(JSON.stringify(preview)).not.toContain('Foreign content sentinel');
+});
+
+// amalit-server#8859 P1: the second half of M6. The asset's URN is only in the encrypted `abstract` of the foreign node.
+it('counts an abstract-only file reference inside a verified encrypted foreign memory',async()=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'private.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+ const other=await db.user.create({data:{handle:`u-${generateId()}`}});
+ const key=generateDataKey();
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:encrypted`,class:'private',ownerUserId:other.id,userId:other.id,isEncrypted:true,keyVerifier:makeKeyVerifier(key),vectorIndexEnabled:false}});
+ const urn=`hrn:asset:${origin.urn}:assets:${asset.id}`;
+ const fields=encryptNodeFieldsWithKey({content:null,abstract:`Foreign abstract sentinel ${urn}`,data:{unrelated:'x'}},key);
+ expect(fields.abstract).not.toContain('Foreign abstract sentinel');
+ const row=await db.node.create({data:{memoryId:foreign.id,loc:'private',name:'private',content:fields.content,abstract:fields.abstract,data:fields.data as never}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[foreign.id,key]])});
+ expect(preview.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[row.id]});
+ expect(JSON.stringify(preview)).not.toContain('Foreign abstract sentinel');
 });
 
 describe('#9356 a refused table lock names its holders',()=>{
