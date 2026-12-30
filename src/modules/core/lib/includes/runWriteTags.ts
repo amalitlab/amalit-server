@@ -35,6 +35,21 @@ export const RUN_INCLUDE_TAG_REFUSED = 'RUN_INCLUDE_TAG_REFUSED';
  */
 export type IncludeTagPolicy = 'no-more';
 
+/**
+ * #9287: the policy every run door passes (`amalit_create_node`, `amalit_update_node`, the headless output write). One constant, so
+ * the doors and the output pre-check below name the same thing.
+ */
+export const RUN_INCLUDE_TAG_POLICY: IncludeTagPolicy = 'no-more';
+
+/**
+ * #9287 (#9109): whether a write with this policy judges its own include tags, which is what `WriteDestination.includesJudged`
+ * claims. The one answer for the write core's grant destination and for the output door's pre-check (`appRunDeps.ts`): the
+ * pre-check says "judged" only through this, from the policy its own write passes, so the two cannot drift apart.
+ */
+export function includesJudgedBy(policy: IncludeTagPolicy | undefined): boolean {
+  return policy !== undefined;
+}
+
 /** #9104: what a refused run is told to do, in the refusal and in amalit_update_node's description. */
 const KEEP_OWN_TAGS = "keep the page's own tags as they are, and leave out only the ones you added.";
 
@@ -113,6 +128,12 @@ export function assertRunIncludePolicy(_policy: IncludeTagPolicy, prior: NodeSta
  * #9109: a node the run CREATED, judged after it is written, on the stored row (`writtenLiteral`, from `storedRowIsLiteral`).
  * A literal one takes its tags as text (#9105); in any other, each live tag is one the run added to a page, and a malformed one
  * counts as a tag, since nothing else would judge it there.
+ *
+ * #9287: no run door reaches the refusal today; it is defensive. Every run door that creates a node stamps it (`data.appRunId`; in
+ * `amalit_create_node` set after the model's own fields, so no argument overrides it), which makes the stored row literal, and a
+ * revived tombstone is stamped the same way (#9040). `amalit_update_node` creates nothing; `amalit_store_file` creates and stamps
+ * but passes no policy (its text is the tool's own), so it never asks. The refusal is the net for a door that stops stamping, or a
+ * caller that passes `includeTagPolicy` without the run's data. The create-wiring test builds that caller by hand (grantRunIncludeTags9109.test.ts).
  */
 export function assertRunCreateIncludePolicy(writtenLiteral: boolean, content: string | null | undefined): void {
   if (writtenLiteral) return;

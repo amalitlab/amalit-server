@@ -8,6 +8,7 @@
  * #6600 (a four-column gap after a marker takes no lazy line, a tab-led line in an item, a blank line ending the
  * HTML block that holds a marker, a lazy line in an item's open fence, a setext underline above a fence, and E001's LOCAL and Cedric's QA fixes at 4e1078ff, narrowed after E001's LOCAL delta at fc3f77cd, and E001's LOCAL delta at b7db1861: a tab break in an open item, a marker and
  * two blanks after a break, a closed top-level fence, a closer under a bare `[b]:`) is brought in the same way.
+ * #7708 (three closing lines where CommonMark and marked each hold a fence of the other character: a tab or a tilde after a closer) is brought in the same way.
  *
  * REMOVAL CONDITION (hadron-internal#167): until then every change to the pass that alters what it writes is made here as well, unchanged. This file and the
  * comparison in `bodyEndLookups153.test.ts` ("the output is the one the pass gave before", and the reference halves of its work tests) go together,
@@ -2842,6 +2843,8 @@ export function topFenceOpenPastItems(text: string): string | null {
  *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
  *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence; for a tilde fence
  *    (#5852), a blank line, an empty list item and the tilde run indented into it.
+ *  - both, each holding a fence of the other character (#7708: a tab or a tilde after a closer that one reader takes and the other does not):
+ *    a bare run closes one, the other character's run with `x` after it brings the second into a fence of that character, a bare run closes both.
  * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
  * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
  * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
@@ -2966,10 +2969,28 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
   // #6427: a fence CommonMark reads at the top level behind a type 7 block while marked reads it in a list item: a bare run closes the first
   // and opens a fence in the second (the item ends at the anchor's column), so the CommonMark-only lines are used: they leave marked's parity.
+  // #7708: the two readers can hold fences of different characters, one each: CommonMark's tilde fence and marked's backtick fence, where they
+  // disagree on a closer (a tab after the run closes for CommonMark, not for marked; a tilde after a backtick run closes for marked, not for
+  // CommonMark). Every bare run then closes one and opens a fence in the other, so the two-line closers above leave one reader holding a fence.
+  // Three lines bring the two together: a bare run of one character closes that reader's fence (the other reads it as code); the other
+  // character's run with `x` after it is code to the reader still inside, and opens a fence of that character in the reader now outside; a
+  // bare run of that character closes both. Where both walks hide the probe, behind a type 7 block too (the tab body's walk answers
+  // 'marked-item'), and only in the new pass; tried after the lines main tries, so a body those close keeps its output.
+  const crossed = hiddenCm && hiddenMk && !legacy
+    ? [['`', '~'], ['~', '`']].map(([first, second]) => [bare(first!), `${bare(second!)}x`, bare(second!)])
+    : [];
+  const liveWithItemFences = (t: string): boolean => {
+    itemContinuationFences = true;
+    try {
+      return !hidden(t, 'commonmark') && !hidden(t, 'marked');
+    } finally {
+      itemContinuationFences = false;
+    }
+  };
   const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk && container === false
-    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')], ...crossed].map((closingLines) => ({ closingLines }))
     : hiddenCm || (hiddenMk && container === 'marked-item')
-      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')], ...crossed].map((closingLines) => ({ closingLines }))
       : [
         { closingLines: [`${bare('`')}~\``] },
         // #5852: a tilde fence only marked holds open (CommonMark closed it on the run then a tab) has no line of its own: a tilde run opens a
@@ -2984,10 +3005,22 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
         // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
         { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
       ];
+  let itemReadingHides: boolean | undefined;
   for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
     const t = `${text}${sep(closingLines.join('\n'))}${closingLines.join('\n')}`;
     const probe = commonmarkProbeLines ? `${text}${sep(closingLines.join('\n'))}${commonmarkProbeLines.join('\n')}` : t;
-    if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
+    if (!crossed.includes(closingLines)) {
+      if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
+      continue;
+    }
+    // #7708: a crossed closer adds a line (`~~~x`, ```` ```x ````) that opens a fence in any reader outside one, and the plain walk reads a fence
+    // on an item's continuation line at the top level: there it took closers that made a body lose the anchor, or that a body which kept it did
+    // not need (old-against-new run, 3 to 9 and 4 to 8 bodies a seed). Crossed closers are judged with the item's fence placed in the item
+    // (#7593's reading, closer to the readers): only where that reading hides the anchor in the text too, and finds it live after the lines.
+    // Two scans for the text, once, and two a candidate, so the call stays within 2 + 2 * 8 scans.
+    itemReadingHides ??= !liveWithItemFences(text);
+    if (!itemReadingHides) return null;
+    if (liveWithItemFences(t)) return t;
   }
   // #9526: a `</textarea>`, `</pre>`, `</script>` or `</style>` line (the end tags of CommonMark's type 1 blocks, which marked's generic closing-tag block leaves out; CommonMark and markdown-it: an HTML block up to the blank line; marked: plain text) puts a later fence at the top level in
   // one reader and inside the block in the other, so no closer of one or two lines serves both. The three lines found by trying every
