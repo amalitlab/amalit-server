@@ -508,7 +508,7 @@ function renderTestComposition(r) {
   const mo = r.testComposition.memoryOnlyClosure;
   if (mo) {
     out.push(`The memory-only server's closure (${mo.compositionFiles.length} composition files) is free for the tests of ${r.testComposition.heldFolders.map(code).join(' and ')} (#9491).`);
-    if (mo.escapes.length) out.push('', `**The closure reaches ${mo.escapes.length} file(s) outside \`shared\`, \`auth\`, \`core\` and the composition, so the boundary check fails and the numbers of ${r.testComposition.heldFolders.map(code).join(' and ')} above read too low:**`, '', list(mo.escapes));
+    if (mo.escapes.length) out.push('', `**The closure has ${mo.escapes.length} import edge(s) to a file outside \`shared\`, \`auth\`, \`core\` and the composition, so the boundary check fails and the numbers of ${r.testComposition.heldFolders.map(code).join(' and ')} above read too low:**`, '', list(mo.escapes));
     out.push('');
   }
   return out;

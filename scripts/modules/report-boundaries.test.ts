@@ -769,7 +769,7 @@ describe('#9491 (A1 of #9490) the memory-only composition is free for the tests 
     const root = fixture({ ...TREE_9491, 'src/modules/platform/lib/app.ts': 'export const app = 1;\n', 'src/composition/lib/serve.ts': "import { app } from '../../modules/platform/lib/app.js';\nexport const serve = app;\n" });
     try {
       const text = renderMarkdown(buildReport(root));
-      expect(text).toContain('**The closure reaches 1 file(s) outside `shared`, `auth`, `core` and the composition, so the boundary check fails');
+      expect(text).toContain('**The closure has 1 import edge(s) to a file outside `shared`, `auth`, `core` and the composition, so the boundary check fails');
       expect(text).toContain('- `src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts`');
     } finally {
       rmSync(root, { recursive: true, force: true });

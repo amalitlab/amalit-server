@@ -1006,6 +1006,47 @@ describe('#9491 the memory-only composition is free for the tests of auth and co
       }
     }
   });
+
+  it('the CLI exits 2 on an escape, naming the edge, under every flag, and writes no baseline (#9507 blind F7)', () => {
+    const root = fixture({
+      ...MEMORY_ONLY_TREE,
+      'src/modules/platform/lib/app.ts': 'export const app = 1;\n',
+      'src/composition/memoryOnly/server.ts': "import { app } from '../../modules/platform/lib/app.js';\nexport const memoryOnly = app;\n",
+    });
+    try {
+      put(root, 'scripts/modules/boundary-baseline.tsv', 'kind\tfile\tcount\n');
+      const before = baselineOf(root);
+      for (const args of [[], ['--lower'], ['--rebuild'], ['--json']]) {
+        const r = run(root, ...args);
+        expect(r.status, args.join()).toBe(2);
+        expect(r.stderr).toContain("check-boundaries: the memory-only server's import closure reaches a module above core");
+        expect(r.stderr).toContain('  src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts\n');
+        expect(r.stdout, args.join()).toBe('');
+        expect(baselineOf(root), args.join()).toBe(before);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNING_CASE_TIMEOUT_MS);
+
+  it('refuses a file the closure walk would not read before it walks: a folderless .ts or a .tsx the memory-only server imports (#9507 blind N1)', () => {
+    for (const [file, spec] of [
+      ['src/stray.ts', '../../stray.js'],
+      ['src/modules/core/lib/view.tsx', '../../modules/core/lib/view.js'],
+    ]) {
+      const root = fixture({
+        ...MEMORY_ONLY_TREE,
+        [file]: "import { app } from './modules/platform/lib/app.js';\nexport const view = app;\n",
+        'src/modules/platform/lib/app.ts': 'export const app = 1;\n',
+        'src/composition/memoryOnly/server.ts': `import { view } from '${spec}';\nexport const memoryOnly = view;\n`,
+      });
+      try {
+        expect(() => countTree(root), file).toThrow(new RegExp(`src/ holds files this check does not read[^]*  ${file.replace(/[.]/g, '\\.')}\n`));
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
 });
 
 // #7690: `spawnSync` blocks the event loop, so a case's own limit cannot interrupt a child that hangs: every call here must
