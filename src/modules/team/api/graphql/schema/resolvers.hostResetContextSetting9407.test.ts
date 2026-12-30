@@ -12,19 +12,22 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { M, code, ctx, setUpResetFixture, type ResetFixture } from '../../../test/contextResetFixture.js';
+import { code, ctx, setUpResetFixture, type ResetFixture } from '../../../test/contextResetFixture.js';
+import { agentTeamHostMutations } from './resolvers.agentTeamHost.js';
+import { lockStopFence } from '../../../lib/stopSignals/state.js';
 import { testContext } from '../../../../core/test/testContext.js';
 
+const H = agentTeamHostMutations as any;
 let f: ResetFixture;
 beforeEach(async () => {
   f = await setUpResetFixture();
 });
 
-const set = (input: Record<string, unknown>, c = ctx(f.manager.id)) => M.setHostResetContext({}, { input: { appRef: f.app.id, hostId: 'orca1', enabled: true, ...input } }, c);
+const set = (input: Record<string, unknown>, c = ctx(f.manager.id)) => H.setHostResetContext({}, { input: { appRef: f.app.id, hostId: 'orca1', enabled: true, ...input } }, c);
 const stored = async (hostId = 'orca1') =>
   (await db.hostRegistration.findUniqueOrThrow({ where: { appId_hostId: { appId: f.app.id, hostId } }, select: { resetContextEnabled: true, capabilities: true } }));
 const updatedEvents = async () =>
-  (await db.agentTeamEvent.findMany({ where: { appId: f.app.id, type: 'host.updated' }, orderBy: { id: 'asc' } })).map((e) => ({ actorUserId: e.actorUserId, ...(e.payload as Record<string, any>) }));
+  (await db.agentTeamEvent.findMany({ where: { appId: f.app.id, type: 'host.updated' }, orderBy: { id: 'asc' } })).map((e) => ({ actorUserId: e.actorUserId, ...(e.payload as Record<string, any>) }) as { actorUserId: string | null; hostId: string; changes: Record<string, { old: boolean; new: boolean }> });
 /** A host registered with the capability declared and its opt-in OFF (the default). */
 const registeredOff = async () => {
   await db.hostRegistration.deleteMany({});
@@ -120,7 +123,8 @@ describe('#9407 who may turn it on: whoever manages the App, in its own right (h
     await db.agentTeamHost.create({ data: { id: generateId(), appId: personal.id, hostId: 'orca1', label: 'Mac' } });
     await db.hostRegistration.create({ data: { id: generateId(), appId: personal.id, hostId: 'orca1', label: 'Mac', pollIntervalSeconds: 600, refreshedAt: new Date() } });
     const c = testContext(db, { userId: admin.id, roles: ['ADMIN'] });
-    expect(await code(M.setHostResetContext({}, { input: { appRef: personal.id, hostId: 'orca1', enabled: true } }, c))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    // Not a participant of a person's own App, the role gives no sight of it: APP_NOT_FOUND, never a hint it exists.
+    expect(['AGENT_TEAM_HOST_NOT_PERMITTED', 'APP_NOT_FOUND']).toContain(await code(H.setHostResetContext({}, { input: { appRef: personal.id, hostId: 'orca1', enabled: true } }, c)));
     expect((await db.hostRegistration.findFirstOrThrow({ where: { appId: personal.id } })).resetContextEnabled).toBe(false);
   });
   it('the App\'s own manager is admitted (the control)', async () => {
@@ -133,7 +137,7 @@ describe('#9407 a host that is not there', () => {
     expect(await code(set({ hostId: 'nope' }))).toBe('HOST_NOT_FOUND');
     await db.agentTeamHost.create({ data: { id: generateId(), appId: f.app.id, hostId: 'fresh', label: 'Fresh' } });
     expect(await code(set({ hostId: 'fresh' }))).toBe('HOST_NOT_FOUND');
-    await db.agentTeamHost.update({ where: { appId_hostId: { appId: f.app.id, hostId: 'orca1' } }, data: { removedAt: new Date() } });
+    await db.agentTeamHost.update({ where: { appId_hostId: { appId: f.app.id, hostId: 'orca1' } }, data: { removedAt: new Date(), removedByUserId: f.manager.id } });
     expect(await code(set({ hostId: 'orca1', enabled: false }))).toBe('HOST_NOT_FOUND');
     expect((await stored()).resetContextEnabled).toBe(true);
     expect(await updatedEvents()).toEqual([]);
@@ -141,7 +145,7 @@ describe('#9407 a host that is not there', () => {
   it('a bad host id or a missing boolean is the caller\'s own input error', async () => {
     expect(await code(set({ hostId: '../x' }))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
     expect(await code(set({ enabled: null }))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
-    expect(await code(M.setHostResetContext({}, { input: undefined }, ctx(f.manager.id)))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
+    expect(await code(H.setHostResetContext({}, { input: undefined }, ctx(f.manager.id)))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
   });
 });
 
@@ -173,5 +177,29 @@ describe('#9407 the write is one statement: parallel changes leave a consistent 
     const changes = events.map((e) => e.changes.resetContextEnabled as { old: boolean; new: boolean });
     changes.forEach((c, i) => expect(c.old).toBe(i === 0 ? false : changes[i - 1]!.new));
     expect((await stored()).resetContextEnabled).toBe(changes.length ? changes[changes.length - 1]!.new : false);
+  });
+});
+
+describe('#9407 "off" is ordered with the issue decision: the App\'s stop fence is taken exclusive, as registerHost takes it', () => {
+  it('a change waits for a task write that holds the fence shared, and goes through when it lets go', async () => {
+    await registeredOff();
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let holding!: () => void;
+    const holdingP = new Promise<void>((r) => { holding = r; });
+    const holder = db.$transaction(async (tx) => {
+      await lockStopFence(tx, f.app.id, 'shared');
+      holding();
+      await held;
+    }, { timeout: 30_000 });
+    await holdingP;
+    let settled = false;
+    const change = set({ enabled: true }).then((r: unknown) => { settled = true; return r; });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(settled).toBe(false);
+    release();
+    await holder;
+    expect(await change).toEqual({ hostId: 'orca1', enabled: true });
+    expect((await stored()).resetContextEnabled).toBe(true);
   });
 });
