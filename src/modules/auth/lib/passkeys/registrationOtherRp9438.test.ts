@@ -5,7 +5,7 @@
  * both must use the same RP ID; the vouched path and the account-merge block are not changed.
  */
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { strongSignIns } from '../../test/strongSignIn.js';
@@ -28,6 +28,11 @@ beforeEach(async () => {
   vi.stubEnv('PASSKEY_RP_ID', RP);
   ana = (await db.user.create({ data: { handle: 'rp-ana', roles: [] } })).id;
   await strongSignIns(db, ana);
+});
+
+// The suite config does not restore stubbed env (vitest.config.ts sets no unstubEnvs), so restore it here.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 const ceremony = async (cookie = CEREMONY_COOKIE) =>
