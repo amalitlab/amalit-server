@@ -1198,3 +1198,147 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
   });
 });
+
+describe('#9636: turn boundaries, result shapes, the lookback finish and the limits of finish detection (#9532 follow-ups)', () => {
+  const TASK_ID = '01a2c4ae430b74ef9118bbb500b3730f';
+  const FINISHED = `✓ finished task AT0.1.1 ${TASK_ID} (succeeded)`;
+  const prompt = (text = 'go on') => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
+  const use = (id: string, name: string, input: Record<string, unknown>, tokens: number) => JSON.stringify({
+    type: 'assistant', timestamp: iso(NOW - 6_000),
+    message: { model: OPUS, content: [{ type: 'tool_use', id, name, input }],
+      usage: { input_tokens: 2, cache_read_input_tokens: tokens - 2, cache_creation_input_tokens: 0, output_tokens: 5 } },
+  });
+  const result = (id: string, content: unknown, isError = false) => JSON.stringify({
+    type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+  });
+  const finishCall = (id = 'toolu_01FinishA', command = 'amalit team task finish AT0.1.1 --outcome succeeded', out: unknown = FINISHED, tokens = occ(200_000)) =>
+    [use(id, 'Bash', { command }, tokens), result(id, out)];
+  const stop = (b: Box) => call(b, { hook_event_name: 'Stop' });
+  const finishFired = (out: string | null) => out !== null && JSON.parse(out).reason.includes('You just finished a task.');
+  const hash16 = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 16);
+  const scan = (lines: string[]) => scanTail(lines.join('\n') + '\n', true);
+
+  describe('item 1: the turn boundary assumptions of scanTail', () => {
+    it('a user line that is not isMeta and carries no tool_result starts a turn, whoever wrote it: a finish before it belongs to the earlier turn', () => {
+      const synthetic = JSON.stringify({ type: 'user', message: { role: 'user', content: '<system-reminder>injected</system-reminder>' } });
+      expect(scan([prompt(), ...finishCall(), synthetic, asst(occ(200_000))]).finish).toBeNull();
+      // The same line marked isMeta starts no turn.
+      expect(scan([prompt(), ...finishCall(), JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'x' } }), asst(occ(200_000))]).finish).toBe('toolu_01FinishA');
+    });
+
+    it('a tail with no prompt line at all is one turn: its finish counts, and the last of several is the one kept', () => {
+      expect(scan([...finishCall('toolu_A'), asst(occ(200_000))]).finish).toBe('toolu_A');
+      expect(scan([...finishCall('toolu_A'), ...finishCall('toolu_B'), asst(occ(200_000))]).finish).toBe('toolu_B');
+    });
+  });
+
+  describe('item 2: the gaps the BLIND seat listed', () => {
+    it('resultText: a receipt in an array of content blocks counts, other blocks are ignored, and content of another shape proves nothing', () => {
+      const out = (content: unknown) => scan([prompt(), ...finishCall('toolu_A', undefined, content), asst(occ(200_000))]).finish;
+      expect(out([{ type: 'text', text: FINISHED }])).toBe('toolu_A');
+      expect(out([{ type: 'image', source: 'x' }, null, 7, { type: 'text', text: `noise\n${FINISHED}` }])).toBe('toolu_A');
+      expect(out([{ type: 'text', text: 'no receipt here' }])).toBeNull();
+      expect(out([{ type: 'image' }])).toBeNull();
+      expect(out(7)).toBeNull();
+      expect(out({ text: FINISHED })).toBeNull();
+    });
+
+    it('decide, directly: a finish fires the finish reminder outside the arm, and a call without a finish keeps the stored hash', () => {
+      const obs = { occupied: occ(200_000), model: OPUS, boundaryId: null };
+      const first = decide(null, obs, NOW, 'aaaaaaaaaaaaaaaa');
+      expect(first).toMatchObject({ fire: true, kind: 'finish', threshold: 150_000, reclaimable: 200_000 });
+      expect(first.next).toMatchObject({ fires: 0, atReclaimable: null, lastFinish: 'aaaaaaaaaaaaaaaa' });
+      // The same finish again: not a finish fire (the arm fires instead, once, as it always does).
+      const again = decide(first.next, obs, NOW, 'aaaaaaaaaaaaaaaa');
+      expect(again.kind).toBe('arm');
+      // A later call with no finish does not erase the hash, so the old finish can never fire again.
+      const quiet = decide(again.next, obs, NOW, null);
+      expect(quiet.next.lastFinish).toBe('aaaaaaaaaaaaaaaa');
+      expect(decide(quiet.next, obs, NOW, 'aaaaaaaaaaaaaaaa').kind).not.toBe('finish');
+      // A finish below the threshold is silent and its hash is still kept.
+      const low = decide(null, { occupied: occ(10_000), model: OPUS, boundaryId: null }, NOW, 'bbbbbbbbbbbbbbbb');
+      expect(low.fire).toBe(false);
+      expect(low.next.lastFinish).toBe('bbbbbbbbbbbbbbbb');
+    });
+
+    it('scanTail, directly: a cut first line is dropped when the read did not start at the beginning, and kept when it did', () => {
+      const lines = [...finishCall('toolu_A'), asst(occ(200_000))];
+      const cutFirst = `${lines[0]!.slice(20)}\n${lines.slice(1).join('\n')}\n`;
+      expect(scanTail(cutFirst, false).finish).toBeNull();
+      expect(scanTail(cutFirst, false).assistant).not.toBeNull();
+      expect(scanTail(lines.join('\n') + '\n', true).finish).toBe('toolu_A');
+    });
+
+    it('a tool-use id of more than 256 characters is ignored; one of exactly 256 is read', () => {
+      expect(scan([prompt(), ...finishCall('t'.repeat(257)), asst(occ(200_000))]).finish).toBeNull();
+      expect(scan([prompt(), ...finishCall('t'.repeat(256)), asst(occ(200_000))]).finish).toBe('t'.repeat(256));
+    });
+
+    it('an environment assignment with no path before the CLI is a call', () => {
+      expect([...cliFinishVerbs('AMALIT_APP=x amalit team task finish AT0.1.1')]).toEqual(['finish']);
+      expect([...cliFinishVerbs('A=b C=d amalit team task cancel AT0.1.1')]).toEqual(['cancel']);
+      expect([...cliFinishVerbs('cd /w && A=b amalit team task finish AT0.1.1')]).toEqual(['finish']);
+      // An assignment is not a path: `A=amalit` names no program.
+      expect(cliFinishVerbs('A=amalit team task finish AT0.1.1').size).toBe(0);
+    });
+
+    it('lastFinish persists across a Stop whose turn holds no finish, so the old finish cannot fire again', () => {
+      const b = box();
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
+      expect(finishFired(stop(b))).toBe(true);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000)), prompt('next'), asst(occ(200_000), { text: 'no finish this turn' })]);
+      stop(b);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+    });
+
+    it('a Stop that observe skips judges nothing and stores nothing: its finish is not consumed, and is lost once a new prompt starts a turn', () => {
+      const b = box();
+      const turnLines = (model: string) => [prompt(), ...finishCall(), asst(occ(200_000), { model })];
+      write(b, turnLines('claude-haiku-5-5'));
+      expect(stop(b)).toBeNull();
+      expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
+      expect(logOf(b)).toContain('skip: unknown-model event=Stop');
+      // The same turn read again by a Stop that can be judged: the finish was not consumed.
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
+      expect(finishFired(stop(b))).toBe(true);
+      // A finish whose Stop was skipped is lost for good once a prompt follows it.
+      const c = box();
+      write(c, [...turnLines('claude-haiku-5-5'), prompt('next'), asst(occ(200_000))]);
+      expect(finishFired(stop(c))).toBe(false);
+    });
+  });
+
+  describe('item 3: a finish found only through the lookback', () => {
+    it('a finish followed by more than one window of tool results and no later usage line still fires', () => {
+      const b = box();
+      const big = (k: number) => result(`toolu_big${k}`, 'x'.repeat(100_000));
+      const lines = [prompt(), ...finishCall(), ...[0, 1, 2, 3].map(big)];
+      write(b, lines);
+      expect(statSync(b.transcript).size).toBeGreaterThan(TAIL_BYTES);
+      expect(finishFired(stop(b))).toBe(true);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+      // And once only: the stored hash keeps a second Stop over the same tail from firing it again.
+      expect(finishFired(stop(b))).toBe(false);
+    });
+  });
+
+  describe('item 4: stripQuotes on an escaped quote outside quotes (a known limit)', () => {
+    it('a backslash outside quotes does not escape: `\\"` opens a quote and drops the rest, so a real finish after it is missed (silence, never an extra reminder)', () => {
+      const command = 'echo \\"; amalit team task finish AT0.1.1';
+      expect(stripQuotes(command)).toBe('echo \\');
+      expect(cliFinishVerbs(command).size).toBe(0);
+      // Without the escape the same command is a call.
+      expect([...cliFinishVerbs('echo x; amalit team task finish AT0.1.1')]).toEqual(['finish']);
+    });
+  });
+
+  describe('item 5: a Bash finish with no receipt line is never detected', () => {
+    it('`--json` output carries no receipt line: the finish gives no finish reminder, only the ordinary Stop one', () => {
+      const b = box();
+      write(b, [prompt(), ...finishCall('toolu_J', 'amalit team task finish AT0.1.1 --outcome succeeded --json', '{"ok":true,"id":"01a2c4ae430b74ef9118bbb500b3730f"}'), asst(occ(200_000))]);
+      expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+      expect(stateOf(b).lastFinish).toBeNull();
+    });
+  });
+});
