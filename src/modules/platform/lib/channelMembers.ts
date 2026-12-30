@@ -11,7 +11,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { ChannelMember, ChannelNotify, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { isClient, type DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
@@ -39,10 +39,21 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * removed them. Blocking a person from a Channel is not built, so a removal is no sanction, and no caller may treat it as
  * one. A block would belong in the restoring write below, so a removal racing the return is judged in the same statement.
  *
- * The answer is always the row as it stands: the restoring write and the read of its result run in one transaction, so a
- * removal cannot land between them. A restoring write that matches nothing means another writer got to the row first, and
- * the answer is that writer's row only when it is active. A first join that meets a row another write just made takes the same path: the row is read again and restored if it was ended. A row found removed after a restore that was not ours is tried once
- * more, then refused with the retryable `CHANNEL_MEMBER_RESTORE_RACE`: a join is never answered with a removed row.
+ * A join or add answers with the row as one read found it, and not every such read is protected. What each covers:
+ * - A row the first read of an attempt finds active is the answer as read. A removal that lands after that is not seen.
+ * - A row this call creates is read back after the insert. The doors pass their transaction client, so no other writer
+ *   sees the new row before the commit. On a full client a removal could land between the two; that read is not checked.
+ * - A restored row is read back in the transaction of the restoring write (the caller's own, when `db` is a transaction
+ *   client). After a write that restored it, a removal still sees the removed row until that transaction commits, so it
+ *   ends nothing. A write that matched nothing means another writer got to the row first, and that writer's row is the
+ *   answer only when this read finds it active.
+ * - A first join or add that loses the insert to a row another write just made reads that row on the next attempt, and
+ *   restores it if it was ended.
+ *
+ * There are two attempts, then the retryable `CHANNEL_MEMBER_RESTORE_RACE`. The expected cause is a row found removed
+ * again after a restore that was not ours. The same code also answers when both attempts lose the insert and then find
+ * no row, which takes the row being deleted outright in between: that is not a restore race, so the message describes it
+ * only loosely.
  *
  * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
  * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
@@ -99,7 +110,7 @@ async function restore(
     const row = await client.channelMember.findUnique({ where: { id: existing.id } });
     return row && !row.removedAt ? row : null;
   };
-  return '$transaction' in db ? (db as Prisma.DefaultPrismaClient).$transaction((tx) => run(tx)) : run(db);
+  return isClient(db) ? db.$transaction((tx) => run(tx)) : run(db);
 }
 
 /** Make the row for a first join or add. Null when another write made it first (the unique decides): the caller reads it again. */

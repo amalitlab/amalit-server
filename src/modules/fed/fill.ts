@@ -10,6 +10,7 @@ import { erasePersonRegistryRows } from './lib/erasePersonRegistryRows.js';
 import { registrySourceUnlinked } from './lib/registrySourceUnlinked.js';
 import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
 import { provideRootClaimSlots } from './lib/rootClaims.js';
+import { FEED_SILENCE_SECONDS, registryStateAges } from './lib/registryState.js';
 import { registryRowsWithoutSettings } from './lib/registryBootCheck.js';
 
 export function fillFedSlots(): void {
@@ -20,7 +21,12 @@ export function fillFedSlots(): void {
   // amalit-server#8924: the four slots through which a sign-up claims its name. Each does nothing for a null reservation, and `auth`
   // asks `reserveRoot` only when `registryMode` answers registry.
   provideRootClaimSlots();
-  authNeeds.provide('registryFeedSilent', 'fed', async () => false);
+  // amalit-server#8929: no word for 15 minutes (or never). Reads the database only: no registry call.
+  authNeeds.provide('registryFeedSilent', 'fed', async (db) => {
+    if (!activeRegistryConfig()) return false;
+    const { wordAgeSeconds } = await registryStateAges(db);
+    return wordAgeSeconds === null || wordAgeSeconds > FEED_SILENCE_SECONDS;
+  });
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);
   // amalit-server#8925: a host script that writes a name asks this first.
   authNeeds.provide('registryRowsWithoutSettings', 'fed', (db) => registryRowsWithoutSettings(db));

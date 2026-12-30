@@ -327,10 +327,16 @@ describe('#6204 hash line between list and fence', () => {
   // held the second guard to the test below, where the closer now fits it; #7779 gave the guard its own bodies back. Without the guard each is escaped.
   it.each([
     '- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~',
-    '- a\n> q\n#x\n  ~~~',
     '- z\n  ```\n  c\n  ```\n- a\n> q\n#x\n  ~~~',
   ])('leaves %j byte for byte', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #9524: a quote ends the item, so the fence after the `#x` line is a top-level one: it is closed (never escaped), and every reader keeps the anchor.
+  it('closes, never escapes, the fence after a quote and a `#x` line', () => {
+    const body = '- a\n> q\n#x\n  ~~~';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // #7767: the break ends the item, so the fence after the `#x` paragraph is a top-level one and gets its closer (it left the anchor lost in all three readers before).
   it('closes the top-level fence after a thematic break and a hash line', () => {

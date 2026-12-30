@@ -49,8 +49,45 @@ Any failure is silence with exit 0.
   when it fires, returns `{"decision":"block","reason":...}`, so Claude continues its turn once with the reminder. `Stop` runs at
   EVERY end of turn, including mid-task and while a question awaits an answer, so the text does not claim a task boundary: it
   asks the worker to shed if it is at one, and otherwise to end its turn again. It never blocks when `stop_hook_active` is set,
-  so it can delay a stop by one turn at most, and it fires at most twice per arm, shared with the prompt reminder (an arm resets
-  as described above).
+  so it can delay a stop by one turn at most, and ordinary reminders fire at most twice per arm, shared with the prompt
+  reminder (an arm resets as described above).
+- **Task finish (#9478; needs the `Stop` group installed).** On `Stop`, if the turn that just ended holds a successful task
+  finish or cancel and reclaimable is at or above the threshold, the hook blocks once with the finish reminder ("You just
+  finished a task. If you have no other task in progress, run the shed procedure now …"), which names the procedure, then
+  `amalit team session reset-context`, and the lifecycle manager only if the reset refuses. Below the threshold it is silent.
+  The exact rule:
+  - **The turn** is every transcript line after the last user-prompt line in the tail: a `user` line that is not `isMeta`
+    and carries no `tool_result` block. Tool results are `user` lines too; they start no turn. With no prompt line in the
+    tail, the whole tail is the turn.
+  - **Bash:** a `tool_use` named `Bash` whose command runs `amalit` or the CLI's former name (optionally by path, after `VAR=value`
+    assignments) with `team task finish` or `team task cancel` at the start of the command or after `;`, `&`, `|`, `(` or a
+    newline, with quoted text removed first (so a chat message quoting the command is no call; an unterminated quote drops
+    the rest); a command over 16k characters is not judged; both scans are linear in the command's length; AND its `tool_result` is not
+    an error AND carries the CLI's own receipt line, `✓ finished task <handle> <id> (<outcome>)` or
+    `✓ cancelled task <handle> <id> (CANCELLED)`, for that verb. A result that is merely not an error proves nothing: in
+    `amalit team task finish … | head -1` the shell reports the last command's status, so a refused finish looks successful.
+  - **Narrow on purpose:** a call behind a wrapper (`timeout`, `sudo`, `env`, `nohup`), inside `bash -c "…"` or after `if`
+    is not detected; that misses a reminder, never adds one. The receipt is looked for in the whole result of the call, so
+    a refused finish followed in the same command by something that prints a receipt line still counts: it can cause one
+    extra reminder, nothing more.
+  - **MCP:** a `tool_use` named `mcp__<server>__amalit_task_finish` or `…_cancel` (or their names before the #4534 rename) whose
+    `tool_result` is not an error.
+  - **Once per finish:** the state keeps a hash (the script's `sha8`) of the last successful finish's tool-use id, never the
+    id; a Stop that sees the same finish again does not fire. Several finishes in one turn remind once and store the last.
+  - The hook reads the tool name, command, result status and receipt only to decide; it emits, logs and stores none of them.
+    The log line is `fire boundary reclaimable=<n>k`.
+  - **Outside the arm (QAPH (a), Holger 2026-12-30):** the finish reminder does not count against the two ordinary fires, so
+    a worker that ignored both still hears it at every finish above the threshold. The arm's counting and "never a third"
+    for ordinary reminders are unchanged.
+  - **An ordinary reminder due on the same Stop:** one message is sent, the finish text, and the arm is left as it was (so
+    the next prompt may still bring the ordinary reminder).
+  - **A finish in a turn a Stop reminder had already continued:** `stop_hook_active` keeps that Stop silent, so that finish
+    gets no reminder.
+  - **An Agent with `resetContextAfterTask` on:** the platform asks for the reset itself, and the extra turn this reminder
+    causes counts as activity, which can end the `resetting` mark early. No host carries out those resets today, so this
+    does not block; it needs an answer before one does.
+  - The hook does not detect how the worker was launched: since amalit-cli#4142 `team session reset-context` resets a worker
+    no host launched through its own idle Orca terminal, and refuses with a stated reason when it cannot.
 - **Why a prompt got no reminder** (#9474). Every `skip:` line in `reminder.log` ends with `event=UserPromptSubmit` or `event=Stop`
   and carries a fixed reason, never the transcript path or any part of it (the path is untrusted input):
   `no-transcript-yet` (the transcript file does not exist yet: a session's first prompt comes before Claude Code writes it, so no

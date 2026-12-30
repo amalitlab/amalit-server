@@ -1,7 +1,7 @@
 /** amalit-server#8921 — the registry settings: all unset is an island; half set or malformed is refused in production. */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { generateServerKeyPair } from '@amalit/registry-client';
-import { activeRegistryConfig, assertProductionRegistryConfig, readRegistryConfig } from './registryConfig.js';
+import { activeRegistryConfig, assertProductionRegistryConfig, readRegistryConfig, registrySuspensionPolicy } from './registryConfig.js';
 
 let first: Record<string, unknown>;
 let second: Record<string, unknown>;
@@ -167,5 +167,22 @@ describe('#8921 registry settings', () => {
       expect(readRegistryConfig(full())).not.toBe(a);
       expect(Object.isFrozen(a)).toBe(false);
     });
+  });
+});
+
+describe('amalit-server#8929 REGISTRY_SUSPENSION_POLICY', () => {
+  it('is block unless it says ignore (any case, trimmed)', () => {
+    expect(registrySuspensionPolicy({})).toBe('block');
+    expect(registrySuspensionPolicy({ REGISTRY_SUSPENSION_POLICY: 'block' })).toBe('block');
+    expect(registrySuspensionPolicy({ REGISTRY_SUSPENSION_POLICY: ' Ignore ' })).toBe('ignore');
+    expect(registrySuspensionPolicy({ REGISTRY_SUSPENSION_POLICY: 'nope' })).toBe('block');
+  });
+
+  it('a value that is neither refuses to boot production, and only warns elsewhere', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(() => assertProductionRegistryConfig({ NODE_ENV: 'production', REGISTRY_SUSPENSION_POLICY: 'nope' })).toThrow(/block or ignore/);
+    expect(() => assertProductionRegistryConfig({ NODE_ENV: 'development', REGISTRY_SUSPENSION_POLICY: 'nope' })).not.toThrow();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
