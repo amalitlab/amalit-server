@@ -169,10 +169,10 @@ async function requireChatHostWrite(ctx: ContextBase, memoryId: string): Promise
   }
 }
 
-/** #6383: whether the chat's host memory is soft-deleted (a missing row reads as not). */
 /**
  * #6332 A2: the fields the chat's current stage declares, from the chat's script (its pinned revision when it has one), and
- * the Agent whose turn it is. Read before the turn's write; a chat whose Agent or script cannot be read declares nothing.
+ * the Agent whose turn it is. Read in the turn's write, from the chat data read under the chat lock; a chat whose Agent or
+ * script cannot be read declares nothing.
  */
 async function turnFieldsOfChat(
   ctx: Context,
@@ -194,6 +194,7 @@ async function turnFieldsOfChat(
   }
 }
 
+/** #6383: whether the chat's host memory is soft-deleted (a missing row reads as not). */
 async function chatHostSoftDeleted(ctx: ContextBase, memoryId: string): Promise<boolean> {
   return !!(await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt;
 }
@@ -1907,10 +1908,9 @@ export const chatMutations = {
       // `data.role = 'assistant'` is what the message-history reader uses
       // to identify the role — agent-agnostic per Constitution Invariant
       // #14 (no hardcoded agent names anywhere in the platform).
-      // #6332 A2: the stage's fields, read before the write (the same spec the tool was built from). A chat whose Agent or
-      // script cannot be read declares nothing, so every value is reported NOT_DECLARED; routing below reports the cause.
+      // #6332 A2: a chat whose Agent or script cannot be read declares no field, so every value is reported NOT_DECLARED;
+      // routing below reports the cause.
       const hasExtraction = !!data && Object.keys(data).length > 0;
-      const turnValueFields = hasExtraction ? await turnFieldsOfChat(ctx, chatNode, chatData) : null;
       let unsavedValues: UnsavedValue[] = [];
       let savedValueCount = 0;
       // #919: the assistant turn allocates its number the same way a user turn
@@ -1931,12 +1931,14 @@ export const chatMutations = {
         ctx.db,
         chatRef,
         memEncInfo,
-        async ({ tx, seq, msgNum }) => {
+        async ({ tx, seq, msgNum, chatData: lockedChatData }) => {
           if (welcomeOnly && await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) {
             throw new GraphQLError('A message arrived before the welcome could be stored; the welcome was dropped.', { extensions: { code: 'WELCOME_SUPERSEDED' } });
           }
           // #6332 A2: the values commit with the message, and the message records each that was not saved (its field
-          // name and reason, never the value). The turn never fails over a value (item 6).
+          // name and reason, never the value). The turn never fails over a value (item 6). The stage is the one read under
+          // the chat lock (its engine state), so the fields are those of the stage this turn answers.
+          const turnValueFields = hasExtraction ? await turnFieldsOfChat(ctx, chatNode, lockedChatData) : null;
           if (data && turnValueFields) {
             const values = await saveTurnValuesOfChat(tx, {
               chat: chatRef,

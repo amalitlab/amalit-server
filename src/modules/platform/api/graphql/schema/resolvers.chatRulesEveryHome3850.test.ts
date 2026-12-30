@@ -85,8 +85,17 @@ async function observeDefinitionReads<T>(run: () => Promise<T>) {
 }
 
 describe('#4038 shared chat', () => {
+  // #6332 A2: a turn's values go to the value store, which conditions read from A3 on; until then a condition reads the
+  // `data` node the old path wrote, so these plant it rather than write it through a turn.
+  const plantIndustry = async (byUser: Record<string, string>) => {
+    const shared = (await db.memory.findFirstOrThrow({ where: { appId, class: 'app' } })).id;
+    const users = Object.fromEntries(Object.entries(byUser).map(([u, industry]) => [u, { industry }]));
+    await db.node.create({ data: { memoryId: shared, loc: 'data', name: 'data', nodeType: 'data', data: { users } as never } });
+  };
+
   it('a flagged completion fires the rule in a shared chat', async () => {
     const chat = await startShared(aliceId);
+    await plantIndustry({ [aliceId]: 'farming' });
     const result = await complete(as(aliceId), chat.chatId, { industry: 'farming' });
     expect(result.conversationHandoff).toBe('done');
   });
@@ -104,7 +113,7 @@ describe('#4038 shared chat', () => {
 
   it("member A's condition does not see member B's bucket", async () => {
     const chat = await startShared(aliceId);
-    await M.processChatResponse({}, { chatId: chat.chatId, toolResponse: { message: 'ok', data: { industry: 'farming' }, next_stage: 'scope', onTrack: true } }, as(aliceId));
+    await plantIndustry({ [aliceId]: 'farming' });
     // Bob speaks in the same shared chat: Alice's `industry` is not his, so the condition is false for him.
     expect((await complete(as(bobId), chat.chatId)).conversationHandoff).toBeNull();
     // Alice's own turn reads her own bucket.

@@ -92,8 +92,9 @@ export interface TurnWho {
 }
 
 /**
- * What the model is shown for the stage's fields: the handles of the chat's people when there is more than one (with
- * one there is nothing to name), and each list's item keys, read through the turn's own access.
+ * What the model is shown for the stage's fields: the handles of the chat's people when there is more than one and the
+ * stage declares a field about a person (with one there is nothing to name), and each list's item keys, read through the
+ * turn's own access.
  */
 export async function turnToolContext(db: Db, chat: TurnChat, who: TurnWho, fields: TurnFields): Promise<{
   fieldContext: (field: TurnField) => FieldContext;
@@ -102,7 +103,9 @@ export async function turnToolContext(db: Db, chat: TurnChat, who: TurnWho, fiel
 }> {
   const channel = await channelOfChatRoot(db, chat.id);
   const people = await chatPeople(db, { memoryId: chat.memoryId, loc: chat.loc, channelId: channel?.id ?? null }, who);
-  const handles = severalPeople(people) ? [...(await memberHandles(db, people.memberIds)).keys()].sort() : null;
+  // Only a stage that declares a field about a person needs whom to name: any other turn's prompt is left as it was.
+  const namesPeople = [...fields.values()].some(field => !('refused' in field) && field.aboutPerson);
+  const handles = namesPeople && severalPeople(people) ? [...(await memberHandles(db, people.memberIds)).keys()].sort() : null;
   const turn = await chatTurnOf(db, chat, who.speakerId, people);
   const lists: Array<{ name: string; place: NonNullable<ReturnType<typeof listPlace>>; key: string }> = [];
   for (const field of fields.values()) {

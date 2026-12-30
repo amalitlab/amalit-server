@@ -525,21 +525,10 @@ describe('Edge evaluation in processChatResponse', () => {
       userCtx(adminUser.id),
     );
 
-    // First, populate business_type via processChatResponse data extraction
-    await resolvers.Mutation.processChatResponse(
-      {},
-      {
-        chatId: chat.chatId,
-        toolResponse: {
-          message: 'Got it',
-          data: { business_type: 'coffee shop' },
-          onTrack: true,
-        },
-      },
-      userCtx(adminUser.id),
-    );
-
+    // First, populate business_type. #6332 A2: a turn's values go to the value store, which conditions read from A3 on;
+    // until then the condition reads the `data` node the old path wrote, so it is planted here.
     const afterExtraction = await chatNodeByLoc(db, chat.chatId);
+    await db.node.create({ data: { id: generateId(), memoryId: afterExtraction!.memoryId, loc: 'data', name: 'data', nodeType: 'info', data: { business_type: 'coffee shop' } } });
     expect((await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: afterExtraction!.id } })).state).toMatchObject({ conversationName: 'main' });
 
     // Now complete the stage — business_type exists, so the condition is NOT met

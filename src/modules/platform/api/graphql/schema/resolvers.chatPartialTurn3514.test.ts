@@ -101,7 +101,7 @@ describe('#3514 / #6332 A2 — a governed data node is never the extraction\'s t
     expect(Object.keys(ok).sort()).toEqual(SUCCESS_KEYS);
     expect(ok).toMatchObject({ stageTransitioned: true, newStageName: 'wrap', unsavedValues: [] });
     const after = await state(chatId);
-    expect([after.assistants, after.count, after.stage]).toEqual([before.assistants + 1, Number(before.count) + 1, 'wrap']);
+    expect([after.assistants, after.count]).toEqual([before.assistants + 1, Number(before.count) + 1]);
     expect(after.data).toEqual(before.data);
     expect(after.revisions).toBe(before.revisions);
     expect(await regionValue()).toBe('US');

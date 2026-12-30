@@ -106,7 +106,7 @@ type Unsaved = Array<{ field: string; reason: string }>;
 async function turn(userId: string, chatId: string, data: Record<string, unknown>, nextStage = 'scope') {
   const out = await resolvers.Mutation.processChatResponse(
     {}, { chatId, toolResponse: { message: 'reply-6332', data, next_stage: nextStage, onTrack: true } }, ctxFor(userId),
-  ) as { message?: string; unsavedValues: Unsaved };
+  ) as { displayMessage?: string; unsavedValues: Unsaved };
   return out;
 }
 
@@ -306,7 +306,7 @@ describe('#6332 A2 acceptance 7, 19, 20, 21: what cannot be saved is reported, a
       undeclared: 'x',
       'channel.topic': 'kept',
     });
-    expect(out.message).toBe('reply-6332');
+    expect(out.displayMessage).toBe('reply-6332');
     expect(reasons(out.unsavedValues)).toEqual({
       'memory.region': 'UNKNOWN_WORD',
       'hrn:appvalue:org-6332:app:plan': 'UNKNOWN_WORD',
