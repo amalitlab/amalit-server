@@ -15,7 +15,12 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { orgQueries } from './resolvers.query.org.js';
-import { publicFormLimits } from '../../../lib/rateLimit/index.js';
+import express from 'express';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { admitWaitingListRate, parseSharedFormAddresses, publicFormLimits, SharedAddressesError } from '../../../lib/rateLimit/index.js';
+import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
+import { applyTrustProxy } from '../../../auth/trustedProxies.js';
 
 type Fn = (p: unknown, a: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
 const M = orgMutations as unknown as Record<'sendContactMessage' | 'joinWaitingList', Fn>;
@@ -50,6 +55,7 @@ describe('the limits and their defaults', () => {
     expect(publicFormLimits({})).toEqual({
       contact: { perAddress: 5, windowSeconds: 3600 }, contactAll: { perWindow: 100, windowSeconds: 86_400 },
       waitingList: { perAddress: 10, windowSeconds: 3600 }, invitation: { perAddress: 60, windowSeconds: 900 },
+      shared: { waitingList: { perAddress: 120, windowSeconds: 3600 }, invitation: { perAddress: 600, windowSeconds: 900 } },
     });
   });
   it('are configuration: an environment value replaces a default; a value that is not a whole number above zero is ignored', () => {
@@ -150,5 +156,89 @@ describe('the address', () => {
     const none = { db, limiterIdentity: undefined };
     expect(await refusal(contact(none))).toBe('OK');
     expect(await refusal(contact(none))).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+});
+
+describe('the portal host: PUBLIC_FORM_SHARED_ADDRESSES', () => {
+  const PORTAL = '192.0.2.50';
+  beforeEach(() => { vi.stubEnv('PUBLIC_FORM_SHARED_ADDRESSES', PORTAL); });
+
+  it('an address in the setting gets the shared numbers on the waiting list and the invitation lookup; one outside it stays strict', async () => {
+    vi.stubEnv('PUBLIC_FORM_WAITLIST_PER_ADDRESS', '2');
+    vi.stubEnv('PUBLIC_FORM_SHARED_WAITLIST_PER_ADDRESS', '5');
+    vi.stubEnv('PUBLIC_FORM_INVITATION_PER_ADDRESS', '2');
+    vi.stubEnv('PUBLIC_FORM_SHARED_INVITATION_PER_ADDRESS', '5');
+    for (let i = 0; i < 5; i++) expect(await join(at(PORTAL), `sh${i}@example.test`)).toBe(true);
+    expect(await refusal(join(at(PORTAL), 'sh5@example.test'))).toMatchObject({ code: 'RATE_LIMITED' });
+    for (let i = 0; i < 5; i++) expect(await lookup(at(PORTAL))).toBeNull();
+    expect(await refusal(lookup(at(PORTAL)))).toMatchObject({ code: 'RATE_LIMITED' });
+    for (let i = 0; i < 2; i++) expect(await join(at('192.0.2.51'), `st${i}@example.test`)).toBe(true);
+    expect(await refusal(join(at('192.0.2.51'), 'st2@example.test'))).toMatchObject({ code: 'RATE_LIMITED' });
+    for (let i = 0; i < 2; i++) expect(await lookup(at('192.0.2.51'))).toBeNull();
+    expect(await refusal(lookup(at('192.0.2.51')))).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+
+  it('the contact form skips the per-address hour on the shared address, and the daily cap still refuses beyond it', async () => {
+    vi.stubEnv('PUBLIC_FORM_CONTACT_PER_ADDRESS', '2');
+    vi.stubEnv('PUBLIC_FORM_CONTACT_PER_DAY', '7');
+    for (let i = 0; i < 7; i++) expect(await refusal(contact(at(PORTAL), i))).toBe('OK');
+    expect(await refusal(contact(at(PORTAL)))).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(await refusal(contact(at('192.0.2.52')))).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(send).toHaveBeenCalledTimes(7);
+  });
+
+  it('an empty setting is strict for every address', async () => {
+    vi.stubEnv('PUBLIC_FORM_SHARED_ADDRESSES', '');
+    vi.stubEnv('PUBLIC_FORM_CONTACT_PER_ADDRESS', '2');
+    for (let i = 0; i < 2; i++) expect(await refusal(contact(at(PORTAL), i))).toBe('OK');
+    expect(await refusal(contact(at(PORTAL)))).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+
+  it('a call with no readable address is never shared', async () => {
+    vi.stubEnv('PUBLIC_FORM_CONTACT_PER_ADDRESS', '1');
+    const none = { db, limiterIdentity: undefined };
+    expect(await refusal(contact(none))).toBe('OK');
+    expect(await refusal(contact(none))).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+
+  it('an IPv6 entry matches the address in the form the limiter counts (its /56), an IPv4-mapped one as IPv4', () => {
+    expect([...parseSharedFormAddresses('2001:db8:1:2::9, ::ffff:192.0.2.7')]).toEqual(['2001:db8:1::/56', '192.0.2.7']);
+  });
+
+  it('a malformed entry is refused, naming it, and refuses boot in every environment', async () => {
+    for (const bad of ['nope', '192.0.2.0/24', 'fe80::1%eth0', '192.0.2.1,,192.0.2.2', ',', ' , ']) {
+      expect(() => parseSharedFormAddresses(bad), bad).toThrow(SharedAddressesError);
+    }
+    expect(() => parseSharedFormAddresses('192.0.2.0/24')).toThrow(/"192\.0\.2\.0\/24"/);
+    for (const NODE_ENV of ['development', 'production']) {
+      const set = vi.fn();
+      await expect(applyTrustProxy({ set } as never, { NODE_ENV, PUBLIC_FORM_SHARED_ADDRESSES: 'nope' })).rejects.toThrow(SharedAddressesError);
+      expect(set).not.toHaveBeenCalled();
+    }
+  });
+
+  describe('matching is on the address after trust-proxy resolution', () => {
+    // The existing trustedProxies.test.ts pins the walk itself ("unset: a peer outside Cloudflare's ranges cannot spoof X-Forwarded-For").
+    const servers: Server[] = [];
+    afterEach(async () => { await Promise.all(servers.splice(0).map(s => new Promise(r => { s.close(r); s.closeAllConnections(); }))); });
+    async function form(): Promise<string> {
+      const app = express();
+      app.set('trust proxy', []);
+      app.get('/', async (req, res) => {
+        res.json({ refused: (await refusal(admitWaitingListRate(db, transportRateIdentity({} as never, req.ip)))) !== 'OK' });
+      });
+      const server = createServer(app);
+      servers.push(server);
+      await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    }
+    it('a forwarded header naming the shared address, from a peer that is not trusted, changes nothing', async () => {
+      vi.stubEnv('PUBLIC_FORM_SHARED_ADDRESSES', '192.0.2.77');
+      vi.stubEnv('PUBLIC_FORM_WAITLIST_PER_ADDRESS', '2');
+      vi.stubEnv('PUBLIC_FORM_SHARED_WAITLIST_PER_ADDRESS', '50');
+      const url = await form();
+      const ask = async () => (await (await fetch(url, { headers: { 'x-forwarded-for': '192.0.2.77' } })).json()) as { refused: boolean };
+      expect([(await ask()).refused, (await ask()).refused, (await ask()).refused]).toEqual([false, false, true]);
+    });
   });
 });

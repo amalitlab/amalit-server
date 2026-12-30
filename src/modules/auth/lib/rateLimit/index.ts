@@ -2,7 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
 import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
-import type { RateIdentity } from './identity.js';
+import { normalizeRateAddress, type RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 export { RateConfigurationError } from './config.js';
@@ -356,6 +356,29 @@ const positiveInt = (raw: string | undefined, fallback: number): number => {
   const n = raw === undefined || !/^\d{1,9}$/.test(raw.trim()) ? NaN : Number(raw.trim());
   return Number.isSafeInteger(n) && n >= 1 ? n : fallback;
 };
+export class SharedAddressesError extends Error {
+  constructor(entry: string, why: string) {
+    super(`PUBLIC_FORM_SHARED_ADDRESSES: ${JSON.stringify(entry)} ${why}. Each entry is one IP address.`);
+    this.name = 'SharedAddressesError';
+  }
+}
+/**
+ * The addresses of the hosts that send the public forms on behalf of every visitor (the portal's server), from
+ * `PUBLIC_FORM_SHARED_ADDRESSES`: a comma-separated list of single IP addresses, each in the form the limiter counts. Unset or
+ * empty is the empty set: every address is strict. A bad entry throws, naming it; it is never ignored.
+ */
+export function parseSharedFormAddresses(raw: string | undefined): Set<string> {
+  const out = new Set<string>();
+  if (raw === undefined || raw.trim() === '') return out;
+  for (const piece of raw.split(',')) {
+    const entry = piece.trim();
+    if (entry === '') throw new SharedAddressesError(piece, 'is empty (a stray comma)');
+    const normal = entry.includes('/') || entry.includes('%') ? undefined : normalizeRateAddress(entry);
+    if (!normal) throw new SharedAddressesError(entry, 'is not a single IP address');
+    out.add(normal);
+  }
+  return out;
+}
 /** The limits of the three public forms, read per call from the environment; a value that is not a whole number from 1 is ignored. */
 export function publicFormLimits(env: Record<string, string | undefined> = process.env) {
   return {
@@ -363,27 +386,39 @@ export function publicFormLimits(env: Record<string, string | undefined> = proce
     contactAll: { perWindow: positiveInt(env.PUBLIC_FORM_CONTACT_PER_DAY, 100), windowSeconds: 86_400 },
     waitingList: { perAddress: positiveInt(env.PUBLIC_FORM_WAITLIST_PER_ADDRESS, 10), windowSeconds: 3600 },
     invitation: { perAddress: positiveInt(env.PUBLIC_FORM_INVITATION_PER_ADDRESS, 60), windowSeconds: 900 },
+    /** For an address in PUBLIC_FORM_SHARED_ADDRESSES, where every visitor is one address: the per-address hourly numbers do not apply. */
+    shared: {
+      waitingList: { perAddress: positiveInt(env.PUBLIC_FORM_SHARED_WAITLIST_PER_ADDRESS, 120), windowSeconds: 3600 },
+      invitation: { perAddress: positiveInt(env.PUBLIC_FORM_SHARED_INVITATION_PER_ADDRESS, 600), windowSeconds: 900 },
+    },
   };
 }
 /** The caller of a public form is its address; a call with none the server could read shares one name, never skips the limit. */
+function isSharedAddress(identity: RateIdentity | undefined, env: Record<string, string | undefined>): boolean {
+  return !!identity?.ip && parseSharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES).has(identity.ip);
+}
 function addressIdentity(identity: RateIdentity | undefined): RateIdentity {
   return identity?.ip ? { ip: identity.ip, internal: false } : { principal: 'ADDRESS:UNKNOWN', internal: false };
 }
 /** one contact-form send. Refused beyond the address's hourly limit, then beyond the daily cap all addresses share; an unreadable store refuses. */
 export async function admitContactFormRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
+  // A shared address carries every visitor: only the daily cap, which does not depend on the address, applies there.
+  if (!isSharedAddress(identity, env))
   await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(identity), true);
   await admitConstantWindow(db, CONTACT_FORM_ALL_CLASS, l.contactAll.perWindow, l.contactAll.windowSeconds, { principal: 'ALL', internal: false }, true);
 }
 /** one waiting-list write. An unreadable store serves it (a write class, as WRITES). */
 export async function admitWaitingListRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
-  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, l.waitingList.perAddress, l.waitingList.windowSeconds, addressIdentity(identity));
+  const n = isSharedAddress(identity, env) ? l.shared.waitingList : l.waitingList;
+  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, n.perAddress, n.windowSeconds, addressIdentity(identity));
 }
 /** one invitation-code lookup (a credential-like read). An unreadable store refuses, as CREDENTIALS. */
 export async function admitInvitationLookupRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
-  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, l.invitation.perAddress, l.invitation.windowSeconds, addressIdentity(identity), true);
+  const n = isSharedAddress(identity, env) ? l.shared.invitation : l.invitation;
+  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, n.perAddress, n.windowSeconds, addressIdentity(identity), true);
 }
 
 /** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. */
