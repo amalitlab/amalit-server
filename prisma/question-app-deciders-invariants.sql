@@ -5,7 +5,7 @@ ALTER TABLE "apps" ADD CONSTRAINT "chk_apps_question_default_deciders"
   CHECK (cardinality("question_default_deciders") <= 20);
 
 CREATE OR REPLACE FUNCTION move_question_default_deciders_to_apps() RETURNS integer
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   moved integer := 0;
   one record;
@@ -32,7 +32,7 @@ BEGIN
       JOIN apps a ON a.id = p.app_id
      WHERE p.kinds = 1
        AND cardinality(p.deciders) BETWEEN 1 AND 20
-       AND cardinality(a.question_default_deciders) = 0
+       AND cardinality(coalesce(a.question_default_deciders, ARRAY[]::TEXT[])) = 0
      ORDER BY p.app_id
   LOOP
     UPDATE apps SET question_default_deciders = one.deciders WHERE id = one.app_id;

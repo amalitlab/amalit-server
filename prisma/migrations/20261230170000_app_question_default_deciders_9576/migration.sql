@@ -10,7 +10,7 @@
 --    done here: a log's name is part of its rendered content and its hashes, so it goes through the sanctioned door
 --    (`renameQuestionLog`), which keeps the loc, the codes and the data.
 
-ALTER TABLE "apps" ADD COLUMN "question_default_deciders" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+ALTER TABLE "apps" ADD COLUMN "question_default_deciders" TEXT[] DEFAULT ARRAY[]::TEXT[];
 
 CREATE TABLE "app_question_decider_audits" (
     "id" TEXT NOT NULL,
@@ -34,7 +34,7 @@ ALTER TABLE "apps" ADD CONSTRAINT "chk_apps_question_default_deciders"
   CHECK (cardinality("question_default_deciders") <= 20);
 
 CREATE OR REPLACE FUNCTION move_question_default_deciders_to_apps() RETURNS integer
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   moved integer := 0;
   one record;
@@ -61,7 +61,7 @@ BEGIN
       JOIN apps a ON a.id = p.app_id
      WHERE p.kinds = 1
        AND cardinality(p.deciders) BETWEEN 1 AND 20
-       AND cardinality(a.question_default_deciders) = 0
+       AND cardinality(coalesce(a.question_default_deciders, ARRAY[]::TEXT[])) = 0
      ORDER BY p.app_id
   LOOP
     UPDATE apps SET question_default_deciders = one.deciders WHERE id = one.app_id;
