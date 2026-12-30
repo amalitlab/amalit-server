@@ -70,7 +70,7 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
  * User) and the four those name in turn, without which their fields would not stand (Organization.members is
  * [OrgMember!]!, and so on). Written out: a type that joined or left shows here.
  */
-const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
+const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'OrganizationMembersPage', 'RenameServer', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
 
 /**
  * The fields the whole schema has on core's endpoint's types and the endpoint has not: each is answered by a module
@@ -81,7 +81,8 @@ const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'Role', 'SharedOrganizat
 const UPWARD_FIELDS: Record<string, string[]> = {
   Memory: ['agent', 'app', 'appLinksPage'],
   Node: ['actionUrn', 'eventCodeUrn', 'lintWarnings', 'specLint'],
-  Organization: ['agentOrgGrants', 'agents', 'apps', 'exchangeConnections'],
+  // #9342: and the pages of the three lists.
+  Organization: ['agentOrgGrants', 'agentOrgGrantsPage', 'agents', 'agentsPage', 'apps', 'appsPage', 'exchangeConnections'],
   User: ['appMemberships'],
 };
 
@@ -140,7 +141,7 @@ describe("core's endpoint schema", () => {
     for (const name of AUTH_TYPES_SERVED) {
       const mine = [...fieldLines(schema.getType(name)!).keys()].sort();
       const auths = [...fieldLines(authOwn.getType(name)!).keys()];
-      const expected = name === 'Organization' ? [...auths, 'memories', 'subscriptions'].sort() : [...auths].sort();
+      const expected = name === 'Organization' ? [...auths, 'memories', 'memoriesPage', 'subscriptions', 'subscriptionsPage'].sort() : [...auths].sort();
       expect(mine, name).toEqual(expected);
     }
   });
@@ -207,7 +208,7 @@ describe('one resolver for a field, at both endpoints', () => {
     expect(typeof mine.User!.email).toBe('function');
     const core = (coreTypeResolvers as unknown as ResolverMap).Organization!;
     expect(Object.keys(mine.Organization ?? {}).sort()).toEqual([...Object.keys(authMap.Organization!), ...Object.keys(core)].sort());
-    for (const field of ['memories', 'subscriptions']) {
+    for (const field of ['memories', 'subscriptions', 'memoriesPage', 'subscriptionsPage']) {
       expect(mine.Organization![field], `Organization.${field}`).toBe(core[field]);
       expect(mine.Organization![field], `Organization.${field}`).toBe(full.Organization![field]);
     }

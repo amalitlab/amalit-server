@@ -5,6 +5,7 @@ import { GraphQLError } from 'graphql';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../../lib/auth/platformAdminMemoryActs.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import type { Context, ContextBase } from './resolvers.helpers.js';
 
 /** #5688: the deleteMemory authorization, shared with the caller's capability field. */
@@ -19,6 +20,10 @@ export async function requireMemoryDeleteAccess(authCtx: ContextBase, current: M
     return;
   }
   if (current.class === 'personal' || current.class === 'private') {
+    // hadron-internal#131 (cor:agt:010:01, #1719 R5a): no run reaches a private memory, so none deletes one.
+    if (current.class === 'private' && isRunPrincipal(authCtx)) {
+      throw forbiddenError('Forbidden: only the owner can delete a private memory');
+    }
     if (!authCtx.userId || current.userId !== authCtx.userId) {
       throw forbiddenError(`Forbidden: only the owner can delete a ${current.class} memory`);
     }

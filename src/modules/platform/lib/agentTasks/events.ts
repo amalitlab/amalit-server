@@ -583,13 +583,26 @@ export async function appendHostEvent(
 export const TEAM_HOST_EVENT_TYPES = ['host.joined', 'host.updated', 'host.removed'] as const;
 export type TeamHostEventType = (typeof TEAM_HOST_EVENT_TYPES)[number];
 
+/** One setting's old and new value in a `host.updated` payload (a setting is a boolean, a number or null). */
+export type TeamHostSettingChange = { old: boolean | number | null; new: boolean | number | null };
+/** The settings a `host.updated` event can name in `changes` (#9531): the three `updateAgentTeamHost` writes and `setAgentTeamHostResetContext`'s. */
+export const TEAM_HOST_SETTING_KEYS = ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart', 'resetContextEnabled'] as const;
+export type TeamHostSettingKey = (typeof TEAM_HOST_SETTING_KEYS)[number];
+/**
+ * The `changes` of a `host.updated` event: the settings that changed, by name. Empty when the update changed no setting
+ * (a label-only update, or one that repeats the stored values); a consumer must read an empty map as "no setting changed".
+ * A reader treats an absent `changes` as that same empty map: events stored before #9365 carry none (#9531). A misspelt
+ * setting name is a compile error (#9531), not a key a reader never finds.
+ */
+export type TeamHostChanges = Partial<Record<TeamHostSettingKey, TeamHostSettingChange>>;
+
 /**
  * Append a team-host event in the write's transaction. The host's token id only, and for a join whether it replaced a
  * live key: never the label, which is free text (cor:agt:050:11), and never a key, raw or hashed.
  */
 export async function appendTeamHostEvent(
   tx: Prisma.TransactionClient,
-  args: { appId: string; type: TeamHostEventType; hostId: string; actorUserId: string | null; actorWorkerId?: string | null; replaced?: boolean; changes?: Record<string, { old: boolean | number | null; new: boolean | number | null }>; createdAt: Date },
+  args: { appId: string; type: TeamHostEventType; hostId: string; actorUserId: string | null; actorWorkerId?: string | null; replaced?: boolean; changes?: TeamHostChanges; createdAt: Date },
 ): Promise<void> {
   await tx.agentTeamEvent.create({
     data: {

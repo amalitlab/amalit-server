@@ -35,6 +35,9 @@
  */
 
 import { getBusClient } from '../../../../shared/lib/bus/index.js';
+import { runAsSystem } from '../../../../shared/lib/requestActor.js';
+import { requestOperationKeyStorage } from '../../../../shared/lib/requestOperationKey.js';
+import { requestFirstEncryptionStorage, requestKeyStorage } from '../requestKeys.js';
 
 export const NODE_WRITTEN_SUBJECT = 'evt.node.written.v1';
 
@@ -119,12 +122,25 @@ export async function publishNodeWritten(evt: NodeWrittenEvent): Promise<void> {
   // even when it did (a reachable broker ≠ a live subscriber — PR-507
   // review; without this, a boot-time subscribe failure silently parks
   // events in the stream until a restart).
+  // #9384 (from #9257's seat finding P3-3, cor:sec:040:02): each handler runs as nobody (`runAsSystem`: no Worker, Agent,
+  // user or key owner), not as the request that published. Started here, it would otherwise inherit the publisher's
+  // actor scope (`requestActorStorage` is an AsyncLocalStorage), and with it the owner's held personal key; and outside
+  // the request's staged keys and first-encryption secrets (`requestKeys.ts`, the same kind of storage). A handler the
+  // broker delivers runs outside any request already, so the two paths now see the same nobody.
   for (const [name, handler] of localHandlers) {
     if (published && busActiveHandlers.has(name)) continue;
     setImmediate(() => {
-      handler(evt).catch((err) => {
+      runDetachedAsNobody(() => handler(evt)).catch((err) => {
         console.error(`[events] local node.written handler "${name}" error:`, err);
       });
     });
   }
+}
+
+/**
+ * #9384: run `fn` as nobody and outside the request's key scopes (see the local dispatch above). #9508: the App operation key
+ * (#1796) is one of them: good for that one request and no longer (cor:sec:040:04), so detached work holds none.
+ */
+function runDetachedAsNobody<T>(fn: () => Promise<T>): Promise<T> {
+  return requestKeyStorage.exit(() => requestFirstEncryptionStorage.exit(() => requestOperationKeyStorage.exit(() => runAsSystem(fn))));
 }

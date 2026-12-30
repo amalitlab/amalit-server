@@ -5,7 +5,7 @@
  * (a marker line instead of `node --import tsx src/composition/index.ts`).
  *
  * The code list is the shipped one; the stored row is made to differ from it, which is what a deploy of a changed definition meets.
- * The boot exits non-zero, never starts the server, names the action and the field once, prints no connection string, and writes
+ * The boot exits 1, never starts the server, names the action and the field once, prints no connection string, and writes
  * nothing (the drifted row and a missing action stay as they were). With the table in step the same boot serves.
  */
 import { spawnSync } from 'node:child_process';
@@ -81,12 +81,12 @@ describe('#9262 a changed meaning stops the boot', () => {
     expect(await rows()).toEqual(before);
   }, 180_000);
 
-  it('a changed meaning: exit non-zero, no server, the action and field named once, no connection string, nothing written', async () => {
+  it('a changed meaning: exit 1, no server, the action and field named once, no connection string, nothing written', async () => {
     await db.$executeRawUnsafe(`UPDATE actions SET summary_template = 'Staff workers in {app}, earlier wording' WHERE name = 'workers.staff'`);
     await db.$executeRawUnsafe(`DELETE FROM actions WHERE name = 'app.members'`);
     const before = await rows();
     const run = boot();
-    expect(run.status).not.toBe(0);
+    expect(run.status, run.stderr).toBe(1);
     expect(run.served).toBe(false);
     const refusals = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.refused'));
     expect(refusals).toHaveLength(1);
@@ -108,7 +108,7 @@ describe('#9262 a changed meaning stops the boot', () => {
       'memory.write maxUses',                                    // well-formed: printed
     ].join('\n');
     const run = boot(lines);
-    expect(run.status).not.toBe(0);
+    expect(run.status, run.stderr).toBe(1);
     expect(run.served).toBe(false);
     const refusals = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.refused'));
     expect(refusals.map((l) => l.split(':')[0])).toEqual([
@@ -122,7 +122,7 @@ describe('#9262 a changed meaning stops the boot', () => {
   it('an upsert that fails with no refusal to name (an unreachable database): the boot stops and says what to do, once, with no connection string (#9392)', () => {
     const url = 'postgresql://nobody:secret-pw@127.0.0.1:1/nowhere?connect_timeout=2';
     const run = boot(undefined, url);
-    expect(run.status).not.toBe(0);
+    expect(run.status, run.stderr).toBe(1);
     expect(run.served).toBe(false);
     const lines = run.stderr.split('\n').filter((l) => l.startsWith('db.actions_upsert.no_refusal_named'));
     expect(lines).toHaveLength(1);

@@ -48,7 +48,11 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
 
 /** The fields the whole schema has on auth's own types and auth's endpoint has not: each points to a module above. */
 const UPWARD_FIELDS: Record<string, string[]> = {
-  Organization: ['agentOrgGrants', 'agents', 'apps', 'exchangeConnections', 'memories', 'subscriptions'],
+  // #9342: and their pages.
+  Organization: [
+    'agentOrgGrants', 'agentOrgGrantsPage', 'agents', 'agentsPage', 'apps', 'appsPage', 'exchangeConnections', 'memories', 'memoriesPage',
+    'subscriptions', 'subscriptionsPage',
+  ],
   User: ['appMemberships'],
 };
 
@@ -77,11 +81,11 @@ describe('the manifest', () => {
 });
 
 describe("auth's own schema", () => {
-  it('stands alone: 22 queries, 28 mutations, 55 types of its own', () => {
+  it('stands alone: 22 queries, 28 mutations, 57 types of its own', () => {
     expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(22);
     expect(Object.keys(own.getMutationType()!.getFields())).toHaveLength(28);
     const builtIn = new Set(['String', 'Int', 'Float', 'Boolean', 'ID', 'Query', 'Mutation']);
-    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(55);
+    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(57); // #9342: OrganizationMembersPage; #8926: RenameServer
   });
 
   it('is a part of the whole schema: every type it has, the whole schema has, and every field reads the same', () => {
@@ -155,11 +159,11 @@ describe('one resolver for a field, at both endpoints', () => {
       ImpersonationInfo: ['actorUser'],
       ImpersonationSession: ['adminUser', 'isActive', 'organization', 'targetUser'],
       OrgMember: ['role'],
-      Organization: ['hasGithubAppPrivateKey', 'members', 'urn'],
+      Organization: ['hasGithubAppPrivateKey', 'members', 'membersPage', 'renameServer', 'urn'],
       PublicOrganization: ['publicAgents', 'publicAgentsPage', 'publicMemories', 'publicMemoriesPage', 'urn'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',
-        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'roles',
+        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'renameServer', 'roles',
         'sharedOrganizations', 'urn',
       ],
     };

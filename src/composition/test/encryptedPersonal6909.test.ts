@@ -346,7 +346,7 @@ describe('#6909 part 1: a held key is served only to whom it may be (where the k
 const KEY = () => parseDataKey(DATA_KEY);
 const entryOf = (memoryId: string) => (sessionKeyCache as unknown as { byMemory: Map<string, { lastUsedAt: number }> }).byMemory.get(memoryId);
 
-describe('#6909 part 1: the serve rule at the cache (Riana P2-1, P2-2, P3-1, P3-3, condition 1-2)', () => {
+describe('#6909 part 1: the serve rule at the cache (cor:sec:040:02: a personal key is served to its owner acting as themselves only)', () => {
   const MEM = 'mem-6909-unit';
   const holdPersonal = (ownerId = owner.id) => sessionKeyCache.set('sess-owner', MEM, KEY(), { memoryClass: 'personal', ownerUserId: ownerId });
 
@@ -419,17 +419,24 @@ describe('#6909 part 1: the serve rule at the cache (Riana P2-1, P2-2, P3-1, P3-
   });
 });
 
-describe('#6909 part 1: who may take a personal key (Riana P2-3, P3-4, condition 1)', () => {
+describe('#6909 part 1: who may take a personal key (cor:sec:040:02: only the owner acting as themselves)', () => {
   const sourceFiles = () => execFileSync('git', ['ls-files', 'src/**/*.ts'], { encoding: 'utf8' }).split('\n')
     .filter((f) => f && !f.endsWith('.test.ts') && !f.includes('/test/') && !f.startsWith('src/generated/'));
   const callersOf = (needle: string) => sourceFiles().filter((f) => readFileSync(f, 'utf8').includes(needle)).sort();
+  /** What a reader does when a list below changes (#9384, F13): the lists are the whole set of doors, kept by hand. */
+  const newCaller = (needle: string, rule: string) =>
+    `a file was added to or removed from the callers of ${needle}. ${rule} If the new file is such a door, add it to ` +
+    'this list in the same PR and say in the PR body why it may (cor:sec:040:02, a personal key is served to its owner ' +
+    'acting as themselves only); if it is not, call the existing helper instead. A file that no longer calls it comes off ' +
+    'the list. (The list comes from `git ls-files` in the working directory, which must be the repository root.)';
 
   it('publishUser( is called only by publishRequestCaller, so no door publishes a user without the key owner', () => {
-    expect(callersOf('publishUser(')).toEqual(['src/modules/core/lib/auth/requestCaller.ts', 'src/shared/lib/requestActor.ts']);
+    expect(callersOf('publishUser('), newCaller('publishUser(', 'Only publishRequestCaller publishes a user, because it publishes the key owner with it.'))
+      .toEqual(['src/modules/core/lib/auth/requestCaller.ts', 'src/shared/lib/requestActor.ts']);
   });
 
   it('the five doors publish through publishRequestCaller', () => {
-    expect(callersOf('publishRequestCaller(')).toEqual([
+    expect(callersOf('publishRequestCaller('), newCaller('publishRequestCaller(', 'Each caller is a door that authenticates a request and publishes its caller.')).toEqual([
       'src/composition/mcp/server.ts',
       'src/composition/memoryOnly/mcp.ts',
       'src/composition/memoryOnly/server.ts',
@@ -439,7 +446,7 @@ describe('#6909 part 1: who may take a personal key (Riana P2-3, P3-4, condition
   });
 
   it('keyForServerWork( is called only by the four asset sweeps', () => {
-    expect(callersOf('keyForServerWork(')).toEqual([
+    expect(callersOf('keyForServerWork('), newCaller('keyForServerWork(', 'Only the asset sweeps, outside any request, take a personal key without its owner.')).toEqual([
       'src/modules/core/jobs/janitorAssets.ts',
       'src/modules/core/jobs/scanPendingAssets.ts',
       'src/modules/core/jobs/sweepAssetBytes.ts',
@@ -456,7 +463,7 @@ describe('#6909 part 1: who may take a personal key (Riana P2-3, P3-4, condition
   });
 });
 
-describe('#6909 part 1: no Git mirror on an encrypted personal memory (Riana P2-4, condition 3)', () => {
+describe('#6909 part 1: no Git mirror on an encrypted personal memory (cor:sec:040:02)', () => {
   const UPDATE_SOURCE = (id: string) => M.updateMemory(null, { ref: id, source: 'https://github.com/example/mirror-6909' }, ownerCtx());
 
   it('a personal memory with a mirror binding is not encrypted', async () => {
@@ -508,7 +515,7 @@ describe('#6909 part 1: no Git mirror on an encrypted personal memory (Riana P2-
   });
 });
 
-describe('#6909 part 1: the owner reads an encrypted personal memory over GraphQL (Riana condition 5)', () => {
+describe('#6909 part 1: the owner reads an encrypted personal memory over GraphQL (cor:sec:040:02, cor:sec:040:04)', () => {
   let server: Server;
   let url: string;
   beforeAll(async () => {

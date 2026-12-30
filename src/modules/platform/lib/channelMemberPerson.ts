@@ -34,9 +34,32 @@ export const CHANNEL_MEMBER_PERSON_STAMPS = ['addedBy', 'removedBy', 'pausedBy']
  */
 export async function eraseChannelMembersOfUser(tx: Prisma.TransactionClient, userId: string): Promise<void> {
   await tx.channelMember.deleteMany({ where: { userId } });
+  // In the order of CHANNEL_MEMBER_PERSON_STAMPS (the deletion-order recordings depend on it).
   for (const stamp of CHANNEL_MEMBER_PERSON_STAMPS) {
-    await tx.channelMember.updateMany({ where: { [stamp]: userId }, data: { [stamp]: CHANNEL_MEMBER_ERASED_MARKER } });
+    const { where, data } = channelMemberStampErasure(stamp, userId);
+    await tx.channelMember.updateMany({ where, data });
   }
+}
+
+type ChannelMemberPersonStamp = (typeof CHANNEL_MEMBER_PERSON_STAMPS)[number];
+
+/**
+ * #9473: what erasing one stamp is, as Prisma's own input types. A computed key (`{ [stamp]: userId }`) widens to an index
+ * signature and Prisma then accepts any column name; each entry below is a literal, so a misspelled column fails to compile, and
+ * the `Record` over the stamp list fails to compile when a stamp is added to the list with no entry here.
+ */
+const STAMP_ERASURE: Record<ChannelMemberPersonStamp, (userId: string) => {
+  where: Prisma.ChannelMemberWhereInput;
+  data: Prisma.ChannelMemberUpdateManyMutationInput;
+}> = {
+  addedBy: (userId) => ({ where: { addedBy: userId }, data: { addedBy: CHANNEL_MEMBER_ERASED_MARKER } }),
+  removedBy: (userId) => ({ where: { removedBy: userId }, data: { removedBy: CHANNEL_MEMBER_ERASED_MARKER } }),
+  pausedBy: (userId) => ({ where: { pausedBy: userId }, data: { pausedBy: CHANNEL_MEMBER_ERASED_MARKER } }),
+};
+
+/** The `where` (rows that name the person in this stamp) and `data` (the marker in its place) of one stamp's erasure. */
+export function channelMemberStampErasure(stamp: ChannelMemberPersonStamp, userId: string) {
+  return STAMP_ERASURE[stamp](userId);
 }
 
 /**

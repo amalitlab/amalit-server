@@ -15,6 +15,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import * as questionsModule from './resolvers.questions.js';
+import { WIDGET_DATA_PROVIDERS } from './resolvers.dashboard.js';
 import { memoryQueries } from '../../../../core/api/graphql/schema/resolvers.query.memory.js';
 
 const Q = resolvers.Query as any;
@@ -165,7 +166,9 @@ describe('secretChangeRequestsPage', () => {
     await bulk(3);
     await db.$executeRaw`INSERT INTO secret_change_requests (id,app_id,secret_name,secret_kind,metadata,operation,requester_id,state,snapshot,write_version,expires_at)
       VALUES (${`exp-${generateId()}`},${appId},'expired','generic','{}'::jsonb,'DELETE',${userId},'open','snap',false,(clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second')`;
-    expect(await page()).toMatchObject({ total: 3, items: expect.any(Array) });
+    const p = await page();
+    expect(p.total).toBe(3);
+    expect(p.items).toHaveLength(3);
   });
 
   it('every non-person caller gets the empty page with total 0 (no oracle), signing off included', async () => {
@@ -230,9 +233,23 @@ describe('dashboardWidgetDataPage', () => {
     expect(await page({}, ctx({ impersonation: { actorId: other } } as any))).toEqual(none);
     expect(await Q.dashboardWidgetData({}, {}, ctx({ userId: undefined }))).toEqual([]);
   });
-  // A placement whose type has no provider cannot be seeded: every DashboardWidgetType has one (the enum and
-  // WIDGET_DATA_PROVIDERS are the same set), so the "no provider is in neither rows nor total" rule is the row query's own
-  // `type IN (provider types)` filter, not reachable by data here.
+  // #9421 item 2: every DashboardWidgetType has a provider, so the "no provider is in neither rows nor total" rule is the row
+  // query's own `type IN (provider types)` filter. It is pinned by taking one provider out of the map for the test and seeding
+  // that type: the placement is in neither the rows nor the total. Without the filter it is counted (total 26).
+  it('a placement whose type has no provider is in neither the rows nor the total', async () => {
+    const provider = WIDGET_DATA_PROVIDERS.get('AGENT_STATS')!;
+    await db.dashboardWidget.create({ data: { userId, type: 'AGENT_STATS', position: 99 } });
+    expect((await page({ limit: 200 })).total).toBe(26);
+    WIDGET_DATA_PROVIDERS.delete('AGENT_STATS');
+    try {
+      const p = await page({ limit: 200 });
+      expect(p.total).toBe(25);
+      expect(p.items).toHaveLength(25);
+      expect((await page({ limit: 0 })).total).toBe(25);
+    } finally {
+      WIDGET_DATA_PROVIDERS.set('AGENT_STATS', provider);
+    }
+  });
 });
 
 // ───────────────────────────── agentTaskListPage / agentProcessListPage ─────────────────────────────
@@ -317,7 +334,8 @@ describe('questionLogsPage', () => {
     const rows = await walk((a) => read(a), 201, 50);
     const locs = rows.map((r) => r.row.loc);
     expect(new Set(locs).size).toBe(201);
-    expect(locs).toEqual([...locs].sort());
+    // An explicit expectation, not the JS sort of the result: the database orders by its own collation, and the two agree only for these ASCII locs.
+    expect(locs).toEqual(['questions', ...Array.from({ length: 200 }, (_, i) => `questions-${String(i).padStart(3, '0')}`)]);
     await sizeEdges((a) => read(a), 201);
   });
 

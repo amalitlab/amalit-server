@@ -122,6 +122,18 @@ export const authTypeDefs = `#graphql
     total: Int!
   }
 
+  """
+  The server that holds a name's registry receipt when it is not this one (amalit-server#8926): the only server that may rename the
+  name. \`state\` is the server's state in the directory this server last stored; \`unknown\` when it does not list it, and
+  \`revoked\` means the name cannot be renamed until it has been re-homed.
+  """
+  type RenameServer {
+    id: String!
+    "The server's address in the stored directory; null when the directory does not list it."
+    url: String
+    state: String!
+  }
+
   type User {
     "Live organization memberships, visible only to the person and platform admins. Empty for anyone else, and under impersonation, App keys, runs and worker sessions; \`organizationMembershipsWithheld\` tells such an empty list from a person with no organizations. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
@@ -137,6 +149,8 @@ export const authTypeDefs = `#graphql
     "Live shared memberships only; null for unsupported viewers or deleted users, empty for no intersection. Default 20, cap 200, nonnegative offset, organization id order. Impersonation stays in its one organization. Pages are live across requests."
     sharedOrganizations(limit: Int, offset: Int): SharedOrganizationsPage
     id: ID!
+    "Where this person's handle can be renamed when it is not this server (amalit-server#8926). Null on an island, on the holder, and for anyone but the person themselves."
+    renameServer: RenameServer
     handle: String
     "User-layer action-policy link (cor:acl:040:02, #510) — constrains runs made on the user's behalf. Null = no restriction, or hidden from viewers without personal-field access. Self-authored via updateMyPolicy."
     policy: JSON
@@ -418,6 +432,8 @@ export const authTypeDefs = `#graphql
   """
   type Organization {
     id: ID!
+    "Where this organization's URN can be renamed when it is not this server (amalit-server#8926). Null on an island, on the holder, and for anyone who may not rename it (not an organization admin)."
+    renameServer: RenameServer
     name: String!
     urn: String!
     "Org-layer action-policy link (cor:acl:040:02, #510). Null = no restriction. Org-admin-authored via updateOrganization."
@@ -429,8 +445,22 @@ export const authTypeDefs = `#graphql
     hasGithubAppPrivateKey: Boolean!
     "The roster, read by a person (a member, or a platform admin). An empty list for an App key and for a caller with no user id."
     members: [OrgMember!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of members: exactly the rows members lists, in its
+    order (createdAt, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is
+    served as 200); offset defaults to 0. Where members is empty (an App key, a caller with no user id, an organization closed
+    to the caller) the page is empty with total 0. Never changes what members answers.
+    """
+    membersPage(limit: Int, offset: Int): OrganizationMembersPage!
     createdAt: DateTime!
     updatedAt: DateTime!
+  }
+
+  "#9342 — one page of Organization.members. 'total' is the whole list members answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationMembersPage {
+    items: [OrgMember!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   """
@@ -785,7 +815,8 @@ export const authTypeDefs = `#graphql
     for an impersonation session), judged before any passkey is read; the same rows in the same order (newest first, id
     last), and the real total, revoked passkeys included (hrn:node:hadronmemory.com:specs:cor:api:120:04).
     \`limit\` defaults to 20 (\`myPasskeys\` has no cut), 0 returns the count only, a negative limit is 0 and a limit over
-    200 is served as 200 (never refused). \`offset\` below 0 is 0. Present only while passkey registration is enabled.
+    200 is served as 200 (never refused). \`offset\` below 0 is 0. Count and rows are two reads, not one snapshot: under a concurrent
+    write to the caller's own passkeys, \`total\` and \`items\` can differ by one. Present only while passkey registration is enabled.
     """
     myPasskeysPage(limit: Int, offset: Int): PasskeyCredentialPage!
     "One action grant by ID - visible to the grantee or an admin of its org; null otherwise (no existence oracle)."

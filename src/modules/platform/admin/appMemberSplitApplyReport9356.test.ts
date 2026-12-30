@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
+import { HOLDER_ROW_CAP } from '../../../shared/test/lockWait.js';
 import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
@@ -13,10 +14,12 @@ import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } f
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let owner: string, proofs: any[];
+// A per-process counter in a per-worker database: unique without a random draw (#9465).
+let githubIdCounter = 9_356_000;
 beforeEach(async () => {
   await cleanDb(db);
   await waitUntilTablesUnlocked(db, SPLIT_LOCKED_TABLES);
-  owner = (await db.user.create({ data: { githubId: Number.parseInt(generateId().replace(/\D/g, '').slice(0, 8) || '1', 10) + Math.floor(Math.random() * 1e6), githubUsername: generateId(), handle: `u-${generateId()}` } })).id;
+  owner = (await db.user.create({ data: { githubId: githubIdCounter++, githubUsername: generateId(), handle: `u-${generateId()}` } })).id;
   const org = await db.organization.create({ data: { name: 'Split', urn: `s-${generateId()}.example` } });
   const agent = await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: org.id, createdBy: owner } });
   const app = async (name: string) => (await db.app.create({ data: { name, urn: `${org.urn}:${name}`, organizationId: org.id } })).id;
@@ -50,7 +53,7 @@ describe('#9356 withSplitRefusalReport', () => {
       await tx.$executeRawUnsafe('LOCK TABLE org_members IN ROW EXCLUSIVE MODE');
       ready(); await released;
     }, { timeout: 30_000, maxWait: 10_000 });
-    await isReady;
+    await Promise.race([isReady, held]); // #9465: a `held` that rejects before ready() must fail the test, not hang it
     let outcome: Promise<unknown>;
     try {
       outcome = apply(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
@@ -63,16 +66,17 @@ describe('#9356 withSplitRefusalReport', () => {
   });
 
   it('keeps the tuple, transaction and advisory rows from the first table only, and each later table only for its own relation', async () => {
-    const reader = readerOf([[row('a'), row(null, 'tuple'), row('b')], [row('a'), row(null, 'tuple'), row('b')]]);
+    // describeLockHolders returns the shared tuple row and every locked relation on each call; call 2 also repeats table a's row, which must be dropped.
+    const reader = readerOf([[row('a'), row(null, 'tuple'), row('b')], [row('a', 'relation'), row(null, 'tuple'), row('b')]]);
     const err: any = await withSplitRefusalReport(busy as any, ['a', 'b'])(reader).then(() => null, (e: any) => e);
     expect(holdersOf(err.message)).toEqual([row('a'), row(null, 'tuple'), row('b'), row('b')]);
   });
 
   it('marks a truncated holder list', async () => {
-    const reader = readerOf([Array.from({ length: 41 }, () => row('a'))]);
+    const reader = readerOf([Array.from({ length: HOLDER_ROW_CAP + 1 }, () => row('a'))]);
     const err: any = await withSplitRefusalReport(busy as any, ['a'])(reader).then(() => null, (e: any) => e);
     expect(err.message).toMatch(/\n\(truncated\)$/);
-    expect(holdersOf(err.message)).toHaveLength(40);
+    expect(holdersOf(err.message)).toHaveLength(HOLDER_ROW_CAP);
   });
 
   it('says so when the capture fails and still throws the typed refusal as the cause', async () => {
@@ -86,6 +90,18 @@ describe('#9356 withSplitRefusalReport', () => {
     const typed = Object.assign(new Error('SPLIT_TABLES_BUSY'), { code: 'X1', extra: 7 });
     const err: any = await withSplitRefusalReport((async () => { throw typed; }) as any, ['a'])(readerOf([[]])).then(() => null, (e: any) => e);
     expect(err).toMatchObject({ code: 'X1', extra: 7 });
+  });
+
+  it('keeps the wrapped message and cause when the refusal carries own fields of those names (#9465)', async () => {
+    const typed = Object.assign(new Error('SPLIT_TABLES_BUSY'), { code: 'X1' });
+    Object.defineProperty(typed, 'message', { value: 'SPLIT_TABLES_BUSY', enumerable: true });
+    Object.defineProperty(typed, 'cause', { value: 'own-cause', enumerable: true });
+    Object.defineProperty(typed, 'stack', { value: 'own-stack', enumerable: true });
+    const err: any = await withSplitRefusalReport((async () => { throw typed; }) as any, ['a'])(readerOf([[]])).then(() => null, (e: any) => e);
+    expect(err.code).toBe('X1');
+    expect(err.cause).toBe(typed);
+    expect(err.stack).not.toBe('own-stack');
+    expect(err.message).toContain('lock holders on a');
   });
 
   it('passes a success through, rethrows a non-Prisma error (even one with a code) untouched, and adds the Prisma code to a Prisma error', async () => {

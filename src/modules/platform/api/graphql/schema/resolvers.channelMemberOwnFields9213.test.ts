@@ -188,14 +188,55 @@ describe('#9213 every mutation answer that returns a membership', () => {
     expect(await view(row, asWorker)).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
   });
 
-  it('LOCAL F1: a Worker caller does not see another Worker\'s row, and a caller with no identity sees nothing', async () => {
-    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId, name: 'Bo', slug: 'bo' } });
-    const rowA = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
-    const rowB = await M.addChannelMember({}, { channelRef: pc.id, workerRef: other.id, notify: 'NONE' }, ctx(owner.id));
-    const asA = { ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as unknown as Context;
-    expect(await view(rowA, asA)).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
-    expect(await view(rowB, asA)).toEqual(NULLED);
-    // No caller at all (F2): never the caller's own row.
-    expect(await view(rowA, ctx(undefined))).toEqual(NULLED);
+  const otherWorker = async () => db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId, name: 'Bo', slug: 'bo' } });
+  const asWorkerCredential = (workerId: string) => ({ ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId } }) as unknown as Context;
+
+  describe('Worker callers and rows', () => {
+    let rowA: Record<string, unknown>, rowB: Record<string, unknown>;
+    beforeEach(async () => {
+      const other = await otherWorker();
+      rowA = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
+      rowB = await M.addChannelMember({}, { channelRef: pc.id, workerRef: other.id, notify: 'NONE' }, ctx(owner.id));
+    });
+
+    it('a Worker caller sees both fields on its own row', async () => {
+      expect(await view(rowA, asWorkerCredential(workerA.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    });
+
+    it('a Worker caller sees null for both fields on another Worker\'s row', async () => {
+      expect(await view(rowB, asWorkerCredential(workerA.id))).toEqual(NULLED);
+    });
+
+    it('a caller with no identity sees null for both fields on a Worker\'s row', async () => {
+      expect(await view(rowA, ctx(undefined))).toEqual(NULLED);
+    });
+
+    // #9286: the other way a request becomes a Worker's: a session bound to a Worker, with no worker credential on the request.
+    describe('a request inside a session bound to a Worker (no workerCredential)', () => {
+      const inSession = (sessionId: string) => ({ db, userId: owner.id, roles: ['READER'], workerCredential: null, sessionId }) as unknown as Context;
+      let sessionA: string;
+      beforeEach(async () => {
+        sessionA = generateId();
+        const agentId = (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId;
+        await db.session.create({ data: { id: sessionA, appId: app.id, agentId, workerId: workerA.id, userId: owner.id } });
+      });
+
+      it('sees both fields on the bound Worker\'s own row', async () => {
+        expect(await view(rowA, inSession(sessionA))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+      });
+
+      it('sees null for both fields on another Worker\'s row', async () => {
+        expect(await view(rowB, inSession(sessionA))).toEqual(NULLED);
+      });
+
+      it('a session bound to no Worker is judged as the person: null on a Worker\'s row, both fields on the person\'s own row', async () => {
+        const plain = generateId();
+        await db.session.create({ data: { id: plain, appId: app.id, userId: owner.id } });
+        expect(await view(rowA, inSession(plain))).toEqual(NULLED);
+        // The person's own row: a plain session answered as a Worker would lose it (#9519, P3a of #9480).
+        const own = await M.addChannelMember({}, { channelRef: pc.id, userRef: owner.id }, ctx(owner.id));
+        expect(await view(own, inSession(plain))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+      });
+    });
   });
 });

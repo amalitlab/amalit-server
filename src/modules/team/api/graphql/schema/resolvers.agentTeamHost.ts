@@ -28,7 +28,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { appendTeamHostEvent } from '../../../../platform/lib/agentTasks/events.js';
+import { appendTeamHostEvent, type TeamHostChanges, type TeamHostSettingKey } from '../../../../platform/lib/agentTasks/events.js';
 import { lockAppLapseCheckIns } from '../../../lib/agentTasks/hosts.js';
 import { lockHostSetup } from '../../../lib/hostOperations/assignments.js';
 import { HOST_ID_PATTERN } from '../../../lib/hostOperations/types.js';
@@ -127,6 +127,7 @@ async function asKeyIssuer<T>(
 type JoinInput = { appRef: string; hostId?: string | null; label?: string | null; replace?: boolean | null };
 type UpdateInput = { appRef: string; hostId: string; label?: string | null; pollIntervalSeconds?: number | null; deliveryEnabled?: boolean | null; resetWorktreeOnStart?: boolean | null };
 type RemoveInput = { appRef: string; hostId: string; force?: boolean | null };
+type SetResetContextInput = { appRef: string; hostId: string; enabled: boolean };
 
 export const agentTeamHostMutations = {
   /**
@@ -188,11 +189,13 @@ export const agentTeamHostMutations = {
       const now = new Date();
       const updated = await tx.agentTeamHost.update({ where: { id: row.id }, data: { ...settings, updatedAt: now } });
       await recordInstructedManagerAct(tx, freshApp.id, actor, 'agent-team-host.update');
-      // amalit-server#9345 (Victor 2): the event says which setting changed, with its old and new value, so the change is
-      // audited as a change. Settings only, never the label (an event carries no label, a key or a path).
-      const changes: Record<string, { old: boolean | number | null; new: boolean | number | null }> = {};
-      for (const k of ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart'] as const) {
-        if (settings[k] !== undefined && settings[k] !== row[k]) changes[k] = { old: row[k], new: settings[k]! };
+      // The event says which setting changed, with its old and new value, so the change is audited as a change (#9345).
+      // Settings only, never the label (an event carries no label, a key or a path). `changes` is always present and is
+      // empty when no setting changed (a label-only update, or one repeating the stored values).
+      const changes: TeamHostChanges = {};
+      for (const k of ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart'] as const satisfies readonly TeamHostSettingKey[]) {
+        const next = settings[k];
+        if (next !== undefined && next !== row[k]) changes[k] = { old: row[k], new: next };
       }
       await appendTeamHostEvent(tx, {
         appId: freshApp.id, type: 'host.updated', hostId, actorUserId: ctx.userId ?? null, changes,
@@ -200,6 +203,60 @@ export const agentTeamHostMutations = {
       });
       return updated;
     }, 'shared', notPermitted);
+    return result;
+  },
+
+  /**
+   * amalit-server#9407 (follow-up of #9333): turn a host's opt-in to context resets on or off
+   * (`host_registrations.reset_context_enabled`, hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed: "Off unless whoever
+   * manages the App turns it on ... A host key never changes it"). The only writer of that column.
+   *
+   * WHO: the gate `updateAgentTeamHost` and the host assignments use (`asSetupManager`: whoever manages the App for the act
+   * `host-command`, as a person or through their held worker on an instruction). `host-command` because the opt-in lets the
+   * platform command the owner's machine: a platform ADMIN has it on an ORGANIZATION's App but not on a USER-owned one
+   * (`PLATFORM_ADMIN_ACTS`), so nobody gets a say over a person's own machine through the role alone (#1734, QHX = B). An App
+   * key (a host key too, even its own host's) is refused first, a plain member and the manager of another App by the gate,
+   * all with AGENT_TEAM_HOST_NOT_PERMITTED, and the other App is not told this one exists.
+   *
+   * WRITE: one statement that locks the registration row and returns the value it replaced, so the audit's old value is the
+   * row's own and parallel changes cannot interleave. The App's stop fence is taken exclusive, as `registerHost` takes it:
+   * the issue path reads registrations under it shared, so "off" is seen by the next issue decision and never half way
+   * through one. A change appends `host.updated` with `changes.resetContextEnabled` (old and new, #9345's shape) and the
+   * person; setting the value it already has records nothing. Takes effect at the next issue and at the next registration
+   * refresh (`hosts.ts`: the capability is carried only while it is on). A reset already issued settles as before (#9333).
+   *
+   * HOST_NOT_FOUND: no live joined host of that id, or one that never registered (no registration record counts as off, so
+   * there is nothing to set yet). Answers the host and the new value only.
+   */
+  setHostResetContext: async (_: unknown, { input, instruction }: { input: SetResetContextInput; instruction?: ActInstruction | null }, ctx: Context) => {
+    if (appKeyCaller(ctx)) throw notPermitted();
+    if (!input) throw badArgs('input is required.');
+    const hostId = hostIdArg(input.hostId);
+    if (typeof input.enabled !== 'boolean') throw badArgs('enabled is true or false.');
+    const enabled = input.enabled;
+    const { result } = await asSetupManager(ctx, input.appRef, instruction, async (tx, _txCtx, freshApp, actor) => {
+      // The lock order of registerHost and removeAgentTeamHost: stop fence (taken by the write), lapse count, host setup,
+      // the team host row, then the registration row.
+      await lockAppLapseCheckIns(tx, freshApp.id);
+      await lockHostSetup(tx, freshApp.id, 'shared');
+      const host = await lockTeamHost(tx, freshApp.id, hostId);
+      if (!host || host.removedAt !== null) throw hostNotFound();
+      const [replaced] = await tx.$queryRaw<{ was: boolean }[]>`
+        WITH cur AS (
+          SELECT id, reset_context_enabled AS was FROM host_registrations WHERE app_id = ${freshApp.id} AND host_id = ${hostId} FOR UPDATE
+        )
+        UPDATE host_registrations h SET reset_context_enabled = ${enabled} FROM cur WHERE h.id = cur.id RETURNING cur.was AS "was"`;
+      if (!replaced) throw hostNotFound();
+      await recordInstructedManagerAct(tx, freshApp.id, actor, 'agent-team-host.update');
+      if (replaced.was !== enabled) {
+        await appendTeamHostEvent(tx, {
+          appId: freshApp.id, type: 'host.updated', hostId, actorUserId: ctx.userId ?? null,
+          changes: { resetContextEnabled: { old: replaced.was, new: enabled } },
+          actorWorkerId: actor.kind === 'worker' ? actor.workerId : null, createdAt: new Date(),
+        });
+      }
+      return { hostId, enabled };
+    }, 'shared', notPermitted, 'exclusive');
     return result;
   },
 
@@ -265,10 +322,10 @@ export const agentTeamHostQueries = {
    */
   agentTeamHostsPage: (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
     recordingRefusal(ctx, 'read', null, async () => {
-      const window = pageArgs(a);
+      const paging = pageArgs(a);
       const page = await withReadableApp(ctx, a.appRef, async (c, app) => {
-        const { rows, total } = await readLiveTeamHosts(c, (own) => loadLiveTeamHostsPage(c.db, app.id, window, own));
-        return pageEnvelope(rows, total, window.skip);
+        const { rows, total } = await readLiveTeamHosts(c, (own) => loadLiveTeamHostsPage(c.db, app.id, paging, own));
+        return pageEnvelope(rows, total, paging.skip);
       }, false, undefined, { coherent: true });
       const key = appKeyCaller(ctx);
       if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: page.items.length });
