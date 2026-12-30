@@ -15,7 +15,9 @@
  * but skipped nodes or edges written meanwhile. After a stopped run or exit 4, take a FRESH dry run and pass it to
  * `--resume`: the old one's counts and digest no longer match. A rerun with nothing left writes nothing. Rollback is the
  * snapshot taken just before the apply: there is no `--reverse`. A node or edge whose JSON would not survive the write
- * (a number beyond double precision) is left out of the move and listed in the report's `lossyJson`, for a hand step.
+ * (a number beyond double precision) is left out of the move, whole row, and listed in full (table, id, memory, loc) with a
+ * note on the hand step by the dry run, `--apply` and `--resume` alike (#9535 N3). On production that list names real
+ * memories and locs: it is for the operator, never for a public issue or PR.
  *
  * Each step on a production database (the dry run, the snapshot, the apply, the probes) needs its own register row.
  * Nothing here is a grant.
@@ -24,13 +26,11 @@ import '../../src/composition/hooks.js';
 import { readFileSync } from 'node:fs';
 import { db } from '../../src/shared/integrations/db/client.js';
 import {
-  CollisionError, ExpectMismatchError, ModeMismatchError, applyMove, countsOf, digestOf, planMove, readExpected,
-  type ApplyMode, type ExpectedPlan, type Plan,
+  CollisionError, ExpectMismatchError, LOSSY_JSON_NOTE, ModeMismatchError, SIGNED_NOTE, applyMove, applyReport, countsOf, digestOf,
+  planMove, readExpected, type ApplyMode, type ExpectedPlan, type Plan,
 } from './moveOrgRoot.js';
 
 const SAMPLE = 3;
-const LOSSY_JSON_NOTE = 'A node or edge in lossyJson holds JSON that would change if read and written back (a number beyond double precision). The move leaves it as written: rewrite its former-root URNs by hand.';
-const SIGNED_NOTE = 'A signature on a rewritten node reads EARLIER and its open signing requests end stale. Only the signer can make it current again, by signing anew.';
 
 function report(plan: Plan) {
   return {
@@ -91,8 +91,8 @@ async function main(argv: string[]): Promise<number> {
   }
   try {
     const done = await applyMove(db, expected, { mode });
-    const { plan, ...written } = done;
-    await print(JSON.stringify({ mode, applied: countsOf(plan), ...written, note: SIGNED_NOTE }, null, 2));
+    // #9535 N3: the full lossyJson list and its note, as the dry run prints them; exit 0 stays when rows were left out.
+    await print(JSON.stringify(applyReport(mode, done), null, 2));
     return done.nodesSkipped + done.edgesSkipped > 0 ? 4 : 0;
   } catch (err) {
     if (err instanceof CollisionError || err instanceof ExpectMismatchError || err instanceof ModeMismatchError) {

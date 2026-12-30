@@ -133,7 +133,7 @@ if ! run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/ups
     actions_refused_printed=1
   done <"$actions_refused_file"
   if [ "$actions_refused_printed" = 0 ]; then
-    echo 'db.actions_upsert.no_refusal_named: the actions step failed and named no action; nothing was written. Run scripts/db/check-action-drift.ts read-only against the database to see whether a stored row differs from the code; otherwise the database was unreachable or refused the write, so check it and boot again (the previous image also boots against this table)' >&2
+    echo 'db.actions_upsert.no_refusal_named: the actions step failed and named no action; nothing was written. Run scripts/db/check-action-drift.ts read-only against the database to see whether a stored row differs from the code; otherwise the database was unreachable or refused the write, so check it and boot again (nothing was written to the actions table, so the previous image boots against it if it tolerates the schema this boot already migrated)' >&2
   fi
   exit 1
 fi

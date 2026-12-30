@@ -204,7 +204,7 @@ export interface AuthNeeds {
    * registry. `null` on an island, when this server is the holder, and when the principal has no receipt.
    */
   rootHolderServer: (db: PrismaClient, principalId: string) => Promise<RootHolder | null>;
-  registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
+  registryFeedSilent: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
   registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
 

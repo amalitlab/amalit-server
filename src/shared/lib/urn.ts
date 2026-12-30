@@ -143,12 +143,8 @@ export function readingCurrentForm<A extends [unknown, ...unknown[]], R>(fn: (..
     } catch (mappedErr) {
       // Raise the refusal from the input as sent, so it echoes the client's spelling. The original is called only for
       // its error, never for a result: were it ever to parse where the mapped input is refused, it would be an old-root
-      // parse, so the mapped input's refusal stands (#8290 item 3).
-      try {
-        fn(...args);
-      } catch (originalErr) {
-        throw originalErr;
-      }
+      // parse, so the mapped input's refusal stands (#8290 item 3). Its own refusal propagates as thrown (#9535 N2).
+      fn(...args);
       throw mappedErr;
     }
   };
