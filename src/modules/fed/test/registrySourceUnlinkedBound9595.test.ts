@@ -38,11 +38,12 @@ describe('#9595 (1) the fresh read is bounded and fails closed', () => {
     const realSetTimeout = globalThis.setTimeout;
     const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) =>
       realSetTimeout((...args: unknown[]) => { if (ms === FRESH_READ_BOUND_MS) boundFired = true; fn(...args); }, ms, ...(rest as []))) as typeof setTimeout);
+    let freshCalled = false;
     let freshSettled = false;
     const fresh = new Proxy(small, {
       get(target, key) {
         if (key !== 'user') return Reflect.get(target, key);
-        return { findUnique: (args: never) => target.user.findUnique(args).finally(() => { freshSettled = true; }) };
+        return { findUnique: (args: never) => { freshCalled = true; return target.user.findUnique(args).finally(() => { freshSettled = true; }); } };
       },
     });
     const started = Date.now();
@@ -50,15 +51,17 @@ describe('#9595 (1) the fresh read is bounded and fails closed', () => {
     let settledAtAnswer: boolean;
     try {
       answer = await small.$transaction(async (tx) => {
-        const a1 = await registrySourceUnlinked(tx, a.id, a.identityId!, fresh);
+        const unlinked = await registrySourceUnlinked(tx, a.id, a.identityId!, fresh);
         settledAtAnswer = freshSettled;
-        return a1;
+        return unlinked;
       }, { timeout: 30_000 });
     } finally {
       spy.mockRestore();
     }
     expect(answer).toBe(false);
     expect(boundFired).toBe(true);
+    // BLIND P3 on #9671: the fresh read went through this proxy, so "not settled at the answer" is about that read and not vacuous.
+    expect(freshCalled).toBe(true);
     expect(settledAtAnswer!).toBe(false);
     // Only a ceiling, far from any load: the pool's own wait (20 s) did not decide it.
     expect(Date.now() - started).toBeLessThan(POOL_TIMEOUT_SECONDS * 1000);

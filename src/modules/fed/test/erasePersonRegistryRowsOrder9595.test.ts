@@ -94,10 +94,16 @@ describe('#9595 (3) the erasure and a report that is on the wire', () => {
     // The report reads the claim (still committed), stores the receipt, and waits at its claim delete for the erasure's lock.
     const report = reportRoot(db, reservation).then(() => null, (e: unknown) => e as { code?: string });
     // #9666: released only once the report waits behind the erasure (no fixed sleep): a report that never waits fails here, loudly.
-    await waitForLockWaitersBlockedBy(db, erasurePid);
-    erasure.release();
+    // BLIND P3 on #9671: the erasure is released whether or not the wait succeeds, and both transactions end before the test does, so a
+    // failed wait cannot leave one open holding its locks into the next test's cleanDb.
+    let failure: { code?: string } | null;
+    try {
+      await waitForLockWaitersBlockedBy(db, erasurePid);
+    } finally {
+      erasure.release();
+      [, failure] = await Promise.all([erasure.done.catch(() => undefined), report]);
+    }
     await erasure.done;
-    const failure = await report;
     expect(failure?.code).toBe('P2025');
     expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
     expect(await db.registryClaim.count({ where: { principalId: who.principalId } })).toBe(0);
@@ -120,8 +126,12 @@ describe('#9595 (3) the erasure and a report that is on the wire', () => {
     const reportPid = await heldReport;
     const erasure = db.$transaction((tx) => erasePersonRegistryRows(tx, who.id, who.principalId, null), { timeout: 30_000 });
     // #9666: the report commits only once the erasure waits behind it.
-    await waitForLockWaitersBlockedBy(db, reportPid);
-    commit();
+    try {
+      await waitForLockWaitersBlockedBy(db, reportPid);
+    } finally {
+      commit();
+      await Promise.allSettled([report, erasure]);
+    }
     await report;
     await erasure;
     expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
