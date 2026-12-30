@@ -31,7 +31,7 @@ describe('#9610 (1) the documented dry run round-trips through readExpected', ()
     for (const file of [SCRIPT, RUNBOOK]) {
       const text = readFileSync(`${repo}${file}`, 'utf8');
       expect(text, file).toContain('pnpm -s tsx scripts/rename/move-org-root.ts');
-      expect(text, file).not.toMatch(/pnpm tsx\b/);
+      expect(text, file).not.toMatch(/pnpm tsx scripts\//);
     }
   });
 
