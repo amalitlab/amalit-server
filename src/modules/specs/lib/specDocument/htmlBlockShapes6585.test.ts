@@ -187,3 +187,53 @@ describe('#7453 topFenceOpenPastItems', () => {
     }
   });
 });
+
+// #9515 (cor:spc:030:02 (b)): an unterminated `<!--` on a list item's lazy line, then a fence. The first pass escapes the opener to `&lt;!--`,
+// which every reader reads as text that continues the item's paragraph; the fence after it then ends the item and opens a top-level fence that
+// nothing closes. topFenceOpenPastItems gave no answer for a line that starts with `&`, so the pass left that fence open. A line that starts with
+// the `&lt;` the first pass writes for an escaped start is now a plain line to it. Each row: the body, the readers that lose the anchor on the
+// raw body, the output (null: unchanged), and the readers that lose it after the pass. The pass only escapes and appends: it never cuts.
+describe('#9515 an escaped start on an item\'s lazy line, then a fence', () => {
+  it.each<[string, string, string[], string | null, string[]]>([
+    // [name, body, lost on the raw body, output, lost after]
+    ['the issue\'s row', '- a\n<!--\n~~~js\n  ```', all, '- a\n&lt;!--\n~~~js\n  ```\n~~~', []],
+    ['a four-backtick fence', '- a\n<!--\n````\n  ```', all, '- a\n&lt;!--\n````\n  ```\n````', []],
+    ['an ordered item', '1. i\n<!--\n````\n  ~~~', all, '1. i\n&lt;!--\n````\n  ~~~\n````', []],
+    ['the opener above the item, the fence right under it', '<!--\n1. i\n~~~js\n  ```', all, '&lt;!--\n1. i\n~~~js\n  ```\n~~~', []],
+    ['text after the opener', '- a\n<!-- a note\n~~~js\n  ```', all, '- a\n&lt;!-- a note\n~~~js\n  ```\n~~~', []],
+    ['CRLF line ends', '- a\r\n<!--\r\n~~~js\r\n  ```', all, '- a\r\n&lt;!--\r\n~~~js\r\n  ```\n~~~', []],
+    // The same for every start the first pass escapes on such a line.
+    ['a processing instruction', '- a\n<?php\n~~~js\n  ```', all, '- a\n&lt;?php\n~~~js\n  ```\n~~~', []],
+    ['a declaration', '- a\n<!DOCTYPE html\n~~~js\n  ```', all, '- a\n&lt;!DOCTYPE html\n~~~js\n  ```\n~~~', []],
+    ['an end tag with no `>`', '- a\n</x\n~~~js\n  ```', all, '- a\n&lt;/x\n~~~js\n  ```\n~~~', []],
+    ['a start tag with no `>`', '- a\n<x\n~~~js\n  ```', all, '- a\n&lt;x\n~~~js\n  ```\n~~~', []],
+    // Where the body's own last run closes the fence the walk names, the pass leaves the body after the escape: main appended a closer pair
+    // there, which no reader needed (the anchor is kept either way).
+    ['a body whose last run closes the fence: nothing appended', '<!--\n1. i\n   ```\n ```\t\n  ```\n1. a\n ```\t\n```', all, '&lt;!--\n1. i\n   ```\n ```\t\n  ```\n1. a\n ```\t\n```', []],
+    // KNOWN LIMIT: the rest of the line is not plain (`*`), so the walk still gives no answer (#7593's deliberate character list).
+    ['KNOWN LIMIT: emphasis after the opener', '- a\n<!-- *b*\n~~~js\n  ```', all, '- a\n&lt;!-- *b*\n~~~js\n  ```', all],
+  ])('%s', (_name, body, lost, output, lostAfter) => {
+    expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(output ?? body);
+    expect(out.startsWith(body.replace(/<(?=[!?/A-Za-z])/g, '&lt;'))).toBe(true);
+    expect(losers(out)).toEqual(lostAfter);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+
+  // The walk's own answer: a line that starts with an escaped start is a paragraph line; anything else after `&` still gives no answer.
+  it.each<[string, string, string | null]>([
+    ['an escaped comment opener on a lazy line', '- a\n&lt;!--\n~~~\nx', '~~~'],
+    ['an escaped processing instruction', '- a\n&lt;?php\n~~~\nx', '~~~'],
+    ['an escaped end tag', '- a\n&lt;/x\n~~~\nx', '~~~'],
+    ['an escaped start as the item\'s own text', '- &lt;!--\n~~~\nx', '~~~'],
+    ['an escaped opener above a fence, no item', '&lt;!--\n```\nx', '```'],
+    ['another character reference: no answer', '- a\n&amp;\n~~~\nx', null],
+    ['markup after the escaped start: no answer', '- a\n&lt;!--<x\n~~~\nx', null],
+    ['emphasis after the escaped start: no answer', '- a\n&lt;!-- *b*\n~~~\nx', null],
+  ])('topFenceOpenPastItems: %s', (_name, text, run) => {
+    expect(topFenceOpenPastItems(text)).toBe(run);
+    expect(losers(text)).toContain('commonmark');
+    if (run !== null) expect(losers(`${text}\n${run}`)).toEqual([]);
+  });
+});
