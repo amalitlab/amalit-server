@@ -2770,8 +2770,11 @@ const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9
  * Certain means that each line before that opener is modelled (blank and plain text lines, fences, and items one level deep that start with
  * plain text) and that marked reads it as CommonMark does. Marked keeps an item open past a plain line that CommonMark ends it at (`held`),
  * until a fence run, a marker or a line after a blank stands outside the item. Null for everything else: the caller keeps its decision.
+ *
+ * `onlyCertain` (#9514) also answers null for a fence run right under an item's paragraph line, which marked may read on in the item; without
+ * it the walk names the run CommonMark opens there, as #7453's caller has always had it.
  */
-export function topFenceOpenPastItems(text: string, strict = false): string | null {
+export function topFenceOpenPastItems(text: string, onlyCertain = false): string | null {
   let open: { run: string; inItem: boolean } | null = null;
   let item = 0; // the content column of the item the walk is in; 0 for none
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
@@ -2796,8 +2799,8 @@ export function topFenceOpenPastItems(text: string, strict = false): string | nu
     if (col < item) {
       if (plain && run !== undefined) return null; // marked ends the item at any fence run, CommonMark reads on in its paragraph
       // #9514: a fence run right under the item's paragraph interrupts it for CommonMark and opens a top-level fence there, while marked
-      // can read on in the item (#9523 sorts those bodies). Not certain, so `strict` names no run.
-      if (strict && paragraph && run !== undefined) return null;
+      // can read on in the item (#9523 sorts those bodies). Not certain, so `onlyCertain` names no run.
+      if (onlyCertain && paragraph && run !== undefined) return null;
       if (paragraph && plain) continue;
       held = item;
       item = 0;
@@ -2889,14 +2892,15 @@ function closeOnce(text: string): string | null {
 
 /** Whether the walk, with an item's continuation-line fence placed in the item (#7593's reading), finds the next anchor live after `text` in both models. */
 function liveInItemReading(text: string): boolean {
+  // The flag's previous value comes back (BLIND at a62bf08d, P2): no caller sets it today, and a nested reading would not clear the outer one's.
+  const previous = itemContinuationFences;
   itemContinuationFences = true;
   try {
     return !fenceHides(text, 'commonmark') && !fenceHides(text, 'marked');
   } finally {
-    itemContinuationFences = false;
+    itemContinuationFences = previous;
   }
 }
-
 
 /**
  * #9514 (cor:spc:030:02 (b)) — a fence opened in a list item that a column-0 run then ends: the run ends the item, and the item's fence with

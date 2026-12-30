@@ -3,11 +3,15 @@
  * on its five seeds, 2,000 bodies each, judged by the three readers. The full run (60,000 a seed) is the PR's local evidence; this is its CI part.
  *
  * Per seed it pins how many bodies still lose the anchor after neutraliseBodyEnd, and how many of those are the item-fence family (a fence
- * two or three columns in, right under a list marker line, as the generator's family filter has it). A fix that keeps more anchors lowers a
- * count: lower it here in the same change. A count that rises is a body that lost its anchor: a regression, not a number to raise.
- * Every body also keeps all its characters (the pass only escapes a character or appends lines: it never cuts one). The bodies whose output a
- * second pass changes are counted too: they are #9512's (the pass closes a fence an item's end already closed, so its closer opens a fence and the
- * anchor is lost; on a second pass #9514's step closes that fence). The output is never parsed again, and #9512's fix lowers that count.
+ * two or three columns in, right under a list marker line, as the generator's family filter has it). The pinned numbers are ceilings (BLIND
+ * at a62bf08d, P2): a fix that keeps more anchors, here or in a sibling issue, lowers a count and needs no edit here (lower them when you touch
+ * the file); a count that rises past its ceiling is a body that lost its anchor, a regression, not a number to raise. A reader upgrade that moves
+ * them is read the same way. Every body also keeps all its characters (the pass only escapes a character or appends lines: it never cuts one).
+ * The bodies whose output a second pass changes are counted too, with a ceiling: each of them is one where #9514's step did not act, and its
+ * output is the one main gives (#9512's: main closes a fence an item's end already closed, so its closer opens a fence and the anchor is lost;
+ * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 51 bodies, every one with main's output; an output
+ * of #9514's step is left as it is by a second pass ({@link closePastItemFence}). The output is never parsed again, and #9512's fix lowers that
+ * count. Each seed runs in about a second; the timeout is headroom for a loaded runner.
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -65,22 +69,26 @@ function itemFence(body: string): boolean {
   if (lines.some((l) => l.includes('<!--'))) return false; // the comment family
   return lines.some((l, k) => /^ {2,3}(`{3,}|~{3,})/.test(l) && k > 0 && /^(- |1\. )/.test(lines[k - 1]!));
 }
-/** Whether `out` holds every character of `body` in order, once the pass's character references (`&lt;`, `&#96;`, `&#126;`) are read back. */
+/** The pass's one-character escapes: `<` as `&lt;`, a fence character as its numeric reference. */
+const ESCAPED: Readonly<Record<string, string>> = { '<': '&lt;', '`': '&#96;', '~': '&#126;' };
+/**
+ * Whether `out` is `body`, each character as it is or as its escape, then only appended lines: the two are walked side by side, so a cut
+ * character, a reordered one or a character reference the body already held is never mistaken for a kept one (BLIND at a62bf08d, P3).
+ */
 function keepsEveryCharacter(body: string, out: string): boolean {
-  out = out.replace(/&lt;/g, '<').replace(/&#(\d+);/g, (_m, code: string) => String.fromCharCode(Number(code)));
   let at = 0;
   for (const c of body) {
-    at = out.indexOf(c, at);
-    if (at === -1) return false;
-    at += 1;
+    if (out[at] === c) at += 1;
+    else if (ESCAPED[c] !== undefined && out.startsWith(ESCAPED[c], at)) at += ESCAPED[c].length;
+    else return false;
   }
-  return true;
+  return at === out.length || out[at] === '\n' || body.endsWith('\n');
 }
 
 const BODIES = 2000;
 describe('#9514 the bounded corpus run', () => {
   it.each<[number, number, number, number]>([
-    // [seed, bodies that lose the anchor after the pass, of them in the item-fence family, outputs a second pass changes]
+    // [seed, ceilings: bodies that lose the anchor after the pass, of them in the item-fence family, outputs a second pass changes]
     [9101, 157, 67, 2],
     [424242, 134, 50, 0],
     [7777, 135, 58, 0],
@@ -102,6 +110,8 @@ describe('#9514 the bounded corpus run', () => {
       if (itemFence(body)) family += 1;
     }
     expect(cut).toEqual([]);
-    expect({ lostAfter, family, unstable }).toEqual({ lostAfter: lost, family: familyLost, unstable: secondPass });
+    expect(lostAfter).toBeLessThanOrEqual(lost);
+    expect(family).toBeLessThanOrEqual(familyLost);
+    expect(unstable).toBeLessThanOrEqual(secondPass);
   }, 120000);
 });

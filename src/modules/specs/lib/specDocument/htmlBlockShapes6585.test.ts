@@ -192,6 +192,7 @@ describe('#7453 topFenceOpenPastItems', () => {
 // item's fence with it, and opens a top-level fence that nothing closes. The pass read the item's fence at the top level and paired the two runs:
 // it added nothing, or it closed the item's fence, which every reader had already ended. Each row: the body, the readers that lose the anchor on
 // the raw body, the output (null: unchanged), and the readers that lose it after the pass. The pass only appends: it never cuts a character.
+// "The readers" are commonmark.js, markdown-it and marked themselves, each page read back by linkedom (losers()), not the pass's own model of them.
 describe('#9514 a fence opened in a list item, ended with the item', () => {
   it.each<[string, string, string[], string | null, string[]]>([
     // [name, body, lost on the raw body, output, lost after]
@@ -212,20 +213,20 @@ describe('#9514 a fence opened in a list item, ended with the item', () => {
     expect(losers(body)).toEqual(lost);
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(output ?? body);
-    expect(out.startsWith(body.replace(/\n$/, ''))).toBe(true);
+    expect(out.startsWith(body)).toBe(true);
     expect(losers(out)).toEqual(lostAfter);
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 
-  // The strict reading names no run where marked may read a fence run under an item's paragraph line as the item's.
+  // With onlyCertain the walk names no run where marked may read a fence run under an item's paragraph line as the item's.
   it.each<[string, string, string | null, string | null]>([
-    // [name, text, run, run when strict]
+    // [name, text, run, run with onlyCertain]
     ['a column-0 run after the item\'s fence', '- i\n  ```\n```', '```', '```'],
     ['a column-0 fence right under the item\'s paragraph line', '- b\n~~~\nx', '~~~', null],
     ['the same after a lazy line', '- b\np\n~~~\nx', '~~~', null],
     ['after a blank line the item has no paragraph: certain', '- b\n\n~~~\nx', '~~~', '~~~'],
-  ])('topFenceOpenPastItems, strict: %s', (_name, text, run, strictRun) => {
+  ])('topFenceOpenPastItems, onlyCertain: %s', (_name, text, run, certainRun) => {
     expect(topFenceOpenPastItems(text)).toBe(run);
-    expect(topFenceOpenPastItems(text, true)).toBe(strictRun);
+    expect(topFenceOpenPastItems(text, true)).toBe(certainRun);
   });
 });
