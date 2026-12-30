@@ -498,7 +498,7 @@ it('blocks a persisted Agent conflict on a chat-typed root, and previews clean o
  expect(again.manifest.proofHash).not.toBe(blocked.manifest.proofHash);
 });
 
-it('splits as today a chat whose persisted data.agentId is its source home\'s Agent, or has none',async()=>{
+it('splits as today a chat whose persisted data.agentId is its source home\'s Agent,',async()=>{
  const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
  await db.node.update({where:{id:root},data:{data:{scope:'private',agentId}}});
  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});

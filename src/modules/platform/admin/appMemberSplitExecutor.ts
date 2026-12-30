@@ -326,10 +326,15 @@ async function collect(tx:Tx,input:SplitGroupInput){
   for(const n of nodes.filter(n=>sourceIds.includes(n.memoryId))){
     const memory=sources.find(m=>m.id===n.memoryId)!;
     const plain=memory.isEncrypted?decryptNodeFieldsWithKey({...n},memoryKey(input,memory)!):n;
-    const data=plain.data as {scope?:unknown;appId?:unknown}|null;
+    const data=plain.data as {scope?:unknown;appId?:unknown;agentId?:unknown}|null;
     const mapped=manifest.nodes.find(x=>x.nodeId===n.id);
     if(data?.scope==='shared')block('CHAT_SCOPE_DISPOSITION_REQUIRED',[n.id]);
-    if((n.nodeType==='chat' || data?.scope==='private') && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
+    const isChat=n.nodeType==='chat' || data?.scope==='private';
+    if(isChat && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
+    // #8859 D1 (QAPL = B): the apply stamps the chat with its source home's Agent. A chat that already persists a different Agent
+    // (or a value that is not an Agent id) is refused here, never restamped silently; the operator resolves it and previews again.
+    // An absent or null agentId is a legacy chat and takes the stamp, as before.
+    if(isChat && data?.agentId!==undefined && data.agentId!==null && data.agentId!==memory.userMemoryOfAgentId)block('CHAT_PERSISTED_AGENT_CONFLICT',[n.id]);
   }
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
   return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments,shares,destShares};

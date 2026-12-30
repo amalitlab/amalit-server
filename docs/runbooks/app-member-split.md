@@ -181,7 +181,8 @@ copy merely because a process exited.
 
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
-Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
+Current explicit blockers include ambiguous external asset references, foreign snapshot capture, a chat
+whose persisted App or Agent differs from the one it moves to, unresolved
 pending edges, source configuration, incompatible comment destinations
 and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
@@ -235,8 +236,14 @@ caller read another tenant's data.
   the same user and App. Run and complete the split for that user first, or the legacy
   holding stays live and stranded until a later apply.
 - **Chat Agent attribution.** A migrated chat is stamped with its source memory's
-  Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
-  review the preview's chat rows when one user used several Agents.
+  Agent. A chat whose persisted `data.agentId` differs from that Agent (or is not an
+  Agent id) is refused: the preview lists `CHAT_PERSISTED_AGENT_CONFLICT` with the
+  chat's node id, the apply is blocked, and nothing is restamped silently (#8859 D1,
+  QAPL = B). Fix the chat's stored `data.agentId` (or its source memory's Agent), then
+  preview again. A chat with no persisted `data.agentId` is a legacy chat and takes the
+  stamp. This is the same shape as `CHAT_PERSISTED_APP_CONFLICT` for a differing
+  persisted App. The chat's counter row (`chat_root_counters.agent_id`) is not judged
+  here: it keeps an Agent it already recorded.
 - **A share stays only where nobody sees more than before** (QAKP "creating", QANW,
   `cor:cht:010:02`). A share of an old memory is a candidate only on the new memory of the
   App named as its `creatingApp` in the proof; every other App's new memory starts unshared,
