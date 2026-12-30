@@ -16,6 +16,7 @@ import { RegistryClientError } from '@amalit/registry-client';
 import type { Prisma, PrismaClient, RegistryClaim } from '../../../generated/prisma/index.js';
 import { log } from '../../../shared/lib/log/index.js';
 import { sendRootNotice, type RootNoticeContent } from '../../auth/auth/email.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
 import { normalizeHandleOrNull } from '../../auth/lib/userHandle.js';
 import { RootNameTakenError } from '../../auth/lib/principal/mintPrincipal.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
@@ -253,7 +254,7 @@ function failed(db: PrismaClient, claim: RegistryClaim, err: unknown): Promise<O
 
 async function ownerEmails(db: PrismaClient, organizationId: string): Promise<string[]> {
   const rows = await db.orgMember.findMany({
-    where: { organizationId, role: 'OWNER', deletedAt: null, user: { email: { not: null } } },
+    where: { organizationId, role: 'OWNER', ...LIVE_ORG_MEMBERSHIP, user: { email: { not: null } } },
     select: { user: { select: { email: true } } },
   });
   return rows.map((r) => r.user.email).filter((e): e is string => !!e);

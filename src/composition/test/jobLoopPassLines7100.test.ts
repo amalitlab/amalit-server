@@ -67,6 +67,7 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startAppRunSweepLoop: { file: 'src/modules/platform/jobs/appRuns.ts', constant: 'APP_RUN_SWEEP_JOB', job: 'app-run-sweep' },
   startSchedulerLoop: { file: 'src/modules/platform/jobs/scheduler.ts', constant: 'SCHEDULER_JOB', job: 'scheduler' },
   startRegistryRowSweepLoop: { file: 'src/modules/fed/jobs/sweepRegistryRows.ts', constant: 'REGISTRY_ROW_SWEEP_JOB', job: 'registry-row-sweep' },
+  startReportOpenClaimsLoop: { file: 'src/modules/fed/jobs/reportOpenClaims.ts', constant: 'REPORT_OPEN_CLAIMS_JOB', job: 'report-open-claims' },
   // #7098
   startTaskStallEvaluatorLoop: { file: 'src/modules/proj/jobs/taskStallEvaluator.ts', constant: 'TASK_STALL_JOB', job: 'task-stall' },
   startTaskMatcherLoop: { file: 'src/modules/proj/jobs/taskMatcher.ts', constant: 'TASK_MATCHER_JOB', job: 'task-matcher' },
@@ -95,7 +96,7 @@ describe('#7100 every loop the server starts has a pass line', () => {
       for (const [, name] of source.matchAll(STARTER_CALL)) started.add(name);
     }
     expect([...started].sort()).toEqual([...Object.keys(LOOPS), ...NOT_LOOPS].sort());
-    expect(Object.keys(LOOPS)).toHaveLength(32);
+    expect(Object.keys(LOOPS)).toHaveLength(33);
   });
 
   it.each(Object.entries(LOOPS))('%s names its job and runs its pass through runJobPass', (_starter, { file, constant, job }) => {
