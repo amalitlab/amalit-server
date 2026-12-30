@@ -187,3 +187,46 @@ describe('#7453 topFenceOpenPastItems', () => {
     }
   });
 });
+
+// #9514 (cor:spc:030:02 (b)): a fence opened in a list item, then a run at a column left of the item's content. The run ends the item, and the
+// item's fence with it, and opens a top-level fence that nothing closes. The pass read the item's fence at the top level and paired the two runs:
+// it added nothing, or it closed the item's fence, which every reader had already ended. Each row: the body, the readers that lose the anchor on
+// the raw body, the output (null: unchanged), and the readers that lose it after the pass. The pass only appends: it never cuts a character.
+// "The readers" are commonmark.js, markdown-it and marked themselves, each page read back by linkedom (losers()), not the pass's own model of them.
+describe('#9514 a fence opened in a list item, ended with the item', () => {
+  it.each<[string, string, string[], string | null, string[]]>([
+    // [name, body, lost on the raw body, output, lost after]
+    ['the issue\'s first row: a column-0 run after the item\'s fence', '- i\n  ```\n```', all, '- i\n  ```\n```\n```', []],
+    ['the issue\'s second row: an ordered item, a tilde run after its backtick fence', '1. i\n   ```\n~~~', all, '1. i\n   ```\n~~~\n~~~', []],
+    ['a blank line between the marker and the fence (#9516 shape I)', '- a\n\n  ```\n```', all, '- a\n\n  ```\n```\n```', []],
+    ['the same, where main appended the item fence\'s closer (#9516 shape I)', '- b\n\n  ~~~\n```', all, '- b\n\n  ~~~\n```\n```', []],
+    ['a lazy line between the marker and the fence (#9516 shape I)', '- b\np\n   ~~~\n~~~', all, '- b\np\n   ~~~\n~~~\n~~~', []],
+    ['a code line after the item\'s fence ends the item first', '- i\n  ```\ncode\n```', all, '- i\n  ```\ncode\n```\n```', []],
+    ['a body ending in a line feed', '1. i\n   ```\n~~~\n', all, '1. i\n   ```\n~~~\n~~~', []],
+    ['CRLF line ends', '- i\r\n  ```\r\n```', all, '- i\r\n  ```\r\n```\n```', []],
+    // Not certain: a fence run right under an item's paragraph line is read on in the item by marked (#9523's shape), so main's closer stands.
+    ['a column-0 fence right under an item, marked keeps the anchor raw: main\'s output stands', '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~', ['commonmark', 'markdownIt'], '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~\n```~\n```', []],
+    ['the same under an info-string fence: main\'s output stands', '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b', ['commonmark', 'markdownIt'], '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b\n```~\n```', []],
+    // KNOWN LIMIT: a type 7 line in the item is no plain line, so topFenceOpenPastItems gives no answer; the residue is its own issue.
+    ['KNOWN LIMIT: a type 7 line between the marker and the fence', '- a\n</x>\n  ~~~\n````', all, '- a\n</x>\n  ~~~\n````\n~~~~', all],
+  ])('%s', (_name, body, lost, output, lostAfter) => {
+    expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(output ?? body);
+    expect(out.startsWith(body)).toBe(true);
+    expect(losers(out)).toEqual(lostAfter);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+
+  // With onlyCertain the walk names no run where marked may read a fence run under an item's paragraph line as the item's.
+  it.each<[string, string, string | null, string | null]>([
+    // [name, text, run, run with onlyCertain]
+    ['a column-0 run after the item\'s fence', '- i\n  ```\n```', '```', '```'],
+    ['a column-0 fence right under the item\'s paragraph line', '- b\n~~~\nx', '~~~', null],
+    ['the same after a lazy line', '- b\np\n~~~\nx', '~~~', null],
+    ['after a blank line the item has no paragraph: certain', '- b\n\n~~~\nx', '~~~', '~~~'],
+  ])('topFenceOpenPastItems, onlyCertain: %s', (_name, text, run, certainRun) => {
+    expect(topFenceOpenPastItems(text)).toBe(run);
+    expect(topFenceOpenPastItems(text, true)).toBe(certainRun);
+  });
+});
