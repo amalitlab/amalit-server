@@ -34,6 +34,7 @@
  * | `rootHolderServer` | Which server holds this name's receipt? | None (`null`): the name is local. |
  * | `registryFeedSilent` | Has the suspension feed been silent too long? | `false`. |
  * | `accountLinkedServers` | The servers this account asked links to. | None. |
+ * | `registryRowsWithoutSettings` | Does the database hold registry receipts or open claims while the registry settings are not set (a joined server that lost them)? A host script asks it before it writes a name (amalit-server#8925). | `false`. |
  *
  * `erasePersonRegistryRows` runs in `auth`'s transaction, which may be run again after a serialization failure: it
  * touches the database only, makes no registry call, and is idempotent on a rerun. `confirmRootInTx` (amalit-server#8924)
@@ -181,6 +182,7 @@ export interface AuthNeeds {
   rootHolderServer: (db: PrismaClient, name: string) => Promise<string | null>;
   registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
+  registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
 
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
   userMergeCollisions: (ctx: AuthRequest, sourceId: string, targetId: string) => Promise<UserMergeCollision[]>;
@@ -280,4 +282,5 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   rootHolderServer: { otherwise: async () => null },
   registryFeedSilent: { otherwise: async () => false },
   accountLinkedServers: { otherwise: async () => [] },
+  registryRowsWithoutSettings: { otherwise: async () => false },
 });

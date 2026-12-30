@@ -11,9 +11,12 @@ import { NeedsNotComposedError } from '../../../shared/lib/needs.js';
  */
 
 import { randomBytes } from 'crypto';
-import type { PrismaClient } from '../../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/client.js';
 import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from '../../../shared/lib/urn.js';
 import { checkRootAvailable, ensureUserPrincipal, isTmpRoot, RootNameTakenError } from './principal/mintPrincipal.js';
+import type { MintedRoot, RootClaim } from './registry/claimedRoot.js';
+// claimedRoot.ts imports this file (handleCandidates), so its functions are loaded on use, not at load (a static import is a cycle).
+const claimed = () => import('./registry/claimedRoot.js');
 
 /**
  * The canonical `hrn:user:<handle>` URN for a handle, or `null` when the handle
@@ -213,7 +216,7 @@ export async function* handleCandidates(
 /** DB surface for {@link ensureUserHandle}: the handle probe, the `user`
  * delegate it reads/persists the handle on, plus what {@link ensureUserPrincipal}
  * needs to mint+link the pool principal. */
-type EnsureHandleDb = HandleProbeDb & Pick<PrismaClient, 'user'>;
+type EnsureHandleDb = HandleProbeDb & Pick<PrismaClient, 'user' | '$transaction'>;
 
 /**
  * Return the user's canonical (lowercase) handle and guarantee the unified
@@ -236,6 +239,11 @@ type EnsureHandleDb = HandleProbeDb & Pick<PrismaClient, 'user'>;
  * The fallback loop handles only the rare grandfathered handle that is not
  * URN-legal at all (pre-#325): a URN cannot root on it, so a fresh legal handle
  * is minted through the pool (atomic claim) and persisted.
+ *
+ * amalit-server#8925 (S3c): on a server that has joined a registry both mints reserve the name there first and confirm it as the
+ * last statement of the transaction that records it (`withClaimedRoot`). That needs a client that can open a transaction: given a
+ * transaction client (a caller inside its own transaction) it refuses in registry mode, because the reserve is a network call that
+ * cannot run inside one. Its only caller passes `ctx.db`. A user that already has a principal makes no call.
  */
 export async function ensureUserHandle(db: EnsureHandleDb, userId: string): Promise<string> {
   const user = await db.user.findUniqueOrThrow({
@@ -247,25 +255,66 @@ export async function ensureUserHandle(db: EnsureHandleDb, userId: string): Prom
   // form and make sure the pool principal exists so root and pool never drift.
   const canonical = userUrn(user.handle) ? user.handle.toLowerCase() : null;
   if (canonical) {
-    await ensureUserPrincipal(db, { id: user.id, handle: canonical, principalId: user.principalId });
+    if (user.principalId) return canonical; // nothing to mint: no registry call
+    requireTransactionCapableClient(db);
+    const { reserveRootClaim } = await claimed();
+    const claim = await reserveRootClaim(canonical);
+    await claimedOrDirect(db, claim, async (tx) => {
+      const principalId = await ensureUserPrincipal(tx, { id: user.id, handle: canonical, principalId: user.principalId });
+      return { value: undefined, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
+    });
     return canonical;
   }
 
   // Rare: a grandfathered non-URN-legal handle (pre-#325). A URN can't root on
   // it, so mint a fresh legal handle through the pool (the create is the atomic
-  // claim — RootNameTakenError ⇒ retry) and persist it.
+  // claim — RootNameTakenError ⇒ retry) and persist it, in the transaction that records the claim.
+  requireTransactionCapableClient(db);
+  const { reserveGeneratedHandle } = await claimed();
+  const seeds = [user.name, user.email ? user.email.split('@')[0] : null];
   for (let attempt = 0; attempt < 5; attempt++) {
-    const candidate = await generateUniqueHandle(db, {
-      seeds: [user.name, user.email ? user.email.split('@')[0] : null],
-    });
+    const claim = await reserveGeneratedHandle(db, { seeds });
     try {
-      await ensureUserPrincipal(db, { id: user.id, handle: candidate, principalId: null });
+      return await claimedOrDirect(
+        db,
+        claim,
+        async (tx, claimed) => {
+          const principalId = await ensureUserPrincipal(tx, { id: user.id, handle: claimed.name, principalId: null });
+          await tx.user.update({ where: { id: userId }, data: { handle: claimed.name } });
+          return { value: claimed.name, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
+        },
+        { regenerate: () => reserveGeneratedHandle(db, { seeds }) },
+      );
     } catch (err) {
       if (err instanceof RootNameTakenError) continue;
       throw err;
     }
-    await db.user.update({ where: { id: userId }, data: { handle: candidate } });
-    return candidate;
   }
   throw new Error('ensureUserHandle: could not assign a URN-legal handle');
+}
+
+/** A type guard, not a cast: a client that can open a transaction (a transaction client cannot). */
+function canOpenTransaction(db: EnsureHandleDb): db is PrismaClient {
+  return typeof (db as { $transaction?: unknown }).$transaction === 'function';
+}
+
+type ClaimBody<T> = (tx: Prisma.TransactionClient, claim: RootClaim) => Promise<{ value: T; minted: MintedRoot | null }>;
+
+/** `withClaimedRoot`, or on an island given a client with no `$transaction` (a caller inside its own transaction), the body on that client as before. */
+async function claimedOrDirect<T>(
+  db: EnsureHandleDb,
+  claim: RootClaim,
+  body: ClaimBody<T>,
+  opts: { regenerate?: () => Promise<RootClaim> } = {},
+): Promise<T> {
+  if (canOpenTransaction(db)) return (await claimed()).withClaimedRoot(db, claim, body, opts);
+  return (await body(db as unknown as Prisma.TransactionClient, claim)).value;
+}
+
+/** Registry mode cannot reserve inside a caller's transaction (a network call); an island has no reserve, so it runs as before. */
+function requireTransactionCapableClient(db: unknown): void {
+  if (typeof (db as { $transaction?: unknown }).$transaction === 'function') return;
+  if (authNeeds.use('registryMode')() === 'registry') {
+    throw new Error('ensureUserHandle needs a client that can open a transaction: a name is reserved at the registry before the transaction that records it.');
+  }
 }
