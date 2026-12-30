@@ -4290,7 +4290,7 @@ const restTypeDefs = `#graphql
   re-mints the slug and the URN, and the old URN resolves to nothing (no alias);
   a retired Worker keeps its slug and URN. Rows survive the agent's uninstall,
   and a reinstall revives them: one whose name a live Worker took meanwhile
-  comes back nameless (cor:agt:020:02). A Worker is addressable
+  comes back nameless (hrn:node:hadronmemory.com:specs:cor:agt:020:02). A Worker is addressable
   by its id or by the computed \`urn\` below (#991).
   """
   type Worker {
@@ -13236,7 +13236,7 @@ const restTypeDefs = `#graphql
 ): Worker!
 
     """
-    #974 — retire a Worker (cor:agt:020:02): end the casting. Its name is free
+    #974 — retire a Worker (hrn:node:hadronmemory.com:specs:cor:agt:020:02): end the casting. Its name is free
     again for another Worker (#8884); the row, its slug and its URN survive. A
     retired worker stops authoring team chat at once (the
     worker-App pin checks retirement at post time), takes no new work records,
