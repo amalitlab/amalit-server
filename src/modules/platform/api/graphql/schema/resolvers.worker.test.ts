@@ -607,7 +607,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
       await cast({ role: 'backend-engineer' });
       expect.fail('expected WORKER_NAME_REQUIRED');
     } catch (e) {
-      expect((e as GraphQLError).message).toMatch(/stays bound to its worker within the App/);
+      expect((e as GraphQLError).message).toMatch(/identity of its worker within the App while that worker is live/);
     }
   });
 

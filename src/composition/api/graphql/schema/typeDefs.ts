@@ -13173,8 +13173,8 @@ const restTypeDefs = `#graphql
 
     The name (cor:agt:020:02) is REQUIRED since #1050 — one attempt, and
     WORKER_NAME_TAKEN is the answer. There is no register to fall back to: a
-    name stays bound to its worker within the App, so it is chosen and never
-    derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
+    name is the worker's identity within the App while it is live, so it is
+    chosen and never derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
     an identifier nobody picked. The database's unique constraints ARE the
     arbiter. Names are unique per App among live workers, case-insensitively
     (two Apps may each have an Iris). #8884 (#6382 W10): a retired worker's
@@ -13276,8 +13276,8 @@ const restTypeDefs = `#graphql
     unreachable chat never blocks the release.
 
     Releasing does NOT retire the worker, free the name for a different
-    casting, or touch its history — the name stays permanently allocated to
-    this casting, and the handoff sequence and worklog travel with the worker
+    casting, or touch its history — the name stays with this casting while it
+    is live, and the handoff sequence and worklog travel with the worker
     to whoever holds it next. Idempotent: releasing an unheld worker returns
     it unchanged.
 
@@ -13556,7 +13556,7 @@ const restTypeDefs = `#graphql
     no second write to compensate for.
 
     What that machinery protected is unchanged, and was never the register's
-    doing: a name stays bound to its Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
+    doing: a name is held by its live Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
     enforced by unique constraints irrespective of any role), so deleting a role can no
     more free a taken name than it could before. Superseding a role is now
     create-the-successor then delete-the-old; the names were never the thing

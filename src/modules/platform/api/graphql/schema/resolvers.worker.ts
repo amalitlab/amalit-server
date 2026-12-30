@@ -1346,15 +1346,15 @@ export const workerMutations = {
     } else {
       // #1050: there is no register to allocate from, so a nameless cast has
       // no name source and refuses rather than inventing one. A worker's name
-      // is its identity and permanent per App (cor:agt:020:02) — a
-      // server-derived name would be a permanent identifier nobody chose.
+      // is its identity per App while it is live (cor:agt:020:02), and its URN
+      // follows it — a server-derived name would be an identifier nobody chose.
       //
       // This is the path the register used to serve, and dropping it costs
       // nothing measurable: across both orgs every cast was effectively an
       // explicit name already (the ordered pool allocated nothing a --name
       // would not have, #1050 evidence).
       throw new GraphQLError(
-        'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+        'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
         { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
       );
     }
@@ -1570,8 +1570,8 @@ export const workerMutations = {
    * from recovering a departed colleague's names.
    *
    * Releasing does NOT retire the worker, free the name for a different
-   * casting, or touch its history: the name stays permanently allocated to
-   * this casting (cor:agt:020:02), and the handoff sequence and worklog travel
+   * casting, or touch its history: the name stays with this casting while
+   * it is live (cor:agt:020:02), and the handoff sequence and worklog travel
    * with the worker to whoever holds it next (Holger, 2026-08-19). Release is
    * about WHO holds it, never about what it is.
    */
@@ -2428,7 +2428,7 @@ export const workerQueries = {
         // the preview's whole contract is to answer "what would the cast do",
         // so a nameless preview must fail exactly where the cast would.
         throw new GraphQLError(
-          'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+          'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
           { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
         );
       }
