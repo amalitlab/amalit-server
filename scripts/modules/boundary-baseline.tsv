@@ -286,7 +286,6 @@ test-composition	src/modules/auth/test/integration/durable-login-state.test.ts	1
 test-composition	src/modules/auth/test/integration/onboarding-org-member-access.test.ts	1
 test-composition	src/modules/auth/test/integration/principal-grants.test.ts	1
 test-composition	src/modules/auth/test/integration/security1794.test.ts	1
-test-composition	src/modules/core/api/graphql/memoryPressureCounters2758.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/branchNodeFields5412.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/docComments389.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/nodesUsedReadSites6153.test.ts	1

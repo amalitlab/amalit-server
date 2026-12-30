@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { redirectLogOutput } from '../../../../shared/lib/log/index.js';
 import { cleanDb, createDbNode } from '../../../../shared/test/helpers.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
@@ -308,9 +309,9 @@ describe('#6332 B QAOV two shapes under one name: the shape written last stays',
   });
 
   it('only the clashing name is settled: another name of either account is untouched, and the report is a count only', async () => {
+    // #9545 p3 (7): the report goes through the shared logger (the line's own fields are pinned in chatbotValueMergeGuards9545).
     const logs: string[] = [];
-    const info = console.info;
-    console.info = (line: string) => { logs.push(line); };
+    const undo = redirectLogOutput((line) => { logs.push(line); }, 'info');
     try {
       await value(source, T1, { key: 'secretkey' });
       await value(target, T0, { key: 'secretkey', ...shaped('LIST_ITEM', 'a1') });
@@ -322,10 +323,10 @@ describe('#6332 B QAOV two shapes under one name: the shape written last stays',
       expect((await get(otherSource))?.userId).toBe(target);
       expect(await db.chatbotValue.count({ where: { key: 'secretkey' } })).toBe(1);
     } finally {
-      console.info = info;
+      undo();
     }
-    const report = logs.filter((l) => l.includes('merge.chatbot_values_shape_settled'));
-    expect(report).toEqual([JSON.stringify({ event: 'merge.chatbot_values_shape_settled', deleted: 2 })]);
+    const report = logs.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'merge.chatbot_values_shape_settled');
+    expect(report.map((l) => l.deleted)).toEqual([2]);
   });
 });
 

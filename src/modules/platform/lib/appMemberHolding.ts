@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintMemoryUrnV2 } from '../../core/lib/mintMemoryUrnV2.js';
-import { insertAppMemberHolding, lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
+import { findUnsplitAppMemberHolding, insertAppMemberHolding, lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
 
 /**
  * Who owns an App member holding, for BOTH writers (the runtime's findOrCreate and the offline split executor), so the
@@ -40,10 +40,7 @@ export async function findOrCreateAppMemberHolding(
   // A legacy holding may contain chats from another App. Only the split tool
   // can establish provenance and mark a verified canonical result. Refuse
   // before returning or writing any content, including on retry.
-  const legacy = await tx.memory.findFirst({ where: {
-    appMemberHolding: false, userId: input.userId, userMemoryOfAgentId: { not: null },
-    appId: { not: null }, class: { in: ['personal', 'private'] }, deletedAt: null,
-  }, select: { id: true } });
+  const legacy = await findUnsplitAppMemberHolding(tx, input.userId);
   if (legacy) throw new GraphQLError('The member holding requires an operator-reviewed split before use.', {
     extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' },
   });

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
+  ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, LOOKBACK_BUDGET_MS, LOOKBACK_MAX_BYTES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
   COMMAND_MAX, cliFinishVerbs, decide, escalationFor, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
 } from './worker-shed-reminder.mjs';
 
@@ -257,14 +257,97 @@ describe('bounded and partial transcripts', () => {
     expect(call(b)).not.toBeNull();
   });
 
-  it('a usage line that sits only before the tail window is not seen (a missing tail is not a new generation)', () => {
+  const filler = (n: number) => {
+    const line = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(900) } });
+    return Array.from({ length: Math.ceil(n / (line.length + 1)) }, () => line);
+  };
+
+  it('a usage line 300 KiB before the end is found by reading further back, and fires at the threshold', () => {
     const b = box();
-    const filler = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(900) } });
-    const lines = [asst(occ(300_000))];
-    for (let i = 0; i < Math.ceil((TAIL_BYTES * 2) / filler.length); i++) lines.push(filler);
-    write(b, lines);
+    write(b, [asst(occ(300_000)), ...filler(300 * 1024)]);
+    expect(statSync(b.transcript).size).toBeGreaterThan(TAIL_BYTES);
+    expect(call(b)).not.toBeNull();
+  });
+
+  it('a fresh transcript logs no-usage:fresh and stays silent', () => {
+    const b = box();
+    write(b, [JSON.stringify({ type: 'user', message: { content: 'hello' } })]);
     expect(call(b)).toBeNull();
-    expect(logOf(b)).toContain('skip: no-usage');
+    expect(logOf(b)).toContain('skip: no-usage:fresh');
+    expect(logOf(b)).not.toContain('no-usage:tail');
+  });
+
+  it('no-usage:fresh also holds when the start was reached only after reading further back', () => {
+    const b = box();
+    write(b, filler(TAIL_BYTES * 2));
+    expect(call(b)).toBeNull();
+    expect(logOf(b)).toContain('skip: no-usage:fresh');
+  });
+
+  it('past the cap it is silent and logs no-usage:tail', () => {
+    const b = box();
+    write(b, [asst(occ(300_000)), ...filler(LOOKBACK_MAX_BYTES + TAIL_BYTES)]);
+    expect(call(b)).toBeNull();
+    expect(logOf(b)).toContain('skip: no-usage:tail');
+  });
+
+  it('a usage line just inside the cap is found', () => {
+    const b = box();
+    write(b, [asst(occ(300_000)), ...filler(LOOKBACK_MAX_BYTES - 2 * TAIL_BYTES)]);
+    expect(call(b)).not.toBeNull();
+  });
+
+  it('the elapsed time is checked before each earlier window: out of budget stops with no-usage:tail', () => {
+    const b = box();
+    write(b, [asst(occ(300_000)), ...filler(TAIL_BYTES * 3)]);
+    let clock = 0;
+    const out = run(hook({ transcript_path: b.transcript }), b.env, { now: NOW, nowMs: () => (clock += LOOKBACK_BUDGET_MS) });
+    expect(out).toBeNull();
+    expect(logOf(b)).toContain('skip: no-usage:tail');
+    // the same file with a clock that stands still is read to the usage line
+    rmSync(b.stateDir, { recursive: true, force: true });
+    expect(run(hook({ transcript_path: b.transcript }), b.env, { now: NOW, nowMs: () => 0 })).not.toBeNull();
+  });
+
+  it('a usage line that crosses a window edge is found', () => {
+    const b = box();
+    const usage = asst(occ(300_000), { text: 'y'.repeat(2_000) });
+    // the file is the usage line, then filler sized so the first window starts half way into the usage line
+    const after = filler(TAIL_BYTES - Math.floor(usage.length / 2)).join('\n');
+    writeFileSync(b.transcript, usage + '\n' + after + '\n');
+    const cutAt = statSync(b.transcript).size - TAIL_BYTES;
+    expect(cutAt).toBeGreaterThan(0);
+    expect(cutAt).toBeLessThan(usage.length);
+    expect(call(b)).not.toBeNull();
+  });
+
+  it('a single usage line longer than a window is found whole', () => {
+    const b = box();
+    write(b, [asst(occ(300_000), { text: 'z'.repeat(TAIL_BYTES + 5_000) }), JSON.stringify({ type: 'user', message: { content: 'next' } })]);
+    expect(call(b)).not.toBeNull();
+  });
+
+  it('a compact boundary in the last window with the usage line before it decides for that line\'s model', () => {
+    const b = box();
+    write(b, [asst(occ(300_000)), ...filler(300 * 1024), boundary('b-1', occ(160_000))]);
+    expect(call(b)).not.toBeNull();
+    expect(stateOf(b).lastBoundary).toBe('b-1');
+  });
+
+  it('a boundary alone does not end the read as unknown-model while earlier windows may hold the usage line', () => {
+    const b = box();
+    write(b, [asst(occ(10_000), { model: SONNET }), ...filler(300 * 1024), boundary('b-2', occ(100_000))]);
+    expect(call(b)).not.toBeNull();
+    expect(logOf(b)).not.toContain('unknown-model');
+  });
+
+  it('nothing from the transcript reaches the output, the log or the state (canary) when reading further back', () => {
+    const b = box();
+    write(b, [asst(occ(300_000), { text: SECRET }), ...filler(300 * 1024)]);
+    const out = call(b);
+    expect(out).not.toBeNull();
+    const seen = [out, logOf(b), readFileSync(join(b.stateDir, 'reminder', `${SID}.json`), 'utf8')].join('\n');
+    expect(seen).not.toContain(SECRET);
   });
 
   it('scanTail keeps file order and ignores unparseable lines', () => {
@@ -678,6 +761,22 @@ describe('Juliet, Bindi, Rook (#2231 review): stdin, pruning, write failure, tak
     expect(code).toBe(0);
     expect(out).toBe('');
     expect(elapsed).toBeLessThan(3_300);
+  }, 10_000);
+
+  it('a large file with no usage line is read back to the cap and the CLI still exits inside the watchdog', async () => {
+    const b = box();
+    const line = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(900) } });
+    writeFileSync(b.transcript, Array.from({ length: Math.ceil((LOOKBACK_MAX_BYTES * 2) / line.length) }, () => line).join('\n') + '\n');
+    const started = Date.now();
+    const p = spawn('node', [SCRIPT], { env: b.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    p.stdin.end(hook({ transcript_path: b.transcript }));
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    const code = await new Promise<number | null>((resolve) => { p.on('close', resolve); setTimeout(() => { p.kill('SIGKILL'); }, 6_000); });
+    expect(code).toBe(0);
+    expect(out).toBe('');
+    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(logOf(b)).toContain('skip: no-usage:tail');
   }, 10_000);
 
   it('state for many below-threshold sessions stays bounded: the directory is pruned when a session first writes', () => {

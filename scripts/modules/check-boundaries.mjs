@@ -81,7 +81,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED, FOLDERS, HELPER_DIR_RE, READ_METHODS, TEST_COMPOSITION_HELD, WRITE_METHODS, compositionReachOf, folderOf, isSourceTs, isTest, modelsOf, resolveImport, walk } from './report-boundaries.mjs';
+import { ALLOWED, FOLDERS, HELPER_DIR_RE, READ_METHODS, TEST_COMPOSITION_HELD, WRITE_METHODS, compositionReachOf, folderOf, isSourceTs, isTest, memoryOnlyClosureOf, modelsOf, resolveImport, walk } from './report-boundaries.mjs';
 
 export const KINDS = ['import', 'test-import', 'test-mock', 'table-read-up', 'table-write', 'test-composition'];
 /** The kinds of the totals line every tree has; the table kinds have a line of their own, on a tree with a schema. */
@@ -321,10 +321,18 @@ export function countTree(root) {
   }
   // #6867: every file's imports are known now, so a test helper can be followed to what it imports.
   const perFolder = new Map();
+  // #9491 (A1 of #9490): a test of auth or core may reach the memory-only server and what it is made of; that closure
+  // must reach no module above core, or the free set would let the whole server in.
+  const memoryOnly = memoryOnlyClosureOf(all, (path) => [...(importedBy.get(path) ?? [])]);
+  if (memoryOnly.escapes.length) {
+    throw new Error(`the memory-only server's import closure reaches a module above core, so its files cannot be free for the tests of auth and core (#9491):\n${memoryOnly.escapes.map((e) => `  ${e}\n`).join('')}`);
+  }
+  const memoryOnlyFree = new Set(memoryOnly.compositionFiles);
   for (const from of all) {
     const a = folderOf(from);
     if (!isTest(from) || !a || a === 'composition') continue;
-    const reached = compositionReachOf(from, (path) => importedBy.get(path) ?? []);
+    const held = TEST_COMPOSITION_HELD.includes(a);
+    const reached = compositionReachOf(from, (path) => importedBy.get(path) ?? [], held ? memoryOnlyFree : undefined);
     if (!reached.length) continue;
     perFolder.set(a, (perFolder.get(a) ?? 0) + 1);
     if (!TEST_COMPOSITION_HELD.includes(a)) continue;

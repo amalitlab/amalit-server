@@ -278,7 +278,7 @@ const rowsFor = (name: string): Promise<Table> => {
     });
     rows = Promise.race([
       buildCallerRows(name).then((t) => {
-        // One line per caller: a case that creeps toward its budget can be judged from the CI log.
+        // One line per caller; the ms count from the first request for this caller, so it includes any wait on a build still queued behind another case.
         console.log(`[accessGate6153] ${name}: ${t.size} rows, ${Date.now() - start} ms`);
         return t;
       }),
@@ -337,7 +337,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     it('every row matches the golden', async () => {
       const changed = diff(goldenRowsOf(name), await rowsFor(name));
       expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
-    }, CALLER_BUDGET_MS + 30_000);
+    }, CALLER_BUDGET_MS + 30_000); // The inner deadline in `rowsFor` fires first, so a hang fails naming the caller; this only backstops it.
   });
 
   it('every cell matches the golden', async () => {
