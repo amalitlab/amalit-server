@@ -79,7 +79,7 @@ describe('#9605 recordAppAction in the WRITES class', () => {
     ['a payload that is not an object', { payload: [] }, 'BAD_USER_INPUT'],
     ['a payload over 4 KiB', { payload: { x: 'x'.repeat(4089) } }, 'BAD_USER_INPUT'],
     // #9635: the reserved-key check (#5733) sits before the charge; JSON.parse makes an own `__proto__` key, as a request body does.
-    ['a payload with the reserved key __proto__', { payload: JSON.parse('{"a":{"__proto__":1}}') }, 'BAD_USER_INPUT'],
+    ['a payload with the reserved key __proto__', { payload: JSON.parse('{"a":{"__proto__":1}}') }, 'JSON_KEY_RESERVED'],
   ])('a call refused for %s is not charged', async (_name, extra, code) => {
     await expect(M.recordAppAction({}, { appRef: appId, code: 'app.team.design.approved', ...extra }, ctx())).rejects.toMatchObject({ extensions: { code } });
     expect(await total()).toBe(0);

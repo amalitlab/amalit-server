@@ -97,9 +97,10 @@ describe('#9635 cloneAgentTask in the WRITES class', () => {
     expect(await total()).toBe(0);
   });
 
-  it('a clone refused for a reserved key in its properties is not charged', async () => {
-    await expect(clone(root.id, { properties: JSON.parse('{"a":{"__proto__":1}}') })).rejects.toBeTruthy();
-    expect(await total()).toBe(0);
+  it('a refusal raised inside the write transaction has been charged, as for createAgentTask (a reserved key in the properties override)', async () => {
+    // The properties are normalized by applyTaskCreate, in the write transaction, after the admission: the charge comes first.
+    await expect(clone(root.id, { properties: JSON.parse('{"a":{"__proto__":1}}') })).rejects.toMatchObject({ extensions: { code: 'JSON_KEY_RESERVED' } });
+    expect(await total()).toBe(1);
     expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(2);
   });
 });
