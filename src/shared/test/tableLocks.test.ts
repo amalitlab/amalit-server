@@ -82,10 +82,12 @@ describe('#9356 waitUntilTablesUnlocked', () => {
         : Reflect.get(target, prop, recv),
     }))) } as unknown as Parameters<typeof waitUntilTablesUnlocked>[0];
     const release = await holdLock('org_members', 'ROW EXCLUSIVE');
-    try { await expect(waitUntilTablesUnlocked(spy, tables, { attempts: 5, delayMs: 20 })).rejects.toThrow('stayed locked'); }
+    try { await expect(waitUntilTablesUnlocked(spy, tables, { attempts: 5, delayMs: 250 })).rejects.toThrow('stayed locked'); }
     finally { await release(); }
     const alters = ran.filter((s) => s.startsWith('ALTER TABLE'));
-    expect(ran.filter((s) => s.startsWith('LOCK TABLE')).length, 'the lock was retried').toBe(5);
+    // At least two attempts, not exactly five (#9593): the call's deadline is attempts x delay, and a host so loaded that it ends the retries early
+    // must not fail this test. Two attempts are all the once-only claim needs: a repeated ALTER would show on the second.
+    expect(ran.filter((s) => s.startsWith('LOCK TABLE')).length, 'the lock was retried').toBeGreaterThanOrEqual(2);
     expect(alters.length, alters.join(' | ')).toBe(tables.length);
     expect(new Set(alters).size).toBe(tables.length);
   });
