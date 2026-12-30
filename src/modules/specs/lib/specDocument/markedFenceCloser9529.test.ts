@@ -100,6 +100,7 @@ describe('#9529 how the closer is written', () => {
     ['a rule that looks like an item', '* * *\n</div>\n~~~'],
     ['a dash rule that looks like an item', '- - -\n</div>\n~~~'],
     ['a tab after the marker', '-\tb\n</div>\n~~~'],
+    ['a nested item (its content column is not the one the fence is read against)', '- a\n  - b\n</div>\n  ~~~'],
     ['M2 with the opener indented three columns (all readers keep the anchor)', '- b\n   ````x\n</x>\n ````'],
     ['M2 with the opener indented six columns (an indented code block: commonmark and markdown-it lose it, not this rule)', '- b\n      ````x\n</x>\n ````'],
     ['a fence indented into the item (all readers hold it there)', '- b\n</div>\n  ~~~'],
@@ -136,5 +137,31 @@ describe('#9529 neighbours of the shapes keep their answer', () => {
     ['a fence closed in the body', '- b\n</div>\n~~~\n~~~'],
   ])('%s: the pass returns the body as it came', (_name, body) => {
     expect(pass(body)).toBe(body);
+  });
+});
+
+describe('#9529 the closer never makes a reader lose the anchor it kept', () => {
+  // A small LCG, so the table is the same on every run. Each body is one of the two skeletons, with a random line between the tag and the last line
+  // (or none), then a random last line: the shapes the rule reads, and neighbours it must leave alone. Only a body whose output is the body plus
+  // the bare run of its last line is judged, which is this rule's output and no other pass's.
+  const SKELETON = ['- b\n</div>', '1. a\n</div>', '- b\n- c\n</div>', '- b\n    ````x\n</x>', '- b\n     ~~~~x\n</textarea>', '- a\n  - b\n</div>'];
+  const MIDDLE = ['', '', 'p', '# h', '> q', '---', '- a', '  ~~~', '</div>', '<div>', '    indented'];
+  const LAST = ['~~~', '```', '````', '~~~x', '  ~~~', '  ```', ' ````', '   ~~~', '```js', 'p'];
+  it('over 2,000 generated bodies, an appended run only ever removes losing readers', () => {
+    let seed = 9101;
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)]!;
+    let appended = 0;
+    for (let i = 0; i < 2000; i += 1) {
+      const middle = pick(MIDDLE);
+      const b = [pick(SKELETON), ...(middle === '' ? [] : [middle]), pick(LAST)].join('\n');
+      const out = pass(b);
+      const run = /(?:`{3,}|~{3,})$/.exec(out)?.[0];
+      if (out === b || run === undefined || out !== `${b}\n${run}`) continue;
+      appended += 1;
+      const before = losers(b);
+      expect(losers(out).filter(name => !before.includes(name)), JSON.stringify(b)).toEqual([]);
+    }
+    expect(appended).toBeGreaterThan(0);
   });
 });

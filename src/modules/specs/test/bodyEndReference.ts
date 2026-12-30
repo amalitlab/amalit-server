@@ -3178,9 +3178,10 @@ function closeBareTextareaAtEnd(text: string): string {
  * What keeps the anchor in all three readers is the bare run of that last fence line, on a line of its own: it closes marked's fence and is one more
  * line of the HTML block the other two read. Another run, the other fence character, an info string or an HTML line still loses it in marked
  * (markedFenceCloser9529.test.ts says so row by row), so the closer is that run and no generic one. Nothing of the body is cut. It is read from the
- * end, {@link MARKED_HELD_LOOKBACK} lines at most, and not at all where an earlier fence may still be open (the last line then closes it).
- * What stays as it was: shapes with a line between the closing tag and the fence (a heading, a rule, a quote, text), which end the item for marked
- * in their own way (hadron-server#9529's follow-up).
+ * end, {@link MARKED_HELD_LOOKBACK} + 3 lines at most, and not at all where an earlier fence may still be open (the last line then closes it).
+ * What stays as it was (marked still loses the anchor there; each needs its own reading and its own corpus run, hadron-server#9568 and #9530): a fence
+ * opener that is not the last line, a line between the closing tag and the fence (a heading, a rule, a quote, text, another tag), an earlier fence in
+ * the body, an M2 under a numbered item, and a nested item. A body an earlier stage already changed is not read.
  */
 const MARKED_HELD_LOOKBACK = 8;
 const CLOSING_TAG_LINE = /^ {0,3}<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>[ \t]*$/;
@@ -3221,7 +3222,8 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
     if (CLOSING_TYPE6_LINE.test(above)) {
       for (let k = n - 3; k >= 0; k -= 1) {
         const col = itemContentColumn(lines[k]!);
-        if (col !== -1) return { column: col, m2: false };
+        // An indented marker may be a nested item, whose content column is not the one marked takes the fence against: left to the other passes.
+        if (col !== -1) return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
         if (ANY_MARKER.test(lines[k]!) || THEMATIC_BREAK.test(lines[k]!) || !PLAIN_ITEM_LINE.test(lines[k]!)) break;
       }
     }
