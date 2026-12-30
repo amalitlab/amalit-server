@@ -534,9 +534,26 @@ export const SIGNED_NOTE = 'A signature on a rewritten node reads EARLIER and it
  * list (table, id, memory, loc) with its note, as the dry run prints it (amalit-server#9535 N3). The list goes to the
  * operator only: on production it names real memories and locs.
  */
-export function applyReport(mode: ApplyMode, done: ApplyResult) {
+export function applyReport(mode: ApplyMode, done: ApplyResult): ApplyReport {
   const { plan, ...written } = done;
   return { mode, applied: countsOf(plan), ...written, lossyJson: plan.lossyJson, lossyJsonNote: LOSSY_JSON_NOTE, note: SIGNED_NOTE };
+}
+
+/** What `--apply` and `--resume` print (#9610: named, so a change to it is a change to this type). */
+export interface ApplyReport extends Omit<ApplyResult, 'plan'> {
+  mode: ApplyMode;
+  applied: ReturnType<typeof countsOf>;
+  lossyJson: Plan['lossyJson'];
+  lossyJsonNote: string;
+  note: string;
+}
+
+/**
+ * The exit code of a finished `--apply` or `--resume`: 4 when nodes or edges were skipped (written meanwhile), else 0.
+ * The `lossyJson` rows never change it: they are left out by design and listed for the hand step (#9535 N3, #9610).
+ */
+export function applyExitCode(done: Pick<ApplyResult, 'nodesSkipped' | 'edgesSkipped'>): 0 | 4 {
+  return done.nodesSkipped + done.edgesSkipped > 0 ? 4 : 0;
 }
 
 /**
