@@ -13,7 +13,7 @@ import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { endChannelMember } from '../../../lib/channelMembers.js';
+import { endChannelMember, ensureChannelMember } from '../../../lib/channelMembers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../../lib/workerSessionCredential.js';
@@ -86,7 +86,6 @@ function racedDb(hooks: RestoreHooks): typeof db {
   });
   return wrap(db);
 }
-const settle = (p: Promise<unknown>, ms = 400) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -252,17 +251,16 @@ describe('#8888: joining needs write access to the host memory', () => {
 
     it('a removal that lands right after the restoring write never makes the join answer with a removed row', async () => {
       const row = await removedWriterRow();
-      let removal: Promise<boolean> = Promise.resolve(false);
+      let removed: boolean | null = null;
       const answer = await joinWith(racedDb({
-        after: async () => {
-          removal = endChannelMember(db, row.id, owner.id);
-          // Where the join reads outside the write's transaction, the removal is done by now and the read answers with a removed row.
-          await settle(removal);
-        },
+        // The removal runs on a second connection, between the restoring write and the read of its row, and is awaited to
+        // its end. It does not wait on the restore: the committed row is still removed, so it matches nothing.
+        after: async () => { removed = await endChannelMember(db, row.id, owner.id); },
       }));
       expect(answer.removedAt).toBeNull();
-      // The removal saw the row as it was before the restore committed, still removed, so it ended nothing; the row is as the join answered.
-      expect(await removal).toBe(false);
+      // With the write and the read outside one transaction, the restore would be committed here: the removal would end
+      // the row on every attempt and the join would be refused with CHANNEL_MEMBER_RESTORE_RACE.
+      expect(removed).toBe(false);
       expect(await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ removedAt: null, removedBy: null });
       // A removal after the join committed ends the row, as any removal of an active member does.
       expect(await endChannelMember(db, row.id, owner.id)).toBe(true);
@@ -321,6 +319,34 @@ describe('#8888: joining needs write access to the host memory', () => {
         after: async (count) => { if (count === 0) await endChannelMember(db, row.id, owner.id); },
       });
       await expect(joinWith(client)).rejects.toMatchObject({ extensions: { code: 'CHANNEL_MEMBER_RESTORE_RACE', retryable: true } });
+      expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    });
+
+    it('#9447: adding a person whose row is restored and removed again around every attempt is refused with CHANNEL_MEMBER_RESTORE_RACE', async () => {
+      const row = await removedWriterRow();
+      let attempts = 0;
+      const client = racedDb({
+        before: async () => {
+          attempts++;
+          await db.channelMember.update({ where: { id: row.id }, data: { removedAt: null, removedBy: null } });
+        },
+        after: async (count) => { if (count === 0) await endChannelMember(db, row.id, owner.id); },
+      });
+      await expect(M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, ctx(owner.id, { db: client })))
+        .rejects.toMatchObject({ extensions: { code: 'CHANNEL_MEMBER_RESTORE_RACE', retryable: true } });
+      expect(attempts).toBe(2);
+      expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    });
+
+    it('#9447: given a transaction client, the restore runs in the caller\'s transaction and rolls back with it', async () => {
+      const row = await removedWriterRow();
+      const { id: channelId, lastSeq, incarnation } = await db.channel.findUniqueOrThrow({ where: { id: pc.id } });
+      const rollback = new Error('roll back');
+      await expect(db.$transaction(async (tx) => {
+        const answer = await ensureChannelMember(tx, { channelId, lastSeq, incarnation }, { userId: writer.id }, { canPost: true, addedBy: writer.id });
+        expect(answer).toMatchObject({ id: row.id, removedAt: null });
+        throw rollback;
+      })).rejects.toBe(rollback);
       expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
     });
   });
