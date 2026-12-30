@@ -37,13 +37,17 @@ beforeEach(async () => {
 const T0 = new Date('2026-12-01T10:00:00.000Z');
 const T1 = new Date('2026-12-02T10:00:00.000Z');
 
-/** A value about `userId`, written at `at` (set by SQL: Prisma's @updatedAt would stamp now). */
+/**
+ * A value about `userId`, written at `at` (set by SQL: Prisma's @updatedAt would stamp now). The time is bound as an
+ * ISO string cast to `timestamp`: a bound Date is `timestamptz` and would shift through a non-UTC session TimeZone
+ * into this naive-UTC column (findings:raw-date-params-skew-through-session-tz; train 400 ran under Europe/Berlin).
+ */
 async function value(userId: string, at: Date, over: Partial<Prisma.ChatbotValueUncheckedCreateInput> = {}) {
   const row = await db.chatbotValue.create({ data: {
     appId, scope: 'APP', userId, shared: false, key: 'weight', value: { v: userId === source ? 'from-source' : 'from-target' },
     writtenByKind: 'AGENT', ...over,
   } });
-  await db.$executeRaw`UPDATE chatbot_values SET updated_at = ${at} WHERE id = ${row.id}`;
+  await db.$executeRaw`UPDATE chatbot_values SET updated_at = ${at.toISOString()}::timestamp(3) WHERE id = ${row.id}`;
   return row.id;
 }
 
