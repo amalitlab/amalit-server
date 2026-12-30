@@ -32,7 +32,7 @@
 import { assetLimitCaller, checkAssetBytesHeadroom, lockMemoryOwner, requireAssetBytesHeadroom } from '../../../../core/lib/asset/ownerBytes.js';
 import { GraphQLError } from 'graphql';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-import { runAuthoring } from '../runAuthoring.js';
+import { runAuthoring, runGateAuth } from '../runAuthoring.js';
 import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { logAssetEvent } from '../../../../core/lib/asset/audit.js';
@@ -48,7 +48,6 @@ import { resolveFlowMemory } from '../loadFlowNode.js';
 import { createRefusalToolError } from './refusalToolError.js';
 import type { RunToolDef, RunToolContext } from './types.js';
 import { orgIdOf, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 /**
  * v1 accepts text content only, so the MIME vocabulary is the text-ish
@@ -62,16 +61,6 @@ const TEXT_MIME_BY_EXTENSION: Record<string, string> = {
   json: 'application/json',
 };
 const ALLOWED_TEXT_MIMES = new Set(Object.values(TEXT_MIME_BY_EXTENSION));
-
-function principalAuth(ctx: RunToolContext): AuthContext {
-  return {
-    workerCredential: null,
-    clientId: ctx.principal.clientId,
-    userId: ctx.principal.userId,
-    appId: ctx.principal.appId,
-    organizationId: ctx.principal.organizationId,
-  };
-}
 
 function resolveMimeType(filename: string, explicit: unknown): string {
   if (explicit !== undefined) {
@@ -161,7 +150,7 @@ export const amalitStoreFile: RunToolDef = {
     // misrouted call must not leave orphan bytes in the object store.
     const { memoryUrn, loc } = splitNodeUrn(urn);
     const memory = await resolveFlowMemory(ctx.db, memoryUrn, requireOwnerRefOf(ctx.run), urn);
-    if (!(await canWriteToMemory(ctx.db, principalAuth(ctx), memory.id))) {
+    if (!(await canWriteToMemory(ctx.db, runGateAuth(ctx.principal), memory.id))) {
       throw new Error(`Memory not writable for "${urn}" under the run principal.`);
     }
     // Memory-level storage policy, distinct from write authorization — the

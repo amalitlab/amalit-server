@@ -2908,6 +2908,11 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
 /** #7241 — what {@link outerFenceOpenAtEnd} found: a column-0 fence still open, none open, or text the walk does not model (it says nothing either way). */
 export type OuterFence = 'open' | 'not-open' | 'cannot-tell';
 
+/** #9527 — a line at the top level that is an ATX heading (one to six `#`, then a blank or the line's end) or a thematic break of three or more `-`, `*` or `_` alone. */
+const HEADING_OR_RULE_LINE = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:-{3,}|\*{3,}|_{3,})[ \t]*$)/;
+/** #9527 — a fence line whose run is followed by the other fence character (`` ```~ ``, `~~~` then a backtick) and nothing else but more of the two: marked reads it as a closer. */
+const OTHER_CHARACTER_TRAILER = /^ {0,3}(?:`{3,}~|~{3,}`)[~`]*[ \t]*\r?$/m;
+
 /**
  * #6580 — whether a fence opened at column 0 is still open at the end of `text`, with only plain prose and blank lines before its opener. Every
  * line after the opener is its code, so the last fence line (which {@link lastFenceInContainer} judges) is no fence of its own, and the
@@ -2924,6 +2929,14 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
       continue;
     }
     if (line.trim() === '') continue;
+    // #9527: an ATX heading or a thematic break at the top level is one line of its own, never a container, and it ends the paragraph above it, so
+    // it changes no fence's state; it was 'cannot-tell' here and the container walk then judged the fence under it (a list marker inside it read as an item).
+    if (!legacy && HEADING_OR_RULE_LINE.test(line)) {
+      // marked reads a closer's trailing `~` or backtick run as part of the closer (#7708's family, not yet handled): the closer written below can then
+      // open a fence there that takes the anchor. A text with such a line keeps the answer it had ('cannot-tell').
+      if (OTHER_CHARACTER_TRAILER.test(text)) return 'cannot-tell';
+      continue;
+    }
     const opener = SHAPE_FENCE_OPENER.exec(line);
     if (opener) {
       if (opener[1]![0] === '`' && opener[2]!.includes('`')) return 'cannot-tell';

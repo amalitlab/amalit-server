@@ -21,6 +21,7 @@ import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { mergeBlockedBySuspension } from '../../../lib/registry/signInGate.js';
 
 export const orgQueries = {
     mergeUsersPreview: async (_: unknown, { input }: { input: { source: string; target: string; consentProof?: string | null } }, ctx: AuthRequest) => {
@@ -72,6 +73,8 @@ export const orgQueries = {
         ...(approvalsEnough ? [] : [{ code: MERGE_STRONG_SIGN_IN_REQUIRED, count: 1 }]),
         ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
         ...(sourceLinked ? [{ code: 'MERGE_SOURCE_LINKED', count: 1 }] : []),
+        // amalit-server#8929: either account suspended by the registry, on a server that blocks; count 1, naming no side.
+        ...(mergeBlockedBySuspension(source, target) ? [{ code: 'MERGE_ACCOUNT_SUSPENDED', count: 1 }] : []),
         ...(alarmCount ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarmCount }] : []),
       ];
       await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);

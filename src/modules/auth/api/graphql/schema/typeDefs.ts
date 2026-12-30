@@ -613,7 +613,7 @@ export const authTypeDefs = `#graphql
     "The App, for a collision keyed on an App and another resource together: on kind app-memory-link, resourceId is the memory. Null on every other kind."
     appId: String
   }
-  "A refusal the merge would give if it ran now, e.g. MERGE_SOURCE_HAS_PASSKEYS, MERGE_USER_IN_OPEN_ALARMS, or MERGE_STRONG_SIGN_IN_REQUIRED (an approval no longer enough for its account; count 1, naming no side)."
+  "A refusal the merge would give if it ran now, e.g. MERGE_SOURCE_HAS_PASSKEYS, MERGE_USER_IN_OPEN_ALARMS, MERGE_ACCOUNT_SUSPENDED (the registry suspended either account; count 1, naming no side), or MERGE_STRONG_SIGN_IN_REQUIRED (an approval no longer enough for its account; count 1, naming no side)."
   type MergePreviewBlocker { code: String!, count: Int! }
   "Counts of source sign-ins ended, keys revoked, and authorization/handoff codes deleted."
   type MergeCredentialEffects { signIns: Int!, apiKeys: Int!, authCodes: Int!, handoffCodes: Int! }
