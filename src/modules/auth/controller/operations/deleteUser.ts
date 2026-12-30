@@ -273,8 +273,8 @@ async function runDeletionTxn(
       // Lock + liveness re-check under the lock (mergeUsers precedent):
       // resolution happened in the GraphQL layer, so a concurrent delete
       // could otherwise slip between resolve and act.
-      const locked = await tx.$queryRaw<{ principal_id: string | null }[]>`
-        SELECT principal_id FROM users
+      const locked = await tx.$queryRaw<{ principal_id: string | null; identity_id: string | null }[]>`
+        SELECT principal_id, identity_id FROM users
         WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE
       `;
       if (locked.length === 0) throw new Error('User not found');
@@ -379,6 +379,8 @@ async function runDeletionTxn(
       }
 
       // ── 4. Scrub + soft-delete the User row ─────────────────────────
+      // #8923: the account's registry rows (`fed`), while its principal id and identity id are still on the row.
+      await authNeeds.use('erasePersonRegistryRows')(tx, targetUserId, locked[0].principal_id, locked[0].identity_id);
       // Release the #692 pool principal (tombstone — the root name stays
       // reserved so a dead account's handle can't be re-minted by a stranger;
       // same shape updateMyProfile applies on a handle change).
@@ -405,6 +407,9 @@ async function runDeletionTxn(
           externalAppId: null,
           linkedAt: null,
           policy: Prisma.DbNull,
+          identityId: null,
+          registrySuspendedAt: null,
+          emailCodeVerifiedAt: null,
           // releasePrincipal tombstones the pool row but leaves detaching to
           // the caller — clear the FK so the scrubbed user no longer points
           // at a released principal.

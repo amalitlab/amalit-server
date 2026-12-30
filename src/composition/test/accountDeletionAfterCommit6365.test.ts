@@ -154,6 +154,7 @@ describe('the slots of `auth`', () => {
       workerSessionCredentialLiveInTx: ['platform'],
       registryMode: ['fed'],
       erasePersonRegistryRows: ['fed'],
+      registrySourceUnlinked: ['fed'],
       reserveRoot: ['fed'],
       confirmRootInTx: ['fed'],
       reportRoot: ['fed'],
