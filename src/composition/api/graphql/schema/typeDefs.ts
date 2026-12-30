@@ -10584,6 +10584,19 @@ const restTypeDefs = `#graphql
     """
     updateAgentTeamHost(input: UpdateAgentTeamHostInput!, instruction: ActInstructionInput): AgentTeamHost!
     """
+    amalit-server#9407 — turn a host's opt-in to context resets on or off
+    (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed: off unless whoever manages the App turns it on; a host key never
+    changes it). While it is off the host is issued no reset, whatever it declares, and its registration succeeds without the
+    'worker.reset-context' capability (HostRegistration.capabilitiesNotAccepted names it). Turning it off works at the next
+    issue and the next registration refresh; a reset already issued settles as before. Whoever manages the App for the act
+    that commands a host, as a person or through their held worker on an instruction: a platform ADMIN may on an
+    organization's App, never on a person's own. Never an App key, a host key included. Records a 'host.updated' event with
+    the old and new value, and none when the value does not change.
+    Refused AGENT_TEAM_HOST_NOT_PERMITTED, BAD_AGENT_TEAM_HOST_ARGS, APP_NOT_FOUND and HOST_NOT_FOUND (not joined, removed, or
+    never registered: a host with no registration counts as off, so there is nothing to set).
+    """
+    setHostResetContext(input: SetHostResetContextInput!, instruction: ActInstructionInput): HostResetContextSetting!
+    """
     #5259 — remove a host from the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed), in one transaction:
     its keys are revoked, its registration ends (so its workers stop counting as launchable at once), its assignments
     are removed and its issued and collected operations are settled as failed with a reason starting HOST_REMOVED
@@ -16374,6 +16387,20 @@ const restTypeDefs = `#graphql
     label: String
     "Issue a new key for a host that is already joined, or that a live key already operates as: every live key of the host is revoked."
     replace: Boolean
+  }
+
+  "amalit-server#9407 — setHostResetContext's input: the App, the host, and whether the host carries out context resets."
+  input SetHostResetContextInput {
+    appRef: String!
+    hostId: String!
+    "true turns the opt-in on, false off."
+    enabled: Boolean!
+  }
+
+  "amalit-server#9407 — a host's reset opt-in after setHostResetContext: the host and the new value, nothing else."
+  type HostResetContextSetting {
+    hostId: String!
+    enabled: Boolean!
   }
 
   input UpdateAgentTeamHostInput {

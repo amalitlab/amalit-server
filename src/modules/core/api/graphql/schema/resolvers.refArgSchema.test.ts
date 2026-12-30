@@ -370,6 +370,7 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'RedeemRelaunchGrantInput.hostId': "#8997: the host's token within the App (the one the grant is bound to); no resolver",
   'JoinAgentTeamHostInput.hostId': "#5259: the host's token within the App (the one its key's host:operate scope will name); no resolver",
   'UpdateAgentTeamHostInput.hostId': "#5259: the host's token within the App; no resolver",
+  'SetHostResetContextInput.hostId': "#9407: the host's token within the App, as UpdateAgentTeamHostInput.hostId; no resolver",
   'RemoveAgentTeamHostInput.hostId': "#5259: the host's token within the App; no resolver",
   'GiveHostLaunchConsentInput.hostId': "amalit-server#8996: the host's token within the App; no resolver",
   'RedeemLaunchGrantInput.hostId': "amalit-server#8996: the host's token within the App, matched against the grant's; no resolver",
