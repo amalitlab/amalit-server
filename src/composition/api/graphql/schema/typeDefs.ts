@@ -12543,6 +12543,8 @@ const restTypeDefs = `#graphql
     in a private memory only its owner may join (CHANNEL_MEMBER_PRIVATE_MEMORY); then only someone who may write the host
     memory joins, and one who can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED). A Worker never joins by itself
     (CHANNEL_MEMBER_WORKER_CANNOT_JOIN).
+    When a merge, a transfer or a delete of the host memory holds it longer than a few seconds, the call is refused with
+    CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe.
     Joining again is a no-op that returns the row. After leaving, or after a removal by anyone, joining restores the row and
     keeps the read mark; a removal is no sanction, because blocking a person is not built. Whether a person who returns keeps
     a muted state (canPost false) they had before is not decided yet. The answer is always the row as it stands: if the
@@ -12558,6 +12560,9 @@ const restTypeDefs = `#graphql
     #8888 (#6382 C4): add a person (\`userRef\`) or a Worker (\`workerRef\`), exactly one, to a Channel. You must be
     able to write the host memory. A person must be able to read it, and is added with \`canPost\` false if they can
     only read it. In a private memory only Workers, or the owner, may be added (CHANNEL_MEMBER_PRIVATE_MEMORY).
+    A person erased while the call waited answers USER_NOT_FOUND and no row is written. When a merge, a transfer or a delete of the
+    host memory holds it longer than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true);
+    nothing was written, and calling again is safe.
     """
     addChannelMember(channelRef: ID!, userRef: ID, workerRef: ID, notify: ChannelNotify, canPost: Boolean): ChannelMember!
 
