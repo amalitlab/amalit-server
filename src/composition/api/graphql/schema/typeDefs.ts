@@ -10161,6 +10161,18 @@ const restTypeDefs = `#graphql
     #5961: the full 40-character lowercase hex SHA of the commit this server's image was built from, for a signed-in caller (a person or a key) only (hrn:node:hadronmemory.com:specs:cor:api:020:01). Null for an anonymous caller, and for everyone when the build recorded no commit (a local checkout, a test run) or recorded anything that is not 40 lowercase hex; the raw build value is never returned. Always in the schema, so no capability token gates it. It identifies a build and names nothing else (no branch, tag or repository); never infer a feature from it: test the capability tokens.
     """
     commit: String
+    """
+    amalit-server#9450: for a signed-in caller (a person or a key) only, null to an anonymous caller: one entry for each provider whose sign-in callback is set by an override apart from BASE_URL (today GitHub's GITHUB_OAUTH_APP_AUTH_CALLBACK_URL), saying whether that override's origin is the deployment's own. false means the sign-in is sent to another host and cannot finish: the server warns at boot and keeps the override. Names the provider and a boolean, never the URL or an origin. An empty list means no provider has an override. The providers' own registered redirect URIs are not visible to the server.
+    """
+    providerCallbacks: [ProviderCallbackCheck!]
+  }
+
+  "amalit-server#9450: one provider's callback override checked against the deployment's origin. Never carries the URL."
+  type ProviderCallbackCheck {
+    "The provider's name, as the sign-in pages name it (github)."
+    provider: String!
+    "True when the override's origin is BASE_URL's origin; false when it is another origin or is not a readable http(s) URL."
+    originMatchesBaseUrl: Boolean!
   }
 
   "#3350: terminal per-automation read-only team snapshot grant; no App-wide permission. hrn:node:hadronmemory.com:specs:cor:agt:050:23"
