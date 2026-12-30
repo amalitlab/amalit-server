@@ -13,7 +13,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers
 import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WHERE_MAX_DEPTH, WHERE_MAX_LEAVES } from '../../../lib/retrieval/nodeWhere.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const Q = (): any => resolvers.Query as any;
 const M = (): any => resolvers.Mutation as any;

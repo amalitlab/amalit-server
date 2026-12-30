@@ -22,6 +22,7 @@ import {
   hasCurrentPlatformAdminRole,
   resolveCredentialContextWithStatus,
 } from '../modules/auth/middleware/auth.js';
+import { respondAccountSuspended } from '../modules/auth/lib/registry/credentialSuspension.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
@@ -352,6 +353,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // A database fault is a 500, never "Session not found": reporting a connection-pool blip as a missing session
       // would send the caller chasing a session id that is perfectly fine.
       if (respondSessionRefused(res, err)) return;
+      if (respondAccountSuspended(res, err)) return; // amalit-server#9623
       Sentry.captureException(err);
       respondInternalFault(res, 'sessions/outcome', err);
     }
@@ -457,6 +459,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       res.json({ ok: true });
     } catch (err) {
       if (respondSessionRefused(res, err)) return;
+      if (respondAccountSuspended(res, err)) return; // amalit-server#9623
       Sentry.captureException(err);
       respondInternalFault(res, 'reload', err);
     }

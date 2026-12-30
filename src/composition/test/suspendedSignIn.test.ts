@@ -2,8 +2,10 @@
  * amalit-server#8929 (S9, item 6) — what a suspension does to a sign-in. The real app over HTTP, the registry's fake behind it, and the
  * suspension arriving the way it does in service: through `applyChanges` (the path the push and the pull both end in).
  *
- * A suspended account is refused only a NEW sign-in, and only after the sign-in has been proven (a link entered, a provider's callback);
- * asking for a link answers every address alike; sessions that exist keep working; nothing is deleted; and no sign-in makes a registry call.
+ * A suspended account is refused a NEW sign-in only after the sign-in has been proven (a link entered, a provider's callback); asking for
+ * a link answers every address alike; nothing is deleted; and no sign-in makes a registry call. Since amalit-server#9623 (QAQS = a) a
+ * session that exists is refused too while the suspension lasts, and works again after the lift (pinned in full by
+ * `suspensionStopsCredentials9623.test.ts`).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -123,12 +125,15 @@ describe('on a server set to block', () => {
     expect(res.headers.getSetCookie().some((c) => c.startsWith('amalit_token=') && !c.startsWith('amalit_token=;'))).toBe(false);
   });
 
-  it('an existing session keeps working', async () => {
+  it('an existing session is refused while suspended (amalit-server#9623, QAQS = a), and is not ended: it works again after the lift', async () => {
     const user = await userWithIdentity(ID, 'sue');
     const jwt = await signJwt({ sub: user.id, roles: user.roles, login: { method: 'email' } as never });
     await suspend();
     const me = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${jwt}` } });
-    expect(me.status).toBe(200);
+    expect(me.status).toBe(403);
+    expect(await me.json()).toEqual({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+    await applyChanges(db, [{ seq: 2, id: ID, change: 'lifted' }]);
+    expect((await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${jwt}` } })).status).toBe(200);
   });
 
   it('nothing is deleted when an id is suspended: the user\'s rows are unchanged but for the flag', async () => {
