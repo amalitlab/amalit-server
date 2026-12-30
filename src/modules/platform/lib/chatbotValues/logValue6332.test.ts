@@ -36,7 +36,7 @@ describe('#6332 the log codec', () => {
   it('#9545 p3 (3): the refusal is a coded GraphQL error, naming no value', () => {
     const error = (() => { try { parseLogValue({ entries: 'secretvalue' }, 5); } catch (e) { return e as GraphQLError; } return null; })();
     expect(error).toBeInstanceOf(GraphQLError);
-    expect(error?.extensions?.code).toBe('CHATBOT_VALUE_LOG_MALFORMED');
+    expect(error?.extensions?.code).toBe('CHATBOT_LOG_MALFORMED');
     expect(JSON.stringify([error?.message, error?.extensions])).not.toContain('secretvalue');
   });
 

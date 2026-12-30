@@ -121,7 +121,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     await value(target, T0); // the survivor's SINGLE in the same place
     const before = await everyRow();
     const error = await refusalOf();
-    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_VALUE_SHAPES_MIXED');
+    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     expect(error?.extensions?.valueCount).toBe(1);
     expectNamesNothing(error);
     await expectUnmerged(before);
@@ -132,7 +132,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     await item(source, T1, 'other1');
     const before = await everyRow();
     const error = await refusalOf();
-    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_VALUE_SHAPES_MIXED');
+    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     expectNamesNothing(error);
     await expectUnmerged(before);
   });
@@ -143,7 +143,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     const before = await everyRow();
     expect(before).toHaveLength(4);
     const error = await refusalOf();
-    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_VALUE_SHAPES_MIXED');
+    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     expect(error?.extensions?.valueCount).toBe(2);
     expectNamesNothing(error);
     await expectUnmerged(before);
@@ -152,7 +152,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
   it('a mixed set in one account alone, the other holding nothing under the name, still refuses', async () => {
     await mixed(source, T0);
     const before = await everyRow();
-    expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_VALUE_SHAPES_MIXED');
+    expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     await expectUnmerged(before);
   });
 
@@ -162,7 +162,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     await value(source, T1);
     await item(target, T0, 'other1');
     const before = await everyRow();
-    expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_VALUE_SHAPES_MIXED');
+    expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     await expectUnmerged(before);
   });
 

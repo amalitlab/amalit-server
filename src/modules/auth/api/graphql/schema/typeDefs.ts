@@ -891,6 +891,15 @@ export const authTypeDefs = `#graphql
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
 
+    The chatbot's saved values about the merged account move to the
+    survivor (hrn:node:hadronmemory.com:specs:cor:cht:010:02, #9545). The
+    merge refuses, and nothing changes, with
+    MERGE_CHATBOT_SHAPES_MIXED when one account holds a name in one
+    place in more than one shape, MERGE_CHATBOT_LOG_ENCRYPTED when a log
+    both accounts have in one place is encrypted on either side, and
+    MERGE_CHATBOT_LOG_MALFORMED when such a log is malformed. Each carries
+    extension valueCount and never a key, a value or a row id.
+
     Each approval is judged again, under the merge's locks, against its
     account as it is now (#9068): an account that gained a strong sign-in
     since it approved, or whose approving sign-in is gone or no longer strong,
