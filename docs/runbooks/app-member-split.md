@@ -242,9 +242,12 @@ caller read another tenant's data.
   with the chat's node id only (never the persisted value, which may be encrypted), the
   apply is blocked, and nothing is restamped silently (#8859 D1). The expected value
   is the source memory's Agent id, which is not secret. To resolve it, correct the
-  chat's stored `data.agentId` to that value (for an encrypted memory the write needs
-  the memory's key) and preview again; do not change the memory's Agent, which would
-  change every chat in it. A chat with no `data.agentId`, or a null one, is a legacy
+  chat's stored `data.agentId` to that value and preview again. No split-specific tool
+  exists for this and none is needed: the ordinary node-data merge writes it (GraphQL
+  `updateNodeData`, MCP `amalit_update_node_data`), by someone with write access to the
+  memory, under the usual write gate; an encrypted memory must be unlocked with its key
+  for the write. Do not change the memory's Agent instead: that would change every
+  chat in it. A chat with no `data.agentId`, or a null one, is a legacy
   chat and takes the stamp. This is the same shape as `CHAT_PERSISTED_APP_CONFLICT` for
   a differing persisted App. The chat's counter row (`chat_root_counters.agent_id`) is
   not judged here: it keeps an Agent it already recorded. How many production groups
