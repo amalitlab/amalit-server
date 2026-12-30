@@ -10,7 +10,7 @@
  *   people too, so a newcomer is not handed the whole history as unread).
  */
 import { GraphQLError } from 'graphql';
-import type { ChannelMember, ChannelNotify, Prisma } from '../../../generated/prisma/index.js';
+import type { ChannelMember, ChannelNotify, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { isClient, type DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
@@ -140,13 +140,41 @@ async function createMember(
   return db.channelMember.findUniqueOrThrow({ where: participantWhere(head.channelId, who) });
 }
 
-/** End a membership, keeping the row (and its read mark). False when there was no active row to end. */
-export async function endChannelMember(db: DbClient, memberId: string, removedBy: string | null): Promise<boolean> {
-  const { count } = await db.channelMember.updateMany({
-    where: { id: memberId, removedAt: null },
-    data: { removedAt: new Date(), removedBy },
+/**
+ * #9473 item 2: a membership write stamps the caller's id (`added_by`, `removed_by`, `paused_by`) on a row. Erasure holds the
+ * caller's `users` row FOR UPDATE and rewrites every such stamp to the marker, so a write that lands after that sweep would keep an
+ * erased id. The write therefore takes the caller's row FOR SHARE first, in its own transaction: it either waits for the
+ * erasure (and then finds the row gone, and refuses) or it commits first and the sweep sees its stamp.
+ *
+ * `alsoKeyShare` is a second person the write names (an add's member): that row is taken FOR KEY SHARE, as #9414 did. The
+ * two rows are locked in id order, so no two writers wait on each other across the pair; a person who is both takes one
+ * FOR SHARE. Lock order against the other holders: after the host's structure key and before the memory row (an add), and before the
+ * `channel_members` row (an update), as erasure and a transfer take the `users` row before either.
+ */
+export async function lockMembershipWriters(tx: Prisma.TransactionClient, callerId: string, alsoKeyShare?: string | null): Promise<void> {
+  const other = alsoKeyShare && alsoKeyShare !== callerId ? alsoKeyShare : null;
+  const ids = [callerId, ...(other ? [other] : [])].sort();
+  for (const id of ids) {
+    const rows = id === callerId
+      ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${id} AND deleted_at IS NULL FOR SHARE`
+      : await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${id} AND deleted_at IS NULL FOR KEY SHARE`;
+    if (rows.length === 0) {
+      if (id === callerId) throw new GraphQLError('Not authenticated.', { extensions: { code: 'UNAUTHENTICATED' } });
+      throw new GraphQLError('No match for userRef.', { extensions: { code: 'USER_NOT_FOUND' } });
+    }
+  }
+}
+
+/** End a membership, keeping the row (and its read mark). False when there was no active row to end. A person's stamp is written under the caller's `users` lock (#9473). */
+export async function endChannelMember(db: PrismaClient, memberId: string, removedBy: string | null): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    if (removedBy) await lockMembershipWriters(tx, removedBy);
+    const { count } = await tx.channelMember.updateMany({
+      where: { id: memberId, removedAt: null },
+      data: { removedAt: new Date(), removedBy },
+    });
+    return count === 1;
   });
-  return count === 1;
 }
 
 /**
