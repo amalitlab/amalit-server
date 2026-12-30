@@ -2927,6 +2927,8 @@ function closedPastItems(text: string): boolean {
 /** {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. */
 function closeOnce(text: string): string | null {
   if (closedPastItems(text)) return text;
+  // #9524: this pass's own output (a fence that stands after an ended item, closed) is left as it is by a second pass.
+  if (closeFenceAfterEndedItem(text, fenceHides, true) === SETTLED) return text;
   const main = tryCloseFenceAtEnd(text, true);
   const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
   return closePastItemFence(text, closed) ?? closed;
@@ -2999,6 +3001,119 @@ function warnNoCloser(): void {
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
 }
 
+/** #9524 — a line that ends the list item above it in CommonMark: a quote, an ATX heading, a thematic break, or the start of a type 6 HTML block. */
+const ITEM_ENDING_LINE = new RegExp(`^ {0,3}(?:>|#{1,6}(?:[ \\t]|$)|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`, 'i');
+
+/** #9524: how many lines above a fence line {@link fenceStandsOutsideItem} reads; past it the fence is not judged outside an item, so the body stays as it is (the walk stays linear in the body). */
+const ITEM_SCAN_LINES = 200;
+
+/**
+ * #9524 — whether the fence line at `k` (indented two or three columns) stands outside the list item above it: the nearest marker line above it
+ * (no other marker between them) belongs to an item that a line between them ended ({@link ITEM_ENDING_LINE}, a break), or whose content
+ * column the fence's indent falls short of. No marker above it: the fence is no item's.
+ */
+function fenceStandsOutsideItem(lines: string[], k: number): boolean {
+  // An HTML block (types 1 to 6, or a lone tag of type 7 that follows no paragraph text) that a line of this run starts runs to a blank line, or to its
+  // end marker: a fence line in it is its text, whatever marker lines stand between.
+  for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
+    const l = lines[j]!;
+    if (HTML_BLOCK_START_LINE.test(l)) return false;
+    if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)))) return false;
+  }
+  let endIndent = Infinity; // the least indent of a line above that ends an item: it ends the item only where it stands left of its content
+  for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) {
+    const l = lines[j]!;
+    if (SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l)) { endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0])); continue; }
+    const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(l);
+    if (marker && LIST_MARKER_LINE.test(l)) {
+      if (marker[1]!.length > 0) return false; // a nested item: an enclosing item may still hold the fence
+      const markerEnd = marker[1]!.length + marker[2]!.length;
+      const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
+      const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+      return endIndent < content || columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) < content;
+    }
+    if (ITEM_ENDING_LINE.test(l)) endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0]));
+  }
+  return false;
+}
+
+/**
+ * #9524 — whether the fence line at `k` is a line of the list item whose marker line is the nearest one above it (no line between them that ends an item or starts an HTML block), indented to that item's content column, with `to` the first line after the item.
+ */
+function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boolean {
+  let j = k - 1;
+  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) {
+    if (ITEM_ENDING_LINE.test(lines[j]!) || SOLID_BREAK_LINE.test(lines[j]!) || SPACED_BREAK_LINE.test(lines[j]!) || HTML_BLOCK_START_LINE.test(lines[j]!)) return false;
+    j -= 1;
+  }
+  if (j < 0) return false;
+  const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!)!;
+  const markerEnd = marker[1]!.length + marker[2]!.length;
+  const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
+  const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+  // The opener's own marker line is this one: no marker line stands between the fence and the opener.
+  for (let m = k + 1; m < to; m += 1) if (LIST_MARKER_LINE.test(lines[m]!)) return false;
+  return marker[1]!.length === 0 && columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) >= content && k < to;
+}
+
+/** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
+const SETTLED = '\u0000settled';
+
+/**
+ * #9524 (cor:spc:030:02 (b)) — a fence indented two or three columns that stands at the top level because a list item ended above it (a quote line,
+ * a type 6 HTML block, a heading or a rule, or a line under the item's content column) is no fence of that item, though {@link lastFenceInContainer}
+ * answers "in a container" for it (an indented fence under an earlier marker line) and {@link topFenceOpenPastItems} does not model the line that ended
+ * the item. Asked only where the body would be left as it is (a null from that walk), so no body that gets a closer today gets another one.
+ * The first such fence line is the opener; from there the tail may hold only fence runs, blank lines and plain text (every other line leaves the
+ * body as it is), and the closer is a bare run of the fence that is open at the end. It is taken only where both walks then find the next anchor
+ * live, with an item's continuation-line fences placed in the item ({@link itemContinuationFences}, #7593).
+ */
+function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: ReaderModel) => boolean, settledOnly = false): string {
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+  const first = lines.findIndex((l, k) => /^ {2,3}(?:`{3,}|~{3,})/.test(l) && fenceStandsOutsideItem(lines, k));
+  if (first === -1) return text;
+  // What stands above the opener may be one thing: a fence line the item held on a continuation line (indented to its content column), opened and
+  // never closed. Any other fence line above it (a closed fence, a fence outside the item, several) makes the pairing of the runs below a question
+  // this walk does not answer: the body stays as it is.
+  const above = lines.slice(0, first).map((l, k) => (FENCE_LINE_HEAD.test(l) ? k : -1)).filter((k) => k !== -1);
+  if (above.length > 1) return text;
+  if (above.length === 1 && !fenceHeldByItemBelowMarker(lines, above[0]!, first)) return text;
+  let open: { ch: string; len: number } | null = null;
+  for (let k = first; k < lines.length; k += 1) {
+    const l = lines[k]!;
+    if (open !== null) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(l);
+      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) open = null;
+      continue;
+    }
+    if (l.trim() === '' || PLAIN_TEXT_LINE.test(l)) continue;
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (!fence || (fence[1]![0] === '`' && fence[2]!.includes('`'))) return text;
+    open = { ch: fence[1]![0]!, len: fence[1]!.length };
+  }
+  if (settledOnly) {
+    // The text's fences are all closed: it is this pass's own output (or a body that ends with its closer). A second pass leaves it as it is when
+    // the readers keep the next anchor with the item's fences placed as the item holds them.
+    if (open !== null) return text;
+    itemContinuationFences = true;
+    try {
+      return !hidden(text, 'commonmark') && !hidden(text, 'marked') ? SETTLED : text;
+    } finally {
+      itemContinuationFences = false;
+    }
+  }
+  if (open === null) return text;
+  const t = `${text}${text.endsWith('\n') ? '' : '\n'}${open.ch.repeat(open.len)}`;
+  // The walk places an item's continuation-line fence at the top level unless told otherwise ({@link itemContinuationFences}, #7593): the item
+  // that ended above the fence may have held a fence of its own on a continuation line, so the closer is judged with those placed in the item.
+  itemContinuationFences = true;
+  try {
+    return !hidden(t, 'commonmark') && !hidden(t, 'marked') ? t : text;
+  } finally {
+    itemContinuationFences = false;
+  }
+}
+
 /** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
 function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   closeScans = 0;
@@ -3026,7 +3141,7 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
     const run = legacy ? null : topFenceOpenPastItems(text);
-    if (run === null) return text;
+    if (run === null) return legacy ? text : closeFenceAfterEndedItem(text, hidden);
     // Taken only where both walks then find the anchor live: marked can still hold a fence open here, and half a rescue is none.
     const t = `${text}${sep(run)}${run}`;
     if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
