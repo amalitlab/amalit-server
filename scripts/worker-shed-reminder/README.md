@@ -70,8 +70,17 @@ Any failure is silence with exit 0.
     is not detected; that misses a reminder, never adds one. The receipt is looked for in the whole result of the call, so
     a refused finish followed in the same command by something that prints a receipt line still counts: it can cause one
     extra reminder, nothing more.
+  - **A finish whose output the worker cuts or reshapes shows no receipt, so no reminder fires** (#9636): `amalit team task finish …
+    2>&1 | tail -1` keeps only the last line, `--json` prints no receipt line, `> file` hides it. Only a result that still holds
+    the CLI's own receipt line counts. That misses a reminder, never adds one; run the finish plainly, or with `| head -1`
+    (the receipt is the first line), and the reminder can fire.
   - **MCP:** a `tool_use` named `mcp__<server>__amalit_task_finish` or `…_cancel` (or their names before the #4534 rename) whose
     `tool_result` is not an error.
+  - **A finish further back than the last window** (#9636, with the lookback of #9477): when the last 256 KiB hold no assistant
+    usage line, the hook reads earlier windows, and a finish in the turn that lies further back than that last window is seen
+    and can fire. The stored hash keeps it to one reminder, however many Stops follow. A Stop the hook skips (an unknown
+    model, a stale or bad usage line, no transcript yet) judges nothing and stores nothing, so its finish is not consumed; it is
+    lost only once a new prompt starts a later turn.
   - **Once per finish:** the state keeps a hash (the script's `sha8`) of the last successful finish's tool-use id, never the
     id; a Stop that sees the same finish again does not fire. Several finishes in one turn remind once and store the last.
   - The hook reads the tool name, command, result status and receipt only to decide; it emits, logs and stores none of them.
@@ -99,6 +108,11 @@ Any failure is silence with exit 0.
   answer `no-transcript-yet` there; a wrong-config hint is `realpath-root` or `outside-root`); `realpath-file` is any resolve failure other than a missing file in a resolvable directory. The path
   rules themselves are unchanged. A wrong config directory is fixed in the hook's environment at installation, never by taking the
   root from the transcript path.
+  `skip: error` is the catch-all for an unexpected failure anywhere in the run. The skip log's format changed in #9474 (the `event=` suffix; `bad-transcript-path` split into
+  the sub-reasons above); nothing outside this directory parses it (#9636: a search of this repository for `bad-transcript-path`,
+  `skip: ` followed by a reason, `skip: no-usage`, `reminder.log` and `hadron-worker-shed` finds them only in the files here;
+  `scripts/hostScriptsBinaryName7469.test.ts` and `src/shared/lib/renamedEnv.ts` name the script and its environment variable,
+  not the log text). Other repositories and Hadron memory nodes were not searched.
 - **Which model skipped** (#9476). `skip: unknown-model` carries `family=<f>`: `claude-<1 to 12 lowercase letters>` when the
   model matches `^claude-[a-z]{1,12}-[0-9]`, `gpt`, `kimi`, `gemini` or `glm` when the model is that name or starts with it and
   `-`, and `other` for everything else (a missing model included). This is the one place the log carries anything derived from
