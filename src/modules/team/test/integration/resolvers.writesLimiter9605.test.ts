@@ -29,6 +29,20 @@ async function spent(): Promise<number[]> {
 }
 const total = async () => (await spent()).reduce((a, b) => a + b, 0);
 
+/** The limiter's policy read fails as a store outage would (P1001): the one case the limiter serves instead of refusing. */
+function policyUnreadable() {
+  const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+  vi.spyOn(db, '$transaction').mockImplementation(((fn: unknown, opts: unknown) => {
+    if (typeof fn !== 'function') return real(fn, opts);
+    return real((tx: any) => (fn as (t: unknown) => unknown)(new Proxy(tx, { get(target, key) {
+      if (key === 'rateLimitManifest') return { ...target.rateLimitManifest, findUnique: () => Promise.reject(Object.assign(new Error('store unavailable'), { code: 'P1001' })) };
+      return Reflect.get(target, key);
+    } })), opts);
+  }) as never);
+}
+/** The WRITES class set to ENFORCING with the principal's budget at `limit` (a policy row change alone turns refusals on). */
+const enforce = (limit: number) => db.rateLimitPolicy.update({ where: { fieldClass: 'WRITES' }, data: { principalLimit: limit, enforcementMode: 'ENFORCING' } });
+
 beforeEach(async () => {
   await cleanDb(db);
   await assertRateReadiness(db); // seeds the policy rows and the manifest
@@ -60,15 +74,17 @@ describe('#9605 recordAppAction in the WRITES class', () => {
     expect(await total()).toBe(0);
   });
 
+  it.each([
+    ['a code that does not name the App', { code: 'app.other.design.approved' }, 'APP_ACTION_CODE_INVALID'],
+    ['a payload that is not an object', { payload: [] }, 'BAD_USER_INPUT'],
+    ['a payload over 4 KiB', { payload: { x: 'x'.repeat(4089) } }, 'BAD_USER_INPUT'],
+  ])('a call refused for %s is not charged', async (_name, extra, code) => {
+    await expect(M.recordAppAction({}, { appRef: appId, code: 'app.team.design.approved', ...extra }, ctx())).rejects.toMatchObject({ extensions: { code } });
+    expect(await total()).toBe(0);
+  });
+
   it('an unreadable policy serves the write and counts nothing', async () => {
-    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
-    vi.spyOn(db, '$transaction').mockImplementation(((fn: unknown, opts: unknown) => {
-      if (typeof fn !== 'function') return real(fn, opts);
-      return real((tx: any) => (fn as (t: unknown) => unknown)(new Proxy(tx, { get(target, key) {
-        if (key === 'rateLimitManifest') return { ...target.rateLimitManifest, findUnique: () => Promise.reject(Object.assign(new Error('store unavailable'), { code: 'P1001' })) };
-        return Reflect.get(target, key);
-      } })), opts);
-    }) as never);
+    policyUnreadable();
     await expect(record()).resolves.toMatchObject({ eventId: expect.any(String) });
     vi.restoreAllMocks();
     expect(await total()).toBe(0);
@@ -121,23 +137,54 @@ describe('#9605 root tasks in the WRITES class', () => {
   });
 
   it('a call refused before its write is not charged', async () => {
-    await expect(single({}, ctx(outsiderId))).rejects.toBeDefined();
-    await expect(batch([item(), item()], ctx(outsiderId))).rejects.toBeDefined();
+    await expect(single({}, ctx(outsiderId))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+    await expect(batch([item(), item()], ctx(outsiderId))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
     expect(await total()).toBe(0);
   });
 
+  it('a refusal raised inside the write transaction has been charged (admission comes before the write)', async () => {
+    await expect(batch([item(), item({}), item({})].map((i, n) => (n === 1 ? { ...i, blockedByPositions: [2] } : i)))).rejects.toMatchObject({ extensions: { code: 'TASK_BLOCKER_CYCLE' } });
+    expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(0);
+    expect(await total()).toBe(3);
+  });
+
   it('an unreadable policy serves both task creators', async () => {
-    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
-    vi.spyOn(db, '$transaction').mockImplementation(((fn: unknown, opts: unknown) => {
-      if (typeof fn !== 'function') return real(fn, opts);
-      return real((tx: any) => (fn as (t: unknown) => unknown)(new Proxy(tx, { get(target, key) {
-        if (key === 'rateLimitManifest') return { ...target.rateLimitManifest, findUnique: () => Promise.reject(Object.assign(new Error('store unavailable'), { code: 'P1001' })) };
-        return Reflect.get(target, key);
-      } })), opts);
-    }) as never);
+    policyUnreadable();
     await expect(single()).resolves.toMatchObject({ title: 'Single' });
     await expect(batch([item(), item()])).resolves.toHaveLength(2);
     vi.restoreAllMocks();
     expect(await total()).toBe(0);
+  });
+});
+
+describe('#9605 ENFORCING (not set by this change; a policy row change alone turns it on)', () => {
+  it('recordAppAction past the budget is refused RATE_LIMITED and writes no event', async () => {
+    await enforce(1);
+    await record();
+    await expect(record()).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'WRITES' } });
+    expect(await db.agentTeamEvent.count({ where: { appId, type: 'app.team.design.approved' } })).toBe(1);
+    expect(await spent()).toEqual([1]);
+  });
+
+  it('createAgentTask past the budget is refused and creates no task; a sub-task is still served', async () => {
+    const parent = await single({ title: 'Parent', assignee: { user: ownerId } });
+    await enforce(1);
+    await expect(single({ title: 'Second root' })).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
+    expect(await db.agentTask.count({ where: { appId, title: 'Second root' } })).toBe(0);
+    await expect(single({ title: 'Child', parentTaskRef: parent.id })).resolves.toMatchObject({ title: 'Child' });
+  });
+
+  it('a batch of root tasks past the budget is refused whole and creates nothing', async () => {
+    await single();
+    await enforce(1);
+    await expect(batch([item(), item(), item()])).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
+    expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(1);
+  });
+
+  it('a batch that starts inside the budget is served whole and spends its full weight; the next call is refused', async () => {
+    await enforce(2);
+    await expect(batch([item(), item(), item(), item()])).resolves.toHaveLength(4);
+    expect(await spent()).toEqual([4]);
+    await expect(single()).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
   });
 });

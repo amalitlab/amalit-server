@@ -2018,11 +2018,14 @@ async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: 
  * the shared limiter in the WRITES class, keyed per principal (these are not the chat limits of cor:agt:020:14). `units` is
  * what the call spends: one for recordAppAction and for a root task, never charged for a sub-task. The mode is the class's
  * own: LOG_ONLY counts and never refuses, and an unreadable policy serves the write (the 2026-10-31 condition on #1793).
- * Called after the caller's own gate has passed, so a refused call is not charged; ENFORCING and the numbers are not set here.
+ * Called after the caller's own gate and its validation have passed (the App gate, the code and payload checks, the task
+ * preparation), so a call refused there is not charged. It is called BEFORE the write transaction, as the App secret writes admit
+ * before theirs: a refusal raised inside that transaction (a lock, a blocker, a position of a batch) has been charged, one unit
+ * for a call, one per root task for a batch. ENFORCING and the numbers are not set here.
  */
 async function admitTeamWrite(ctx: Context, units: number): Promise<void> {
   if (units < 1) return;
-  await admitOperationRate(ctx, ctx.db, 'WRITES', ctx.limiterIdentity ?? transportRateIdentity(ctx as never), units);
+  await admitOperationRate(ctx, ctx.db, 'WRITES', ctx.limiterIdentity ?? transportRateIdentity(ctx), units);
 }
 
 export const agentTaskMutations = {
@@ -2030,7 +2033,6 @@ export const agentTaskMutations = {
   recordAppAction: async (_: unknown, args: { appRef: string; code: string; taskRef?: string | null; payload?: unknown }, ctx: Context) => {
     const { app, actor } = await resolveParticipatedApp(ctx, args.appRef);
     requireWritable(ctx, app);
-    await admitTeamWrite(ctx, 1); // #9605: WRITES, once the App gate has passed
     requireAppActionCode(app.urn, args.code);
     const payload = args.payload === undefined ? {} : args.payload;
     if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) throw badInput('payload must be a JSON object of at most 4096 bytes.');
@@ -2045,6 +2047,7 @@ export const agentTaskMutations = {
     if (Buffer.byteLength(serialized, 'utf8') > 4096) throw badInput('payload must be a JSON object of at most 4096 bytes.');
     const value = JSON.parse(serialized) as Prisma.InputJsonObject;
     assertNoReservedJsonKey({ payload: value }); // #5733: after the App gate, before the event is written
+    await admitTeamWrite(ctx, 1); // #9605: WRITES, once the App gate and the call's own validation have passed, before the write
     const eventId = await inTaskWriteTx(ctx, app, actor, () => appNotFound(args.appRef), async (tx, txCtx, fresh) => {
       requireAppActionCode(fresh.urn, args.code);
       let taskId: string | null = null;
