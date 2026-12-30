@@ -37,7 +37,10 @@ function recordedName(name: string): string {
   // The record is stored in the message (jsonb), which holds no NUL and no lone surrogate: either would fail the message
   // itself (BLIND P2 on #9482 at 8fdd9299). Each becomes U+FFFD.
   const clean = name.replace(/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
-  return clean.length > 128 ? `${clean.slice(0, 127)}…` : clean;
+  // Cut by code point, never inside a surrogate pair (BLIND P2 on #9482 at ffbf54c4: a cut at 127 UTF-16 units split an
+  // emoji and left the lone surrogate the cleaning had just removed).
+  const points = Array.from(clean);
+  return points.length > 128 ? `${points.slice(0, 127).join('')}…` : clean;
 }
 
 /**

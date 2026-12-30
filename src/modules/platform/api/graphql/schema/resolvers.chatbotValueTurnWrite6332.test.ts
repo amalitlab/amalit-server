@@ -651,6 +651,16 @@ describe('#6332 A2 the BLIND fixes on #9482 (bf7f28aa)', () => {
     expect((await rows()).map(r => r.key)).toEqual(['industry']);
   });
 
+  it('a long field name is cut by code point: an emoji at the cut stays whole, and the message still commits', async () => {
+    const chat = await start(ana.id);
+    const long = `channel.${'a'.repeat(118)}${'\u{1F600}'.repeat(20)}`;
+    const out = await turn(ana.id, chat.chatId, { [long]: 1 });
+    const [recorded] = out.unsavedValues.map(u => u.field);
+    expect(recorded).toBe(`channel.${'a'.repeat(118)}\u{1F600}…`);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(recorded)).toBe(false);
+    expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
+  });
+
   it('F5: the record lists at most 100 names and says how many more were left out', async () => {
     const chat = await start(ana.id);
     const data = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`channel.undeclared${i}`, i]));
