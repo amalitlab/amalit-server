@@ -12,10 +12,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { code, ctx, setUpResetFixture, type ResetFixture } from '../../../test/contextResetFixture.js';
+import { MIN, code, ctx, setUpResetFixture, type ResetFixture } from '../../../test/contextResetFixture.js';
 import { agentTeamHostMutations } from './resolvers.agentTeamHost.js';
 import { lockStopFence } from '../../../lib/stopSignals/state.js';
 import { testContext } from '../../../../core/test/testContext.js';
+import { sweepLostHosts } from '../../../lib/agentTasks/hosts.js';
+import type { Context } from '../../../../../shared/types/context.js';
 
 const H = agentTeamHostMutations as any;
 let f: ResetFixture;
@@ -108,15 +110,15 @@ describe('#9407 who may turn it on: whoever manages the App, in its own right (h
     await db.appMember.create({ data: { appId: f.app.id, userId: member.id, role: 'member' } });
     await refused(ctx(member.id));
   });
-  it('the manager of ANOTHER App is refused, and the other App is not told this one exists', async () => {
+  it('the manager of ANOTHER App is refused with APP_NOT_FOUND: the other App is not told this one exists', async () => {
     const other = await db.organization.create({ data: { name: 'Other', urn: `other9407-${generateId()}.example` }, select: { id: true } });
     const boss = await db.user.create({ data: { githubId: 9_407_002 + Math.floor(Math.random() * 1e6), githubUsername: `o9407-${generateId()}`, roles: ['READER'] }, select: { id: true } });
     await db.orgMember.create({ data: { organizationId: other.id, userId: boss.id, role: 'ADMIN' } });
     const code1 = await code(set({ enabled: true }, ctx(boss.id)));
-    expect(['AGENT_TEAM_HOST_NOT_PERMITTED', 'APP_NOT_FOUND']).toContain(code1);
+    expect(code1).toBe('APP_NOT_FOUND');
     expect((await stored()).resetContextEnabled).toBe(false);
   });
-  it('a platform ADMIN with no right on a USER-owned App is refused (host-command is not one of the acts the role gives there)', async () => {
+  it('a platform ADMIN with no membership of a USER-owned App is refused with APP_NOT_FOUND (the role gives no sight of it)', async () => {
     const owner = await db.user.create({ data: { githubId: 9_407_003 + Math.floor(Math.random() * 1e6), githubUsername: `u9407-${generateId()}`, roles: ['READER'] }, select: { id: true } });
     const admin = await db.user.create({ data: { githubId: 9_407_004 + Math.floor(Math.random() * 1e6), githubUsername: `a9407-${generateId()}`, roles: ['ADMIN'] }, select: { id: true } });
     const personal = await db.app.create({ data: { ownerUserId: owner.id, name: 'Mine', urn: `hrn:app:${generateId()}:mine` }, select: { id: true } });
@@ -124,11 +126,47 @@ describe('#9407 who may turn it on: whoever manages the App, in its own right (h
     await db.hostRegistration.create({ data: { id: generateId(), appId: personal.id, hostId: 'orca1', label: 'Mac', pollIntervalSeconds: 600, refreshedAt: new Date() } });
     const c = testContext(db, { userId: admin.id, roles: ['ADMIN'] });
     // Not a participant of a person's own App, the role gives no sight of it: APP_NOT_FOUND, never a hint it exists.
-    expect(['AGENT_TEAM_HOST_NOT_PERMITTED', 'APP_NOT_FOUND']).toContain(await code(H.setHostResetContext({}, { input: { appRef: personal.id, hostId: 'orca1', enabled: true } }, c)));
+    expect(await code(H.setHostResetContext({}, { input: { appRef: personal.id, hostId: 'orca1', enabled: true } }, c))).toBe('APP_NOT_FOUND');
     expect((await db.hostRegistration.findFirstOrThrow({ where: { appId: personal.id } })).resetContextEnabled).toBe(false);
   });
   it('the App\'s own manager is admitted (the control)', async () => {
     expect(await set({ enabled: true })).toEqual({ hostId: 'orca1', enabled: true });
+  });
+  it('a platform ADMIN with no membership on an ORGANIZATION\'s App is admitted (the role gives host-command there)', async () => {
+    const admin = await db.user.create({ data: { githubId: 9_407_005 + Math.floor(Math.random() * 1e6), githubUsername: `p9407-${generateId()}`, roles: ['ADMIN'] }, select: { id: true } });
+    const c = testContext(db, { userId: admin.id, roles: ['ADMIN'] });
+    expect(await set({ enabled: true }, c)).toEqual({ hostId: 'orca1', enabled: true });
+    expect((await stored()).resetContextEnabled).toBe(true);
+  });
+  it('a platform ADMIN who IS a member of a USER-owned App is refused: the act is host-command, which the role does not give there (host-remove, which it does, would admit them)', async () => {
+    const owner = await db.user.create({ data: { githubId: 9_407_006 + Math.floor(Math.random() * 1e6), githubUsername: `w9407-${generateId()}`, roles: ['READER'] }, select: { id: true } });
+    const admin = await db.user.create({ data: { githubId: 9_407_007 + Math.floor(Math.random() * 1e6), githubUsername: `x9407-${generateId()}`, roles: ['ADMIN'] }, select: { id: true } });
+    const personal = await db.app.create({ data: { ownerUserId: owner.id, name: 'Mine2', urn: `hrn:app:${generateId()}:mine2` }, select: { id: true } });
+    await db.appMember.create({ data: { appId: personal.id, userId: admin.id, role: 'member' } });
+    await db.agentTeamHost.create({ data: { id: generateId(), appId: personal.id, hostId: 'orca1', label: 'Mac' } });
+    await db.hostRegistration.create({ data: { id: generateId(), appId: personal.id, hostId: 'orca1', label: 'Mac', pollIntervalSeconds: 600, refreshedAt: new Date() } });
+    const c = testContext(db, { userId: admin.id, roles: ['ADMIN'] });
+    expect(await code(H.setHostResetContext({}, { input: { appRef: personal.id, hostId: 'orca1', enabled: true } }, c))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    expect((await db.hostRegistration.findFirstOrThrow({ where: { appId: personal.id } })).resetContextEnabled).toBe(false);
+  });
+  describe('a held worker, on an instruction, acts on its holder\'s right', () => {
+    const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-9509' };
+    const asHeldWorker = (instruction: unknown) => {
+      const c: Context = testContext(db, { userId: f.holder.id, roles: ['READER'], sessionId: f.session.id });
+      return f.asWorker(f.kit, () => H.setHostResetContext({}, { input: { appRef: f.app.id, hostId: 'orca1', enabled: true }, instruction }, c));
+    };
+    it('a holder who does not manage the App: the worker is refused, with or without the instruction, and nothing is written', async () => {
+      expect(await code(asHeldWorker(live))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+      expect(await code(asHeldWorker(undefined))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+      expect((await stored()).resetContextEnabled).toBe(false);
+      expect(await updatedEvents()).toEqual([]);
+    });
+    it('a holder who manages the App: the worker is admitted on an instruction, and refused without one', async () => {
+      await db.orgMember.create({ data: { organizationId: f.orgId, userId: f.holder.id, role: 'ADMIN' } });
+      expect(await code(asHeldWorker(undefined))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+      expect(await asHeldWorker(live)).toEqual({ hostId: 'orca1', enabled: true });
+      expect((await stored()).resetContextEnabled).toBe(true);
+    });
   });
 });
 
@@ -174,6 +212,8 @@ describe('#9407 the write is one statement: parallel changes leave a consistent 
     await registeredOff();
     await Promise.allSettled(Array.from({ length: 12 }, (_, i) => set({ enabled: i % 2 === 0 })));
     const events = await updatedEvents();
+    // Not vacuous: an all-failed run would leave no events and pass the chain below with nothing in it.
+    expect(events.length).toBeGreaterThan(0);
     const changes = events.map((e) => e.changes.resetContextEnabled as { old: boolean; new: boolean });
     changes.forEach((c, i) => expect(c.old).toBe(i === 0 ? false : changes[i - 1]!.new));
     expect((await stored()).resetContextEnabled).toBe(changes.length ? changes[changes.length - 1]!.new : false);
@@ -204,6 +244,36 @@ describe('#9407 "off" is ordered with the issue decision: the App\'s stop fence 
   });
 });
 
+describe('#9407 the registration row is read under its own lock, so the event\'s old value is the one the write replaced', () => {
+  // The stop fence is not held here (the other writer takes only the row), so this pins the row lock alone: the CTE's
+  // `FOR UPDATE` makes the read of `was` wait for a writer that has not committed, and see what it committed. Without it
+  // the read keeps the value from before the wait, the change reports "no change" and appends no event for a real one.
+  it('a change that waits on another writer of the row records the value that writer left as its old value', async () => {
+    expect((await stored()).resetContextEnabled).toBe(true);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let holding!: () => void;
+    const holdingP = new Promise<void>((r) => { holding = r; });
+    const writer = db.$transaction(async (tx) => {
+      await tx.hostRegistration.updateMany({ where: { appId: f.app.id, hostId: 'orca1' }, data: { resetContextEnabled: false } });
+      holding();
+      await held;
+    }, { timeout: 30_000 });
+    await holdingP;
+    let settled = false;
+    const change = set({ enabled: true }).then((r: unknown) => { settled = true; return r; });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(settled).toBe(false);
+    release();
+    await writer;
+    expect(await change).toEqual({ hostId: 'orca1', enabled: true });
+    expect((await stored()).resetContextEnabled).toBe(true);
+    expect(await updatedEvents()).toEqual([
+      { actorUserId: f.manager.id, hostId: 'orca1', changes: { resetContextEnabled: { old: false, new: true } } },
+    ]);
+  });
+});
+
 describe('#9407 (Victor\'s FIT) removed and joined again starts OFF; a host that only lapsed keeps its setting', () => {
   it('removing the host clears the opt-in, so a machine that joins under the same id is never issued a reset nobody turned on for it', async () => {
     expect((await stored()).resetContextEnabled).toBe(true);
@@ -213,7 +283,12 @@ describe('#9407 (Victor\'s FIT) removed and joined again starts OFF; a host that
     expect((await stored()).resetContextEnabled).toBe(false);
   });
   it('a host that only lapsed (lost, not removed) keeps its opt-in', async () => {
-    await db.hostRegistration.updateMany({ where: { hostId: 'orca1' }, data: { lostAt: new Date() } });
-    expect((await stored()).resetContextEnabled).toBe(true);
+    // The production path: the sweep's own `recordHostLost` stamps `lostAt` (a registration unseen for a day has lapsed), so a
+    // future clear of the opt-in in that path turns this red; a hand-written `updateMany` on `lostAt` could not.
+    await db.hostRegistration.updateMany({ where: { hostId: 'orca1' }, data: { refreshedAt: new Date(Date.now() - 24 * 60 * MIN) } });
+    expect(await sweepLostHosts(db, new Date())).toBe(1);
+    const row = await db.hostRegistration.findFirstOrThrow({ where: { hostId: 'orca1' }, select: { lostAt: true, resetContextEnabled: true } });
+    expect(row.lostAt).not.toBeNull();
+    expect(row.resetContextEnabled).toBe(true);
   });
 });
