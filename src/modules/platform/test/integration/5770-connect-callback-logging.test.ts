@@ -30,19 +30,22 @@ vi.mock('../../lib/emailClient.js', async (importOriginal) => ({
   subscribeToolFolder: vi.fn(async () => ({})),
 }));
 
-/** The re-check arm's role read fails ONCE when armed (an operational fault, not a refusal); otherwise the real one. */
+/**
+ * The re-check arm's role read fails ONCE when armed (an operational fault, not a refusal); otherwise the real one. Since
+ * amalit-server#9623 the callback reads the roles with the suspension flag (`getCurrentPrincipal`), so that is the read failed.
+ */
 const recheck = vi.hoisted(() => ({ failNext: false }));
 vi.mock('../../../auth/middleware/auth.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../auth/middleware/auth.js')>();
   return {
     ...actual,
-    getCurrentUserRoles: (async (...args: Parameters<typeof actual.getCurrentUserRoles>) => {
+    getCurrentPrincipal: (async (...args: Parameters<typeof actual.getCurrentPrincipal>) => {
       if (recheck.failNext) {
         recheck.failNext = false;
         throw new Error('RECHECK-DB-DOWN connection to 10.0.0.9:5432 refused');
       }
-      return actual.getCurrentUserRoles(...args);
-    }) as typeof actual.getCurrentUserRoles,
+      return actual.getCurrentPrincipal(...args);
+    }) as typeof actual.getCurrentPrincipal,
   };
 });
 
