@@ -10,7 +10,7 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { chatbotValueTurnPlace, type ChatbotValueTurn } from './access.js';
 import { Prisma as PrismaRuntime } from '../../../../generated/prisma/index.js';
 import { CHATBOT_VALUE_LIMITS, readFieldAnswer, valueBytes, isItemKey, UNSAVED_REASONS, type TurnField, type UnsavedReason, type UnsavedValue } from './fields.js';
-import { LogValueShapeError } from './logValue.js';
+import { LogValueMalformed } from './logValue.js';
 import {
   chatbotValueLockNames, lockChatbotValueNames, saveChatbotValueInTurn, type ChatbotValueSealing, type ChatbotValueTurnWrite,
 } from './store.js';
@@ -34,7 +34,10 @@ export interface TurnSaveInput {
 
 /** A field name as the record shows it. The model chose it, so it is bounded; it is never the value. */
 function recordedName(name: string): string {
-  return name.length > 128 ? `${name.slice(0, 127)}…` : name;
+  // The record is stored in the message (jsonb), which holds no NUL and no lone surrogate: either would fail the message
+  // itself (BLIND P2 on #9482 at 8fdd9299). Each becomes U+FFFD.
+  const clean = name.replace(/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  return clean.length > 128 ? `${clean.slice(0, 127)}…` : clean;
 }
 
 /**
@@ -54,7 +57,7 @@ const isUnsavedReason = (reason: string): reason is UnsavedReason => (UNSAVED_RE
 const REFUSED_SQLSTATE = /^(22|23|40)/;
 
 function storeRefusalCode(e: unknown): string | null {
-  if (e instanceof LogValueShapeError) return 'LOG_SHAPE';
+  if (e instanceof LogValueMalformed) return 'LOG_SHAPE';
   if (e instanceof PrismaRuntime.PrismaClientKnownRequestError) {
     if (['P2002', 'P2003', 'P2004', 'P2034'].includes(e.code)) return e.code;
     const pg = (e.meta as { code?: unknown } | undefined)?.code;
@@ -75,6 +78,13 @@ export function holdsNul(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(holdsNul);
   if (value !== null && typeof value === 'object') return Object.entries(value).some(([k, v]) => k.includes('\u0000') || holdsNul(v));
   return false;
+}
+
+/** A lock the database would not grant in time (55P03), read like {@link storeRefusalCode}. */
+function lockRefusalCode(e: unknown): string | null {
+  const text = e instanceof Error ? e.message : '';
+  const pg = (e as { meta?: { code?: unknown } })?.meta?.code ?? /PostgresError \{ code: "([0-9A-Z]{5})"/.exec(text)?.[1];
+  return pg === '55P03' ? pg : null;
 }
 
 export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSaveInput): Promise<{ saved: number; unsaved: UnsavedValue[] }> {
@@ -140,7 +150,24 @@ export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSa
     });
   }
 
-  await lockChatbotValueNames(tx, writes.flatMap(w => chatbotValueLockNames(w.write)));
+  // The locks in their own savepoint too (BLIND P2 on #9482 at 8fdd9299): a deadlock or lock timeout while taking them is
+  // undone alone, every planned value is reported NOT_STORED, and the message still commits.
+  await tx.$executeRaw`SAVEPOINT chatbot_value_locks`;
+  try {
+    await lockChatbotValueNames(tx, writes.flatMap(w => chatbotValueLockNames(w.write)));
+    await tx.$executeRaw`RELEASE SAVEPOINT chatbot_value_locks`;
+  } catch (e) {
+    const code = storeRefusalCode(e) ?? lockRefusalCode(e);
+    if (code === null) throw e;
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT chatbot_value_locks`;
+    await tx.$executeRaw`RELEASE SAVEPOINT chatbot_value_locks`;
+    console.warn(JSON.stringify({ event: 'chatbot_value.not_stored', code, at: 'locks' }));
+    for (const { name } of writes) {
+      if (unsaved.length < UNSAVED_RECORD_LIMIT) unsaved.push({ field: recordedName(name), reason: 'NOT_STORED' });
+      else left++;
+    }
+    writes.length = 0;
+  }
   for (const { name, write } of writes) {
     const refuse = (reason: UnsavedReason) => {
       if (unsaved.length < UNSAVED_RECORD_LIMIT) unsaved.push({ field: recordedName(name), reason });

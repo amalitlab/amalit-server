@@ -92,7 +92,7 @@ async function withRegisterOwnerWrite<T>(
 async function readAttendeeRegister(
   ctx: Context,
   { workerRef, agentRef, appRef }: { workerRef?: string | null; agentRef?: string | null; appRef?: string | null },
-  window?: { take: number; skip: number },
+  paging?: { take: number; skip: number },
 ): Promise<{ rows: ReturnType<typeof toGqlRegisterRows>; total: number }> {
     let attendee: RegisterAttendee | null = null;
     let appId: string | null = null;
@@ -130,7 +130,7 @@ async function readAttendeeRegister(
     if (!app) return { rows: [], total: 0 };
     const admitted = ctx.userId ? await isAppParticipant(ctx, app) : ctx.appId === app.id;
     if (!admitted) return { rows: [], total: 0 };
-    if (!window) {
+    if (!paging) {
       const view = await resolveRegister(ctx.db, { attendee, actor: ctx, accessActor: 'ATTENDEE' });
       const rows = view ? toGqlRegisterRows(view) : [];
       return { rows, total: rows.length };
@@ -138,7 +138,7 @@ async function readAttendeeRegister(
     // The page: the attendee's rows are collected once, counted, and only the page's rows are resolved (channel, standing, cursor).
     const collected = await collectRegisterRows(ctx.db, attendee, ctx.sessionId);
     if (!collected) return { rows: [], total: 0 };
-    const view = await resolveRegister(ctx.db, { attendee, actor: ctx, accessActor: 'ATTENDEE', rows: collected.rows.slice(window.skip, window.skip + window.take) });
+    const view = await resolveRegister(ctx.db, { attendee, actor: ctx, accessActor: 'ATTENDEE', rows: collected.rows.slice(paging.skip, paging.skip + paging.take) });
     return { rows: view ? toGqlRegisterRows(view) : [], total: collected.rows.length };
 }
 
@@ -167,9 +167,9 @@ export const registerQueries = {
     args: { workerRef?: string | null; agentRef?: string | null; appRef?: string | null; limit?: number | null; offset?: number | null },
     ctx: Context,
   ) => {
-    const window = pageArgs(args);
-    const { rows, total } = await readAttendeeRegister(ctx, args, window);
-    return pageEnvelope(rows, total, window.skip);
+    const paging = pageArgs(args);
+    const { rows, total } = await readAttendeeRegister(ctx, args, paging);
+    return pageEnvelope(rows, total, paging.skip);
   },
 
   registerEntries: async (

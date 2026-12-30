@@ -53,11 +53,13 @@ export interface TurnField extends FieldWords {
 const KEY = /^[A-Za-z0-9]([A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$/;
 
 /**
- * A field's key. `active-` starts only the platform's notes of an App or task list's item being talked about (`store.ts`,
- * `activeNoteOf`), so no field can spell one (BLIND delta N2 on #9482).
+ * A field's key. `active_` and `active-` start only the platform's notes of a list's item being talked about (`store.ts`,
+ * `activeNoteOf`), so no field can spell one, and a name never holds both a note and a list (one shape per name per account,
+ * the gate's condition on #6332 from #9545's ruling; BLIND delta N2 on #9482).
  */
 export function isValueKey(key: string): boolean {
-  return KEY.test(key) && key.toLowerCase() !== 'user' && !key.toLowerCase().startsWith('active-');
+  const lower = key.toLowerCase();
+  return KEY.test(key) && lower !== 'user' && !lower.startsWith('active_') && !lower.startsWith('active-');
 }
 
 export function isItemKey(key: string): boolean {
@@ -209,7 +211,7 @@ export function valueBytes(value: unknown): number {
 /** The chat value that holds a list's active item (`channel.active_<key>`), or null when that name would be too long. */
 export function activeItemKey(listKey: string): string | null {
   const key = `active_${listKey}`;
-  return isValueKey(key) ? key : null;
+  return KEY.test(key) ? key : null;
 }
 
 /**

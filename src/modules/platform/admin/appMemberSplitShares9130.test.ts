@@ -13,7 +13,6 @@ import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_
 // #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
 const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
-
 // #9130 row 8 (QAKP "creating", cor:cht:010:02): when an old memory is split, a share stays only on the memory of the
 // App that created the old one. Every other App's new memory starts unshared. A group with a share no longer refuses.
 let owner: string, ben: string, org: { id: string; urn: string }, agentId: string, source: string, a: string, b: string, chatRoot: string;

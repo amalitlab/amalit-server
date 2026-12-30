@@ -43,7 +43,7 @@ describe("core's part of the schema text", () => {
     expect(defined.length).toBeGreaterThan(0);
     const extensions = definitions.filter((d) => d.kind.endsWith('Extension')).map((d) => ('name' in d && d.name ? d.name.value : d.kind));
     expect(extensions.sort()).toEqual(['Mutation', 'Organization', 'Query']);
-    expect(extended('Organization').sort()).toEqual(['memories', 'subscriptions']);
+    expect(extended('Organization').sort()).toEqual(['memories', 'memoriesPage', 'subscriptions', 'subscriptionsPage']); // #9342: and their pages
   });
 
   it('reads the same in the whole schema, which adds to its types exactly the fields from above', () => {

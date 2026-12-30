@@ -571,6 +571,33 @@ describe('#6332 A2 the BLIND fixes on #9482 (bf7f28aa)', () => {
     }
   });
 
+  // The gate's condition on #6332 (from #9545's ruling): one shape per name per account, in the door.
+  it('one shape per name per account: a list under a name already saved single is refused, about the same person', async () => {
+    const chat = await start(ana.id);
+    const place = { appId, scope: 'APP' as const, taskId: null, channelId: null, memoryId: null, userId: ana.id, shared: true };
+    const base = { place, key: 'trip', chat: { channelId: chat.channelId, keptMemoryId: null }, writer: { agentId, workerId: null, userId: ana.id } };
+    expect(await db.$transaction(tx => saveChatbotValueInTurn(tx, { ...base, store: 'single', item: null, value: 'Paris' }, () => 'locked'))).toEqual({ saved: true });
+    expect(await db.$transaction(tx => saveChatbotValueInTurn(tx, { ...base, store: 'list', item: 'new', value: 'Rome' }, () => 'locked'))).toEqual({ refused: 'SHAPE_OR_SETTING_CONFLICT' });
+    expect(await db.$transaction(tx => saveChatbotValueInTurn(tx, { ...base, store: 'log', item: null, value: 'x' }, () => 'locked'))).toEqual({ refused: 'SHAPE_OR_SETTING_CONFLICT' });
+    expect((await rows()).map(r => [r.key, r.shape, r.userId])).toEqual([['trip', 'SINGLE', ana.id]]);
+  });
+
+  it('one shape per name: a field key starting with active_ is BAD_KEY, so no field shares a name with a list note', async () => {
+    await declare([{ field: 'channel.items', store: 'list' }, { field: 'channel.active_items', store: 'list' }]);
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { 'channel.items': { item: 'new', value: 'One' }, 'channel.active_items': { item: 'new', value: 'Two' } });
+    expect(reasons(out.unsavedValues)).toEqual({ 'channel.active_items': 'BAD_KEY' });
+    expect((await rows()).map(r => [r.key, r.shape])).toEqual([['active_items', 'SINGLE'], ['items', 'LIST_ITEM']]);
+  });
+
+  it('a field name with a NUL or a lone surrogate is recorded with U+FFFD, and the message still commits', async () => {
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { 'channel.a\u0000b': 1, 'channel.c\uD800d': 2, industry: 'rail' });
+    expect(out.unsavedValues.map(u => u.field).sort()).toEqual(['channel.a\uFFFDb', 'channel.c\uFFFDd']);
+    expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
+    expect((await rows()).map(r => r.key)).toEqual(['industry']);
+  });
+
   it('F5: the record lists at most 100 names and says how many more were left out', async () => {
     const chat = await start(ana.id);
     const data = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`channel.undeclared${i}`, i]));

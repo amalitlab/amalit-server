@@ -221,9 +221,9 @@ export async function saveChatbotValueInTurn(
     if (current.log.entries.length >= CHATBOT_VALUE_LIMITS.logEntries) return { refused: 'OVER_LIMIT' };
     const next = appendLogEntries(current.log, current.logNextSeq, [{ at, value: write.value }]);
     if (row) {
-      await tx.chatbotValue.update({ where: { id: rows[0].id }, data: { value: stored(next.log), logNextSeq: next.logNextSeq, ...columns } });
+      await tx.chatbotValue.update({ where: { id: rows[0].id }, data: { value: stored(next.value), logNextSeq: next.logNextSeq, ...columns } });
     } else {
-      await create(null, stored(next.log), next.logNextSeq);
+      await create(null, stored(next.value), next.logNextSeq);
     }
     return { saved: true };
   }
@@ -313,4 +313,105 @@ export function countChatbotValuesRemovedWith(
 export async function eraseChatbotValuesAboutPerson(tx: Prisma.TransactionClient, userId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { userId } });
   return { removed: count };
+}
+
+/**
+ * Raised when an account merge meets what it may not settle on its own, aborting the merge (nothing is half moved):
+ * `ENCRYPTED_LOG`, a log in one place that both accounts have where either side is encrypted; appending needs the memory's
+ * key, and plaintext is never appended into a sealed log (#6909 replaces this throw).
+ * The message names the case and a count only, never a key, a value or a row id.
+ */
+export class ChatbotValueMergeRefused extends Error {
+  constructor(readonly reason: 'ENCRYPTED_LOG', readonly count: number) {
+    super(`The account merge cannot settle ${count} chatbot value(s) saved under the same name in the same place for both accounts (${reason}); the merge is refused.`);
+    this.name = 'ChatbotValueMergeRefused';
+  }
+}
+
+type MergeRow = {
+  id: string; user_id: string; app_id: string; scope: string; task_id: string | null; channel_id: string | null;
+  memory_id: string | null; key: string; item_key: string | null; shape: string; shared: boolean | null;
+  value: unknown; is_encrypted: boolean; log_next_seq: number | null; updated_at: Date;
+};
+
+/** A name in one place: the place key without the person and the item. A list's items share it. */
+const nameOf = (r: MergeRow) => JSON.stringify([r.app_id, r.scope, r.task_id, r.channel_id, r.memory_id, r.key]);
+
+/**
+ * amalit-server#6332 Slice B (item 14, acceptance 16; hrn:node:hadronmemory.com:specs:cor:cht:010:02, "Cloning and merging";
+ * D-2026-12-08-011; the gate's rulings on #6332 of 2026-12-29, Xenophon's Q2 re-ruling after Victor's spec check): every value
+ * about `sourceUserId` becomes a value about `targetUserId`, inside the account merge's own transaction (platform's
+ * `usersMerged` handler). For a name both accounts have in one place, in the same shape:
+ * - a single value keeps the one written later, with the share setting it was written with; a tie keeps the survivor's;
+ * - a list keeps every item, an item with the same key keeps the newer (a tie keeps the survivor's);
+ * - a log: the source's entries are appended to the survivor's in their own order with new numbers (`logValue.ts`), each
+ *   keeping its `at`, so `.last` is the source's last entry;
+ * - a list or log that ends up mixing share settings becomes not shared as a whole: no value that was not shared is shared
+ *   after the merge;
+ * - nothing is cut past a limit (Q3: a merge is not a write; the next write is refused by the normal rule).
+ * Two shapes under one name (Holger's QAOV, answered A): the shape written last stays, judged by each side's latest write
+ * under that name (a tie keeps the survivor's); the other side's values under that name are deleted, and the merge reports
+ * only how many (`merge.chatbot_values_shape_settled`). A log that either account has encrypted in one place refuses the
+ * merge (#6909). The move is raw SQL so
+ * `updated_at` is not restamped: a move is not a write, and the later-write rule compares real write times. Afterwards no
+ * row names the merged account.
+ */
+export async function mergeChatbotValuesOfUsers(
+  tx: Prisma.TransactionClient,
+  sourceUserId: string,
+  targetUserId: string,
+): Promise<void> {
+  const rows = await tx.$queryRaw<MergeRow[]>`
+    SELECT id, user_id, app_id, scope::text AS scope, task_id, channel_id, memory_id, key, item_key, shape::text AS shape,
+           shared, value, is_encrypted, log_next_seq, updated_at
+      FROM chatbot_values WHERE user_id IN (${sourceUserId}, ${targetUserId})
+     ORDER BY id
+       FOR UPDATE`;
+  const survivorByName = new Map<string, MergeRow[]>();
+  for (const r of rows) if (r.user_id === targetUserId) survivorByName.set(nameOf(r), [...(survivorByName.get(nameOf(r)) ?? []), r]);
+  const sourceRows = rows.filter((r) => r.user_id === sourceUserId);
+
+  // QAOV (A): a name each account holds in another shape keeps the side written last; the other side's rows under it go.
+  const deletions: string[] = [];
+  const sourceByName = new Map<string, MergeRow[]>();
+  for (const s of sourceRows) sourceByName.set(nameOf(s), [...(sourceByName.get(nameOf(s)) ?? []), s]);
+  const latest = (rs: MergeRow[]) => Math.max(...rs.map((r) => r.updated_at.getTime()));
+  const settledNames = new Set<string>();
+  for (const [name, mine] of sourceByName) {
+    const theirs = survivorByName.get(name) ?? [];
+    if (theirs.length === 0 || new Set([...mine, ...theirs].map((r) => r.shape)).size === 1) continue;
+    settledNames.add(name);
+    deletions.push(...(latest(mine) > latest(theirs) ? theirs : mine).map((r) => r.id));
+  }
+  if (deletions.length > 0) console.info(JSON.stringify({ event: 'merge.chatbot_values_shape_settled', deleted: deletions.length }));
+
+  const logs: Array<{ source: MergeRow; target: MergeRow }> = [];
+  const mixedNames = new Set<string>();
+  for (const s of sourceRows) {
+    if (settledNames.has(nameOf(s))) continue;
+    const theirs = survivorByName.get(nameOf(s)) ?? [];
+    if (s.shape !== 'SINGLE' && theirs.some((t) => t.shared !== s.shared)) mixedNames.add(nameOf(s));
+    const t = theirs.find((r) => r.item_key === s.item_key);
+    if (!t) continue;
+    if (s.shape === 'LOG') logs.push({ source: s, target: t });
+    else deletions.push(s.updated_at.getTime() > t.updated_at.getTime() ? t.id : s.id);
+  }
+
+  const sealed = logs.filter((l) => l.source.is_encrypted || l.target.is_encrypted).length;
+  if (sealed > 0) throw new ChatbotValueMergeRefused('ENCRYPTED_LOG', sealed);
+  for (const { source, target } of logs) {
+    const theirs = parseLogValue(target.value, target.log_next_seq ?? 1);
+    const mine = parseLogValue(source.value, source.log_next_seq ?? 1);
+    const merged = appendLogEntries(theirs, target.log_next_seq ?? 1, mine.entries);
+    await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(merged.value)}::jsonb, log_next_seq = ${merged.logNextSeq}
+      WHERE id = ${target.id}`;
+    deletions.push(source.id);
+  }
+
+  // The losers go before the move, so the move never meets the one-value-per-place index.
+  if (deletions.length > 0) await tx.$executeRaw`DELETE FROM chatbot_values WHERE id = ANY(${deletions})`;
+  await tx.$executeRaw`UPDATE chatbot_values SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
+  // A list or log mixing share settings becomes not shared as a whole (every row of the name is now the survivor's).
+  const mixedIds = rows.filter((r) => mixedNames.has(nameOf(r)) && !deletions.includes(r.id)).map((r) => r.id);
+  if (mixedIds.length > 0) await tx.$executeRaw`UPDATE chatbot_values SET shared = false WHERE id = ANY(${mixedIds})`;
 }

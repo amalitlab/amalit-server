@@ -45,7 +45,7 @@ import { SHAPE_HADRON_CREATE_PARENT_NODE } from './coreToolShapes.js';
 import {
   MemoryEncryptionChangedDuringWriteError, MemoryWriteAccessChangedDuringWriteError, NodeMovedDuringWriteError, applyIncludesInTransaction, assertMemoryEncryptionStateForWrite,
 } from './edgeWriters.js';
-import { emptyNodeLocRefusal, refusalResult, toolErrorResult, unstorableTextRefusal } from './toolError.js';
+import { emptyNodeLocRefusal, lockedMemoryRefusal, refusalResult, toolErrorResult, unstorableTextRefusal } from './toolError.js';
 import { nodeUrn, resolveVisibleMemoryByUrn } from './urnResolution.js';
 import { GraphQLError } from 'graphql';
 
@@ -104,7 +104,7 @@ export function registerParentNodeTools(
       const parentKey = parentMemoryState.isEncrypted
         ? sessionKeyCache.getByMemoryId(memoryId) : null;
       if (parentMemoryState.isEncrypted && !parentKey) {
-        return textResult('This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).');
+        return lockedMemoryRefusal();
       }
       const storedParentContent = parentKey
         ? encryptNodeFieldsWithKey({ content }, parentKey).content : content;

@@ -60,9 +60,19 @@ async function fieldsOf(type: string): Promise<Field[]> {
   return out.data.__type.fields;
 }
 const named = (t: TypeRef): TypeRef => (t.ofType ? named(t.ofType) : t);
-/** What a metadata record answers for a field it does not carry: null, an empty list, or (non-null scalar) a refusal. */
-const shapeOf = (t: TypeRef): 'null' | 'empty' | 'refused' =>
-  t.kind !== 'NON_NULL' ? 'null' : t.ofType?.kind === 'LIST' ? 'empty' : 'refused';
+/** #9342: the page types of a list (`{ items, total, hasMore }` and nothing else), whose empty form is an empty page. */
+const PAGE_TYPES: Set<string> = await (async () => {
+  const out = await ask('{ __schema { types { name kind fields { name } } } }', { db, roles: [] } as unknown as Context);
+  return new Set((out.data.__schema.types as Array<{ name: string; kind: string; fields: Array<{ name: string }> | null }>)
+    .filter((t) => t.kind === 'OBJECT' && (t.fields ?? []).map((f) => f.name).sort().join() === 'hasMore,items,total').map((t) => t.name));
+})();
+const EMPTY_PAGE = { items: [], total: 0, hasMore: false };
+/**
+ * What a metadata record answers for a field it does not carry: null, an empty list, an empty page with total 0 (a non-null
+ * page of a list, #9342: the page form of the empty list), or (another non-null object or scalar) a refusal.
+ */
+const shapeOf = (t: TypeRef): 'null' | 'empty' | 'page' | 'refused' =>
+  t.kind !== 'NON_NULL' ? 'null' : t.ofType?.kind === 'LIST' ? 'empty' : PAGE_TYPES.has(named(t).name ?? '') ? 'page' : 'refused';
 const selection = (f: Field, extraArgs: Record<string, string>): string => {
   const required = f.args.filter((a) => a.type.kind === 'NON_NULL').map((a) => `${a.name}: ${extraArgs[a.name] ?? '"x"'}`);
   const args = required.length ? `(${required.join(', ')})` : '';
@@ -140,7 +150,11 @@ describe('#8700 every other Memory field answers nothing on the metadata record 
       expect(out.errors?.map((e: any) => [e.path, e.extensions?.code])).toEqual([[['memory', f.name], 'FORBIDDEN']]);
     } else {
       expect(out.errors).toBeUndefined();
-      expect(out.data.memory).toEqual({ id: K.id, [f.name]: shape === 'empty' ? [] : null });
+      expect(out.data.memory).toEqual({ id: K.id, [f.name]: shape === 'empty' ? [] : shape === 'page' ? { __typename: named(f.type).name } : null });
+      if (shape === 'page') {
+        const page = await ask(`{ memory(ref: "${K.id}") { ${f.name} { items { __typename } total hasMore } } }`, asPat());
+        expect(page.data.memory[f.name]).toEqual(EMPTY_PAGE);
+      }
     }
   });
 });
@@ -358,7 +372,7 @@ describe('#8700 the guard answers before any field\'s own resolver, whatever the
         try { await resolve(row, {}, untouchable, {}); } catch (e: any) { code = e?.extensions?.code; }
         expect(code).toBe('FORBIDDEN');
       } else {
-        expect(await resolve(row, {}, untouchable, {})).toEqual(shape === 'empty' ? [] : null);
+        expect(await resolve(row, {}, untouchable, {})).toEqual(shape === 'empty' ? [] : shape === 'page' ? EMPTY_PAGE : null);
       }
     });
   }
@@ -378,7 +392,9 @@ describe('#8700 the memory-only deployment serves the same guard (the core modul
       const row = markedForGuardPins({ id: 'x', [f]: 'LEAK' });
       let answer: unknown;
       try { answer = await coreMap.Memory[f](row, {}, untouchable, {}); } catch (e: any) { answer = e?.extensions?.code; }
-      expect([null, 'FORBIDDEN'], f).toContainEqual(Array.isArray(answer) && answer.length === 0 ? null : answer);
+      // #9342: an empty page with total 0 is the page form of the empty list.
+      const empty = (Array.isArray(answer) && answer.length === 0) || JSON.stringify(answer) === JSON.stringify(EMPTY_PAGE);
+      expect([null, 'FORBIDDEN'], f).toContainEqual(empty ? null : answer);
     }
   });
 });

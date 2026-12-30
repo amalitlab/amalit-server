@@ -35,6 +35,12 @@ export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
 const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME, PRE_RENAME_SCHEME];
 const ANY_SCHEMES: readonly string[] = [...CURRENT_SCHEMES, LEGACY_SCHEME];
 
+/**
+ * Every scheme word the server reads, the legacy one included. amalit-server#8928 (QAHP, cor:urn:010:01): each is also a
+ * root name nobody may take, in either registry mode (`FIXED_ROOT_NAMES` in `mintPrincipal.ts`).
+ */
+export const SCHEME_WORDS: readonly string[] = ANY_SCHEMES;
+
 const oneOf = (schemes: readonly string[]) => `(?:${schemes.join('|')})`;
 /** `abc` as `[Aa][Bb][Cc]`: matches in any case inside a pattern whose other parts are case-sensitive. */
 const inAnyCase = (word: string) => [...word].map((c) => `[${c.toUpperCase()}${c.toLowerCase()}]`).join('');

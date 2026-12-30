@@ -226,7 +226,7 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
   // rows were already selected through the caller's chat scope, so this discloses nothing the row did not.
   const homes = new Map((await ctx.db.memory.findMany({
     where: { id: { in: [...new Set(tops.map((t) => t.memoryId))] } },
-    select: { id: true, class: true, urn: true },
+    select: { id: true, class: true, urn: true, isEncrypted: true },
   })).map((m) => [m.id, m]));
   // First-message lookup, scoped to the visible page only (was: every
   // candidate chat). Parallelized via Promise.all.
@@ -247,8 +247,8 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
         select: { content: true },
       });
       // An encrypted home's first message is plaintext only under the session's key; without one the chat keeps no title.
-      const homeEnc = await getMemoryEncryptionInfo(ctx.db, top.memoryId);
-      if (firstMsg && homeEnc.isEncrypted) {
+      // The flag comes from the page's one home read above (amalit-server#8859 A3), not a read per chat.
+      if (firstMsg && homes.get(top.memoryId)!.isEncrypted) {
         const key = sessionKeyCache.getByMemoryId(top.memoryId);
         return [top.loc, key ? decryptNodeFieldsWithKey(firstMsg, key).content ?? null : null] as const;
       }

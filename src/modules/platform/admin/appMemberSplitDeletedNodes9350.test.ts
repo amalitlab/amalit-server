@@ -9,7 +9,6 @@ import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_
 // #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
 const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
-
 // #9350 (QAOC = A, QAOD = a): soft-deleted nodes of an old memory stay on the retired old memory. The plan no longer blocks
 // on them; the preview lists them; they are not moved, deleted or altered; no new memory holds one.
 let owner: string, source: string, a: string, b: string, agentId: string, org: { id: string; urn: string };

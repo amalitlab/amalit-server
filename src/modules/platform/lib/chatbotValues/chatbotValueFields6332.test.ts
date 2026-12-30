@@ -8,7 +8,7 @@ import {
   activeItemKey, defaultWord, fieldToolProperty, isItemKey, isValueKey, newItemKey, parseFieldWords, parseTurnField,
   readFieldAnswer, valueBytes, type TurnField,
 } from './fields.js';
-import { appendLogEntries, emptyLog, lastLogEntry, LogValueShapeError, parseLogValue } from './logValue.js';
+import { appendLogEntries, emptyLog, lastLogEntry, LogValueMalformed, parseLogValue } from './logValue.js';
 import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 const field = (name: string, extra: Partial<TurnField> = {}): TurnField => {
@@ -137,13 +137,13 @@ describe('#6332 A2 the log codec', () => {
 
   it('appends with numbers from log_next_seq and never reuses one', () => {
     let { log, logNextSeq } = emptyLog();
-    ({ log, logNextSeq } = appendLogEntries(log, logNextSeq, [{ at, value: 'a' }, { at, value: 'b' }, { at, value: 'c' }]));
+    ({ value: log, logNextSeq } = appendLogEntries(log, logNextSeq, [{ at, value: 'a' }, { at, value: 'b' }, { at, value: 'c' }]));
     expect(log.entries.map(e => e.seq)).toEqual([1, 2, 3]);
     const without2 = parseLogValue({ entries: log.entries.filter(e => e.seq !== 2) }, logNextSeq);
     const after = appendLogEntries(without2, logNextSeq, [{ at, value: 'd' }]);
-    expect(after.log.entries.map(e => e.seq)).toEqual([1, 3, 4]);
+    expect(after.value.entries.map(e => e.seq)).toEqual([1, 3, 4]);
     expect(after.logNextSeq).toBe(5);
-    expect(lastLogEntry(after.log)?.value).toBe('d');
+    expect(lastLogEntry(after.value)?.value).toBe('d');
     expect(lastLogEntry(emptyLog().log)).toBeNull();
   });
 
@@ -155,11 +155,11 @@ describe('#6332 A2 the log codec', () => {
     ['seq not below log_next_seq', { entries: [{ seq: 3, at, value: 1 }] }, 3],
     ['at not ISO UTC with ms', { entries: [{ seq: 1, at: '2026-12-30T00:00:00Z', value: 1 }] }, 9],
   ])('refuses %s', (_what, stored, next) => {
-    expect(() => parseLogValue(stored, next)).toThrow(LogValueShapeError);
+    expect(() => parseLogValue(stored, next)).toThrow(LogValueMalformed);
   });
 
   it('refuses an appended entry whose time is not ISO UTC', () => {
-    expect(() => appendLogEntries(emptyLog().log, 1, [{ at: 'yesterday', value: 1 }])).toThrow(LogValueShapeError);
+    expect(() => appendLogEntries(emptyLog().log, 1, [{ at: 'yesterday', value: 1 }])).toThrow(LogValueMalformed);
   });
 });
 

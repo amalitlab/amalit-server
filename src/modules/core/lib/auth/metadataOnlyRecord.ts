@@ -12,8 +12,8 @@
  * guard is a default-deny list read from the schema text, so a field added later answers nothing on a metadata record
  * until someone adds it to {@link METADATA_FIELDS} on purpose (pinned per field in platformAdminMetadataRecord8700.test.ts).
  *
- * What a guarded field answers on a marked object: `null` where the field is nullable, `[]` where it is a non-null list,
- * and a FORBIDDEN field error where it is a non-null scalar (no invented value: the error nulls the record, which the
+ * What a guarded field answers on a marked object: `null` where the field is nullable, `[]` where it is a non-null list, an
+ * empty page with total 0 where it is a non-null page of a list (#9342), and a FORBIDDEN field error where it is a non-null scalar (no invented value: the error nulls the record, which the
  * caller already knows exists). An unmarked object is untouched: every other caller gets the field's own resolver.
  */
 import { defaultFieldResolver, GraphQLError, Kind, parse, type TypeNode } from 'graphql';
@@ -82,10 +82,15 @@ export const METADATA_FIELDS: Readonly<Record<'Memory' | 'App', ReadonlySet<stri
 type FieldResolver = (parent: any, args: any, ctx: any, info: any) => unknown;
 type ResolverMap = Record<string, unknown>;
 
-/** What a guarded field answers on a metadata record, by its declared type. */
-function withheld(type: TypeNode, typeName: string, field: string): () => unknown {
+/**
+ * What a guarded field answers on a metadata record, by its declared type. #9342: a non-null page of a list (a type whose
+ * fields are exactly `items`, `total` and `hasMore`) is the page form of `[]`: an empty page with total 0, as the list it pages
+ * answers `[]` here.
+ */
+function withheld(type: TypeNode, typeName: string, field: string, pageTypes: ReadonlySet<string>): () => unknown {
   if (type.kind !== Kind.NON_NULL_TYPE) return () => null;
   if (type.type.kind === Kind.LIST_TYPE) return () => [];
+  if (type.type.kind === Kind.NAMED_TYPE && pageTypes.has(type.type.name.value)) return () => ({ items: [], total: 0, hasMore: false });
   return () => {
     throw new GraphQLError(`${typeName}.${field} is not part of a metadata record`, { extensions: { code: 'FORBIDDEN' } });
   };
@@ -112,7 +117,11 @@ export function unguardedResolver(resolver: unknown): unknown {
 export function guardMetadataOnlyFields<R extends ResolverMap>(resolvers: R, typeDefs: string): R {
   if (!typeDefs.trim()) return resolvers;
   const declared = new Map<string, Map<string, TypeNode>>();
+  const pageTypes = new Set<string>();
   for (const def of parse(typeDefs).definitions) {
+    if (def.kind === Kind.OBJECT_TYPE_DEFINITION && [...(def.fields ?? [])].map((f) => f.name.value).sort().join() === 'hasMore,items,total') {
+      pageTypes.add(def.name.value);
+    }
     if ((def.kind !== Kind.OBJECT_TYPE_DEFINITION && def.kind !== Kind.OBJECT_TYPE_EXTENSION) || !(def.name.value in METADATA_FIELDS)) continue;
     const fields = declared.get(def.name.value) ?? new Map<string, TypeNode>();
     for (const f of def.fields ?? []) fields.set(f.name.value, f.type);
@@ -130,7 +139,7 @@ export function guardMetadataOnlyFields<R extends ResolverMap>(resolvers: R, typ
       if (original !== undefined && typeof original !== 'function') {
         throw new Error(`#8700: ${typeName}.${field} has a resolver object, which the metadata guard cannot wrap`);
       }
-      const answer = withheld(type, typeName, field);
+      const answer = withheld(type, typeName, field, pageTypes);
       const resolve: FieldResolver = typeof original === 'function'
         ? (parent, args, ctx, info) => (isMetadataOnlyRecord(parent) ? answer() : (original as FieldResolver)(parent, args, ctx, info))
         // GraphQL's own default (it calls a function-valued property, as an object a resolver returns may hold one).
