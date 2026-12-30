@@ -9,7 +9,7 @@
  * them is read the same way. Every body also keeps all its characters (the pass only escapes a character or appends lines: it never cuts one).
  * The bodies whose output a second pass changes are counted too, with a ceiling: each of them is one where #9514's step did not act, and its
  * output is the one main gives (#9512's: main closes a fence an item's end already closed, so its closer opens a fence and the anchor is lost;
- * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 51 bodies, every one with main's output; an output
+ * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 53 bodies (51 before #9515), every one with main's output; an output
  * of #9514's step is left as it is by a second pass ({@link closePastItemFence}). The output is never parsed again, and #9512's fix lowers that
  * count. Each seed runs in about a second; the timeout is headroom for a loaded runner.
  */
@@ -89,11 +89,13 @@ const BODIES = 2000;
 describe('#9514 the bounded corpus run', () => {
   it.each<[number, number, number, number]>([
     // [seed, ceilings: bodies that lose the anchor after the pass, of them in the item-fence family, outputs a second pass changes]
-    [9101, 157, 67, 2],
-    [424242, 134, 50, 0],
-    [7777, 135, 58, 0],
-    [31337, 152, 60, 0],
-    [88, 144, 63, 1],
+    // #9515 (an escaped opener is a plain line to topFenceOpenPastItems) lowered the counts and moved one second-pass change to seed 31337: a body
+    // that loses the anchor on main and there, with main's output, which a second pass now closes (two in the full run: 51 became 53).
+    [9101, 128, 67, 2],
+    [424242, 115, 50, 0],
+    [7777, 116, 58, 0],
+    [31337, 137, 59, 1],
+    [88, 127, 63, 1],
   ])('seed %i', (seed, lost, familyLost, secondPass) => {
     const next = generator(seed);
     let lostAfter = 0;
