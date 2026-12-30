@@ -28,7 +28,8 @@
 import { GraphQLError } from 'graphql';
 import { Prisma, type DashboardWidgetType } from '../../../../../generated/prisma/index.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
-import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { lockDashboardLayouts } from '../../../../../shared/lib/dashboardLayoutLock.js';
@@ -124,7 +125,7 @@ function readUsageActivityConfig(config: unknown): {
  * AND for presets (#806) — registering a provider is what makes a type placeable
  * and preset-able, so neither surface can name a widget that cannot be rendered.
  */
-const WIDGET_DATA_PROVIDERS = new Map<
+export const WIDGET_DATA_PROVIDERS = new Map<
   string,
   (ctx: Context, config: unknown) => Promise<Record<string, unknown>>
 >([
