@@ -15,7 +15,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../../composition/memoryOnly/startServerFixture.js';
 
 const sendMagicLinkMock = vi.hoisted(() => vi.fn());
 vi.mock('../../auth/email.js', async (importOriginal) => {
@@ -32,7 +32,7 @@ const realFetch = globalThis.fetch;
 let siteverify: ReturnType<typeof vi.fn<(input: unknown, init?: RequestInit) => Promise<Response>>>;
 
 beforeAll(async () => {
-  const app = await createServerOnCleanDb();
+  const app = await createMemoryOnlyServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

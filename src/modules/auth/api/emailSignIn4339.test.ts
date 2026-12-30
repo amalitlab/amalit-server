@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServer } from '../../../composition/server.js';
+import { createMemoryOnlyServer } from '../../../composition/memoryOnly/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../test/softPasskey.js';
@@ -39,7 +39,7 @@ beforeEach(async () => {
     if (url === 'https://api.github.com/user') return Response.json({ id: 4339, login: 'gh-4339', name: null, avatar_url: '' });
     return realFetch(input, init);
   });
-  server = httpServer(await createServer());
+  server = httpServer(await createMemoryOnlyServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

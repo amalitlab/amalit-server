@@ -14,7 +14,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { STATE_MAX_LENGTH } from '../../auth/oauth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../../composition/memoryOnly/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;
@@ -24,7 +24,7 @@ const RESOURCE = 'https://hadron.example/mcp';
 const clientId = `dcr_${'b'.repeat(32)}`;
 
 beforeAll(async () => {
-  server = createHttpServer(await createServerOnCleanDb());
+  server = createHttpServer(await createMemoryOnlyServerOnCleanDb());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { makeMcpReq, makeMcpRes } from '../../../shared/test/helpers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../composition/memoryOnly/startServerFixture.js';
 import {
   buildProtectedResourceMetadata,
   buildAuthorizationServerMetadata,
@@ -117,7 +117,7 @@ let server: Server;
 let baseUrl: string;
 
 beforeAll(async () => {
-  const app = await createServerOnCleanDb();
+  const app = await createMemoryOnlyServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;

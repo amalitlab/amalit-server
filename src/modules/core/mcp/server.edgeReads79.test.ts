@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { createMemoryOnlyServerOnCleanDb } from '../../../composition/memoryOnly/startServerFixture.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from '../../auth/auth/jwt.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
@@ -17,7 +17,7 @@ vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async (
 
 let server: Server, base: string, client: Client, u: string, mem: string;
 beforeAll(async () => {
-  server = httpServer(await createServerOnCleanDb());
+  server = httpServer(await createMemoryOnlyServerOnCleanDb());
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

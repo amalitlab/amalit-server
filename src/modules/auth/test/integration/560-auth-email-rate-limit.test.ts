@@ -27,7 +27,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../../composition/memoryOnly/startServerFixture.js';
 
 const sendMagicLinkMock = vi.hoisted(() => vi.fn());
 vi.mock('../../auth/email.js', async (importOriginal) => {
@@ -41,7 +41,7 @@ let server: Server;
 let baseUrl: string;
 
 beforeAll(async () => {
-  const app = await createServerOnCleanDb();
+  const app = await createMemoryOnlyServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

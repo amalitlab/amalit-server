@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { runInNewContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createServer } from '../../../composition/server.js';
+import { createMemoryOnlyServer } from '../../../composition/memoryOnly/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 
@@ -24,7 +24,7 @@ beforeEach(async () => {
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client');
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret');
   vi.stubEnv('GITHUB_ORG', '');
-  server = httpServer(await createServer());
+  server = httpServer(await createMemoryOnlyServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

@@ -35,7 +35,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../../composition/memoryOnly/startServerFixture.js';
 
 // Mock ONLY sendMagicLink (it calls Resend). verifyMagicLink and the
 // rest of the module stay real — the verify tests below exercise the
@@ -57,7 +57,7 @@ const RESOURCE_URL = 'https://hadron.example/mcp';
 let testClientId: string;
 
 beforeAll(async () => {
-  const app = await createServerOnCleanDb();
+  const app = await createMemoryOnlyServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;

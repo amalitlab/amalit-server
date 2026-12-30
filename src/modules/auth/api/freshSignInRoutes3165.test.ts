@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../composition/memoryOnly/startServerFixture.js';
 
 const RECIPIENT = 'throw.target@example.test';
 const sendMock = vi.hoisted(() => vi.fn());
@@ -36,7 +36,7 @@ beforeAll(async () => {
   vi.stubEnv('PASSKEY_RP_ID', 'example.test');
   vi.stubEnv('SIGNING_CEREMONY_ORIGINS', ORIGIN);
   vi.stubEnv('BASE_URL', 'https://api.example.test');
-  server = httpServer(await createServerOnCleanDb());
+  server = httpServer(await createMemoryOnlyServerOnCleanDb());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
