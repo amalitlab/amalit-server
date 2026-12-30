@@ -214,7 +214,8 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     await db.rateLimitBucket.deleteMany({ where: { fieldClass: 'CREDENTIALS' } });
     await probe(async () => 'ok')({}, {}, { db, appId: 'a1', appKeyId: 'ak1' }, {});
     expect(await used('key')).toBe(1);
-    expect((await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'key' } })).length).toBeGreaterThan(0);
+    const keyRows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'key' } });
+    expect(keyRows.length).toBeGreaterThan(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a charged field called without a request context is refused, and its resolver does not run', async () => {
@@ -241,11 +242,18 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     await expect(probe(ran)({}, {}, { db, userId, roles: ['ADMIN'] }, {})).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'CREDENTIALS' } });
     expect(ran).not.toHaveBeenCalled();
   });
-  it('a fault that is not an outage (a programming error) is not turned into RATE_LIMITED, and the resolver does not run', async () => {
-    failStoreWith(new Error('boom'));
+  // Only an outage (storeUnavailable) is RATE_LIMITED. Any other fault reaches the caller as it is, and the resolver does not run.
+  it.each([
+    ['a serialization failure', { code: 'P2034' }],
+    ['a deadlock', { code: 'P2010', meta: { code: '40P01' } }],
+    ['a statement timeout', { code: 'P2010', meta: { code: '57014' } }],
+    ['a lock timeout', { code: 'P2010', meta: { code: '55P03' } }],
+    ['a programming error', {}],
+  ])('%s is not turned into RATE_LIMITED: the same error reaches the caller and the resolver does not run', async (_n, props) => {
+    const fault = Object.assign(new Error('store fault'), props);
+    failStoreWith(fault); // restored by afterEach's vi.restoreAllMocks()
     const ran = vi.fn(async () => 'ok');
-    const err = await probe(ran)({}, {}, { db, userId, roles: ['ADMIN'] }, {}).catch((e: unknown) => e);
-    expect((err as { extensions?: { code?: string } }).extensions?.code).not.toBe('RATE_LIMITED');
+    await expect(probe(ran)({}, {}, { db, userId, roles: ['ADMIN'] }, {})).rejects.toBe(fault);
     expect(ran).not.toHaveBeenCalled();
   });
 

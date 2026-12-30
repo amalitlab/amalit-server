@@ -84,7 +84,7 @@ describe('#9611 what the rows say', () => {
     expect(RATE_CLASS_TABLE.get('Mutation.beginMergeUsersConsent')).toMatchObject({ status: 'own-check', fieldClass: 'CREDENTIALS' });
   });
   it('three rows are charged elsewhere: no class charges them', () => {
-    expect(rows('elsewhere')).toHaveLength(3);
+    expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
   });
   it('the four rows that wait for QAQL and the seven that wait for QAQM are not charged yet', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
