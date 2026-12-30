@@ -8,7 +8,7 @@
  */
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
+import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope, pageOfField } from '../../../../../shared/api/graphql/pageBounds.js';
 import { log } from '../../../../../shared/lib/log/index.js';
 import { authNeeds } from '../../../needs.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
@@ -159,6 +159,11 @@ export const authTypeResolvers = {
       );
       throw new Error('Organization.members: this door returned an organization without its roster (#8588).');
     },
+    /**
+     * #9342 (cor:api:120:04): a page of `members` itself, called for this parent (the roster the door attached, never one read
+     * here), in its order (createdAt, then id, already total). An empty roster is an empty page with total 0.
+     */
+    membersPage: pageOfField('members', (): unknown => authTypeResolvers.Organization.members),
     hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     // amalit-server#8926: shown to those who may rename the organization (its admins), through the shared gate; null for anyone else.
     renameServer: async (o: { id?: string; principalId?: string | null }, _: unknown, ctx: AuthRequest) => {

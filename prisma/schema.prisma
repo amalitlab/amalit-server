@@ -470,6 +470,7 @@ model User {
   /// #1050 — worker names this person HOLDS. Held until released, never freed
   /// by a session ending; one human may hold many.
   heldWorkers                   Worker[]                    @relation("WorkerHolder")
+  releasedWorkers               Worker[]                    @relation("WorkerReleaser")
   /// #1705 — agent tasks this person owns / is assigned.
   ownedAgentTasks               AgentTask[]                 @relation("AgentTaskOwnerUser")
   assignedAgentTasks            AgentTask[]                 @relation("AgentTaskAssigneeUser")
@@ -5039,6 +5040,12 @@ model Worker {
   /// heldByUserId is — holds because it is enforced rather than remembered. A
   /// CHECK cannot do that job: it would make the FK's own SET NULL violate it.
   heldAt            DateTime? @map("held_at")
+  /// hadron-internal#290 (QAOS = no): who force-released this name, while it stays unheld. Written by `releaseWorker` on the
+  /// non-holder path only, and only when the releaser does not own the working memory (`callerOwnsWorkerMemory`); cleared
+  /// by every claim (so the releaser may take the name once another person has held it) and moved with the hold by
+  /// `mergeUsers`. `startSession` refuses the releaser while it is set (WORKER_RELEASED_BY_CALLER). In no GraphQL type and
+  /// no MCP output. The FK clears it with the account.
+  releasedByUserId  String?   @map("released_by_user_id")
   /// Retirement instant — the name stays reserved forever (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
   /// A retired worker stops authoring (team chat's worker-App pin checks
   /// retirement at post time) and refuses new session bindings.
@@ -5120,6 +5127,7 @@ model Worker {
   /// SetNull, not Cascade: a deleted user's held names must be RELEASED, never
   /// take the castings (and their worklog and handoff history) with them.
   heldBy               User?                     @relation("WorkerHolder", fields: [heldByUserId], references: [id], onDelete: SetNull)
+  releasedBy           User?                     @relation("WorkerReleaser", fields: [releasedByUserId], references: [id], onDelete: SetNull)
   sessions             Session[]                 @relation("SessionWorker")
   /// #1077 — every name this worker has had, the current one included.
   names                WorkerName[]
@@ -5159,6 +5167,7 @@ model Worker {
   @@index([agentId])
   /// #1050 — "what does this person hold", across Apps.
   @@index([heldByUserId])
+  @@index([releasedByUserId])
   @@index([reportsToWorkerId])
   @@index([bootPromptNodeId])
   @@map("workers")
