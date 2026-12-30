@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { refreshDirectory, resetUnknownKidThrottleForTests } from './directoryCopy.js';
 import {
-  ageDirectory, cursorOf, identityOf, joinFake, leaveFake, pendingLinkFor, setCursor, startPushApp, userWithIdentity, type JoinedFake,
+  ageDirectory, ageWord, cursorOf, identityOf, joinFake, leaveFake, pendingLinkFor, setCursor, startPushApp, userWithIdentity, type JoinedFake,
 } from '../test/registryFixture.js';
 
 let ctx: JoinedFake;
@@ -90,6 +90,24 @@ describe('what a push does to an id this server holds', () => {
     expect((await post({ changes: tokens })).status).toBe(204);
     expect(await suspendedAt(id)).toBeNull();
     expect(await cursorOf()).toBe(1);
+  });
+});
+
+describe('what counts as word from the registry', () => {
+  const wordAt = async () => (await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).lastRegistryWordAt;
+
+  it('a push of tokens the server already has (a replay) does not renew the registry word; a push that applies does', async () => {
+    const id = identityOf(4);
+    await userWithIdentity(id, 'wordhold');
+    block(id);
+    const tokens = ctx.fake.pendingPush('eu');
+    await setCursor(1);
+    await ageWord(null);
+    expect((await post({ changes: tokens })).status).toBe(204);
+    expect(await wordAt()).toBeNull();
+    await setCursor(0);
+    expect((await post({ changes: tokens })).status).toBe(204);
+    expect(await wordAt()).not.toBeNull();
   });
 });
 

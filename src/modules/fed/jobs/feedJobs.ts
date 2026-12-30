@@ -67,12 +67,11 @@ export function startPrefixLengthLoop(db: PrismaClient): () => void {
 
 /** Under a sweep lock: two servers of one deployment do not pull together. Both pulls are safe: `applyChanges` writes nothing for a change at or below the cursor, under a lock on the state row, so a change that arrives late cannot undo a newer one. */
 export function startFeedLoop(db: PrismaClient): () => void {
-  let first = true;
+  // The boot pull is repeated each minute until one has run: a failed boot pull must not leave the catch-up to the 15-minute silence rule.
+  let booted = false;
   return loop('feed', FEED_CHECK_INTERVAL_MS, async () => {
-    const atBoot = first;
-    first = false;
     await runJobPass(FEED_PULL_JOB, () => withSweepLock('registry-feed', async () => {
-      if (atBoot) { await pullFeed(db); return true; }
+      if (!booted) { await pullFeed(db); booted = true; return true; }
       return pullFeedIfSilent(db);
     }), {
       lockHeld: (result) => !result.ran,

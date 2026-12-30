@@ -32,7 +32,7 @@ export class AccountSuspended extends GraphQLError {
 export function mergeBlockedBySuspension(source: { registrySuspendedAt: Date | null }, target: { registrySuspendedAt: Date | null }): boolean {
   if (authNeeds.use('registryMode')() === 'island') return false;
   if (registrySuspensionPolicy() === 'ignore') return false;
-  return source.registrySuspendedAt !== null || target.registrySuspendedAt !== null;
+  return source.registrySuspendedAt != null || target.registrySuspendedAt != null;
 }
 
 const SKIPPED_LINE_EVERY_MS = 60_000;

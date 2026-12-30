@@ -17,6 +17,7 @@ vi.mock('resend', () => ({ Resend: class { emails = { send: sendMock }; } }));
 const { db } = await import('../../shared/integrations/db/client.js');
 const { redirectLogOutput } = await import('../../shared/lib/log/index.js');
 const { signJwt } = await import('../../modules/auth/auth/jwt.js');
+const { issueLoginCode } = await import('../../modules/auth/auth/authHandoff.js');
 const { generateId } = await import('../../shared/lib/id.js');
 const { applyChanges } = await import('../../modules/fed/lib/applyChange.js');
 const { resetSignInGateLogForTests } = await import('../../modules/auth/lib/registry/signInGate.js');
@@ -110,6 +111,16 @@ describe('on a server set to block', () => {
     expect((await verifyLink(await emailToken({ email: EMAIL, bound: true }))).status).toBe(403);
     await applyChanges(db, [{ seq: 2, id: ID, change: 'lifted' }]);
     expect((await verifyLink(await emailToken({ email: EMAIL, bound: true }))).status).toBe(302);
+  });
+
+  it('the handoff code a flagged account holds is refused at POST /auth/session: 403, no token and no cookie', async () => {
+    const user = await userWithIdentity(ID, 'sue');
+    const code = await issueLoginCode({ userId: user.id, redirect: '/', isNew: false, clientState: 'nonce-s' } as never);
+    await suspend();
+    const res = await fetch(`${base}/auth/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, clientState: 'nonce-s' }) });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { code?: string }).code).toBe('ACCOUNT_SUSPENDED');
+    expect(res.headers.getSetCookie().some((c) => c.startsWith('amalit_token=') && !c.startsWith('amalit_token=;'))).toBe(false);
   });
 
   it('an existing session keeps working', async () => {

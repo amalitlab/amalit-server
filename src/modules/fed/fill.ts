@@ -8,10 +8,7 @@
 import { authNeeds } from '../auth/needs.js';
 import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
 import { provideRootClaimSlots } from './lib/rootClaims.js';
-import { registryStateAges } from './lib/registryState.js';
-
-/** After this long without word from the registry (a push or a feed answer), the server counts the feed as silent (amalit-server#8929). */
-const FEED_SILENT_AFTER_SECONDS = 15 * 60;
+import { FEED_SILENCE_SECONDS, registryStateAges } from './lib/registryState.js';
 
 export function fillFedSlots(): void {
   authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
@@ -25,7 +22,7 @@ export function fillFedSlots(): void {
   authNeeds.provide('registryFeedSilent', 'fed', async (db) => {
     if (!activeRegistryConfig()) return false;
     const { wordAgeSeconds } = await registryStateAges(db);
-    return wordAgeSeconds === null || wordAgeSeconds > FEED_SILENT_AFTER_SECONDS;
+    return wordAgeSeconds === null || wordAgeSeconds > FEED_SILENCE_SECONDS;
   });
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);
 }

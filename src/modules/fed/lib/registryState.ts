@@ -8,6 +8,9 @@ import type { Prisma, PrismaClient, RegistryState } from '../../../generated/pri
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
+/** After this long without word from the registry (a push that advanced something, or a feed answer), the feed counts as silent and the job pulls. */
+export const FEED_SILENCE_SECONDS = 15 * 60;
+
 export function readRegistryState(db: Db): Promise<RegistryState | null> {
   return db.registryState.findUnique({ where: { id: 1 } });
 }

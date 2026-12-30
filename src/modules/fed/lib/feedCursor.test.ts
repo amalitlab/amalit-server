@@ -26,6 +26,17 @@ describe('the cursor (item 2)', () => {
     expect(feedCalls()).toEqual(['GET /v1/identities/changes', 'GET /v1/identities/changes?since=7']);
   });
 
+  it('a server that already holds an identity starts at 0 and the pull applies what it missed (an upgrade drops no suspension)', async () => {
+    const id = identityOf(3);
+    await db.user.create({ data: { email: 'old@example.test', handle: 'oldholder', identityId: id } });
+    await ensureFeedCursor(db);
+    expect(await cursorOf()).toBe(0);
+    expect(feedCalls()).toEqual([]);
+    await pullFeed(db);
+    expect((await db.user.findFirstOrThrow({ where: { identityId: id } })).registrySuspendedAt).not.toBeNull();
+    expect(await cursorOf()).toBe(7);
+  });
+
   it('a set cursor makes no call', async () => {
     await setCursor(3);
     await ensureFeedCursor(db);
@@ -42,12 +53,16 @@ describe('the cursor (item 2)', () => {
     const order = ctx.requests.map((r) => r.split('?')[0]);
     expect(order.indexOf('GET /v1/identities/changes')).toBeGreaterThanOrEqual(0);
     expect(order.indexOf('GET /v1/identities/changes')).toBeLessThan(order.indexOf('POST /v1/names/reserve'));
-    expect(reserveRoot).toBeDefined();
   });
 });
 
 describe('the directory copy (item 1)', () => {
   beforeEach(async () => { ctx = await joinFake(); });
+
+  it('concurrent refreshes share one fetch', async () => {
+    await Promise.all([refreshDirectory(db), refreshDirectory(db), refreshDirectory(db)]);
+    expect(ctx.requests.filter((r) => r === 'GET /v1/directory').length).toBe(1);
+  });
 
   it('refreshDirectory stores the copy; a 304 counts as fresh and moves only the fetch time', async () => {
     await refreshDirectory(db);
@@ -118,7 +133,6 @@ describe('the feed job (item 4)', () => {
     expect(await cursorOf()).toBe(1);
     // a pull is word from the registry: the silence is over
     expect(await pullFeedIfSilent(db)).toBe(false);
-    expect(pullFeed).toBeDefined();
   });
 
   it('no word ever heard counts as silence', async () => {

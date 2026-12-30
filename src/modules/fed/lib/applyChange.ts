@@ -27,10 +27,11 @@ export async function applyChanges(db: PrismaClient, changes: readonly FeedChang
       const [state] = await tx.$queryRaw<Array<{ feed_cursor: bigint | null }>>`SELECT feed_cursor FROM registry_state WHERE id = 1 FOR UPDATE`;
       if (state?.feed_cursor != null && BigInt(c.seq) <= state.feed_cursor) return;
       const now = new Date();
+      // Each kind by name: a kind this code does not know (the feed's type may grow) stores the cursor and nothing else, never a clear.
       if (c.change === 'suspended') {
         await setUserRegistrySuspended(tx, c.id, now);
         await tx.registryPendingLink.updateMany({ where: { identityId: c.id, flaggedAt: null }, data: { flaggedAt: now } });
-      } else {
+      } else if (c.change === 'lifted') {
         await setUserRegistrySuspended(tx, c.id, null);
       }
       await setFeedCursor(tx, BigInt(c.seq));

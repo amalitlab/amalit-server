@@ -5,12 +5,10 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { applyChanges } from './applyChange.js';
 import { ensureFeedCursor } from './feedCursor.js';
 import { callRegistry } from './registryClient.js';
-import { readRegistryState, registryStateAges, setFeedCursor, touchRegistryWord } from './registryState.js';
+import { FEED_SILENCE_SECONDS, readRegistryState, registryStateAges, setFeedCursor, touchRegistryWord } from './registryState.js';
 
 /** The registry's page: an answer of this many changes may be followed by more. */
 export const FEED_PAGE = 1000;
-/** After this long without word from the registry (a push or a feed answer), the job pulls. */
-export const FEED_SILENCE_SECONDS = 15 * 60;
 
 /**
  * From the cursor: applies **every change in the answer, in order, whatever numbers are missing between them** (`seqStep` is for pushed
@@ -24,9 +22,10 @@ export async function pullFeed(db: PrismaClient): Promise<void> {
   for (;;) {
     const cursor = Number((await readRegistryState(db))?.feedCursor ?? 0);
     const answer = await callRegistry((c) => c.changes(cursor));
-    await touchRegistryWord(db);
     const changes = answer.changes ?? [];
     await applyChanges(db, changes);
+    // The word counts as heard only once the answer is applied: a pull whose apply fails must leave the feed silent, so the next check pulls again.
+    await touchRegistryWord(db);
     if (changes.length >= FEED_PAGE) {
       const moved = Number((await readRegistryState(db))?.feedCursor ?? 0);
       if (moved <= cursor) throw new Error('the feed answered a full page that did not move the cursor');

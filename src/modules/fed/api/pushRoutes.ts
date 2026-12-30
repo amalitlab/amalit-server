@@ -61,7 +61,9 @@ async function handlePush(req: Request, res: Response): Promise<void> {
       try {
         verified.push(await verifyChange(token, directory.registryKeys, { issuer: config.url }));
       } catch (error) {
-        if (!(error instanceof RegistryClientError) || error.code !== 'CHANGE_INVALID') throw new Unauthorized();
+        // Only a token that does not verify is the registry's to hear as 401. Anything else is this server's own fault (a network error, a bug)
+        // and goes to the 503 below, so the registry keeps retrying.
+        if (!(error instanceof RegistryClientError) || error.code !== 'CHANGE_INVALID') throw error;
         if (!error.unknownKid) throw new Unauthorized();
         // The registry may have a key this copy lacks: fetch the directory (limited) and read the token again.
         const fresh = await refreshForUnknownKid(db);
@@ -77,21 +79,26 @@ async function handlePush(req: Request, res: Response): Promise<void> {
 
     await ensureFeedCursor(db);
     let cursor = await cursorOf();
+    // Whether this push made the server learn anything: a change applied, or a pull that answered. A push of tokens the server already has
+    // (a retry, or a validly signed old token replayed by a peer: every joined server gets every token) is no word from the registry.
+    let progressed = false;
     for (const change of verified) {
       const step = stepOf(change, cursor);
       if (step === 'skip') continue;
+      progressed = true;
+      // `stepOf` answers `apply` only for a real change; a no-op is `skip` or `gap`.
       if (step === 'apply' && change.change !== 'noop') {
         await applyChanges(db, [change]);
         cursor = change.seq;
         continue;
       }
-      // A gap: the feed has what was missed, and the pull applies everything up to its `last`.
+      // A gap (or a no-op ahead of the cursor): the feed has what was missed, and the pull applies everything up to its `last`.
       await pullFeed(db);
       cursor = await cursorOf();
     }
     const newest = Math.max(...verified.map((c) => c.seq));
     if (cursor < newest) throw new Error('the cursor did not reach the push');
-    await touchRegistryWord(db);
+    if (progressed) await touchRegistryWord(db);
     res.status(204).end();
   } catch (error) {
     if (error instanceof Unauthorized) {
@@ -99,8 +106,8 @@ async function handlePush(req: Request, res: Response): Promise<void> {
       return;
     }
     // The code only: a log line here must never carry an identity id.
-    const code = (error as { code?: unknown; extensions?: { code?: unknown } } | null);
-    log.warn({ event: 'fed.push.failed', code: typeof code?.code === 'string' ? code.code : typeof code?.extensions?.code === 'string' ? code.extensions.code : 'UNKNOWN' });
+    const shape = error as { code?: unknown; extensions?: { code?: unknown } } | null;
+    log.warn({ event: 'fed.push.failed', code: typeof shape?.code === 'string' ? shape.code : typeof shape?.extensions?.code === 'string' ? shape.extensions.code : 'UNKNOWN' });
     res.status(503).json({ error: 'Not applied. Try again.' });
   }
 }

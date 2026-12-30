@@ -16,8 +16,19 @@ export class CopiesStale extends GraphQLError {
   }
 }
 
-/** Fetches the directory (with the copy's ETag: a 304 only renews the copy's age) and stores it. Throws what `callRegistry` throws. */
-export async function refreshDirectory(db: PrismaClient): Promise<Directory> {
+let inFlight: Promise<Directory> | null = null;
+
+/**
+ * Fetches the directory (with the copy's ETag: a 304 only renews the copy's age) and stores it. Throws what `callRegistry` throws. One fetch
+ * runs at a time per process and concurrent callers share it: a stale copy makes every push fetch first, before any signature is read, so
+ * a burst of junk requests must not become a burst of requests to the registry.
+ */
+export function refreshDirectory(db: PrismaClient): Promise<Directory> {
+  if (!inFlight) inFlight = fetchDirectory(db).finally(() => { inFlight = null; });
+  return inFlight;
+}
+
+async function fetchDirectory(db: PrismaClient): Promise<Directory> {
   const state = await readRegistryState(db);
   const held = state?.directory && state.directoryEtag ? (state.directory as unknown as Directory) : null;
   const answer = await callRegistry((c) => c.directory(held ? state!.directoryEtag! : undefined));

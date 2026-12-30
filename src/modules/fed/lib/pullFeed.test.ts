@@ -47,6 +47,27 @@ describe('applyChanges (item 3)', () => {
     expect(await db.registryPendingLink.count()).toBe(0);
   });
 
+  it('a kind this code does not know stores the cursor and clears nothing (never read as `lifted`)', async () => {
+    const id = identityOf(1);
+    await userWithIdentity(id, 'unk1');
+    await applyChanges(db, [change(1, id)]);
+    await applyChanges(db, [{ seq: 2, id, change: 'noop' } as unknown as ReturnType<typeof change>]);
+    expect(await suspendedAt(id)).not.toBeNull();
+    expect(await cursorOf()).toBe(2);
+  });
+
+  it('a pull whose apply fails does not count as word from the registry', async () => {
+    const id = identityOf(1);
+    await userWithIdentity(id, 'wordfail');
+    ctx.fake.blockIdentity(id, 'suspended');
+    await setCursor(0);
+    await ageWord(null);
+    const spy = vi.spyOn(db.registryPendingLink, 'updateMany').mockRejectedValue(new Error('apply failed'));
+    await expect(pullFeed(db)).rejects.toThrow('apply failed');
+    spy.mockRestore();
+    expect((await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).lastRegistryWordAt).toBeNull();
+  });
+
   it('a change already behind the cursor writes nothing: a pull that applies 39 late cannot undo what 40 did (either order)', async () => {
     const id = identityOf(1);
     await userWithIdentity(id, 'late1');
@@ -143,7 +164,6 @@ describe('pullFeed (item 4)', () => {
     expect((await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).lastRegistryWordAt).not.toBeNull();
     ctx.fake.setDown(true);
     await expect(pullFeed(db)).rejects.toBeInstanceOf(RegistryUnavailable);
-    expect(RegistryClientError).toBeDefined();
   });
 
   it('with the real fake: 1,500 waiting changes come in two pages', async () => {
