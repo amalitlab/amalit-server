@@ -913,7 +913,7 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
       { command: `cd /w && AMALIT_APP=x ~/.local/bin/${FORMER_CLI} team task cancel AT0.1.1`, out: CANCELLED }],
     ['a successful finish piped to head -1 still prints its receipt', { command: `amalit team task finish AT0.1.1 --outcome succeeded | head -1` }],
     ['the MCP finish tool', { name: 'mcp__hadron__amalit_task_finish' }],
-    ['the MCP cancel tool under its former hadron_* name', { name: 'mcp__amalit__hadron_task_cancel' }],
+    ['the MCP cancel tool under its former hadron-prefixed name', { name: 'mcp__amalit__hadron_task_cancel' }],
   ])('a Stop after a successful finish at or above the threshold fires once with the finish text: %s', (_n, c) => {
     const b = box();
     write(b, turn([c]));
