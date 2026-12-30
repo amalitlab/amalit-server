@@ -183,4 +183,15 @@ describe('#8923 a merge and the registry columns', () => {
     for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
     await expect(p.execute()).rejects.toMatchObject(REFUSED);
   });
+
+  // amalit-server#8929 with S2b's fixture shape (an account with an id, a receipt held here and the suspension flag): on the default policy the
+  // server blocks, so the merge that the `ignore` cases above run is refused, the preview says so, and nothing moves.
+  it('on the default policy the same unlinked, suspended source is refused: MERGE_ACCOUNT_SUSPENDED in the preview and at execution, nothing changed', async () => {
+    vi.unstubAllEnvs();
+    const p = await pair({ identity: 1, holder: HERE }, { identity: 2, holder: HERE });
+    const before = await registryStateOf(p.s);
+    expect(await p.blockers()).toEqual(['MERGE_ACCOUNT_SUSPENDED']);
+    await expect(p.execute()).rejects.toMatchObject({ extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
+    await p.nothingChanged(before);
+  });
 });
