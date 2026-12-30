@@ -1,0 +1,102 @@
+/**
+ * #9596 (cor:spc:030:02 (b)): a `=` line is a setext underline only where a paragraph of the same containers is directly above it. Anywhere else (the
+ * start of the body, after a blank line, a heading, a rule, a closed fence, under a lazy line, or right after an underline) it is paragraph text. The
+ * walk took every `=` line for an underline, so a lone end tag under it (`</x>`) started an HTML block, the fence run under that read as text, and
+ * the pass appended nothing for a fence the readers hold open: the next anchor was lost in all three readers.
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+
+// The judge of htmlBlockShapes6585.test.ts, as the issue gives it.
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const page = render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${page}</body></html>`);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const quiet = () => {};
+const lf = (body: string) => body.replace(/\r\n/g, '\n');
+const ALL = ['commonmark', 'markdownIt', 'marked'];
+
+const pass = (body: string) => neutraliseBodyEnd(body, quiet);
+const crlf = (body: string) => body.replace(/\n/g, '\r\n');
+/** The same body with only its `</x>` line in CRLF. */
+const tagOnlyCrlf = (body: string) => body.replace(/<\/x>/, '</x>\r');
+
+// Each body is followed by `===`, `</x>` and an open fence. `above` is what stands above the `===`.
+const FENCE = '````';
+const NOT_UNDERLINED: Array<[string, string, string]> = [
+  // [name, lines above the `===` line (the `===` line itself is added), the `===` line]
+  ['a lazy line under an item', '- b\np', '==='],
+  ['a lazy line under a quote', '> q\np', '==='],
+  ['an item alone', '- b', '==='],
+  ['a quote alone', '> q', '==='],
+  ['the start of the body', '', '==='],
+  ['a blank line', 'p\n', '==='],
+  ['a heading', '# h', '==='],
+  ['a thematic break', '---', '==='],
+  ['a closed fence', '```\nx\n```', '==='],
+  ['a first underline', 'p\n===', '==='],
+  ['a longer line of `=`', '', '===='],
+  ['a quote of its own under a paragraph', 'p', '> ==='],
+  ['a quote inside a quote under a paragraph', '> p', '> > ==='],
+  ['an item whose paragraph the line is not indented to', '- b\n  p', '==='],
+  ['a nested item\'s lazy line', '- a\n  - b\n  p', '  ==='],
+];
+const UNDERLINES: Array<[string, string]> = [
+  ['a paragraph', 'p\n==='],
+  ['a paragraph under a quote', '> q\n> ==='],
+  ['a paragraph in an item', '- b\n  ==='],
+  ['a paragraph after a blank line in an item', '- b\n\n  p\n  ==='],
+  ['a paragraph after indented code', '    code\np\n==='],
+  ['a paragraph of two lines', 'p\nq\n==='],
+  ['a paragraph in a quote in an item', '- a\n  > q\n  > ==='],
+  ['a paragraph in an item in a quote', '> - a\n>   ==='],
+];
+const withTail = (above: string, eq: string) => `${above === '' ? '' : `${above}\n`}${eq}\n</x>\n${FENCE}`;
+
+describe('#9596 a `=` line where nothing can be underlined is text: the fence under it is closed', () => {
+  describe.each<[string, (body: string) => string]>([['LF', (b) => b], ['CRLF', crlf], ['only the `</x>` line in CRLF', tagOnlyCrlf]])('%s', (_name, shape) => {
+    it.each(NOT_UNDERLINED)('%s', (_n, above, eq) => {
+      const body = shape(withTail(above, eq));
+      // All three readers lose the anchor on the body as written (the fence stays open), and all three keep it on the output.
+      expect(losers(body), JSON.stringify(body)).toEqual(ALL);
+      expect(pass(body)).toBe(`${body}\n${FENCE}`);
+      expect(losers(pass(body)), JSON.stringify(body)).toEqual([]);
+    });
+    it.each(UNDERLINES)('a real underline stays unchanged: %s', (_n, lines) => {
+      const body = shape(`${lines}\n</x>\n${FENCE}`);
+      expect(pass(body)).toBe(body);
+    });
+  });
+  it('the controls: the lazy `---` under an item and a paragraph with a real underline keep the anchor and stay unchanged', () => {
+    for (const body of ['- b\np\n---\n</x>\n````', 'p\n===\n</x>\n````']) {
+      expect(losers(body), JSON.stringify(body)).toEqual([]);
+      expect(pass(body)).toBe(body);
+    }
+  });
+});
+
+describe('#9596 a body gets the change its CRLF twin gets', () => {
+  it('over every row above, with CRLF folded to LF', () => {
+    for (const [, above, eq] of NOT_UNDERLINED) {
+      const body = withTail(above, eq);
+      expect(pass(crlf(body)).replace(/\r\n/g, '\n'), JSON.stringify(body)).toBe(pass(body));
+    }
+  });
+});
