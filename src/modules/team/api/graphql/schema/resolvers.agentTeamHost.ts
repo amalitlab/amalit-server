@@ -28,7 +28,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { appendTeamHostEvent, type TeamHostChanges } from '../../../../platform/lib/agentTasks/events.js';
+import { appendTeamHostEvent, type TeamHostChanges, type TeamHostSettingKey } from '../../../../platform/lib/agentTasks/events.js';
 import { lockAppLapseCheckIns } from '../../../lib/agentTasks/hosts.js';
 import { lockHostSetup } from '../../../lib/hostOperations/assignments.js';
 import { HOST_ID_PATTERN } from '../../../lib/hostOperations/types.js';
@@ -193,7 +193,7 @@ export const agentTeamHostMutations = {
       // Settings only, never the label (an event carries no label, a key or a path). `changes` is always present and is
       // empty when no setting changed (a label-only update, or one repeating the stored values).
       const changes: TeamHostChanges = {};
-      for (const k of ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart'] as const) {
+      for (const k of ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart'] as const satisfies readonly TeamHostSettingKey[]) {
         const next = settings[k];
         if (next !== undefined && next !== row[k]) changes[k] = { old: row[k], new: next };
       }

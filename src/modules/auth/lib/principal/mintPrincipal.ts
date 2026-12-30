@@ -13,8 +13,16 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
-import { SCHEME_WORDS } from '../../../../shared/lib/urnScheme.js';
+import { FORMER_ORG_ROOTS, SCHEME_WORDS } from '../../../../shared/lib/urnScheme.js';
 import { authNeeds } from '../../needs.js';
+
+/**
+ * The current root of each former root (hadron-server#8229, security F1 on #8274). Before the move has run, a server
+ * reads a former-root ref as this root; a principal minted under it by anyone else would then answer refs meant for
+ * the moving organization, another tenant's. So only the move itself may mint it (`forRootMove`); every ordinary door
+ * (create and rename organization, user handles, the availability probe) refuses it as taken.
+ */
+const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -34,6 +42,8 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // confusing enough to keep out. Blocks new mints only; an existing
   // principal with this name would be unaffected.
   'staging',
+  // A former organization root (hadron-server#8229) is NOT on this list: the list is island-only since #8928, and a former
+  // root is refused in both modes by `isLocallyReservedRoot`.
 ]);
 
 /**
@@ -52,6 +62,10 @@ export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_
  */
 export function isLocallyReservedRoot(name: string): boolean {
   if (FIXED_ROOT_NAMES.has(name)) return true;
+  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as its
+  // current root, so a principal minted under it could never be addressed, and one minted before the move would answer
+  // refs meant for the moving organization; no registry's list can make that safe. The move script releases its holder.
+  if (FORMER_ORG_ROOTS.has(name)) return true;
   if (authNeeds.use('registryMode')() === 'registry') return false;
   return RESERVED_ROOT_NAMES.has(name);
 }
@@ -210,7 +224,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (isLocallyReservedRoot(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -223,8 +237,11 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   return existing === null ? 'free' : 'taken';
 }
 
-/** How a mint came to ask for a name: a new claim, a name the entity already holds, or the server's own temporary handle. */
-type MintPolicy = 'claim' | 'held' | 'temporary';
+/**
+ * How a mint came to ask for a name: a new claim, a name the entity already holds, the server's own temporary handle, or
+ * the org-root move minting the current root of a former root (hadron-server#8229).
+ */
+type MintPolicy = 'claim' | 'held' | 'temporary' | 'rootMove';
 
 async function mintUnder(
   db: PrincipalDb,
@@ -238,9 +255,11 @@ async function mintUnder(
   // fine; `İ` is not, because its stored form leaves ASCII).
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
   if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
+  // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
+  if (CURRENT_ROOTS_OF_MOVES.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
-  if (policy === 'claim' && isTmpRoot(name)) throw new RootNameTakenError(name);
+  if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);
   // The seam mints temporary handles and nothing else: a name that does not start with the prefix is a caller's bug, not
   // a user's input, so it is a plain error, not a typed refusal.
   if (policy === 'temporary' && !isTmpRoot(name)) {
@@ -281,9 +300,15 @@ async function mintUnder(
  */
 export async function mintPrincipal(
   db: PrincipalDb,
-  opts: { kind: PrincipalKind; name: string; held?: true },
+  opts: {
+    kind: PrincipalKind;
+    name: string;
+    held?: true;
+    /** Only `scripts/rename/move-org-root.ts`: the move mints the current root of a former root, which no other door may. */
+    forRootMove?: true;
+  },
 ): Promise<{ id: string }> {
-  return mintUnder(db, opts, opts.held ? 'held' : 'claim');
+  return mintUnder(db, opts, opts.forRootMove ? 'rootMove' : opts.held ? 'held' : 'claim');
 }
 
 /**

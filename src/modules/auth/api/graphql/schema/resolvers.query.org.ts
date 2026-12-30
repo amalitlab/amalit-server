@@ -65,9 +65,13 @@ export const orgQueries = {
       // `consent` carries both stored methods (readApprovedUserMergeConsent). Read without locks, so advisory like the rest of
       // the preview: mergeUsers judges again under its locks.
       const approvalsEnough = await mergeApprovalsStillEnough(ctx.db, source, target, consent);
+      // #8923: the refusal for a connected source, shown so that nobody approves a merge that can only fail.
+      const sourceLinked = !!source.identityId
+        && !(await authNeeds.use('registrySourceUnlinked')(ctx.db, sourceId, source.identityId));
       const blockers = [
         ...(approvalsEnough ? [] : [{ code: MERGE_STRONG_SIGN_IN_REQUIRED, count: 1 }]),
         ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
+        ...(sourceLinked ? [{ code: 'MERGE_SOURCE_LINKED', count: 1 }] : []),
         ...(alarmCount ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarmCount }] : []),
       ];
       await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
