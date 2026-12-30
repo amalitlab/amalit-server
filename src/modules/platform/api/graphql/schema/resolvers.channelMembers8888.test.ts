@@ -261,8 +261,8 @@ describe('#8888: joining needs write access to the host memory', () => {
         after: async () => { removed = await endChannelMember(db, row.id, owner.id); },
       }));
       expect(answer.removedAt).toBeNull();
-      // With the write and the read outside one transaction (the door's, on this path), the restore would be committed
-      // here: the removal would end the row on every attempt and the join would be refused.
+      // On this path the write and the read share the door's transaction. Were the restore committed before the read, the
+      // removal would end the row on every attempt and the join would be refused.
       expect(removed).toBe(false);
       expect(await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ removedAt: null, removedBy: null });
       // A removal after the join committed ends the row, as any removal of an active member does.

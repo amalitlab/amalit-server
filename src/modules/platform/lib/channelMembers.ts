@@ -39,7 +39,7 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * removed them. Blocking a person from a Channel is not built, so a removal is no sanction, and no caller may treat it as
  * one. A block would belong in the restoring write below, so a removal racing the return is judged in the same statement.
  *
- * A join or add is not answered with a removed row. What each read covers:
+ * A join or add answers with the row as one read found it, and not every such read is protected. What each covers:
  * - A row the first read of an attempt finds active is the answer as read. A removal that lands after that is not seen.
  * - A row this call creates is read back after the insert. The doors pass their transaction client, so no other writer
  *   sees the new row before the commit. On a full client a removal could land between the two; that read is not checked.
