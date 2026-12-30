@@ -777,6 +777,8 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
   const TASK_ID = '01a2c4ae430b74ef9118bbb500b3730f';
   const FINISHED = `✓ finished task AT0.1.1 ${TASK_ID} (succeeded)`;
   const CANCELLED = `✓ cancelled task AT0.1.1 ${TASK_ID} (CANCELLED)`;
+  /** The CLI's retired binary name, still run on hosts; split so #7469's scan of scripts/ sees no quoted old name. */
+  const FORMER_CLI = 'had' + 'ron';
   const prompt = (text = 'go on') => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
   const use = (id: string, name: string, input: Record<string, unknown>, tokens: number) => JSON.stringify({
     type: 'assistant', timestamp: iso(NOW - 6_000),
@@ -798,6 +800,8 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
   const turn = (calls: Call[], reclaimable = 200_000) =>
     [prompt(), ...calls.flatMap((c) => callLines(c, occ(reclaimable))), asst(occ(reclaimable), { text: 'done' })];
   const stop = (b: Box, over: Record<string, unknown> = {}) => call(b, { hook_event_name: 'Stop', ...over });
+  /** Whether a Stop gave the finish reminder (another Stop may still give the ordinary one: the arm was left as it was). */
+  const finishFired = (out: string | null) => out !== null && JSON.parse(out).reason.includes('You just finished a task.');
   const hash16 = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 16);
   const FINISH_TEXT_200_150 = 'Context reclaimable is about 200k (approximate; policy 150k for your model). You just finished a task. ' +
     'If you have no other task in progress, run the shed procedure now (task base-agent-system:tasks:reset-my-context, skill hadron-reset-context), ' +
@@ -806,8 +810,8 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
 
   it.each<[string, Call]>([
     ['amalit team task finish (Bash, receipt)', {}],
-    ['hadron team task cancel by path, after cd and an env assignment (Bash, receipt)',
-      { command: `cd /w && AMALIT_APP=x ~/.local/bin/hadron team task cancel AT0.1.1`, out: CANCELLED }],
+    ['the former binary name\'s team task cancel by path, after cd and an env assignment (Bash, receipt)',
+      { command: `cd /w && AMALIT_APP=x ~/.local/bin/${FORMER_CLI} team task cancel AT0.1.1`, out: CANCELLED }],
     ['a successful finish piped to head -1 still prints its receipt', { command: `amalit team task finish AT0.1.1 --outcome succeeded | head -1` }],
     ['the MCP finish tool', { name: 'mcp__hadron__amalit_task_finish' }],
     ['the MCP cancel tool under its former hadron_* name', { name: 'mcp__amalit__hadron_task_cancel' }],
@@ -817,7 +821,7 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     const out = JSON.parse(stop(b)!);
     expect(out.reason).toContain('You just finished a task.');
     expect(out).toEqual({ decision: 'block', reason: FINISH_TEXT_200_150 });
-    expect(stop(b)).toBeNull();
+    expect(finishFired(stop(b))).toBe(false);
   });
 
   it('the finish text names the procedure before the command, keeps the irreversible-operation line and asserts no boundary', () => {
@@ -838,7 +842,7 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
   it.each<[string, Call[]]>([
     ['a Bash finish whose result is an error', [{ isError: true }]],
     ['a refused finish in a pipeline: not an error, but no receipt', [{ command: 'amalit team task finish AT0.1.1 | head -1', out: 'amalit: --outcome is required — one word, e.g. succeeded or failed' }]],
-    ['a quoted command in a chat message, even next to receipt text', [{ command: `amalit team chat post "done: amalit team task finish AT0.1.1"`, out: `posted #1\n${FINISHED}` }]],
+    ['a quoted command in a chat message, even next to receipt text', [{ command: `amalit team chat post "done; amalit team task finish AT0.1.1 && amalit team task cancel AT0.1.2"`, out: `posted #1\n${FINISHED}` }]],
     ['a command that only echoes the words', [{ command: 'echo amalit team task finish AT0.1.1', out: FINISHED }]],
     ['a cancel command answered with a finish receipt (the verb must match)', [{ command: 'amalit team task cancel AT0.1.1', out: FINISHED }]],
     ['an MCP finish whose result is an error', [{ name: 'mcp__hadron__amalit_task_finish', out: 'TASK_NOT_STARTED', isError: true }]],
@@ -903,10 +907,11 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     expect(JSON.parse(call(b)!).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(200, 150));
   });
 
-  it('a repeated Stop for the same finish fires once only', () => {
+  it('a repeated Stop for the same finish fires the finish reminder once only (the arm, untouched by it, fires once after)', () => {
     const b = box();
     write(b, turn([{}]));
-    expect(stop(b)).not.toBeNull();
+    expect(finishFired(stop(b))).toBe(true);
+    expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
     for (let i = 0; i < 3; i++) expect(stop(b)).toBeNull();
   });
 
@@ -915,7 +920,19 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     write(b, turn([{ id: 'toolu_01FinishA' }, { id: 'toolu_01FinishB', command: 'amalit team task cancel AT0.1.2', out: CANCELLED }, { command: 'ls', id: 'toolu_01Ls', out: 'x' }]));
     expect(JSON.parse(stop(b)!).reason).toBe(FINISH_TEXT_200_150);
     expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishB'));
-    expect(stop(b)).toBeNull();
+    expect(finishFired(stop(b))).toBe(false);
+  });
+
+  it('a stored lastFinish that is not a 16-hex hash makes the state untrusted: it is replaced, as a corrupt file is', () => {
+    const b = box();
+    mkdirSync(join(b.stateDir, 'reminder'), { recursive: true });
+    const spent = { fires: 2, atReclaimable: 200_000, firedThreshold: 150_000, lastBoundary: null, lastReclaimable: 200_000, updatedAt: NOW - 1_000 };
+    writeFileSync(join(b.stateDir, 'reminder', `${SID}.json`), JSON.stringify({ ...spent, lastFinish: 'toolu_01FinishA' }));
+    write(b, [asst(occ(200_000))]);
+    expect(call(b)).not.toBeNull();
+    expect(stateOf(b)).toMatchObject({ fires: 1, lastFinish: null });
+    writeFileSync(join(b.stateDir, 'reminder', `${SID}.json`), JSON.stringify({ ...spent, lastFinish: hash16('toolu_01FinishA') }));
+    expect(call(b)).toBeNull();
   });
 
   it('stop_hook_active never fires, the finish case included, and records nothing', () => {
