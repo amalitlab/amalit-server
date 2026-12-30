@@ -100,7 +100,8 @@ describe('#8859 A2: effectiveAccess against the enforced gates for a canonical h
   it('under the holding\'s App, an unlicensed owner is refused where the call is implicit; a licensed owner is not', async () => {
     await world(false);
     const unlicensed = await enforced(inHoldingApp());
-    expect(unlicensed).toMatchObject({ readImplicit: false, writeImplicit: false, filterRead: false, read: true, write: true });
+    // The GraphQL doors, which do not ask the licence, admit the owner's own row: pinned so the admission is visible.
+    expect(unlicensed).toMatchObject({ readImplicit: false, writeImplicit: false, filterRead: false, read: true, write: true, graphqlRead: true, graphqlWrite: true });
     expect(await audited()).toEqual({ read: true, write: true });
     await world(true);
     expect(await enforced(inHoldingApp())).toMatchObject({ readImplicit: true, writeImplicit: true, filterRead: true });
@@ -115,9 +116,16 @@ describe('#8859 A2: effectiveAccess against the enforced gates for a canonical h
     const other = (await db.user.create({ data: { handle: `${tag}-other`, email: `${tag}-other@example.test`, roles: ['READER'] } })).id;
     const otherAuth = { userId: other, roles: ['READER'], clientId: `user:${other}`, signInCredential: true } as AuthContext;
     const holding = await db.memory.findUniqueOrThrow({ where: { id: w.holding! } });
-    // The enforced gates refuse them (read and write)...
-    expect(await canReadMemory(db, otherAuth, w.holding!, { explicitRef: true })).toBe(false);
-    expect(await canWriteToMemory(db, otherAuth, w.holding!, { explicitRef: true })).toBe(false);
+    // An organization admin of the holding's organization is no more the owner than a stranger is.
+    const admin = (await db.user.create({ data: { handle: `${tag}-admin`, email: `${tag}-admin@example.test`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: holding.organizationId!, userId: admin, role: 'ADMIN' } });
+    const adminAuth = { userId: admin, roles: ['READER'], clientId: `user:${admin}`, signInCredential: true } as AuthContext;
+    // The enforced gates refuse them, every door (read and write, MCP and GraphQL)...
+    for (const who of [otherAuth, adminAuth]) {
+      expect(await enforced(who)).toEqual({
+        read: false, write: false, readImplicit: false, writeImplicit: false, filterRead: false, graphqlRead: false, graphqlWrite: false,
+      });
+    }
     // ...and the audit, asked by the person themselves, answers no access, or refuses as not found (a GraphQLError), never read or write.
     try {
       const a = await Q.effectiveAccess({}, { user: other, resource: `hrn:mem:${holding.urn}` }, ctxOf(otherAuth));
