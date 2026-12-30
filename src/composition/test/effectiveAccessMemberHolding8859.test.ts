@@ -15,6 +15,7 @@ import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../
 import {
   getAccessibleMemoryIds, requireMemoryWriteAccess, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { GraphQLError } from 'graphql';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 
 const Q = resolvers.Query as any;
@@ -27,7 +28,8 @@ const asSelf = (): AuthContext => ({ userId: w.owner, roles: ['READER'], clientI
 /** The owner's own user key under the App the holding is held in: the call is judged as that App. */
 const inHoldingApp = (): AuthContext => ({ ...asSelf(), apiKeyId: generateId(), appId: w.app }) as AuthContext;
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth }) as unknown as Context;
-const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };
+/** True when the gate admits, false when it refuses (a GraphQLError); any other failure is a fault and is thrown. */
+const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch (e) { if (e instanceof GraphQLError) return false; throw e; } };
 
 async function enforced(auth: AuthContext) {
   const row = await db.memory.findUniqueOrThrow({ where: { id: w.holding! } });
@@ -65,10 +67,10 @@ async function world(licensed: boolean) {
   })).id;
 }
 
-/** The doors the audit's own question covers: the owner as themselves, with no App selected and with an explicit reference. */
+/** The doors the audit's own question covers, by name, so a disagreement names its door. */
 const standing = (e: Awaited<ReturnType<typeof enforced>>) => ({
-  read: [e.read, e.readImplicit, e.filterRead, e.graphqlRead],
-  write: [e.write, e.writeImplicit, e.graphqlWrite],
+  read: { explicit: e.read, implicit: e.readImplicit, batch: e.filterRead, graphql: e.graphqlRead },
+  write: { explicit: e.write, implicit: e.writeImplicit, graphql: e.graphqlWrite },
 });
 
 describe('#8859 A2: effectiveAccess against the enforced gates for a canonical holding', () => {
@@ -77,15 +79,21 @@ describe('#8859 A2: effectiveAccess against the enforced gates for a canonical h
   // The audit answers a subject's STANDING access: a direct user with no App or session context (effectiveAccess.ts header),
   // and it is never more permissive than the real gates. For the holding's owner as themselves, every enforced door agrees
   // with it, licensed Agent or not: the licence (`memberHolding.licensed`) judges a holding reached UNDER its App.
-  it.each([true, false])('the owner as themselves (licensed Agent: %s): the audit equals every enforced door', async (licensed) => {
+  it.each([[true], [false]])('the owner as themselves, licensed Agent=%s: the audit equals every enforced door', async (licensed) => {
     await world(licensed);
     const audit = await audited();
     const doors = standing(await enforced(asSelf()));
-    expect(doors.read.every((d) => d === audit.read)).toBe(true);
-    expect(doors.write.every((d) => d === audit.write)).toBe(true);
+    expect(doors.read).toEqual({ explicit: audit.read, implicit: audit.read, batch: audit.read, graphql: audit.read });
+    expect(doors.write).toEqual({ explicit: audit.write, implicit: audit.write, graphql: audit.write });
     expect(audit).toEqual({ read: true, write: true });
   });
 
+  // ACCEPTED BY DESIGN, not a suspected bug (#8859 A2, effectiveAccess.ts header: the audit is a direct user's STANDING access,
+  // with no App or session context; it never claims more than the gates give that same user acting as themselves). Under an App
+  // selection the gates narrow an implicit reference for an unlicensed owner; the audit has no App to select, so it does not.
+  // The `apiKeyId` below is any non-empty id: the gates read only its presence (the owner acts as themselves) and `appId` (the
+  // App the call is judged as); the control is that the licensed owner, same credential, is admitted, and the unlicensed owner
+  // differs from the no-App case only by the licence.
   // The documented difference, pinned so a change to either side is seen: under the holding's own App, an owner with no
   // licensed Agent is refused the implicit MCP read, write and batch read (the licence replaces the owner arm); the owner's
   // explicit reference and the GraphQL doors still open their own row, and the audit, which has no App context, stays true.
@@ -96,16 +104,28 @@ describe('#8859 A2: effectiveAccess against the enforced gates for a canonical h
     expect(await audited()).toEqual({ read: true, write: true });
     await world(true);
     expect(await enforced(inHoldingApp())).toMatchObject({ readImplicit: true, writeImplicit: true, filterRead: true });
+    // Control: the same credential and App, no licensed Agent, and only that differs.
+    await world(false);
+    const noApp = await enforced(asSelf());
+    expect(noApp).toMatchObject({ readImplicit: true, writeImplicit: true, filterRead: true });
   });
 
   it('another user has no standing access to the holding, licensed Agent or not', async () => {
     await world(false);
     const other = (await db.user.create({ data: { handle: `${tag}-other`, email: `${tag}-other@example.test`, roles: ['READER'] } })).id;
-    const a = await Q.effectiveAccess(
-      {}, { user: other, resource: `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id: w.holding! } })).urn}` },
-      ctxOf({ userId: other, roles: ['READER'], clientId: `user:${other}`, signInCredential: true } as AuthContext),
-    ).catch(() => null);
-    // Refused as not found, or answered with no access: never read or write.
-    expect(a === null || (a.canRead === false && a.canWrite === false)).toBe(true);
+    const otherAuth = { userId: other, roles: ['READER'], clientId: `user:${other}`, signInCredential: true } as AuthContext;
+    const holding = await db.memory.findUniqueOrThrow({ where: { id: w.holding! } });
+    // The enforced gates refuse them (read and write)...
+    expect(await canReadMemory(db, otherAuth, w.holding!, { explicitRef: true })).toBe(false);
+    expect(await canWriteToMemory(db, otherAuth, w.holding!, { explicitRef: true })).toBe(false);
+    // ...and the audit, asked by the person themselves, answers no access, or refuses as not found (a GraphQLError), never read or write.
+    try {
+      const a = await Q.effectiveAccess({}, { user: other, resource: `hrn:mem:${holding.urn}` }, ctxOf(otherAuth));
+      expect(a.canRead).toBe(false);
+      expect(a.canWrite).toBe(false);
+    } catch (e) {
+      expect(e).toBeInstanceOf(GraphQLError);
+      expect((e as GraphQLError).extensions?.code).toBe('NOT_FOUND');
+    }
   });
 });
