@@ -1,6 +1,6 @@
 /**
  * amalit-server#9623 (QAQS = a, Holger 2026-12-30; hrn:node:hadronmemory.com:specs:cor:urn:010:06) — on a server whose
- * policy is `block`, a registry suspension stops everything the person does here: their sign-in session, their API keys
+ * policy is `block`, a registry suspension stops every credential of the person here: their sign-in session, their API keys
  * (one an OAuth client got too), a worker session credential they hold, the key of an App they own, and an admin's
  * impersonation. Each is refused with HTTP 403 `ACCOUNT_SUSPENDED` on `/graphql`, `/mcp` and an HTTP route, from the
  * next request on, an open MCP connection included; nothing is ended or revoked, so the same credential works again
@@ -24,6 +24,7 @@ const { WORKER_SIGNATURE_DEFAULTS } = await import('../../modules/platform/lib/w
 const { serveAgentBootPrompt } = await import('../../modules/platform/test/servedBootPrompt.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
 const { closeServerIfStarted, createServerOnCleanDb } = await import('./startServerFixture.js');
+const { openConsent } = await import('../../modules/auth/test/oauthConsentFixture.js');
 
 let server: Server;
 let base: string;
@@ -332,14 +333,15 @@ describe('#9623: the routes that read the sign-in cookie or token themselves', (
     const cookie = `amalit_token=${w.jwt}`;
     const page = () => fetch(`${base}/oauth/authorize?${q}`, { headers: { cookie }, redirect: 'manual' });
     expect((await page()).status).toBe(200);
+    // The form the person opened before the suspension: a valid CSRF cookie and token and grant proof, so the POST
+    // passes the CSRF check and reaches the session read, and the suspension is what refuses it (#9643 BLIND P2-3).
+    const { post } = await openConsent({
+      base, clientId: CLIENT, redirect: REDIRECT, resource: `${base}${RESOURCE_PATH}`, state: 's9623', scope: 'mcp', challenge,
+    }, cookie);
+    expect(post, 'the consent page opens before the suspension').toBeDefined();
     await suspend(SUE);
     expectSuspended(await answer(await page()), 'GET /oauth/authorize');
-    const approve = await fetch(`${base}/oauth/authorize`, {
-      method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'manual',
-      body: new URLSearchParams({ ...Object.fromEntries(q), decision: 'approve', _csrf: 'x' }).toString(),
-    });
-    // The CSRF check comes first and refuses a forged form whoever sends it; whatever answers, no code is minted.
-    expect(approve.status).not.toBe(302);
+    expectSuspended(await answer(await post!()), 'POST /oauth/authorize (approve)');
     expect(await db.authCode.count()).toBe(0);
     await lift(SUE);
     expect((await page()).status).toBe(200);

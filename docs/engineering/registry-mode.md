@@ -79,8 +79,9 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
   The directory copy is refreshed at boot and every 4 minutes.
 - **What it stores.** One flag on the account (`users.registry_suspended_at`), a flag on a pending link of the same id,
   and the cursor. Nothing is deleted and no session ends (what the flag refuses while it is set is below).
-- **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a suspension stops everything the person does on this
-  server (amalit-server#9623, decided by Holger as QAQS, answer a, 2026-12-30):
+- **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a suspension stops every sign-in and every credential of the
+  person on this server (amalit-server#9623, decided by Holger as QAQS, answer a, 2026-12-30); the scheduled runs and
+  webhooks of an App they own are not stopped yet (see "Not stopped yet" below):
   - **A new sign-in** is refused. The person sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's
     callback, a passkey), never when asking for a link.
   - **Every credential that already exists** is refused from the next request on, with HTTP 403 and the code
@@ -106,14 +107,15 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
     person-owned App costs one query, its owner's row, and only on a registry server set to `block`.
 
   A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
+  **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
+  lost with that account, so it stays missing even if the server later switches to `block`.
   **Not stopped yet:** scheduled runs and webhooks of an App a suspended person owns keep running until Holger answers
   QAQU. A suspended person cannot delete their own account (every credential is refused); support does it on request.
 - **When the server's only admin is suspended.** Every credential of theirs is refused, so no admin can act until the lift.
   To recover, set `REGISTRY_SUSPENSION_POLICY=ignore` and restart the server. The suspension then blocks nothing here, and
   the admin can work. Nothing was deleted, so nothing has to be restored. Set it back to `block` (or unset it) and restart
-  once the matter is settled. While it is `ignore`, a merge of a suspended account is not refused (below).
-  **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
-  lost with that account, so it stays missing even if the server later switches to `block`.
+  once the matter is settled. While it is `ignore`, a merge of a suspended account is not refused (see "`ignore` costs
+  this" above).
 - **No registry call at sign-in.** A sign-in reads the local flag only. With the registry down it is accepted unless the
   account is flagged; after 15 minutes without word from the registry one line a minute,
   `auth.sign_in.suspension_check_skipped`, says the check ran on old word (it names no identity).
