@@ -102,7 +102,7 @@ describe('#9529 how the closer is written', () => {
     ['a tab after the marker', '-\tb\n</div>\n~~~'],
     ['a nested item (its content column is not the one the fence is read against)', '- a\n  - b\n</div>\n  ~~~'],
     ['M2 with the opener indented three columns (all readers keep the anchor)', '- b\n   ````x\n</x>\n ````'],
-    ['M2 with the opener indented six columns (an indented code block: commonmark and markdown-it lose it, not this rule)', '- b\n      ````x\n</x>\n ````'],
+    // The row `M2 with the opener indented six columns` moved to unterminatedHtml9534.test.ts (#9534): the item-fence reading now closes the last fence, and all three readers keep the anchor.
     ['a fence indented into the item (all readers hold it there)', '- b\n</div>\n  ~~~'],
     ['a fence indented into a numbered item', '1. b\n</div>\n   ~~~'],
   ])('%s: returned as it came', (_name, body) => {
