@@ -42,9 +42,8 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // confusing enough to keep out. Blocks new mints only; an existing
   // principal with this name would be unaffected.
   'staging',
-  // A former organization root (hadron-server#8229, cor:urn:030:01): the parsers read it as its current root, so nothing
-  // minted under it could ever be addressed. Reserved forever. The move script releases the principal that held it.
-  ...FORMER_ORG_ROOTS.keys(),
+  // A former organization root (hadron-server#8229) is NOT on this list: the list is island-only since #8928, and a former
+  // root is refused in both modes by `isLocallyReservedRoot`.
 ]);
 
 /**
@@ -63,8 +62,9 @@ export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_
  */
 export function isLocallyReservedRoot(name: string): boolean {
   if (FIXED_ROOT_NAMES.has(name)) return true;
-  // #8229: a former organization root is refused in BOTH modes. The parsers read it as its current root, so a principal
-  // minted under it would answer refs meant for the moved organization; no registry's list can make that safe.
+  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as its
+  // current root, so a principal minted under it could never be addressed, and one minted before the move would answer
+  // refs meant for the moving organization; no registry's list can make that safe. The move script releases its holder.
   if (FORMER_ORG_ROOTS.has(name)) return true;
   if (authNeeds.use('registryMode')() === 'registry') return false;
   return RESERVED_ROOT_NAMES.has(name);
