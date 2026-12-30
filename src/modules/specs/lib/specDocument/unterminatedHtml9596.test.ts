@@ -112,6 +112,21 @@ describe('#9596 an empty item marker above a `=` line (LF only)', () => {
   });
 });
 
+describe('#9596 an empty item with trailing spaces, then a paragraph and its underline (the CRLF form is a known limit)', () => {
+  // LOCAL (George) at 063f5682. The walk's empty-marker test keeps the CR of a CRLF line (`*  \r` is no empty item to it; findings:crlf-break-line-walk-keeps-cr-9526 names it
+  // and #9526 leaves it out), so the CRLF form is read as a paragraph where the LF form is an empty item. On main the `=` read as an underline hid it: the pass escaped the `<!--`
+  // only by that accident. Now the LF body is read right and the CRLF body keeps the loss its marker reading gives it. Whoever reads the marker test without its CR flips the CRLF half.
+  const body = '*  \nq\n=\n</x>\n  ~~~\n<!--';
+  it('LF: the comment start is escaped and every reader keeps the anchor', () => {
+    expect(pass(body)).toBe('*  \nq\n=\n</x>\n  ~~~\n&lt;!--');
+    expect(losers(pass(body))).toEqual([]);
+  });
+  it('CRLF: unchanged, and every reader loses the anchor (the limit)', () => {
+    expect(pass(crlf(body))).toBe(crlf(body));
+    expect(losers(pass(crlf(body)))).toEqual(ALL);
+  });
+});
+
 describe('#9596 a body gets the change its CRLF twin gets', () => {
   it('over every row above, with CRLF folded to LF', () => {
     for (const [, above, eq] of NOT_UNDERLINED) {
