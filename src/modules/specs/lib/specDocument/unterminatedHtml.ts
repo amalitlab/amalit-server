@@ -2945,6 +2945,15 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
 /** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
 const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
 
+/** #9534: a tag line alone that starts an HTML block of type 7: not a block-level or raw-text name (types 1 and 6 interrupt a paragraph; type 7 does not). */
+const isType7TagLine = (line: string): boolean => HTML_ONE_TAG_LINE.test(line) && !BLOCK6_LINE.test(line) && !/^<\/?(?:script|pre|style|textarea)(?:[\s>/]|$)/i.test(line);
+
+/** #9534: a fence run followed by backticks or tildes (and spaces): a closer for marked, code for CommonMark. */
+const MARKED_ONLY_CLOSER = /^(?:(`{3,})~[~`]*|(~{3,})`[~`]*)[ \t]*$/;
+
+/** #9534: a line {@link topFenceOpenPastItems} models outside every item: an ATX heading or a quote with plain text after the mark, or a thematic break of one character. */
+const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|-{3,}|\*{3,}|_{3,})$/;
+
 /**
  * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two
  * things {@link outerFenceOpenAtEnd} answers 'cannot-tell' for: a backtick run with a backtick in its info string, which is a paragraph's
@@ -2958,23 +2967,14 @@ const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9
  * `onlyCertain` (#9514) also answers null for a fence run right under an item's paragraph line, which marked may read on in the item; without
  * it the walk names the run CommonMark opens there, as #7453's caller has always had it.
  */
-/** #9534: a tag line alone that starts an HTML block of type 7: not a block-level or raw-text name (types 1 and 6 interrupt a paragraph; type 7 does not). */
-const TYPE7_TAG_LINE = (line: string): boolean => HTML_ONE_TAG_LINE.test(line) && !BLOCK6_LINE.test(line) && !/^<\/?(?:script|pre|style|textarea)(?:[\s>/]|$)/i.test(line);
-
-/** #9534: a fence run followed by backticks or tildes (and spaces): a closer for marked, code for CommonMark. */
-const MARKED_ONLY_CLOSER = /^(?:(`{3,})~[~`]*|(~{3,})`[~`]*)[ \t]*$/;
-
-/** #9534: a line {@link topFenceOpenPastItems} models outside every item: an ATX heading or a quote with plain text after the mark, or a thematic break of one character. */
-const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|-{3,}|\*{3,}|_{3,})$/;
-
 export function topFenceOpenPastItems(text: string, onlyCertain = false): string | null {
   let open: { run: string; inItem: boolean } | null = null;
   let item = 0; // the content column of the item the walk is in; 0 for none
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
   let paragraph = false; // whether the line above is a paragraph's, which a plain line continues, even from outside the item
   let afterBlank = false;
-  let modelled = false; // #9534: a line only the new reading models has stood in the text (a heading, a quote, a thematic break, a one or two backtick line, a type 7 tag line)
-  let lax = false; // #9534: a fence was closed for marked only (its run, then backticks or tildes), which CommonMark reads as code
+  let sawModelledLine = false; // #9534: a line only the new reading models has stood in the text (a heading, a quote, a thematic break, a one or two backtick line, a type 7 tag line)
+  let sawMarkedOnlyCloser = false; // #9534: a fence was closed for marked only (its run, then backticks or tildes), which CommonMark reads as code
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const lead = /^[ \t]*/.exec(line)![0];
@@ -2986,14 +2986,16 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
       const inner = open.inItem ? col - item : col;
       // #9534: once a line of the new reading stands in the text, marked's lax closer (its run and any backticks and tildes after it, code to CommonMark) leaves the answer uncertain: with a modelled line in the text it is null.
       const laxCloser = inner < 4 ? MARKED_ONLY_CLOSER.exec(rest) : null;
-      if (laxCloser && rest[0] === open.run[0] && (laxCloser[1] ?? laxCloser[2]!).length >= open.run.length) lax = true;
+      if (laxCloser && rest[0] === open.run[0] && (laxCloser[1] ?? laxCloser[2]!).length >= open.run.length) sawMarkedOnlyCloser = true;
       if (inner < 4 && /^(?:`{3,}|~{3,})[ \t]*$/.test(rest) && rest.startsWith(open.run)) open = null;
       continue;
     }
     open = null; // an item's fence, and this line is outside the item: the fence ends with it
     if (rest === '') { paragraph = false; continue; }
     // #9534: a run of one or two backticks opens no fence, and is a paragraph's text as any plain line is.
-    const plain = PLAIN_TEXT_LINE.test(rest) || (/^`{1,2}$/.test(rest) && (modelled = true));
+    const backtickLine = /^`{1,2}$/.test(rest);
+    if (backtickLine) sawModelledLine = true;
+    const plain = PLAIN_TEXT_LINE.test(rest) || backtickLine;
     const run = /^(?:`{3,}|~{3,})/.exec(rest)?.[0];
     let endedItem = false; // #9534: this line ends the item the walk was in
     if (col < item) {
@@ -3002,7 +3004,9 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
       // can read on in the item (#9523 sorts those bodies). Not certain, so `onlyCertain` names no run.
       if (onlyCertain && paragraph && run !== undefined) return null;
       // #9534: a tag line alone (`</x>`, `<x>`) is an HTML block of type 7, which no paragraph line yields to: it reads on in the item's paragraph.
-      if (paragraph && (plain || (TYPE7_TAG_LINE(rest.trimEnd()) && (modelled = true)))) continue;
+      const tagLine = paragraph && !plain && isType7TagLine(rest.trimEnd());
+      if (tagLine) sawModelledLine = true;
+      if (paragraph && (plain || tagLine)) continue;
       held = item;
       item = 0;
       paragraph = false;
@@ -3017,7 +3021,7 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
       continue;
     }
     // #9534: a heading, a quote of plain text or a thematic break outside every item (and not the line that ends one: marked reads a hash line there as its own) opens nothing and ends a paragraph: modelled, so the walk reads on.
-    if (item === 0 && held === 0 && !endedItem && !plain && col < 4 && TOP_LEVEL_BLOCK_LINE.test(rest)) { modelled = true; paragraph = false; continue; }
+    if (item === 0 && held === 0 && !endedItem && !plain && col < 4 && TOP_LEVEL_BLOCK_LINE.test(rest)) { sawModelledLine = true; paragraph = false; continue; }
     if (plain) { paragraph = true; continue; }
     if (run !== undefined) {
       if (run[0] === '`' && rest.slice(run.length).includes('`')) return null;
@@ -3035,7 +3039,7 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
     item = content;
     paragraph = true;
   }
-  return open !== null && !open.inItem && !(modelled && lax) ? open.run : null;
+  return open !== null && !open.inItem && !(sawModelledLine && sawMarkedOnlyCloser) ? open.run : null;
 }
 
 /**
@@ -3094,15 +3098,16 @@ function closeOnce(text: string): string | null {
 
 /** Whether the walk, with an item's continuation-line fence placed in the item (#7593's reading), finds the next anchor live after `text` in both models. */
 function liveInItemReading(text: string, endOnCut = false): boolean {
-  // The flag's previous value comes back (BLIND at a62bf08d, P2): no caller sets it today, and a nested reading would not clear the outer one's.
+  // The flags' previous values come back (BLIND at a62bf08d, P2; #9534 BLIND at c8d037d6, P2): no caller sets them today, and a nested reading would not clear the outer one's.
   const previous = itemContinuationFences;
+  const previousCut = itemEndsOnCut;
   itemContinuationFences = true;
   itemEndsOnCut = endOnCut;
   try {
     return !fenceHides(text, 'commonmark') && !fenceHides(text, 'marked');
   } finally {
     itemContinuationFences = previous;
-    itemEndsOnCut = false;
+    itemEndsOnCut = previousCut;
   }
 }
 
