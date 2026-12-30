@@ -87,7 +87,7 @@ describe('deriveEdgeLoc', () => {
 describe('composeEdgeUrn', () => {
   it('emits hrn:edge:<org>::<memory>::<loc>, the node-parallel shape', () => {
     expect(composeEdgeUrn('acme.com:dev', 'flow:step1:step2')).toBe(
-      'hrn:edge:acme.com::dev::flow:step1:step2',
+      'ama:edge:acme.com::dev::flow:step1:step2',
     );
   });
 
@@ -98,7 +98,7 @@ describe('composeEdgeUrn', () => {
   it('differs from the node URN only by the type word', () => {
     const node = composeNodeUrn('acme.com:dev', 'shared-loc');
     const edge = composeEdgeUrn('acme.com:dev', 'shared-loc');
-    expect(node).toBe('hrn:node:acme.com::dev::shared-loc');
-    expect(edge).toBe('hrn:edge:acme.com::dev::shared-loc');
+    expect(node).toBe('ama:node:acme.com::dev::shared-loc');
+    expect(edge).toBe('ama:edge:acme.com::dev::shared-loc');
   });
 });

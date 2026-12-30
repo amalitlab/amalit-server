@@ -1,13 +1,13 @@
 /**
- * hadron-server#3669 — the MCP twins of the `hrn:action` to `hrn:eventcode` rename (ruling 0240 point 12; old
+ * hadron-server#3669 — the MCP twins of the `ama:action` to `ama:eventcode` rename (ruling 0240 point 12; old
  * links name nothing, ruling 0251; hrn:node:hadronmemory.com:specs:cor:urn:010:01). The GraphQL side is pinned in
  * resolvers.eventCodeUrn3669.test.ts.
  *
- *   - `amalit_get_node` and `amalit_run_action` accept `hrn:eventcode:<root>:<agent-slug>:<code>` as the entry's
- *     second address, exactly as they accepted the `hrn:action` spelling.
+ *   - `amalit_get_node` and `amalit_run_action` accept `ama:eventcode:<root>:<agent-slug>:<code>` as the entry's
+ *     second address, exactly as they accepted the `ama:action` spelling.
  *   - The read's discovery line names the new address under user-facing text that says event code (gate decision
  *     4): `Event code URN: hrn:eventcode:…`, and no `Action URN:` line remains.
- *   - An old `hrn:action` link of a real entry answers exactly as a code that names nothing, on both tools.
+ *   - An old `ama:action` link of a real entry answers exactly as a code that names nothing, on both tools.
  *
  * The URNs are spelled by hand: these pins state the contract and must not go through the emitter they judge.
  */
@@ -33,8 +33,8 @@ let entry: { id: string };
 
 const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
-const eventCodeUrn = (code = CODE) => `hrn:eventcode:${agent.urn}:${code}`;
-const oldActionUrn = (code = CODE) => `hrn:action:${agent.urn}:${code}`;
+const eventCodeUrn = (code = CODE) => `ama:eventcode:${agent.urn}:${code}`;
+const oldActionUrn = (code = CODE) => `ama:action:${agent.urn}:${code}`;
 const mcp = () => createTestableMcpServer(auth(admin.id));
 const getNode = (urn: string) => mcp().callToolText('amalit_get_node', { urn });
 const getNodes = (urns: string[]) => mcp().callToolText('amalit_get_nodes', { refs: urns });
@@ -72,7 +72,7 @@ describe('#3669 amalit_get_node', () => {
     const text = await getNode(emitNodeUrnV2(memoryUrn, `register:${CODE}`));
     expect(text).toContain(`Event code URN: ${eventCodeUrn()}`);
     expect(text).not.toContain('Action URN:');
-    expect(text).not.toContain('hrn:action:');
+    expect(text).not.toContain('ama:action:');
   });
 
   it('the batch read renders the same line per node', async () => {

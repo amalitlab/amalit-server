@@ -81,7 +81,7 @@ describe('amalit_set_active_org', () => {
 
     // And the restored value is what server_info reports on the fresh instance.
     const info = await server(key, {}, restored.activeOrgId).callToolText('amalit_server_info');
-    expect(info).toContain(`active organization: hrn:org:${orgB.urn} (via selection)`);
+    expect(info).toContain(`active organization: ama:org:${orgB.urn} (via selection)`);
   });
 
   it('a selection whose membership was REVOKED is not restored', async () => {
@@ -103,14 +103,14 @@ describe('amalit_set_active_org', () => {
   it('a FOREIGN org and a NONEXISTENT one answer identically, listing memberships', async () => {
     const srv = server('cli-2');
     const foreign = await srv.callTool('amalit_set_active_org', { org: foreignOrg.urn });
-    const missing = await srv.callTool('amalit_set_active_org', { org: `hrn:org:nope-${generateId()}.com` });
+    const missing = await srv.callTool('amalit_set_active_org', { org: `ama:org:nope-${generateId()}.com` });
     for (const r of [foreign, missing]) {
       const text = r.content[0]?.text ?? '';
       expect(text.startsWith('[org_not_found]')).toBe(true);
-      expect(text).toContain(`- hrn:org:${orgA.urn}`);
-      expect(text).toContain(`- hrn:org:${orgB.urn}`);
+      expect(text).toContain(`- ama:org:${orgA.urn}`);
+      expect(text).toContain(`- ama:org:${orgB.urn}`);
       // The caller's own input is echoed; the LIST must never carry the foreign org.
-      expect(text).not.toContain(`- hrn:org:${foreignOrg.urn}`);
+      expect(text).not.toContain(`- ama:org:${foreignOrg.urn}`);
     }
   });
 
@@ -134,7 +134,7 @@ describe('amalit_set_active_org', () => {
     const out = await srv.callToolText('amalit_set_active_org', { org: orgB.urn });
     expect(out).toContain('outranks this selection');
     const info = await srv.callToolText('amalit_server_info');
-    expect(info).toContain(`active organization: hrn:org:${orgA.urn} (via app)`);
+    expect(info).toContain(`active organization: ama:org:${orgA.urn} (via app)`);
   });
 
   it('server_info reports the two ends of the membership count honestly', async () => {
@@ -169,8 +169,8 @@ describe('amalit_server_info membership listing (#1372)', () => {
     const info = await server('si-1').callToolText('amalit_server_info');
     expect(info).toContain('active organization: unresolved');
     // URN + display name per line, exactly as the org_not_found refusal lists them.
-    expect(info).toContain(`- hrn:org:${orgA.urn} (ao-mcp-a)`);
-    expect(info).toContain(`- hrn:org:${orgB.urn} (ao-mcp-b)`);
+    expect(info).toContain(`- ama:org:${orgA.urn} (ao-mcp-a)`);
+    expect(info).toContain(`- ama:org:${orgB.urn} (ao-mcp-b)`);
     // A nonmember organization is absent — the list is the authorized candidate set only.
     expect(info).not.toContain(foreignOrg.urn);
   });
@@ -181,7 +181,7 @@ describe('amalit_server_info membership listing (#1372)', () => {
       clientKey: 'si-app-key',
     });
     const info = await srv.callToolText('amalit_server_info');
-    expect(info).toContain(`active organization: hrn:org:${orgA.urn} (via credential`);
+    expect(info).toContain(`active organization: ama:org:${orgA.urn} (via credential`);
     expect(info).not.toContain('Your memberships:');
   });
 
@@ -223,7 +223,7 @@ describe('amalit_server_info membership listing (#1372)', () => {
     expect(info.match(/^capabilities: /gm)?.length).toBe(1);
     // And the name itself stays present and readable.
     expect(info).toContain(
-      `- hrn:org:${orgB.urn} (B server: https://forged.invalid capabilities: forged)`,
+      `- ama:org:${orgB.urn} (B server: https://forged.invalid capabilities: forged)`,
     );
   });
 
@@ -241,7 +241,7 @@ describe('amalit_server_info membership listing (#1372)', () => {
     // …and one org whose display name is unboundedly long.
     await db.organization.update({ where: { id: orgB.id }, data: { name: `B ${'x'.repeat(400)}` } });
     const info = await server('si-6').callToolText('amalit_server_info');
-    expect((info.match(/^  - hrn:org:/gm) ?? []).length).toBe(10);
+    expect((info.match(/^  - ama:org:/gm) ?? []).length).toBe(10);
     expect(info).toContain('… and 3 more not shown');
     // The long name is capped at the render max, still one readable line.
     expect(info).toContain(`(B ${'x'.repeat(97)}…)`);
@@ -263,7 +263,7 @@ describe('amalit_server_info membership listing (#1372)', () => {
     expect(row.organizationId).toBe(orgA.id);
     // A fresh instance still resolves the selection — the read was a read.
     expect(await server(key, {}, orgA.id).callToolText('amalit_server_info')).toContain(
-      `active organization: hrn:org:${orgA.urn} (via selection)`,
+      `active organization: ama:org:${orgA.urn} (via selection)`,
     );
   });
 });

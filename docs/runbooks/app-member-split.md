@@ -102,7 +102,8 @@ there is no keyless fallback. Errors are reduced to a fixed code.
 `STALE_SPLIT_PROOF` identifies proof drift. `SPLIT_TABLES_BUSY` (#9361) means a
 writer holds one of the tables the apply fences (it takes them without waiting):
 nothing was changed, retry when the writers are quiet. `SPLIT_LOCK_UNAVAILABLE`
-identifies any other held lock the apply met after that fence. No code includes
+is what the CLI prints for any other 55P03 (lock not available) the apply raises:
+`splitFailureCode` maps every one, wherever in the apply it happened. No code includes
 database detail or input.
 
 ## Apply and transaction boundary
@@ -121,7 +122,7 @@ An in-flight writer causes a fail-fast refusal rather than queued migration.
 Ordinary MVCC reads continue to see the pre-commit state. Pair and loc locks use
 the shared resolved-key ordering before mover re-entry.
 
-Fresh targets are unmarked and have no inherited shares, grants or integrations.
+Fresh targets are unmarked and inherit no grants or integrations; their only shares are those a creating App keeps (see below).
 The shared mover retains ids, schema/role checks, revision snapshots, aliases,
 source-owned edges and indexing behavior. Its offline capability validates the
 exact node set, owner and destination App; generic public chat/encryption move
@@ -181,7 +182,7 @@ copy merely because a process exited.
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
 Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
-pending edges, source shares/configuration, incompatible comment destinations
+pending edges, source configuration, incompatible comment destinations
 and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
 identity remains a separate unchanged remainder.
@@ -203,6 +204,20 @@ caller read another tenant's data.
   surface in a live memory. What changes for a person: a deleted node can no longer be restored into
   their new memory; an operator can still read it on the retired, soft-deleted memory, where it stays (no job
   purges a retired memory's nodes today). The check at the end of the apply (`SPLIT_INCOMPLETE`) counts live nodes only.
+  To clear `ASSET_REFERENCE_DISPOSITION_REQUIRED` for a file used only by deleted nodes: restore the node, or delete the
+  file, then run the preview again (the proof changes, so apply the new one; the old one answers `STALE_SPLIT_PROOF`).
+  Deleting a file only soft-deletes it, so the group stays blocked, now also with `DELETED_ASSET_DISPOSITION_REQUIRED`,
+  until the asset janitor purges the row (24 hours after the deletion); restoring the node clears the block at once
+  (both pinned in `appMemberSplitDeletionErasure9372.test.ts`).
+  A node deleted or restored between the preview and the apply changes the proof: the apply answers `STALE_SPLIT_PROOF`
+  and moves nothing; preview again (pinned in `appMemberSplitDeletionErasure9372.test.ts`).
+  **Erasing the person reaches the retired memory.** Deleting the account erases every memory with the person's `userId`
+  or `ownerUserId`, whether or not it is soft-deleted, and the cascade takes its nodes (soft-deleted ones included),
+  their revisions, edges and comments, and its files; the files' object-store keys are collected first, as for any
+  memory. One exception: another person's personal or private memory stays, with its files, even when it carries this
+  person's `ownerUserId` (`foreignStrictOwner` in `erasePersonMemories.ts`). A retired memory is therefore not a place
+  data outlives its person (pinned in `appMemberSplitDeletionErasure9372.test.ts`; it fails if the erasure skips
+  soft-deleted memories, drops the `ownerUserId` clause, or drops the exception).
 - **Tombstones and retention.** The original shared asset row becomes a non-public
   tombstone, and a soft-deleted source asset blocks the group with
   `DELETED_ASSET_DISPOSITION_REQUIRED` until the asset janitor purges it (24 hours
@@ -222,10 +237,31 @@ caller read another tenant's data.
 - **Chat Agent attribution.** A migrated chat is stamped with its source memory's
   Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
   review the preview's chat rows when one user used several Agents.
-- **Shares of a retired source memory lapse.** A new destination holding inherits no
-  shares, subscriptions, integrations or licence grants; the source memory's `memory_shares`
-  and `memory_configs` are read by the census but not carried. Tell the owner to re-share
-  and to re-set any configuration they relied on after the split.
+- **A share stays only where nobody sees more than before** (QAKP "creating", QANW,
+  `cor:cht:010:02`). A share of an old memory is a candidate only on the new memory of the
+  App named as its `creatingApp` in the proof; every other App's new memory starts unshared,
+  so the person it was shared with no longer reaches those chats. An App has ONE new memory
+  per person, so the person keeps a share on it only when every old memory that lands there
+  (nodes, files, files copied in) was shared with that person, and so was the person's
+  existing memory in that App when it holds anything (files included) or carries its own
+  share. If all were shared on different terms, the share stays on the narrower: the lower
+  role (reader below writer) and the earlier end time (a date before none), with the grantor
+  of the first old memory by id. Otherwise the share is dropped. A share that has ended
+  is carried as ended (the owner keeps seeing it, `cor:dmo:060:08`); the earlier end time makes
+  an ended share win over a live one. A new memory that would be private (an encrypted source or memory)
+  or belongs to another organization than the old one takes no share. A dropped share also
+  removes the person's existing share row on an existing App memory, but only when something
+  arrives in that memory that was not shared with them; when nothing arrives, its shares
+  (ended ones included) stay exactly as they are. The split does not refuse any of these; the owner can share again
+  afterwards. The preview's `shares` lists one decision per App and person: `kept`,
+  `narrowed` or `dropped` (with the reason: `NOT_SHARED_BY_ALL`, `PRIVATE_MEMORY`,
+  `OTHER_ORGANIZATION`, `TENANT_UNREADABLE`), the old memories, and `droppedAppIds`, the Apps
+  that take those old memories' nodes and whose new memory the person no longer reaches.
+  Read it with the owner before you apply. The decisions are part of the proof. The old memory's
+  own share rows stay on the retired memory. A new memory inherits no subscriptions,
+  integrations or licence grants. Memory configuration rows (`memory_configs`) are still
+  refused with `SOURCE_CONFIG_DISPOSITION_REQUIRED`; the operator removes the configuration,
+  or records it elsewhere to set again on the new memory, then previews again.
 - **Boot takes table locks.** The first migration adds a `CHECK` constraint and a
   non-concurrent unique index on `memories`, so the boot that applies it holds those locks
   for a scan and an index build. Apply it in a quiet period on a large table.

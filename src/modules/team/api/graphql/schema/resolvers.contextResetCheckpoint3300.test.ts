@@ -72,7 +72,7 @@ it('writes and returns the canonical v2 pointer over GraphQL, stored in the regi
   const row = await db.contextReset.findUniqueOrThrow({ where: { id: s.resetId } });
   const ref = row.recoveryRef as { checkpointNodeId: string; checkpointNodeUrn: string };
   const expected = await nodeUrn(ref.checkpointNodeId);
-  expect(expected).toMatch(/^hrn:node:/);
+  expect(expected).toMatch(/^ama:node:/);
   expect(expected).not.toContain('::');
   expect(out.reset.checkpointNode).toBe(expected);
   expect(ref.checkpointNodeUrn).toBe(expected);
@@ -100,7 +100,7 @@ it('answers the stored pointer through all seven doors and every registered repl
   expect(await pointer(s)).toBeNull();
   const first = await accepted('registerContextResetRecovery', registration(s));
   const expected = first.reset.checkpointNode;
-  expect(expected).toMatch(/^hrn:node:/);
+  expect(expected).toMatch(/^ama:node:/);
   // A claim replay after registration also carries the registered state.
   expect((await accepted('claimContextReset', { resetId: s.resetId, epoch: 0, process: PROC })).reset.checkpointNode).toBe(expected);
   const replay = async () => {

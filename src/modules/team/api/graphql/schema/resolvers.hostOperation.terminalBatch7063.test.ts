@@ -70,7 +70,7 @@ const send = (reports: unknown[], client: unknown = db) =>
 const row = (id: string) => db.worker.findUniqueOrThrow({ where: { id }, select: { terminal: true, updatedAt: true } });
 const terminal = async (id: string) => (await row(id)).terminal as Record<string, unknown> | null;
 const storedCount = () => db.worker.count({ where: { appId: app.id, terminal: { not: Prisma.DbNull } } });
-const urnOf = (w: { slug: string }, a: { urn: string } = app) => `hrn:worker:${a.urn}:${w.slug}`;
+const urnOf = (w: { slug: string }, a: { urn: string } = app) => `ama:worker:${a.urn}:${w.slug}`;
 const openEpisode = (workerId: string) =>
   db.relaunchStuckEpisode.create({ data: { appId: app.id, workerId, repair: 'NO_SNAPSHOT', openedAt: ago(30) }, select: { id: true } });
 const openEpisodes = () => db.relaunchStuckEpisode.count({ where: { endedAt: null } });
@@ -204,8 +204,8 @@ describe('the answer and the stored rows stay what they were', () => {
     await db.app.update({ where: { id: app.id }, data: { legacyUrn: `${org.urn}:former` } });
     const [a, b, c, d] = mine;
     const refs = [
-      a.id, b.name, ` ${c.name.toLowerCase()} `, urnOf(d), `hrn:worker:${org.urn}:former:${mine[4].slug}`,
-      generateId(), 'nobody', '  ', 'nul\u0000', 'lone\ud800', urnOf({ slug: 'nobody' }), `hrn:worker:${org.urn}:no-app:w0`, 'hrn:worker:broken', `hrn:app:${app.urn}`, foreign.name,
+      a.id, b.name, ` ${c.name.toLowerCase()} `, urnOf(d), `ama:worker:${org.urn}:former:${mine[4].slug}`,
+      generateId(), 'nobody', '  ', 'nul\u0000', 'lone\ud800', urnOf({ slug: 'nobody' }), `ama:worker:${org.urn}:no-app:w0`, 'ama:worker:broken', `ama:app:${app.urn}`, foreign.name,
     ];
     const bulk = await resolveTaskWorkerIds({ db } as Context, app.id, refs);
     expect([...bulk.keys()]).toEqual(refs);

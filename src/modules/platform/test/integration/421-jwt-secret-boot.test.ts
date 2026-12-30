@@ -54,8 +54,9 @@ async function spawnServer(env: Record<string, string>, timeoutMs = CHILD_BUDGET
       cwd: REPO_ROOT,
       env: {
         ...process.env,
-        // Inert: nothing in this test should reach Prisma.
-        DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/__nonexistent__',
+        // The test database, never a dev one: a production boot reads two registry tables before it goes on
+        // (amalit-server#8924), so the URL must be readable. Nothing here writes.
+        DATABASE_URL: process.env.DATABASE_URL!,
         BASE_URL: 'http://127.0.0.1:4000',
         FRONTEND_URL: 'http://127.0.0.1:5173',
         RESEND_API_KEY: '',

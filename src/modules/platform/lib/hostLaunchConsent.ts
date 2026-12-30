@@ -136,13 +136,19 @@ export async function endHostLaunchConsentsHolderMayNotHold(
 }
 
 /** The caller's own permissions, newest first: what there is to take back (FIT delta 5). */
-export async function listOwnHostLaunchConsents(db: Context['db'], holderUserId: string, limit: number) {
+export async function listOwnHostLaunchConsents(db: Context['db'], holderUserId: string, limit: number, skip = 0) {
   return db.hostLaunchConsent.findMany({
     where: { holderUserId },
     orderBy: [{ givenAt: 'desc' }, { id: 'desc' }],
     take: limit,
+    skip,
     include: { app: { select: { urn: true } } },
   });
+}
+
+/** #9341: how many permissions the caller has given, withdrawn ones included: the `total` of the page of the same list. */
+export async function countOwnHostLaunchConsents(db: Context['db'], holderUserId: string): Promise<number> {
+  return db.hostLaunchConsent.count({ where: { holderUserId } });
 }
 
 async function endConsents(tx: Prisma.TransactionClient, ids: string[], reason: Exclude<HostLaunchConsentEnd, 'withdrawn'>): Promise<number> {

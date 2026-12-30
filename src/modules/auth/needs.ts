@@ -27,18 +27,21 @@
  * |---|---|---|
  * | `registryMode` | Has this server joined a registry? Read on every use. | `'island'` |
  * | `erasePersonRegistryRows` | A deleted or merged account's registry rows, in `auth`'s transaction. | Required: the server does not start. |
- * | `reserveRoot` | Reserve a name, before the transaction that claims it (a network call). | No reservation (`null`). |
- * | `confirmRootInTx` | Record the reservation, in the claiming transaction. | Nothing. |
- * | `reportRoot` | Tell the registry, after the commit. | Nothing. |
+ * | `reserveRoot` | Reserve a name, before the transaction that claims it (a network call). Throws `RootNameTakenError` or `RootNameInvalidError`. | No reservation (`null`). |
+ * | `confirmRootInTx` | Confirm the reservation at the registry and record the open claim, as the LAST statement of the claiming transaction (a network call of at most 3 seconds, inside the 5-second transaction limit). Answers the identity id of a user's claim. Throws `ReservationExpired` when the registry no longer holds the reservation. | Nothing (`identityId: null`). |
+ * | `reportRoot` | Tell the registry the commit happened, store the receipt and delete the claim row, after the commit. | Nothing. |
  * | `releaseRoot` | Give the reservation back when the claim was rolled back. | Nothing. |
  * | `rootHolderServer` | Which server holds this name's receipt? | None (`null`): the name is local. |
  * | `registryFeedSilent` | Has the suspension feed been silent too long? | `false`. |
  * | `accountLinkedServers` | The servers this account asked links to. | None. |
  *
- * `confirmRootInTx` and `erasePersonRegistryRows` run in `auth`'s transaction, which may be run again after a
- * serialization failure: they touch the database only, make no registry call, and are idempotent on a rerun. The three
- * questions about what is recorded answer from local tables, never from a registry call: `auth` reads them on request
- * paths.
+ * `erasePersonRegistryRows` runs in `auth`'s transaction, which may be run again after a serialization failure: it
+ * touches the database only, makes no registry call, and is idempotent on a rerun. `confirmRootInTx` (amalit-server#8924)
+ * is the one slot that calls the registry inside a transaction, by the plan's decision B4 (a crash between the
+ * confirm and the local commit must leave a claim the server can recover, so the confirm cannot move out of it). It is
+ * used only by the sign-up paths, whose transaction runs once (no serialization retry), and it is the last statement
+ * that can fail. The three questions about what is recorded answer from local tables, never from a registry call:
+ * `auth` reads them on request paths.
  *
  * ## Deleting an owner (slice D; Holger, 2026-12-08, turn 140 of the discussion)
  *
@@ -68,7 +71,7 @@
  * | `erasePersonOwnedData` | `platform` | Detaches other people's memories from the person's Apps, collects the file keys of the doomed memories, deletes the person's agent imports, runs, Apps, counters, worker castings and Agents, then their memories. Returns the purge of the file bytes. |
  * | `releasePersonHoldsAndSessions` | `platform` | Clears the worker names the person held and deletes the person's sessions. |
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
- * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups. |
+ * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups; other people's Channel member `added_by` and `removed_by` naming the person take the marker `erased` (hrn:node:hadronmemory.com:specs:cor:dmo:090:00). |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
  * | `endPersonGrants` | `platform` | Ends the grants the person held and removes the person as issuer and requester. The last locks of the transaction. |
@@ -157,7 +160,7 @@ export type WorkerSessionCredentialAnswer =
   | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string } }
   | { live: false; reason: WorkerSessionCredentialNotLiveReason };
 
-/** A name reserved at the registry, as `reserveRoot` answered it. A rerun of the claiming transaction reuses it. */
+/** A name reserved at the registry, as `reserveRoot` answered it. The token is a bearer secret: it is never logged. */
 export interface RootReservation {
   readonly name: string;
   readonly token: string;
@@ -168,8 +171,12 @@ export interface AuthNeeds {
   registryMode: () => 'island' | 'registry';
   erasePersonRegistryRows: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
   reserveRoot: (name: string) => Promise<RootReservation | null>;
-  confirmRootInTx: (tx: Prisma.TransactionClient, reservation: RootReservation | null, kind: 'user' | 'org') => Promise<void>;
-  reportRoot: (reservation: RootReservation | null) => Promise<void>;
+  confirmRootInTx: (
+    tx: Prisma.TransactionClient,
+    reservation: RootReservation | null,
+    input: { kind: 'user' | 'org'; principalId: string },
+  ) => Promise<{ identityId: string | null }>;
+  reportRoot: (db: PrismaClient, reservation: RootReservation | null) => Promise<void>;
   releaseRoot: (reservation: RootReservation | null) => Promise<void>;
   rootHolderServer: (db: PrismaClient, name: string) => Promise<string | null>;
   registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
@@ -267,7 +274,7 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   registryMode: { otherwise: () => 'island' },
   erasePersonRegistryRows: { required: true },
   reserveRoot: { otherwise: async () => null },
-  confirmRootInTx: { otherwise: async () => {} },
+  confirmRootInTx: { otherwise: async () => ({ identityId: null }) },
   reportRoot: { otherwise: async () => {} },
   releaseRoot: { otherwise: async () => {} },
   rootHolderServer: { otherwise: async () => null },

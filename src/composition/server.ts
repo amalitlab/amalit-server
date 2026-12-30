@@ -28,6 +28,7 @@ import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecre
 import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertProductionRegistryConfig } from '../shared/lib/registryConfig.js';
 import { assertRegistrySlotsFilled } from './lib/assertRegistrySlotsFilled.js';
+import { assertNoRegistryRowsWithoutSettings } from '../modules/fed/lib/registryBootCheck.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
@@ -134,6 +135,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   assertRequiredNeedsFilled();
   // amalit-server#8921: the optional registry slots have island defaults, so a fill that did not run would say nothing.
   assertRegistrySlotsFilled();
+  // amalit-server#8924: nor an island that holds receipts or open claims (it has joined; its settings are gone).
+  await assertNoRegistryRowsWithoutSettings(db);
   // AM Q13: absent leaves team record operations unavailable; an invalid
   // configured keyring refuses boot without echoing secret values.
   readTeamRecordKeys();

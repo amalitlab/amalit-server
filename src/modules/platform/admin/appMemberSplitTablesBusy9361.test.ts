@@ -3,14 +3,13 @@
  * refusal SPLIT_TABLES_BUSY when a writer holds one of them, instead of the raw Postgres 55P03. The code is read from the driver error
  * (`code` / `meta.code`), never from message text; only that statement is mapped; the refusal leaves the transaction rolled back.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 
-vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let owner: string, source: string, a: string, b: string, root: string, child: string;
 let proofs: any[];
@@ -39,8 +38,15 @@ function holdTable(table: string) {
   let release!: () => void;
   const released = new Promise<void>((r) => { release = r; });
   let ready!: () => void;
-  const isReady = new Promise<void>((r) => { ready = r; });
-  const done = db.$transaction(async (tx) => { await tx.$executeRawUnsafe(`LOCK TABLE ${table} IN ROW EXCLUSIVE MODE`); ready(); await released; }, { timeout: 30_000, maxWait: 10_000 });
+  let failed!: (e: unknown) => void;
+  const isReady = new Promise<void>((r, j) => { ready = r; failed = j; });
+  // The transaction ends in a `finally` whichever way the holder goes: a failed LOCK rejects `isReady` (no hang) and ends the transaction.
+  const done = db.$transaction(async (tx) => {
+    try { await tx.$executeRawUnsafe(`LOCK TABLE ${table} IN ROW EXCLUSIVE MODE`); ready(); await released; }
+    catch (e) { failed(e); throw e; }
+    finally { release(); }
+  }, { timeout: 30_000, maxWait: 10_000 });
+  done.catch(() => undefined);
   return { isReady, release, done };
 }
 
@@ -50,7 +56,7 @@ const refusal = async (input: Parameters<typeof applyMemberSplitGroup>[1], targe
 };
 
 /** A client whose transactions hand `hook` every `$executeRawUnsafe` and `$queryRaw`, so a test can raise a driver error from one statement. */
-function client(hook: (kind: 'lock' | 'later' | 'run', run: () => Promise<unknown>) => Promise<unknown>) {
+function client(hook: (kind: 'pre' | 'lock' | 'later' | 'run', run: () => Promise<unknown>) => Promise<unknown>) {
   let locked = false;
   return {
     $transaction: (cb: (tx: any) => Promise<unknown>, opts?: unknown) =>
@@ -63,6 +69,8 @@ function client(hook: (kind: 'lock' | 'later' | 'run', run: () => Promise<unknow
               return t.$executeRawUnsafe(sql, ...args);
             };
           }
+          // The user advisory-lock statement (a tagged `$executeRaw`) is the one statement that runs before the table lock.
+          if (p === '$executeRaw') return (...args: unknown[]) => (locked ? t.$executeRaw(...args) : hook('pre', () => t.$executeRaw(...args)));
           if (p === '$queryRaw') return (...args: unknown[]) => (locked ? hook('later', () => t.$queryRaw(...args)) : t.$queryRaw(...args));
           if (p === 'appMemberSplitRun' && locked) return { findUnique: (...args: unknown[]) => hook('run', () => v.findUnique(...args)) };
           return typeof v === 'function' ? v.bind(t) : v;
@@ -116,19 +124,20 @@ describe('#9361 the split apply answers SPLIT_TABLES_BUSY when a writer holds a 
     expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(other);
   });
 
-  it('does not map a 55P03 raised by any later statement of the apply', async () => {
+  it('does not map a 55P03 raised before the LOCK statement (the user advisory lock), so widening the catch to cover it fails here', async () => {
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    const later = driverError('55P03', 'meta');
-    const c = client((kind, run) => (kind === 'lock' ? run() : Promise.reject(later)));
-    expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(later);
+    const pre = driverError('55P03', 'meta');
+    const c = client((kind, run) => (kind === 'pre' ? Promise.reject(pre) : run()));
+    expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(pre);
   });
 
-  it('does not map a 55P03 raised by the statement right after the lock either (the completed-run read)', async () => {
-    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
-    const later = driverError('55P03', 'code');
-    const c = client((kind, run) => (kind === 'run' ? Promise.reject(later) : run()));
-    expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(later);
-  });
+  it.each([['any later statement', 'later', 'meta'], ['the completed-run read right after the lock', 'run', 'code']] as const)(
+    'does not map a 55P03 raised by %s', async (_name, target, via) => {
+      const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+      const later = driverError('55P03', via);
+      const c = client((kind, run) => (kind === target ? Promise.reject(later) : run()));
+      expect(await refusal({ ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash }, c)).toBe(later);
+    });
 
   it('leaves the other refusals as they were while the tables are free', async () => {
     expect((await refusal({ ownerUserId: owner, proofs, expectedProofHash: '0'.repeat(64) }))?.message).toBe('STALE_SPLIT_PROOF');

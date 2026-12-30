@@ -275,7 +275,7 @@
  * | `memberHolding` | an App member holding (`app_member_holding`) | read, write | replaces | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`), for a holding reached under the App it is held in (internal#5) |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
  * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
- * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
+ * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | (its `managesRecord`, hadron-internal#130: the record gate, after `reach` missed, admits the record to an organization manager, no contents) the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
@@ -1248,6 +1248,12 @@ export interface MemoryAccessRules {
   workingMemoryReach: AccessRuleKey<'app-row', readonly ['read', 'write', 'list', 'record'], 'widens'> & {
     /** The caller's working memories (those in `onlyIds`, when given). */
     reach(ask: AccessAsk & { caller: WorkingMemoryCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
+    /**
+     * hadron-internal#130: whether the caller manages the organization that owns this working memory's App, and so sees the
+     * RECORD of the memory (its name, owner and settings) without reaching what is inside it. The record gate asks it after
+     * `reach` missed; the memory's contents stay with `reach`.
+     */
+    managesRecord(ask: AccessAsk & { caller: WorkingMemoryCaller; memoryId: string; organizationId: string }): Promise<boolean>;
   };
   /**
    * Whether the caller is a member of the person-owned App whose team space an `app` row is (not its owner). WIDENS: a

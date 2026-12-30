@@ -30,9 +30,9 @@ const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
   return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
-const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
-const edgeUrnOf = (loc: string) => `hrn:edge:${short(memoryUrn)}:${loc}`;
-const nodeUrnOf = (loc: string) => `hrn:node:${short(memoryUrn)}:${loc}`;
+const short = (urn: string) => urn.replace(/^(?:ama|hrn):mem:/, '');
+const edgeUrnOf = (loc: string) => `ama:edge:${short(memoryUrn)}:${loc}`;
+const nodeUrnOf = (loc: string) => `ama:node:${short(memoryUrn)}:${loc}`;
 const node = async (loc: string) => (await M.createNode({}, { input: { memoryRef: memoryId, loc, name: loc } }, await ownerCtx())).id as string;
 
 /** A link b→a in another memory, placed directly: the node already holds it when the call under test arrives. */

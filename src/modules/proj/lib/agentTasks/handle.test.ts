@@ -39,12 +39,12 @@ describe('parseTaskHandle (#2553)', () => {
   it('parses the qualified form and round-trips agentTaskUrn', () => {
     const q = agentTaskUrn('hadronmemory.com:hadron-dev-team', 'AT0.388');
     expect(parseTaskHandle(q)).toEqual({ handle: 'AT0.388', appUrn: 'hadronmemory.com:hadron-dev-team' });
-    expect(parseTaskHandle('hrn:agenttask:onlyone:AT1')).toBeNull();
-    expect(parseTaskHandle('hrn:agenttask:a:b:AT1.0')).toBeNull();
+    expect(parseTaskHandle('ama:agenttask:onlyone:AT1')).toBeNull();
+    expect(parseTaskHandle('ama:agenttask:a:b:AT1.0')).toBeNull();
   });
 
   it('#3878: agentTaskUrn emits the App part as stored and refuses a legacy :: App urn rather than rewriting it', () => {
-    expect(agentTaskUrn('hadronmemory.com:hadron-dev-team', 'AT0.388')).toBe('hrn:agenttask:hadronmemory.com:hadron-dev-team:at0.388');
+    expect(agentTaskUrn('hadronmemory.com:hadron-dev-team', 'AT0.388')).toBe('ama:agenttask:hadronmemory.com:hadron-dev-team:at0.388');
     expect(() => agentTaskUrn('hadronmemory.com::hadron-dev-team', 'AT0.388')).toThrow(UrnParseError);
   });
 
@@ -55,7 +55,7 @@ describe('parseTaskHandle (#2553)', () => {
   });
 
   it('#4860 F1: an upper-case App slug is emitted as stored (only the handle is folded to lower case)', () => {
-    expect(agentTaskUrn('hadronmemory.com:Hadron-Dev-Team', 'AT3.405')).toBe('hrn:agenttask:hadronmemory.com:Hadron-Dev-Team:at3.405');
+    expect(agentTaskUrn('hadronmemory.com:Hadron-Dev-Team', 'AT3.405')).toBe('ama:agenttask:hadronmemory.com:Hadron-Dev-Team:at3.405');
   });
 
   it('composes a child handle from its parent', () => {

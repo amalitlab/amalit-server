@@ -40,7 +40,7 @@ async function seat(slot: string, head = H, who = reviewer.id, supersedes?: stri
 }
 async function verdict(t: any, value = 'APPROVE', head = H, who = reviewer.id) {
   await M.startAgentTask!({}, { taskRef: t.id }, ctx(who));
-  return command('recordReviewVerdict', { taskRef: t.id, head, verdict: value, node: 'hrn:node:example.test:reviews:one', receipt: 'https://example.test/receipt' }, who);
+  return command('recordReviewVerdict', { taskRef: t.id, head, verdict: value, node: 'ama:node:example.test:reviews:one', receipt: 'https://example.test/receipt' }, who);
 }
 async function finish(t: any, who = reviewer.id) {
   return M.finishAgentTask!({}, { taskRef: t.id, result: { outcome: 'approved' } }, ctx(who));
@@ -342,7 +342,7 @@ describe('readiness uses only event facts', () => {
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: role.id, name: 'Author', slug: 'author', heldByUserId: author.id } });
     await db.agentTask.update({ where: { id: build.id }, data: { assigneeUserId: null, assigneeWorkerId: worker.id } });
     const result = await runAsActor({ workerId: worker.id, agentId: role.id }, () => freeze());
-    expect(result.action).toEqual({ code: 'pr.frozen', state: 'MAPPED', taskLoc: 'tasks:review', taskUrn: `hrn:node:${roleMemory.urn}:tasks:review` });
+    expect(result.action).toEqual({ code: 'pr.frozen', state: 'MAPPED', taskLoc: 'tasks:review', taskUrn: `ama:node:${roleMemory.urn}:tasks:review` });
     await db.node.deleteMany({ where: { memoryId: memory.id, loc: 'register:pr.frozen' } });
     expect((await runAsActor({ workerId: worker.id, agentId: role.id }, () => freeze())).action).toEqual({ code: 'pr.frozen', state: 'UNMAPPED' });
   });
@@ -407,7 +407,7 @@ describe('protocol event feed compatibility', () => {
       const answer=(child.body as any).singleResult;expect(answer.errors).toBeUndefined();
       expect(answer.data.agentTeamEvents).toEqual(expect.arrayContaining([
         {type:'review.seat.assigned',payload:{slot:'local',head:H,supersedes:null}},
-        {type:'review.verdict',payload:{slot:'local',head:H,verdict:'APPROVE',node:'hrn:node:example.test:reviews:one',receipt:'https://example.test/receipt',reviewerFamily:null,reviewerModel:null,modelReportedAt:null}}, // #4235: a person's verdict carries null for all three
+        {type:'review.verdict',payload:{slot:'local',head:H,verdict:'APPROVE',node:'ama:node:example.test:reviews:one',receipt:'https://example.test/receipt',reviewerFamily:null,reviewerModel:null,modelReportedAt:null}}, // #4235: a person's verdict carries null for all three
       ]));
     } finally { await api.stop(); }
   });
@@ -634,7 +634,7 @@ describe('Worker actor floor and register disclosure', () => {
     expect(result.state).toBe(mode==='unreadable'?'WITHHELD':'UNRESOLVED');expect(result.code).toBe('pr.frozen');expect(result.taskUrn).toBeUndefined();
     expect(result.taskLoc).toBe(mode==='unreadable'?undefined:'tasks:review');
     await db.node.create({data:{id:generateId(),memoryId:roleMemory.id,loc:'tasks:review',name:'Own task',isRunnable:true}});
-    expect((await bound(()=>freeze())).action).toEqual(mode==='unreadable'?{code:'pr.frozen',state:'WITHHELD'}:{code:'pr.frozen',state:'MAPPED',taskLoc:'tasks:review',taskUrn:`hrn:node:${roleMemory.urn}:tasks:review`});
+    expect((await bound(()=>freeze())).action).toEqual(mode==='unreadable'?{code:'pr.frozen',state:'WITHHELD'}:{code:'pr.frozen',state:'MAPPED',taskLoc:'tasks:review',taskUrn:`ama:node:${roleMemory.urn}:tasks:review`});
   });
   it.each(['team','agent'])('root-memory readability probe: unreadable %s root does not disclose a task URN',async kind=>{
     await M.reassignAgentTask!({}, {taskRef:build.id,assignee:{worker:worker.id}},ctx());
@@ -650,7 +650,7 @@ describe('Worker actor floor and register disclosure', () => {
     });
     await db.agent.update({where:{id:rootAgent.id},data:{ownerUserId:author.id}});
     await db.memory.update({where:{id:rootId},data:{ownerUserId:author.id}});
-    expect((await bound(()=>freeze())).action).toEqual({code:'pr.frozen',state:'MAPPED',taskLoc:'tasks:review',taskUrn:`hrn:node:${roleMemory.urn}:tasks:review`});
+    expect((await bound(()=>freeze())).action).toEqual({code:'pr.frozen',state:'MAPPED',taskLoc:'tasks:review',taskUrn:`ama:node:${roleMemory.urn}:tasks:review`});
   });
   it('does not resolve the task of an Agent retired after the command committed',async()=>{
     await M.reassignAgentTask!({}, {taskRef:build.id,assignee:{worker:worker.id}},ctx());

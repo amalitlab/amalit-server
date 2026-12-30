@@ -141,8 +141,11 @@ import { loadServerVersion } from './versionNotes.js';
 //  is within the rule.
 //  Migrating a client: an argument named `id` is now `ref`, and one named `…Id` is now `<entity>Ref` (`orgId` →
 //  `orgRef`, `memoryId` → `memoryRef`, `userId` → `userRef`), on the mutations listed above.
-//  For codegen users (P3-D): `userRef: ID!` takes an id, an email, a handle or an hrn:user URN, so the `ID` scalar
-//  there carries email and handle values, not only ids; `orgRef` also takes a slug.
+//  For codegen users (P3-D): on the org-member mutations (`addOrgMember`, `updateOrgMember`, `removeOrgMember`) and the
+//  memory-member mutations (`addMemoryMember`, `updateMemoryMemberRole`, `removeMemoryMember`) `userRef: ID!` takes an id,
+//  an email, a handle or an hrn:user URN, so the `ID` scalar there carries email and handle values, not only ids.
+//  `removeAppMember`, `ensureAppMember` and `revokeAgentSubscription` take an id, a handle or an hrn:user URN and refuse an
+//  email with URN_NOT_QUALIFIED. On the S6 fields `orgRef` also takes a slug.
 // `replaceSubtree.memoryId` is DELIBERATELY unchanged (legacy `String!`): the
 // field exists only so legacy callers reach REPLACE_SUBTREE_RETIRED instead
 // of an unknown-argument error (#4219 blind P2-A).

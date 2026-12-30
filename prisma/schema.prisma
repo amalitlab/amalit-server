@@ -3883,7 +3883,7 @@ model TelegramEventReceipt {
   @@map("telegram_event_receipts")
 }
 
-/// A durable request to drop one chat tool's side of a connection (Telegram or Slack) once core has deleted its row
+/// A durable request to drop one tool's side of a connection (Telegram, Slack, or a mail, calendar or Drive tool) once core has deleted its row
 /// (#4847; hrn:node:hadronmemory.com:specs:cor:int:030:03). Recorded in the deleting transaction, attempted after the commit,
 /// retried by a sweep until the tool CONFIRMS, capped after ten attempts with one alarm.
 ///
@@ -3896,9 +3896,9 @@ model TelegramEventReceipt {
 /// A row exists only for a deletion that happened after this table did: older orphans have no intent and are out of scope.
 model ChatToolTeardownIntent {
   id               String    @id @default(cuid())
-  /// 'telegram' | 'slack'.
+  /// The tool kind: 'telegram' | 'slack' | 'ms-exchange' | 'gmail' | 'google-cal' | 'google-drive' (#6917 added the mailbox kinds; no CHECK on it).
   kind             String
-  /// The client's dispatch key ('telegram' | 'slack' today).
+  /// The client's dispatch key: the kind for the chat tools, the `ExchangeConnection.provider` for the mailbox tools.
   provider         String
   toolConnectionId String    @map("tool_connection_id")
   connectionId     String?   @map("connection_id")
@@ -9314,6 +9314,11 @@ model AgentTaskStallSchedule {
   /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
   /// null is the default, 1440 (24 hours).
   waitingMaxMinutes        Int?     @map("waiting_max_minutes")
+  /// #9338 (hrn:node:hadronmemory.com:specs:cor:agt:060:06, Holger QAOA: a setting for each team, off unless turned on) — how
+  /// many minutes a queued task waits for a busy worker of a lower sufficient tier before the matcher gives it to a higher
+  /// tier: 0 to 10080 (chk_agent_task_stall_schedule_escalation_wait); null and 0 are today's behaviour, no wait. The matcher
+  /// reads at most `assignmentMinutes - 2` of it (never below 0), so the wait always ends before the couldn't-be-assigned alarm.
+  escalationWaitMinutes    Int?     @map("escalation_wait_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -9372,6 +9377,9 @@ model HostRegistration {
   /// #2162 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the capability-gated operation types this host declared it performs. A host
   /// is never issued such a type unless its live registration lists it; today that is only `worker.reset-context`.
   capabilities        String[]  @default([])
+  /// #9333 (hrn:node:hadronmemory.com:specs:cor:agt:070:01): whether this host carries out context resets the platform asks for. Off unless whoever manages
+  /// the App turns it on; checked when a reset is issued. A host key never changes it.
+  resetContextEnabled Boolean   @default(false) @map("reset_context_enabled")
 
   app         App                      @relation(fields: [appId], references: [id], onDelete: Cascade)
   workers     HostRegistrationWorker[]
@@ -9516,7 +9524,9 @@ model AccountLogin {
 ///   the App, as a person acting as themselves (hrn:node:hadronmemory.com:specs:cor:agt:070:07). Joining a removed
 ///   host revives its row with its settings reset.
 /// - A null setting is the product default: `pollIntervalSeconds` (1 to 86400) is what the host's own configuration
-///   or the CLI says, `deliveryEnabled` is on. Changed by `updateAgentTeamHost`; stored for the host to read and apply, never consumed by the server.
+///   or the CLI says, `deliveryEnabled` is on, `resetWorktreeOnStart` (amalit-server#9345) is off: null and false both mean the host
+///   leaves a worker's existing worktree as it is when it starts the worker. Changed by `updateAgentTeamHost`; stored for the host to read and apply, never consumed by the server.
+///   A host key reads it and never sets it; a re-joined removed host starts with it null.
 /// - Removing a host (`removeAgentTeamHost`, person-only) stamps `removedAt`, revokes its keys, ends its registration,
 ///   removes its assignments and fails its open operations, in one transaction.
 /// - Holds no path, program, credential, account detail or anything tool-specific (hrn:node:hadronmemory.com:specs:cor:agt:070:03).
@@ -9533,6 +9543,7 @@ model AgentTeamHost {
   label               String
   pollIntervalSeconds Int?      @map("poll_interval_seconds")
   deliveryEnabled     Boolean?  @map("delivery_enabled")
+  resetWorktreeOnStart Boolean? @map("reset_worktree_on_start")
   createdByUserId     String?   @map("created_by_user_id")
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @default(now()) @map("updated_at")
@@ -9811,7 +9822,8 @@ enum ChannelNotify {
 /// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
 /// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
 /// `worker_reference_fence_1162`. `addedBy` and `removedBy` are plain User ids (audit stamps; a merge moves them to the
-/// survivor).
+/// survivor, and erasing a person replaces their id on other people's rows with the marker `erased`,
+/// hrn:node:hadronmemory.com:specs:cor:dmo:090:00).
 ///
 /// Behaviour:
 /// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.
@@ -10024,6 +10036,8 @@ model ContextReset {
   agentStoppedAt       DateTime? @map("agent_stopped_at")
   relaunchedAt         DateTime? @map("relaunched_at")
   relaunchProcess      Json?     @map("relaunch_process")
+  /// #9333: when the host reported it cleared the conversation in the same process (no stop, no relaunch).
+  clearedAt            DateTime? @map("cleared_at")
   /// When a cancellation found a stop lease outstanding: the mark lifts no earlier than this.
   releasePendingAt     DateTime? @map("release_pending_at")
   endedAt              DateTime? @map("ended_at")
@@ -10241,6 +10255,9 @@ model Ticker {
   /// #6311: the moment the event codes or their filters last widened. A subscriber is woken only for events at or after the later of this
   /// and its own subscription, so adding a code to a ticker never replays events the subscriber did not agree to. Null until a ticker names a code.
   eventSince        DateTime? @map("event_since")
+  /// #9339 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed): with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the
+  /// matcher gave to another worker, while that assignment stands and the owner has not acted since. False = every task, as before.
+  eventOwnTasksOnly Boolean   @default(false) @map("event_own_tasks_only")
   enabled           Boolean   @default(true)
   ownerUserId       String?   @map("owner_user_id")
   ownerWorkerId     String?   @map("owner_worker_id")

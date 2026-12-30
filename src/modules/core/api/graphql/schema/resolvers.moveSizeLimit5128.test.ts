@@ -24,7 +24,7 @@ let dest: { id: string; urn: string };
 let userId: string;
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const auth = (): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
-const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 
 /** A root `big` and `children` descendants, so the subtree has children + 1 nodes. */
 async function subtree(memoryId: string, root: string, children: number) {
