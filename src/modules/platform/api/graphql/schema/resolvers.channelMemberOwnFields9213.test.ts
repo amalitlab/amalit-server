@@ -229,10 +229,13 @@ describe('#9213 every mutation answer that returns a membership', () => {
         expect(await view(rowB, inSession(sessionA))).toEqual(NULLED);
       });
 
-      it('a session bound to no Worker is judged as the person: null on a Worker\'s row', async () => {
+      it('a session bound to no Worker is judged as the person: null on a Worker\'s row, both fields on the person\'s own row', async () => {
         const plain = generateId();
         await db.session.create({ data: { id: plain, appId: app.id, userId: owner.id } });
         expect(await view(rowA, inSession(plain))).toEqual(NULLED);
+        // The person's own row: a plain session answered as a Worker would lose it (#9519, P3a of #9480).
+        const own = await M.addChannelMember({}, { channelRef: pc.id, userRef: owner.id }, ctx(owner.id));
+        expect(await view(own, inSession(plain))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
       });
     });
   });
