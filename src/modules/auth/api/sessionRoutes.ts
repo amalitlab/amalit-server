@@ -5,6 +5,7 @@
  * `routes.session`) and the composition calls it where the routes stood.
  */
 import type { Express } from 'express';
+import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere } from '../lib/registry/credentialSuspension.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { signJwt, verifyAuthenticatedJwt } from '../auth/index.js';
@@ -92,6 +93,11 @@ export function mountSessionRoutes(app: Express): void {
       const user = await db.user.findFirst({ where: { id: payload.sub, deletedAt: null } });
       if (!user) {
         res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      // amalit-server#9623: the session of a person the registry suspended is refused, from the row just read.
+      if (isSuspendedHere(user)) {
+        res.status(403).json(ACCOUNT_SUSPENDED_BODY);
         return;
       }
       // #5097 (cor:api:010:01): a BILLING-only user does the ledger writes and nothing else, judged on the stored row.

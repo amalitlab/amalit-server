@@ -4926,7 +4926,7 @@ enum BootPromptSource {
 /// - A name is held by a person (`heldByUserId`, `heldAt`) until it is released. A session that ends or expires never
 ///   frees it, and the next bind of an unheld worker holds it (hrn:node:hadronmemory.com:specs:cor:agt:020:09).
 /// - Workers retire (`retiredAt`); there is no soft delete. A retired worker cannot author and refuses new session
-///   bindings, and its name stays reserved. A row is hard-deleted in three cases only: `deleteWorker` on a released
+///   bindings; its name is free again for another Worker (#8884) and its slug stays. A row is hard-deleted in three cases only: `deleteWorker` on a released
 ///   casting that nothing refers to, the cascade when its App is deleted, and the erasure of the account that owns
 ///   its Agent (src/controller/operations/deleteUser.ts).
 /// - `signature` and `trailer` are templates the platform fills in and delivers at each bind
@@ -5046,7 +5046,7 @@ model Worker {
   /// `mergeUsers`. `startSession` refuses the releaser while it is set (WORKER_RELEASED_BY_CALLER). In no GraphQL type and
   /// no MCP output. The FK clears it with the account.
   releasedByUserId  String?   @map("released_by_user_id")
-  /// Retirement instant — the name stays reserved forever (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+  /// Retirement instant — the name is free again for another Worker, the slug and URN stay (#8884; hrn:node:hadronmemory.com:specs:cor:agt:020:02).
   /// A retired worker stops authoring (team chat's worker-App pin checks
   /// retirement at post time) and refuses new session bindings.
   retiredAt         DateTime? @map("retired_at")

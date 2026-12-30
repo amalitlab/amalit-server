@@ -1,0 +1,116 @@
+/**
+ * #9534 (cor:spc:030:02 (b)): a fence opened in a list item and ended with it by a column-0 run (#9514's shape), where the body also holds a
+ * line `topFenceOpenPastItems` did not model: a heading, a quote, a thematic break, a type 7 tag line or a line of two backticks. The pass gave no
+ * answer there, or appended a run that closes nothing. Each body keeps the anchor in all three readers after the pass, with the run it needs.
+ * The guard rows are bodies the generated old-against-new run (five seeds, 60,000 bodies each) found where a first cut of the new reading lost an
+ * anchor a reader kept: each comes back as main returns it.
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd, topFenceOpenPastItems } from './unterminatedHtml.js';
+
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const page = render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${page}</body></html>`);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const quiet = () => {};
+const all = ['commonmark', 'markdownIt', 'marked'];
+
+describe('#9534 an item fence ended by a column-0 run, with a line the walk did not model', () => {
+  // [name, body, the run the pass appends]. Every body loses the anchor in all three readers as written.
+  it.each<[string, string, string]>([
+    ['a heading before the item', '# h\n- i\n  ```\n```', '```'],
+    ['a quote before the item', '> q\n- i\n  ```\n```', '```'],
+    ['a thematic break before the item', '---\n- i\n  ```\n```', '```'],
+    ['a line of two backticks ends the item fence', '- i\n  ```\n``\n```', '```'],
+    ['a type 7 tag line reads on in the item: the run that closes the last fence replaces `~~~~`', '- a\n</x>\n  ~~~\n````', '````'],
+    ['a one-space run ends the item and its fence; the last fence is a tilde fence: `~~~` replaces ```` ```` ````', '- i\n  ```\n ```\n````\n  ```\n ```\n~~~js', '~~~'],
+  ])('%s', (_name, body, run) => {
+    expect(losers(body)).toEqual(all);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n${run}`);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+  });
+
+  // Other spellings of the lines it models (BLIND at c8d037d6, F10 and F12).
+  it.each<[string, string, string]>([
+    ['a line of one backtick', '`\n- i\n  ```\n```', '```'],
+    ['a thematic break of stars', '***\n- i\n  ```\n```', '```'],
+    ['a thematic break of underscores', '___\n- i\n  ```\n```', '```'],
+    ['an empty heading', '#\n- i\n  ```\n```', '```'],
+    ['a setext underline under a text line', 'p\n---\n- i\n  ```\n```', '```'],
+    ['a quote, a blank line, then the item', '> q\n\n- i\n  ```\n```', '```'],
+    ['a tab-indented item fence', '- i\n\t```\n```', '```'],
+    ['CRLF line ends', '# h\r\n- i\r\n  ```\r\n```', '```'],
+    ['an indented-code paragraph line then a type 7 tag line under the item (#9529 returned it as it came: commonmark and markdown-it lose the anchor as written)', '- b\n      ````x\n</x>\n ````', '````'],
+    ['a closing script tag starts no HTML block of type 1: it reads on in the item', '- a\n</script>\n  ```\n```', '```'],
+    ['a closing textarea tag', '- a\n</textarea>\n  ~~~\n````', '````'],
+    ['a closing pre tag', '- a\n</pre>\n  ~~~\n~~~~', '~~~~'],
+    ['an upper-case closing tag', '- a\n</X>\n  ~~~\n````', '````'],
+    ['a closing tag with a space before the bracket', '- a\n</x >\n  ~~~\n````', '````'],
+  ])('%s', (_name, body, run) => {
+    // Exact: every row loses the anchor in all three readers as written, but the indented-code row, which marked keeps.
+    expect(losers(body)).toEqual(body.startsWith('- b\n      ````x') ? ['commonmark', 'markdownIt'] : all);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n${run}`);
+    expect(losers(out)).toEqual([]);
+  });
+
+  // KNOWN LIMITS: shapes the new reading does not model; each comes back as main returns it, with the readers that lose it listed.
+  it.each<[string, string, string, string[]]>([
+    ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
+    ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```', all],
+    ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```', all],
+    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n````', '- a\n<x a="b">\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
+    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n````', '- a\n<x/>\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
+    ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
+    ['a heading that ENDS the item (marked reads a hash line there as its own, #6204): left alone', '- a\n##\n  ~~~\n````', '- a\n##\n  ~~~\n````\n~~~~', []],
+  ])('KNOWN LIMIT: %s', (_name, body, out, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual(lost);
+  });
+
+  it('names the open run past the lines it now models', () => {
+    expect(topFenceOpenPastItems('# h\n- i\n  ```\n```', true)).toBe('```');
+    expect(topFenceOpenPastItems('- i\n  ```\n``\n```', true)).toBe('```');
+  });
+
+  // What #9514 fixes keeps its exact output.
+  it.each([
+    ['- i\n  ```\n```', '- i\n  ```\n```\n```'],
+    ['- i\n  ```\ntext\n```', '- i\n  ```\ntext\n```\n```'],
+  ])('keeps #9514\'s output for %j', (body, out) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  // Guards, each a body from the generated old-against-new run: returned as main returns it, the same readers losing the anchor.
+  it.each<[string, string, string, string[]]>([
+    ['KNOWN LIMIT: a type 6 tag line (`</div>`) interrupts a paragraph: it is no continuation, so the walk names no run', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', ['marked']],
+    ['KNOWN LIMIT (#9529, #9530): a fence marked closes at a run and a tilde (CommonMark reads it as code), after a heading', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', ['commonmark', 'markdownIt']],
+    ['KNOWN LIMIT (#9529, #9530): the same after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', ['commonmark', 'markdownIt']],
+    ['KNOWN LIMIT (#9529, #9530): the same for a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', ['commonmark', 'markdownIt']],
+    ['KNOWN LIMIT (#9529, #9530): a closer that closes nothing stays where the walk (with the item ended by a cut fence) would not take the run: main\'s closer', '- a\n  ~~~\n````\n  `````~\n  `````  \n```', '- a\n  ~~~\n````\n  `````~\n  `````  \n```\n```', ['marked']],
+    ['KNOWN LIMIT: a type 6 tag line under an item paragraph with a fence run after it', '- a\n</div>\n  ~~~\n````', '- a\n</div>\n  ~~~\n````', ['marked']],
+  ])('%s', (_name, body, out, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual(lost);
+  });
+});
