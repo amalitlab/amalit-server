@@ -11,9 +11,12 @@
  *     because a row for an account with no identity id is invisible to the refusal;
  *  2. serialize with the account row: lock the `users` row `FOR UPDATE` in the same transaction before it writes, so that a merge
  *     that holds the account locks either sees the row, or the writer waits and then judges the account again (a merged-away
- *     account takes no link).
- * `registryLinkWriters9595.test.ts` fails when production code writes either table outside its allowlist (empty today); the
- * slice that adds the first writer cites this rule and lists its file there.
+ *     account takes no link). A write that creates and removes no row and changes no column this check reads (a flag-only write)
+ *     leaves the refusal's answer as it was, so it has nothing to order and takes no lock: rule 1 still applies to it.
+ * `registryLinkWriters9595.test.ts` fails when production code writes either table outside its allowlist. Today the allowlist
+ * holds one file, `applyChange.ts` (#9457): the registry feed's `suspended` change sets `flaggedAt` on the pending links of an
+ * identity id, a flag-only write (this check counts a pending link whether or not it is flagged). A slice that adds a writer cites
+ * this rule and lists its file there.
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';

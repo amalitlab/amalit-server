@@ -8,9 +8,10 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { orgMutations } from '../api/graphql/schema/resolvers.mutation.org.js';
 import type { AuthRequest } from '../lib/auth/authRequest.js';
 import { authNeeds } from '../needs.js';
+import { useMagicLink } from './email.js';
 import { resolveAppleUser } from './apple.js';
 import { resolveGoogleUser } from './google.js';
-import { provisionEmailUser, resolveGithubUser } from './userProvision.js';
+import { EmailStampRaceError, provisionEmailUser, resolveGithubUser } from './userProvision.js';
 
 beforeEach(async () => { await cleanDb(db); });
 
@@ -97,13 +98,89 @@ describe('#9595 the stamp and `opts.spend` on an existing account', () => {
 
   it('failure after the spend: a stamp that matches no row is an error and rolls the spend back (the address changed after the read)', async () => {
     const user = await stamped('lost9595', 'lost9595@example.test');
+    let spends = 0;
     const changeAddress = async (tx: Parameters<ReturnType<typeof spendWriting>>[0]) => {
+      spends += 1;
       await (tx as typeof db).user.update({ where: { id: user.id }, data: { email: 'moved9595@example.test', googleId: 'spent-lost' } });
       return true;
     };
-    await expect(provisionEmailUser(db, 'lost9595@example.test', { spend: changeAddress })).rejects.toThrow(/stamp/i);
+    // #9666: the race on both tries. The second `EmailStampRaceError` is thrown (one retry, as for the other races), nothing is kept.
+    await expect(provisionEmailUser(db, 'lost9595@example.test', { spend: changeAddress })).rejects.toBeInstanceOf(EmailStampRaceError);
+    expect(spends).toBe(2);
     expect(await marker(user.id)).toBeNull();
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).email).toBe('lost9595@example.test');
+    expect((await stampOf(user.id))!.getTime()).toBe(OLD.getTime());
+  });
+
+  // #9666, BLIND P2 on #9671: the address change is COMMITTED by another connection between the sign-in's read and its stamp (on
+  // the first try only), so the retry meets the change and its new read decides the outcome. The change runs as the spend's first
+  // step, before the sign-in's transaction has touched the user row, so it takes no lock the change waits on. The spend is the real
+  // one (`useMagicLink` on a stored link), so "the use of the link is recorded once" is the link's `used_at`.
+  describe('#9666 the address changes (committed elsewhere) before the stamp, on the first try only', () => {
+    const link = async (address: string, token: string) => {
+      await db.emailVerificationToken.create({ data: { email: address, token, expiresAt: new Date(Date.now() + 600_000) } });
+      return async () => (await db.emailVerificationToken.findUniqueOrThrow({ where: { token } })).usedAt;
+    };
+    const racing = (token: string, changeOnce: () => Promise<unknown>) => {
+      const state = { spends: 0 };
+      const spend = async (tx: Parameters<ReturnType<typeof spendWriting>>[0]) => {
+        state.spends += 1;
+        if (state.spends === 1) await changeOnce();
+        return useMagicLink(token, tx as typeof db);
+      };
+      return { state, spend };
+    };
+
+    it('nobody holds the address now: one new account is created and stamped, the link is used once, the moved account is not stamped', async () => {
+      const moved = await stamped('gone9666', 'gone9666@example.test');
+      const usedAt = await link('gone9666@example.test', 'tok-gone9666');
+      const users = await db.user.count();
+      const { state, spend } = racing('tok-gone9666', () =>
+        db.user.update({ where: { id: moved.id }, data: { email: 'elsewhere9666@example.test' } }));
+      const answer = await provisionEmailUser(db, 'gone9666@example.test', { spend });
+      expect(state.spends).toBe(2);
+      expect(answer.id).not.toBe(moved.id);
+      expect(answer.email).toBe('gone9666@example.test');
+      expect(await db.user.count()).toBe(users + 1);
+      expect(await stampOf(answer.id)).not.toBeNull();
+      expect(await usedAt()).not.toBeNull();
+      // The moved account: its address is the committed new one, and the address change emptied its stamp (#8923); nothing restamped it.
+      expect((await db.user.findUniqueOrThrow({ where: { id: moved.id } })).email).toBe('elsewhere9666@example.test');
+      expect(await stampOf(moved.id)).toBeNull();
+    });
+
+    it('another account holds the address now: that account is signed in and stamped, the link is used once, the moved one is not stamped', async () => {
+      const moved = await stamped('was9666', 'held9666@example.test');
+      const holder = await db.user.create({ data: { handle: 'now9666', email: 'before9666@example.test' } });
+      const usedAt = await link('held9666@example.test', 'tok-held9666');
+      const users = await db.user.count();
+      const { state, spend } = racing('tok-held9666', async () => {
+        await db.user.update({ where: { id: moved.id }, data: { email: 'away9666@example.test' } });
+        await db.user.update({ where: { id: holder.id }, data: { email: 'held9666@example.test' } });
+      });
+      const answer = await provisionEmailUser(db, 'held9666@example.test', { spend });
+      expect(state.spends).toBe(2);
+      expect(answer.id).toBe(holder.id);
+      expect(await db.user.count()).toBe(users);
+      expect(await stampOf(holder.id)).not.toBeNull();
+      expect(await usedAt()).not.toBeNull();
+      expect(await stampOf(moved.id)).toBeNull();
+    });
+  });
+
+  it('#9666: a plain Error is not retried: it is thrown from the first try and nothing is kept', async () => {
+    const user = await stamped('plain9666', 'plain9666@example.test');
+    let spends = 0;
+    const fails = async (tx: Parameters<ReturnType<typeof spendWriting>>[0]) => {
+      spends += 1;
+      await (tx as typeof db).user.update({ where: { id: user.id }, data: { googleId: 'spent-plain' } });
+      throw new Error('the stamp matched no row (a plain Error, not the typed one)');
+    };
+    const failure = await provisionEmailUser(db, 'plain9666@example.test', { spend: fails }).then(() => null, (e: unknown) => e);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(EmailStampRaceError);
+    expect(spends).toBe(1);
+    expect(await marker(user.id)).toBeNull();
     expect((await stampOf(user.id))!.getTime()).toBe(OLD.getTime());
   });
 
