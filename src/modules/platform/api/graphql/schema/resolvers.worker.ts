@@ -1130,7 +1130,7 @@ export const workerMutations = {
    * the register entirely); multiple castings of one agent per App are legal
    * (Iris and Henry, both `backend-engineer`). The agent must be installed in
    * the App AT CAST TIME; the Worker row survives a later uninstall
-   * (cor:agt:020:02 — the name binds forever).
+   * (cor:agt:020:02; a retired Worker's name is free again, #8884).
    *
    * Resolution (App gate, agent by ref or personaRole) is shared with
    * `castWorkerPreview` via `resolveCastTarget` (#964), so preview and cast
@@ -1366,10 +1366,10 @@ export const workerMutations = {
   },
 
   /**
-   * retireWorker — end the casting while reserving its name FOREVER
-   * (cor:agt:020:02): a retired worker stops authoring (team chat's
-   * worker-App pin checks retirement at post time) and refuses new session
-   * bindings; the row — and its name reservation — survive. Idempotent: the
+   * retireWorker — end the casting (cor:agt:020:02): a retired worker stops
+   * authoring (team chat's worker-App pin checks retirement at post time) and
+   * refuses new session bindings; the row, its slug and its URN survive, and its
+   * name is free again for another Worker (#8884). Idempotent: the
    * claim is guarded on `retiredAt: null`, so retiring twice (or racing
    * another retirer) returns the already-retired row unchanged.
    */
@@ -2378,7 +2378,7 @@ export const workerQueries = {
 
   /**
    * castWorkerPreview — #964: the dry-run for the one IRREVERSIBLE act in the
-   * team feature (a cast name is never freed, cor:agt:020:02). A QUERY, not a
+   * team feature (a cast name is taken until its Worker is retired or renamed, #8884, cor:agt:020:02). A QUERY, not a
    * dryRun flag: a Boolean argument cannot switch a GraphQL return type, and
    * "single implementation" is a server-code property — the resolution half
    * (`resolveCastTarget`: App gate, agent by ref or personaRole, typed

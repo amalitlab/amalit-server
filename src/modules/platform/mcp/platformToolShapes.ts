@@ -263,7 +263,7 @@ export const SHAPE_HADRON_TEAM_CHAT_MARK_READ = {
 };
 
 export const SHAPE_HADRON_LIST_WORKERS = {
-  includeRetired: z.boolean().optional().describe('Include retired castings — historical staff whose names stay reserved.'),
+  includeRetired: z.boolean().optional().describe('Include retired castings — historical staff whose names are free again for another worker.'),
   limit: z.number().int().optional().describe('Page size (default 20, cap 200).'),
   offset: z.number().int().optional().describe('Page offset.'),
   session: z.string().optional().describe('Your session id — used to resolve which team App to list when app is omitted. Passing it also keeps that session alive — driving a session through any team tool counts as activity (#1081).'),

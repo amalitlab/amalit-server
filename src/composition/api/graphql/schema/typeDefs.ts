@@ -4285,8 +4285,12 @@ const restTypeDefs = `#graphql
   into an App: 'Iris', the backend-engineer agent cast into the eng-team App.
   The Agent carries the reusable persona dressing; the Worker is the local
   named identity that does attributable work. Names are unique per App,
-  case-insensitively, forever (retirement and uninstall never free them —
-  cor:agt:020:02); rows survive the agent's uninstall. A Worker is addressable
+  case-insensitively, among the App's live Workers (#8884): a retired Worker's
+  name, and a name given up in a rename, are free for another Worker. Renaming
+  re-mints the slug and the URN, and the old URN resolves to nothing (no alias);
+  a retired Worker keeps its slug and URN. Rows survive the agent's uninstall,
+  and a reinstall revives them: one whose name a live Worker took meanwhile
+  comes back nameless (cor:agt:020:02). A Worker is addressable
   by its id or by the computed \`urn\` below (#991).
   """
   type Worker {
@@ -4606,7 +4610,7 @@ const restTypeDefs = `#graphql
     createdAt: DateTime!
     "Who cast this worker. WORKING-STATE field (#1149): null for a caller who may see only the worker's profile."
     createdBy: String
-    "Retirement instant — a retired worker stops authoring and takes no new sessions; the name stays reserved."
+    "Retirement instant — a retired worker stops authoring and takes no new sessions; its name is free for another Worker (#8884), and its slug and URN stay with it."
     retiredAt: DateTime
     "Who retired this worker. WORKING-STATE field (#1149), masked like createdBy."
     retiredBy: String
@@ -4751,7 +4755,7 @@ const restTypeDefs = `#graphql
   type CastWorkerPreview {
     teamPlacement: WorkerTeamPlacement!
     reportsToWorkerId: ID
-    "The name the cast would take — the caller's, checked free against the App's FULL roster (retired names stay taken). Required since #1050; a nameless preview refuses exactly where the cast would."
+    "The name the cast would take — the caller's, checked free among the App's live Workers (a retired Worker's name is free again, #8884). Required since #1050; a nameless preview refuses exactly where the cast would."
     name: String!
     "The casting's role: the agent's personaRole (it cannot be overridden)."
     role: String
@@ -13232,11 +13236,11 @@ const restTypeDefs = `#graphql
 ): Worker!
 
     """
-    #974 — retire a Worker (cor:agt:020:02): end the casting while reserving
-    its name FOREVER. A retired worker stops authoring team chat at once (the
+    #974 — retire a Worker (cor:agt:020:02): end the casting. Its name is free
+    again for another Worker (#8884); the row, its slug and its URN survive. A
+    retired worker stops authoring team chat at once (the
     worker-App pin checks retirement at post time), takes no new work records,
-    and refuses new session bindings; the row and its name reservation
-    survive. Idempotent — retiring an already-retired worker returns it
+    and refuses new session bindings. Idempotent — retiring an already-retired worker returns it
     unchanged; an instructed no-op records its claim only. Same instruction/grant authorization as castWorker. workerRef is the worker's id
     or its URN (#991). Retiring clears the worker's own reportsTo (#1726);
     workers that report to it keep theirs and read reportsToRetired.

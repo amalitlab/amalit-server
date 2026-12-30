@@ -1369,7 +1369,7 @@ export const sessionMutations = {
         if (launch && worker.id !== launch.grant.workerId) throw launchGrantInvalid();
         if (worker.retiredAt) {
           throw new GraphQLError(
-            'This worker is retired — its name stays reserved, but it takes no new sessions.',
+            'This worker is retired: it takes no new sessions.',
             { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } },
           );
         }
@@ -1837,7 +1837,7 @@ export const sessionMutations = {
           // must not proceed on the name as it was.
           if (!locked || locked.retired_at) {
             throw new GraphQLError(
-              'This worker is retired — its name stays reserved, but it takes no new sessions.',
+              'This worker is retired: it takes no new sessions.',
               { extensions: { code: 'WORKER_RETIRED', workerId } },
             );
           }
