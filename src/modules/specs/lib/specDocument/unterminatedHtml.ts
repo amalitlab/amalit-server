@@ -3188,6 +3188,18 @@ function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boo
 /** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
 const SETTLED = '\u0000settled';
 
+/** #9634: how many lines {@link fenceStandsOutsideItem} has read in all (a counter for the linearity test, which counts lines instead of reading a clock). */
+let itemLinesScanned = 0;
+export const itemLinesScannedForTests = (): number => itemLinesScanned;
+
+/** #9634: test access to the item-fence flag and to the `settledOnly` branch, which no caller of the pass reaches with the flag set. */
+export const itemContinuationFencesForTests = {
+  get: (): boolean => itemContinuationFences,
+  set: (value: boolean): void => { itemContinuationFences = value; },
+};
+export const closeFenceAfterEndedItemForTests = (text: string, settledOnly: boolean): string => closeFenceAfterEndedItem(text, fenceHides, settledOnly);
+export const SETTLED_FOR_TESTS = SETTLED;
+
 /**
  * #9524 (cor:spc:030:02 (b)) — a fence indented two or three columns that stands at the top level because a list item ended above it (a quote line,
  * a type 6 HTML block, a heading or a rule, or a line under the item's content column) is no fence of that item, though {@link lastFenceInContainer}
