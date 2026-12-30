@@ -63,7 +63,7 @@ describe('#9601 an empty list marker line that ends in CRLF', () => {
   describe('a CRLF body gets the change its LF twin gets', () => {
     const rows = [
       '*\np\n  ```', '-\n```\n  ~~~', 'p\n+\n  ```', '1.\np\n   ```', 'p\n2)\n   ~~~',
-      '-\n\n  ```', '1.\n  ```', '- a\n> q\n  ```', '*\n  ```\n  x', '1.\n   ```\n```',
+      '-\n\n  ```', '1.\n  ```', '- a\n> q\n  ```', '*\n</x>\n- a\n~~~', '  -\n  - a\n-  \nx\n   ~~~', '*\n  ```\n  x', '1.\n   ```\n```',
     ];
     for (const body of rows) {
       it(JSON.stringify(body), () => {

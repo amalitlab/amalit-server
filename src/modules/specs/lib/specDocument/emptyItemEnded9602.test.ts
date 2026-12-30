@@ -70,6 +70,7 @@ describe('#9602 an empty list item that has ended or never began, then a fence i
       `1.\n   ${F}`,
       `2)\n   ~~~`,
       `- a\n  ${F}`,
+      '1. a\n2)\n+\n</x>\n  ~~~', // a lone tag under an ended empty item starts a type 7 block, which holds the fence line
     ];
     for (const body of kept) {
       it(`${JSON.stringify(body)}: the output is the body, byte for byte`, () => {

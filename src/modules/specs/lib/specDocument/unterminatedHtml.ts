@@ -783,7 +783,7 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
   return opened;
 }
 /** #6427 — a line that starts a list item: a marker and a blank or the line's end. */
-const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/; // #9601: a CRLF line's CR ends the marker as its LF ends it
+const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 /** #7767: a thematic break of one character run (`---`, `***`, `___`, `_ _ _`): no list marker, so the item test does not see it. */
 const SOLID_BREAK_LINE = /^( {0,3})([-*_])(?:[ \t]*\2){2,}[ \t]*\r?$/;
 /** #7716 — a thematic break with blanks after its first character (`- - -`, `* * *`): it looks like a list marker and is none (CommonMark 4.1). */
