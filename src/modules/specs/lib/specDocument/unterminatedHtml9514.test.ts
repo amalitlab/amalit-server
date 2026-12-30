@@ -82,7 +82,8 @@ function keepsEveryCharacter(body: string, out: string): boolean {
     else if (ESCAPED[c] !== undefined && out.startsWith(ESCAPED[c], at)) at += ESCAPED[c].length;
     else return false;
   }
-  return at === out.length || out[at] === '\n' || body.endsWith('\n');
+  // #9530 appends its closer with the body's own line ending, so a CRLF body is followed by CR LF.
+  return at === out.length || out[at] === '\n' || out.startsWith('\r\n', at) || body.endsWith('\n');
 }
 
 const BODIES = 2000;

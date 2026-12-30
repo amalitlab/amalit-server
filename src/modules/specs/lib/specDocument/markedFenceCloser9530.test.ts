@@ -39,12 +39,16 @@ describe('#9530 nothing is open for CommonMark, and marked holds a fence open: `
     ['the minimal body', M3, '\n~~~x\n~~~'],
     ['a longer tilde run', '- b\n~~~~\n ~~~~`\n  ~~~~', '\n~~~~x\n~~~~'],
     ['a backtick fence marked holds open', '- b\n````\n ````~\n  ```` x', '\n````'],
-    ['the neighbour that keeps its exact output', '~~~\n~~~`', '\n~~~x\n~~~'],
   ])('%s', (_name, body, closer) => {
     expect(losers(body)).toContain('marked');
     expect(pass(body)).toBe(`${body}${closer}`);
     expect(losers(pass(body))).toEqual([]);
   });
+});
+
+it('#9530 the neighbour `~~~` newline `~~~` and a backtick keeps its exact output (main already appends these two lines)', () => {
+  expect(pass('~~~\n~~~`')).toBe('~~~\n~~~`\n~~~x\n~~~');
+  expect(losers(pass('~~~\n~~~`'))).toEqual([]);
 });
 
 describe('#9530 CommonMark ends in an HTML block, marked holds the fence: `F`', () => {
