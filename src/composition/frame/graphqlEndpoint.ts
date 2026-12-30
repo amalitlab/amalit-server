@@ -24,6 +24,7 @@ import {
   type AuthContext,
 } from '../../modules/auth/middleware/auth.js';
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
+import { AccountSuspended } from '../../modules/auth/lib/registry/credentialSuspension.js';
 import { callerKind } from '../../modules/auth/lib/callerKind.js';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { formatGraphQLError, isExpectedClientError } from '../../modules/core/api/graphql/formatError.js';
@@ -241,7 +242,13 @@ export async function mountGraphqlEndpoint(
     (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
     expressMiddleware(apollo, {
       context: async ({ req }) => recordContextRefusal(async () => {
-        const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+        const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db).catch((error: unknown) => {
+          // amalit-server#9623: a suspended person's credential is answered 403 ACCOUNT_SUSPENDED, never as anonymous.
+          if (error instanceof AccountSuspended) {
+            throw new GraphQLError(error.message, { extensions: { code: 'ACCOUNT_SUSPENDED', http: { status: 403 } } });
+          }
+          throw error;
+        });
         // #7097: who called, as soon as the credential is read, so a refusal below still says it.
         noteCaller(callerKind(auth), 'none');
         const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
