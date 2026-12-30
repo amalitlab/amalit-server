@@ -2,8 +2,10 @@
  * #9635 (follow-up of #9609, slice 1 of #1793): `cloneAgentTask` creates a task as `createAgentTask` does, so it is admitted
  * by the shared limiter in the WRITES class the same way: a root clone (the new task has no parent) is charged one unit, a
  * sub-task clone none. LOG_ONLY counts and never refuses, an unreadable policy serves the write, the count is per principal.
- * The charge sits after the checks that refuse the call, so a refused clone is never charged. ENFORCING and the numbers are
- * not set here: a policy row change alone turns them on.
+ * The charge sits after the checks that refuse the call before the write transaction, so a clone refused there is never charged. ENFORCING and the numbers are
+ * not set here: a policy row change alone turns them on. For Holger's ENFORCING ruling on WRITES: a call refused inside the write
+ * transaction (a membership, date or reserved-key refusal found by applyTaskCreate) is charged, so a caller can spend a principal's
+ * budget on refusals; the create doors do the same (#9605).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -97,11 +99,19 @@ describe('#9635 cloneAgentTask in the WRITES class', () => {
     expect(await total()).toBe(0);
   });
 
-  it('a refusal raised inside the write transaction has been charged, as for createAgentTask (a reserved key in the properties override)', async () => {
-    // The properties are normalized by applyTaskCreate, in the write transaction, after the admission: the charge comes first.
-    await expect(clone(root.id, { properties: JSON.parse('{"a":{"__proto__":1}}') })).rejects.toMatchObject({ extensions: { code: 'JSON_KEY_RESERVED' } });
+  // Ruling on #9635 (Xabat): a clone refused BEFORE the write transaction is never charged; one refused INSIDE it has been
+  // charged one unit, as createAgentTask does and as #9605 pins. That is why this row is the opposite of the recordAppAction
+  // reserved-key row in resolvers.writesLimiter9605.test.ts: there the check runs before the admission, here the clone's
+  // properties are normalized by applyTaskCreate, inside the transaction, after it.
+  it.each([
+    ['a reserved key in the properties override', () => clone(root.id, { properties: JSON.parse('{"a":{"__proto__":1}}') }), 'JSON_KEY_RESERVED'],
+    ['an assignee who is not a member of the App', () => clone(root.id, { assignee: { user: outsiderId } }), null],
+    ['a startBy after its finishBy', () => clone(root.id, { startBy: '2027-02-01T00:00:00Z', finishBy: '2027-01-01T00:00:00Z' }), null],
+  ])('a clone refused inside the write transaction (%s) has been charged one unit, as createAgentTask', async (_name, run, code) => {
+    const rejected = expect((run as () => Promise<unknown>)()).rejects;
+    await (code ? rejected.toMatchObject({ extensions: { code } }) : rejected.toBeTruthy());
     expect(await total()).toBe(1);
-    expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(2);
+    expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(2); // the clone was not written
   });
 });
 
