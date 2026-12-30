@@ -758,6 +758,19 @@ describe('#9491 (A1 of #9490) the memory-only composition is free for the tests 
       expect(r.testComposition.perFolder.platform).toBe(1);
       expect(r.testComposition.memoryOnlyClosure).toEqual({ compositionFiles: ['src/composition/lib/serve.ts', 'src/composition/memoryOnly/server.ts'], escapes: [] });
       expect(countTree(root).testComposition.held.core).toBe(1);
+      expect(renderMarkdown(r)).toContain("The memory-only server's closure (2 composition files) is free for the tests of `auth` and `core` (#9491).");
+      expect(renderMarkdown(r)).not.toContain('The closure reaches');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('says in the markdown, naming each edge, when the closure escapes, as the check fails on it (#9507 blind F6)', () => {
+    const root = fixture({ ...TREE_9491, 'src/modules/platform/lib/app.ts': 'export const app = 1;\n', 'src/composition/lib/serve.ts': "import { app } from '../../modules/platform/lib/app.js';\nexport const serve = app;\n" });
+    try {
+      const text = renderMarkdown(buildReport(root));
+      expect(text).toContain('**The closure reaches 1 file(s) outside `shared`, `auth`, `core` and the composition, so the boundary check fails');
+      expect(text).toContain('- `src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts`');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -954,6 +954,12 @@ describe('#9491 the memory-only composition is free for the tests of auth and co
       expect(rows['test-composition\tsrc/modules/core/lib/memoryOnly.test.ts']).toBeUndefined();
       expect(rows['test-composition\tsrc/modules/core/lib/closure.test.ts']).toBeUndefined();
       expect(rows['test-composition\tsrc/modules/auth/lib/memoryOnlyFixture.test.ts']).toBeUndefined();
+      // the positive control in the same tree: exactly direct, fixture and both count (#9507 blind F5)
+      expect(Object.keys(rows)).toEqual([
+        'test-composition\tsrc/modules/core/lib/both.test.ts',
+        'test-composition\tsrc/modules/core/lib/direct.test.ts',
+        'test-composition\tsrc/modules/core/lib/fixture.test.ts',
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -970,12 +976,29 @@ describe('#9491 the memory-only composition is free for the tests of auth and co
     }
   });
 
+  it('frees nothing for a test of a folder the check does not hold: a platform test of the memory-only server is reported, with no row (#9507 F4)', () => {
+    const root = fixture({ ...MEMORY_ONLY_TREE, 'src/modules/platform/lib/app.test.ts': "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nexport const t = memoryOnly;\n" });
+    try {
+      expect(compositionRows(root)['test-composition\tsrc/modules/platform/lib/app.test.ts']).toBeUndefined();
+      expect(countTree(root).testComposition.reported).toEqual({ platform: 1 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('fails, naming the edge, when the memory-only closure reaches a module above core, directly or through a composition file', () => {
     for (const [file, text, edge] of [
+      // every import form the parser reads is an edge of the closure too (#9507 blind F1)
+      ['src/composition/memoryOnly/server.ts', "export * from '../../modules/platform/lib/app.js';\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/memoryOnly/server.ts', "export { app } from '../../modules/platform/lib/app.js';\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/memoryOnly/server.ts', "import '../../modules/platform/lib/app.js';\nexport const memoryOnly = 1;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/memoryOnly/server.ts', "import type { App } from '../../modules/platform/lib/app.js';\nexport type M = App;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/lib/serve.ts', "export const serve = require('../../modules/platform/lib/app.js');\n", 'src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/lib/serve.ts', "import { team } from '../../modules/team/index.js';\nexport const serve = team;\n", 'src/composition/lib/serve.ts -> src/modules/team/index.ts'],
       ['src/composition/memoryOnly/server.ts', "import { app } from '../../modules/platform/lib/app.js';\nexport const memoryOnly = app;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
       ['src/composition/lib/serve.ts', "export const serve = async () => (await import('../../modules/platform/lib/app.js')).app;\n", 'src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts'],
     ]) {
-      const root = fixture({ ...MEMORY_ONLY_TREE, 'src/modules/platform/lib/app.ts': 'export const app = 1;\n', [file]: text });
+      const root = fixture({ ...MEMORY_ONLY_TREE, 'src/modules/platform/lib/app.ts': 'export const app = 1;\nexport type App = 1;\n', 'src/modules/team/index.ts': 'export const team = 1;\n', [file]: text });
       try {
         expect(() => countTree(root)).toThrow(edge);
       } finally {

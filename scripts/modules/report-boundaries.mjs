@@ -166,7 +166,9 @@ const MEMORY_ONLY_FOLDERS = new Set(['shared', 'auth', 'core', 'composition']);
  * and the composition. `compositionFiles` is the composition's part of it, sorted: what a test of `auth` or `core`
  * may reach and still have no `test-composition` count. `escapes` is every edge from the closure to a file of
  * another folder (`'from -> to'`, sorted); a file outside every folder (`src/generated`) is not one. The check
- * fails on any escape, so the free set can never let a module above `core` in.
+ * fails on any escape, so the free set can never let a module above `core` in. The walk follows `.ts` source files
+ * only and does not walk through a file outside every folder: the check's `unreadOf` refuses any such file under `src/`
+ * but the Prisma client it generates, and any `.tsx`, `.mts` or `.cts` file, so neither can carry an edge it misses.
  */
 export function memoryOnlyClosureOf(all, importedBy) {
   const starts = all.filter((p) => p.startsWith(MEMORY_ONLY_DIR) && isSourceTs(p) && !HELPER_DIR_RE.test(p));
@@ -502,6 +504,13 @@ function renderTestComposition(r) {
   ];
   for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.heldFolders.includes(f) ? 'yes' : 'no'} |`);
   out.push(`| **Total** | ${tests} | ${r.testComposition.total} | |`, '');
+  // #9491: the free set is the memory-only server's closure; when it escapes, the check fails and the held numbers above are not to be trusted
+  const mo = r.testComposition.memoryOnlyClosure;
+  if (mo) {
+    out.push(`The memory-only server's closure (${mo.compositionFiles.length} composition files) is free for the tests of ${r.testComposition.heldFolders.map(code).join(' and ')} (#9491).`);
+    if (mo.escapes.length) out.push('', `**The closure reaches ${mo.escapes.length} file(s) outside \`shared\`, \`auth\`, \`core\` and the composition, so the boundary check fails and the numbers of ${r.testComposition.heldFolders.map(code).join(' and ')} above read too low:**`, '', list(mo.escapes));
+    out.push('');
+  }
   return out;
 }
 
