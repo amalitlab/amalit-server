@@ -121,8 +121,11 @@ const MCP_FINISH_TOOL = /^mcp__[A-Za-z0-9_-]+__(?:amalit|hadron)_task_(?:finish|
 /**
  * The CLI run as a command, not as an argument: at the start of the command or after a separator, after optional
  * VAR=value assignments and a path. Quoted text is removed first, so a chat message that quotes the command is no call.
+ * A value or path never crosses a separator (`[^\s;&|()]`, not `\S`): with `\S*` every separator rescanned the rest of
+ * the command, so 100k separators took about 8 s, synchronously, past the watchdog (#9532 BLIND F1). Now each attempt
+ * stops at the next separator, so the scan is linear.
  */
-const CLI_FINISH = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*\/)?(?:amalit|hadron)\s+team\s+task\s+(finish|cancel)(?=\s|$)/g;
+const CLI_FINISH = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()]*\s+)*(?:[^\s;&|()]*\/)?(?:amalit|hadron)\s+team\s+task\s+(finish|cancel)(?=\s|$)/g;
 const RECEIPT_VERB = { finish: 'finished', cancel: 'cancelled' };
 
 /** The verbs (finish, cancel) a Bash command runs the CLI with, or an empty set. */

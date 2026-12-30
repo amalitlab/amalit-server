@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  decide, escalationFor, observe, run, scanTail, thresholdFor, withLock,
+  cliFinishVerbs, decide, escalationFor, observe, run, scanTail, thresholdFor, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -854,6 +854,26 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     expect(JSON.parse(stop(b)!)).toEqual({ decision: 'block', reason: STOP_REMINDER_TEXT(200, 150) });
     expect(stateOf(b).fires).toBe(1);
     expect(stop(b)).toBeNull();
+  });
+
+  it.each<[string, string]>([
+    ['a receipt line that does not start the line', `note: ${FINISHED}`],
+    ['a receipt without the check mark', FINISHED.slice(2)],
+    ['a receipt whose task id is not 32 hex', `✓ finished task AT0.1.1 ${TASK_ID.slice(0, 31)} (succeeded)`],
+    ['a receipt with no task id', '✓ finished task AT0.1.1 (succeeded)'],
+  ])('only the CLI\'s exact receipt line counts: %s keeps today\'s behaviour (#9532 LOCAL F1, QA F2)', (_n, out) => {
+    const b = box();
+    write(b, turn([{ out }]));
+    expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+  });
+
+  it('the command scan is linear: 100k separators or assignments are judged in well under the watchdog (#9532 BLIND F1)', () => {
+    for (const command of [';'.repeat(100_000), ';a=;'.repeat(25_000), `${'x/;'.repeat(33_000)}amalit team task finish AT0.1.1`]) {
+      const t = performance.now();
+      cliFinishVerbs(command);
+      expect(performance.now() - t).toBeLessThan(500);
+    }
+    expect([...cliFinishVerbs(`${'x/;'.repeat(33_000)}amalit team task finish AT0.1.1`)]).toEqual(['finish']);
   });
 
   it('a finish in an earlier turn (before the last prompt line) is not this turn\'s finish', () => {

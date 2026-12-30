@@ -54,6 +54,10 @@ Any failure is silence with exit 0.
     an error AND carries the CLI's own receipt line, `✓ finished task <handle> <id> (<outcome>)` or
     `✓ cancelled task <handle> <id> (CANCELLED)`, for that verb. A result that is merely not an error proves nothing: in
     `amalit team task finish … | head -1` the shell reports the last command's status, so a refused finish looks successful.
+  - **Narrow on purpose:** a call behind a wrapper (`timeout`, `sudo`, `env`, `nohup`), inside `bash -c "…"` or after `if`
+    is not detected; that misses a reminder, never adds one. The receipt is looked for in the whole result of the call, so
+    a refused finish followed in the same command by something that prints a receipt line still counts: it can cause one
+    extra reminder, nothing more.
   - **MCP:** a `tool_use` named `mcp__<server>__amalit_task_finish` or `…_cancel` (or the former `hadron_*` names) whose
     `tool_result` is not an error.
   - **Once per finish:** the state keeps a hash (the script's `sha8`) of the last successful finish's tool-use id, never the
