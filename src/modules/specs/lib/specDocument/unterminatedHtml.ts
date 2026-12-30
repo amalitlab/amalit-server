@@ -1552,7 +1552,19 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         inDefinition = label !== null;
         if (label !== null && prevBefore !== 'other') definitionLineAt = i;
         lrd = label ? (label[0].length === content.length ? 1 : titleCloser ? 3 : 2) : 0;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|=+[ \t]*$)/.test(innerNoCr) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
+        // #9596 — a `=` line underlines a paragraph only where a paragraph of the same containers is directly above it and the line is no lazy one;
+        // anywhere else (the start, after a blank line, a heading, a rule, a fence, a definition, under a lazy line, or at other containers) it is paragraph text.
+        // Where the containers are a quote inside an item the walk does not follow, the line keeps its old reading, as an underline.
+        const underlinesAbove = (): boolean => {
+          if (prevBefore !== 'other') return false;
+          if (!paraSeq.includes('-')) return lineSeq === paraSeq;
+          if (!/^>*-+$/.test(paraSeq)) return true;
+          const lead = paraSeq.replace(/-+$/, '');
+          // A quote opened inside the item, at its content (the item is still open): the walk does not follow its paragraph, so the old reading stays.
+          if (lineSeq !== lead && lineSeq.startsWith(lead) && /^>+$/.test(lineSeq.slice(lead.length))) return listCol > 0;
+          return lineSeq === lead && depth === listDepth && listCol > 0 && lineCols >= listCol;
+        };
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
