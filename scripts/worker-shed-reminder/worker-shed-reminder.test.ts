@@ -1030,7 +1030,7 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     const CASES: Array<[string, (b: Box) => string]> = [
       ['bad-session-id', (b) => { write(b, [asst(occ(200_000))]); return line(b, { session_id: 'short' }); }],
       ['empty-transcript', (b) => { writeFileSync(b.transcript, ''); return line(b); }],
-      ['no-usage', (b) => { write(b, [JSON.stringify({ type: 'user', message: { content: 'hi' } })]); return line(b); }],
+      ['no-usage:fresh', (b) => { write(b, [JSON.stringify({ type: 'user', message: { content: 'hi' } })]); return line(b); }],
       ['bad-usage', (b) => { write(b, [asst(occ(200_000), { input: 'x' })]); return line(b); }],
       ['stale', (b) => { write(b, [asst(occ(200_000), { ts: NOW + 10 * 86_400_000 })]); return line(b); }],
       ['unknown-model', (b) => { write(b, [asst(occ(200_000), { model: 'mystery-1' })]); return line(b); }],
