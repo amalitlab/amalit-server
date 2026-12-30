@@ -133,8 +133,9 @@ describe('#9506 search and open agree for a canonical holding, whichever door as
     await db.agentSubscription.create({ data: { userId: grantor, agentId, activatedAt: new Date() } });
     for (const m of [bare, held]) {
       await db.memoryShare.create({ data: { memoryId: m.id, granteeId: userId, grantorId: grantor, role } });
-      // The control: the share is live, so the person reads the memory through it themselves; only the run is refused.
-      expect(await canReadMemory(db, { workerCredential: null, userId }, m.id), m.urn).toBe(true);
+      // The control: the share is live, so the person signed in reads the memory through it; only the run is refused (its
+      // caller acts as no person: no sign-in credential, no API key).
+      expect(await canReadMemory(db, { workerCredential: null, userId, signInCredential: true }, m.id), m.urn).toBe(true);
       for (const named of [false, true]) expect(await doors(await runFor(true), m, named), `${m.urn} named=${named}`).toEqual({ found: false, opened: false, gate: false });
     }
   });

@@ -34,8 +34,9 @@ beforeEach(async () => {
   agentId = (await db.agent.create({ data: { id: generateId(), name: 'Caller9594', urn: 'caller9594.example:agent', organizationId: orgId } })).id;
   await db.appAgent.create({ data: { appId, agentId } });
   await db.appMember.create({ data: { appId, userId, role: 'member' } });
-  const memory = await db.memory.create({ data: { id: generateId(), urn: memoryUrn, name: 'notes', organizationId: orgId, class: 'knowledge',
-    visibility: 'ORGANIZATION' } });
+  // The App's own memory, which the run's Agent reads and writes: every door below admits, so each one reaches its gate and acts.
+  const memory = await db.memory.create({ data: { id: generateId(), urn: memoryUrn, name: 'notes', organizationId: orgId, class: 'app', appId } });
+  await db.agentMemoryItem.create({ data: { agentId, memoryId: memory.id, role: 'read-write' } });
   await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'cellar', name: 'cellar note', content: 'cellar body' } });
 });
 
@@ -56,14 +57,23 @@ describe('#9594 one caller for every run door', () => {
     vi.spyOn(objectStore, 'putObject').mockResolvedValue(undefined as never);
     const node = emitNodeUrnV2(memoryUrn, 'cellar');
 
-    /** Runs one door and returns the caller its gate saw first, and whether `runGateAuth` built that very object from the principal. */
-    async function callerOf(gate: typeof read | typeof search | typeof write, door: () => Promise<unknown>) {
+    /**
+     * Runs one door and returns the caller it handed its gate, as plain values (a call's arguments include the database client,
+     * which no assertion may print), and whether `runGateAuth` built that very object from the run's principal. The door's own call
+     * is the first after it built its caller: core asks the same gate on its own way there (search's GraphQL set, under the full
+     * principal), which is not the run door. `amalit_read_node` builds inside `runAuthoring`, where no spy sees it, and asks first.
+     */
+    async function callerOf(gate: typeof read | typeof search | typeof write, door: () => Promise<unknown>, afterBuilder = true) {
       for (const spy of [search, read, write, built]) spy.mockClear();
       await door();
-      expect(gate).toHaveBeenCalled();
-      const caller = gate.mock.calls[0][1];
-      const fromBuilder = built.mock.calls.some(([principal], i) => principal === c.principal && built.mock.results[i].value === caller);
-      return { caller, fromBuilder };
+      const since = afterBuilder ? (built.mock.invocationCallOrder[0] ?? Infinity) : 0;
+      const at = gate.mock.invocationCallOrder.findIndex(order => order > since);
+      expect(at, 'the door built its caller and asked its gate').toBeGreaterThanOrEqual(0);
+      const caller = gate.mock.calls[at][1] as unknown as Record<string, unknown>;
+      // Search hands the builder a cache-free copy of the principal (`withoutRequestCaches`), so the run is matched by its client id.
+      const fromBuilder = built.mock.calls.some(([principal], i) => principal.clientId === c.principal.clientId && built.mock.results[i].value === caller);
+      const keys = Object.keys(caller).sort();
+      return { keys, caller: Object.fromEntries(keys.map(k => [k, typeof caller[k] === 'object' && caller[k] !== null ? '[object]' : caller[k]])), fromBuilder };
     }
 
     const doors = {
@@ -73,10 +83,12 @@ describe('#9594 one caller for every run door', () => {
       }),
       update: await callerOf(read, () => amalitUpdateNode.execute(c, { urn: node, content: 'cellar body, updated' })),
       store: await callerOf(write, () => amalitStoreFile.execute(c, { urn: emitNodeUrnV2(memoryUrn, 'stored'), filename: 'f.txt', content: 'x' })),
-      // `amalit_read_node` asks through `runReadsNode`, which calls the builder inside its own file (no spy sees that call).
-      read: await callerOf(read, () => amalitReadNode.execute(c, { urn: node })),
+      read: await callerOf(read, () => amalitReadNode.execute(c, { urn: node }), false),
     };
-    for (const [name, { caller }] of Object.entries(doors)) expect(caller, name).toStrictEqual(expected);
+    for (const [name, { keys, caller }] of Object.entries(doors)) {
+      expect(keys, name).toEqual(Object.keys(expected).sort()); // no field dropped or added
+      expect(caller, name).toEqual(expected);
+    }
     for (const name of ['search', 'update', 'store'] as const) expect(doors[name].fromBuilder, name).toBe(true);
     // The doors really ran: the update and the store both wrote.
     expect(await db.node.findFirst({ where: { loc: 'cellar' }, select: { content: true } })).toEqual({ content: 'cellar body, updated' });
