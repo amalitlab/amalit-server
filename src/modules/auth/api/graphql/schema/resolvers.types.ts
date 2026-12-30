@@ -6,7 +6,7 @@
  * A field of one of these types that points to a module above auth (Organization.memories, User.appMemberships)
  * is not here: the composition adds it to the whole schema, and auth's own endpoint does not have it.
  */
-import type { GraphQLResolveInfo } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { log } from '../../../../../shared/lib/log/index.js';
@@ -165,8 +165,10 @@ export const authTypeResolvers = {
       if (!o.id || !o.principalId) return null;
       try {
         await requireOrgRole(ctx, o.id, 'ADMIN');
-      } catch {
-        return null;
+      } catch (err) {
+        // Only the gate's refusal is "not for you"; a database error is not.
+        if (err instanceof GraphQLError) return null;
+        throw err;
       }
       return authNeeds.use('rootHolderServer')(ctx.db, o.principalId);
     },
