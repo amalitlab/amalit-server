@@ -16,6 +16,24 @@ registry call, and it behaves as it did before there was a registry.
 The **memory-only server** has no registry support. It refuses a half-set configuration as the full server does; with all
 three set it boots, warns `registry.config_ignored` and stays an island.
 
+Clients tell the two apart by `GET /capabilities`: in registry mode its list holds the token `registry` (amalit-server#8928);
+on an island the token is absent and the list is unchanged. The token says only that the server is in registry mode, not
+whether the registry currently counts it as joined, suspended or revoked; answering it calls no registry.
+
+## Reserved words
+
+On an island the server's own list of reserved root names applies (`RESERVED_ROOT_NAMES` in
+`src/modules/auth/lib/principal/mintPrincipal.ts`). In registry mode the registry's list decides: the local words are not
+applied, and a word the registry reserves is refused by the claim as taken. The exceptions are the five roots that are URN
+grammar, `ama`, `hrn`, `urn`, `platform` and `server`: the server refuses them in both modes, whatever the registry's list
+says (`isLocallyReservedRoot`, amalit-server#8928). `tmp-` roots stay refused in both modes. `staging` is on the local list
+because an object-store key begins with the root name; if the registry's operator ever frees it, a joined server can mint a
+`staging` root and that collision comes back.
+
+A server must not join a registry before amalit-server#8925 and #8926 are live on it: until then some places take a name
+without asking the registry (creating or renaming an organization, changing a handle, and six of the places that create a
+user), and there the registry's reserved words are not checked.
+
 ## The three settings
 
 All set or all unset; production refuses to boot otherwise.

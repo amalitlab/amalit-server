@@ -212,6 +212,10 @@ export async function hostHasOpenSession(
 export async function endRemovedHost(tx: Prisma.TransactionClient, a: { appId: string; hostId: string; now: Date }): Promise<void> {
   const [reg] = await tx.$queryRaw<{ id: string; lostAt: Date | null }[]>`
     SELECT id, lost_at AS "lostAt" FROM host_registrations WHERE app_id = ${a.appId} AND host_id = ${a.hostId} FOR UPDATE`;
+  // #9407 (cor:agt:070:01): a removed host that joins again starts with its reset opt-in OFF: the registration row outlives the
+  // removal, and a different machine under the same id must not be issued resets nobody turned on for it. A host that only
+  // lapsed keeps it (that is `recordHostLost`, not this).
+  if (reg) await tx.hostRegistration.update({ where: { id: reg.id }, data: { resetContextEnabled: false } });
   if (reg && reg.lostAt === null) {
     await tx.hostRegistration.update({ where: { id: reg.id }, data: { lostAt: a.now } });
     const workerCount = await tx.hostRegistrationWorker.count({ where: { registrationId: reg.id } });

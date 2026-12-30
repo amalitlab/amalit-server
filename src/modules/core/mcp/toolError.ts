@@ -72,6 +72,15 @@ export function refusalResult(text: string) {
 }
 
 /**
+ * Spec 041: a write to an encrypted memory whose key this caller is not served (never unlocked, released, or a held
+ * personal key that is not theirs, cor:sec:040:02). Nothing is written, so it is an error result (#9384, from #9257's
+ * seat finding AT0.19843.2.6 F1): it used to answer as a success, which a client branching on `isError` read as written.
+ */
+export function lockedMemoryRefusal() {
+  return refusalResult('This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).');
+}
+
+/**
  * #700: a caught URN library refusal as a tool result. A federated `<urn>@<instance>` is led by its code,
  * `[federation_not_supported]`; any other refusal keeps its text. The federated answer is the slot `toolRefusal`'s
  * (#7499; its filler is `composition/mcp/toolRefusals.ts`). #7902: the only one; the composition's tools use it too.

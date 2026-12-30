@@ -119,7 +119,7 @@ describe('/graphql serves the functions core states', () => {
     for (const type of Object.keys(core).filter((t) => t !== 'Organization')) {
       expect({ [type]: Object.keys(served[type]!).filter((f) => !(f in core[type]!)).sort() }).toEqual({ [type]: [...(ADDED[type] ?? [])].sort() });
     }
-    expect(Object.keys(core.Organization!).sort()).toEqual(['memories', 'subscriptions']);
+    expect(Object.keys(core.Organization!).sort()).toEqual(['memories', 'memoriesPage', 'subscriptions', 'subscriptionsPage']); // #9342: and their pages
   });
 
   it('every field of the three lists is guarded in the served Node, the added ones too', async () => {
