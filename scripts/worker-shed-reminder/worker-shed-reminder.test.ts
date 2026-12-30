@@ -1261,12 +1261,14 @@ describe('#9636: turn boundaries, result shapes, the lookback finish and the lim
       expect(low.next.lastFinish).toBe('bbbbbbbbbbbbbbbb');
     });
 
-    it('scanTail, directly: a cut first line is dropped when the read did not start at the beginning, and kept when it did', () => {
+    it('scanTail, directly: the first line is dropped when the read did not start at the beginning (it may be cut, even when it parses), and kept when it did', () => {
       const lines = [...finishCall('toolu_A'), asst(occ(200_000))];
-      const cutFirst = `${lines[0]!.slice(20)}\n${lines.slice(1).join('\n')}\n`;
-      expect(scanTail(cutFirst, false).finish).toBeNull();
-      expect(scanTail(cutFirst, false).assistant).not.toBeNull();
-      expect(scanTail(lines.join('\n') + '\n', true).finish).toBe('toolu_A');
+      const text = lines.join('\n') + '\n';
+      expect(scanTail(text, false).finish).toBeNull();
+      expect(scanTail(text, false).assistant).not.toBeNull();
+      expect(scanTail(text, true).finish).toBe('toolu_A');
+      // A cut line that does not parse is ignored either way.
+      expect(scanTail(`${lines[0]!.slice(20)}\n${lines.slice(1).join('\n')}\n`, true).finish).toBeNull();
     });
 
     it('a tool-use id of more than 256 characters is ignored; one of exactly 256 is read', () => {
