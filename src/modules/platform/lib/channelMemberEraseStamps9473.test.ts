@@ -19,8 +19,13 @@ describe('#9473 the erase loop is typed against the schema', () => {
     const { where, data } = channelMemberStampErasure('addedBy', 'u1');
     expectTypeOf(where).toEqualTypeOf<Prisma.ChannelMemberWhereInput>();
     expectTypeOf(data).toEqualTypeOf<Prisma.ChannelMemberUpdateManyMutationInput>();
-    // @ts-expect-error a stamp that is not one of the person stamps is refused at compile time
-    channelMemberStampErasure('addedByy', 'u1');
+    // Never called: it only has to fail to compile. A stamp that is not one of the person stamps is refused by the type.
+    const refused = () => channelMemberStampErasure(
+      // @ts-expect-error 'addedByy' is not a person stamp
+      'addedByy',
+      'u1',
+    );
+    expect(refused).toBeTypeOf('function');
   });
 
   it('a misspelled column in a ChannelMember input does not compile (the check the typed builder gives the loop)', () => {
