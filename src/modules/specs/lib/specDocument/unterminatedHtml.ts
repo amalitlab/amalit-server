@@ -3323,11 +3323,89 @@ function closeBareTextareaAtEnd(text: string): string {
 }
 
 /**
+ * #9529 (cor:spc:030:02 (b)) — marked holds a fence open that CommonMark ends with a list item, and the pass otherwise appends nothing (its walks
+ * read the text as CommonMark does, where no fence is open). Two shapes, each ending in a fence opener on the body's last line:
+ *  - M1: a closing tag of an HTML block of type 6 (`</div>`) under a list item. A type 6 block may interrupt a paragraph, so CommonMark and
+ *    markdown-it end the item there and read the fence line as text of the HTML block; marked takes the tag as a lazy line of the item, and the
+ *    fence opens at the top level, where the opener is less indented than the item's content.
+ *  - M2: a closing tag line (`</x>`, `</textarea>`, type 6 or 7) right under a fence indented four or five columns under a `-`, `*` or `+` item.
+ * What keeps the anchor in all three readers is the bare run of that last fence line, on a line of its own: it closes marked's fence and is one more
+ * line of the HTML block the other two read. Another run, the other fence character, an info string or an HTML line still loses it in marked
+ * (markedFenceCloser9529.test.ts says so row by row), so the closer is that run and no generic one. Nothing of the body is cut. It is read from the
+ * end, {@link MARKED_HELD_LOOKBACK} lines at most, and not at all where an earlier fence may still be open (the last line then closes it).
+ * What stays as it was: shapes with a line between the closing tag and the fence (a heading, a rule, a quote, text), which end the item for marked
+ * in their own way (hadron-server#9529's follow-up).
+ */
+const MARKED_HELD_LOOKBACK = 8;
+const CLOSING_TAG_LINE = /^ {0,3}<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>[ \t]*$/;
+const CLOSING_TYPE6_LINE = new RegExp(`^ {0,3}<\\/(?:${BLOCK6})[ \\t]*>[ \\t]*$`, 'i');
+const ITEM_MARKER = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\S/;
+const PLAIN_ITEM_LINE = /^(?! {0,3}(?:`{3}|~{3}|<|>|#|---|\*\*\*|___)| {4})\S|^ {1,3}\S/;
+/** The column an item's content starts at (a marker, then its spaces, at most four), or -1 for a line that is no item marker. */
+function itemContentColumn(line: string): number {
+  const m = ITEM_MARKER.exec(line);
+  return m === null ? -1 : m[1]!.length + m[2]!.length + Math.min(m[3]!.length, 4);
+}
+function closeMarkedHeldFenceAtEnd(text: string): string {
+  const eol = /\r?\n$/.exec(text);
+  const body = eol === null ? text : text.slice(0, eol.index);
+  // The last lines, from the end: a body with a bare CR (a line end to the readers) is left to the other passes.
+  const lines: string[] = [];
+  for (let end = body.length; lines.length < MARKED_HELD_LOOKBACK + 3; ) {
+    const start = body.lastIndexOf('\n', end - 1) + 1;
+    lines.unshift(body.slice(start, end).replace(/\r$/, ''));
+    if (start === 0) break;
+    end = start - 1;
+  }
+  if (lines.length < 3 || lines.some((l) => l.includes('\r'))) return text;
+  const n = lines.length;
+  const last = /^( {0,3})(`{3,}|~{3,})([^]*)$/.exec(lines[n - 1]!);
+  if (last === null || (last[2]![0] === '`' && last[3]!.includes('`'))) return text;
+  const indent = last[1]!.length;
+  const above = lines[n - 2]!;
+  // The first column the fence's items would hold it at: the opener is at the top level for marked only when it is less indented than that.
+  let m2 = false;
+  const itemColumn = (): number => {
+    // M1: the closing type 6 tag under plain lines and the item's marker line.
+    if (CLOSING_TYPE6_LINE.test(above)) {
+      for (let k = n - 3; k >= 0; k -= 1) {
+        const col = itemContentColumn(lines[k]!);
+        if (col !== -1) return col;
+        if (!PLAIN_ITEM_LINE.test(lines[k]!)) break;
+      }
+    }
+    // M2: the closing tag line under a fence opener indented four or five, in a `-`, `*` or `+` item that is still open.
+    if (CLOSING_TAG_LINE.test(above)) {
+      const opener = /^( {4,5})(`{3,}|~{3,})([^]*)$/.exec(lines[n - 3]!);
+      if (opener !== null && !(opener[2]![0] === '`' && opener[3]!.includes('`'))) {
+        for (let k = n - 4; k >= 0; k -= 1) {
+          const l = lines[k]!;
+          if (l.trim() === '' || /^ {2}/.test(l)) continue;
+          m2 = /^[-*+][ \t]+\S/.test(l);
+          return m2 ? 2 : -1;
+        }
+      }
+    }
+    return -1;
+  };
+  const column = itemColumn();
+  if (column === -1 || indent >= column) return text;
+  // No other fence run in the lines read: M2's opener (three lines up) is the one fence there may be.
+  if (lines.some((l, k) => k < n - 1 && /`{3}|~{3}/.test(l) && !(m2 && k === n - 3))) return text;
+  // An earlier fence that may still be open holds these lines as code, and the last line closes it.
+  const windowStart = body.length - lines.reduce((sum, l) => sum + l.length + 1, -1);
+  if (windowStart > 0 && /`{3}|~{3}/.test(body.slice(0, windowStart))) return text;
+  return `${text}${eol === null ? bodyLineEnding(text) : ''}${last[2]}`;
+}
+
+/**
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter)), onNoCloser));
+  const closed = closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter)), onNoCloser);
+  // #9529: a body every pass above left as it is, whose last fence marked holds open and the other readers do not.
+  return closeBareTextareaAtEnd(closed === text ? closeMarkedHeldFenceAtEnd(text) : closed);
 }
