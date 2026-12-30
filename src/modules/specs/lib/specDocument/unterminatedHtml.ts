@@ -2945,8 +2945,8 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
 /** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
 const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
 
-/** #9534: a tag line alone that starts an HTML block of type 7: not a block-level or raw-text name (types 1 and 6 interrupt a paragraph; type 7 does not). */
-const isType7TagLine = (line: string): boolean => HTML_ONE_TAG_LINE.test(line) && !BLOCK6_LINE.test(line) && !/^<\/?(?:script|pre|style|textarea)(?:[\s>/]|$)/i.test(line);
+/** #9534: a tag line alone that starts an HTML block of type 7: not a block-level name and not an opening raw-text tag (types 1 and 6 interrupt a paragraph; type 7 does not, and a closing `</pre>` starts no type 1 block). */
+const isType7TagLine = (line: string): boolean => HTML_ONE_TAG_LINE.test(line) && !BLOCK6_LINE.test(line) && !/^<(?:script|pre|style|textarea)(?:[\s>/]|$)/i.test(line);
 
 /** #9534: a fence run followed by backticks or tildes (and spaces): a closer for marked, code for CommonMark. */
 const MARKED_ONLY_CLOSER = /^(?:(`{3,})~[~`]*|(~{3,})`[~`]*)[ \t]*$/;

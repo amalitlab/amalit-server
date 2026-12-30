@@ -59,6 +59,9 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a quote, a blank line, then the item', '> q\n\n- i\n  ```\n```', '```'],
     ['a tab-indented item fence', '- i\n\t```\n```', '```'],
     ['CRLF line ends', '# h\r\n- i\r\n  ```\r\n```', '```'],
+    ['a closing script tag starts no HTML block of type 1: it reads on in the item', '- a\n</script>\n  ```\n```', '```'],
+    ['a closing textarea tag', '- a\n</textarea>\n  ~~~\n````', '````'],
+    ['a closing pre tag', '- a\n</pre>\n  ~~~\n~~~~', '~~~~'],
     ['an upper-case closing tag', '- a\n</X>\n  ~~~\n````', '````'],
     ['a closing tag with a space before the bracket', '- a\n</x >\n  ~~~\n````', '````'],
   ])('%s', (_name, body, run) => {
