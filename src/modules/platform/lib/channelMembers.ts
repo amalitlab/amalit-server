@@ -10,7 +10,7 @@
  *   people too, so a newcomer is not handed the whole history as unread).
  */
 import { GraphQLError } from 'graphql';
-import { Prisma, type ChannelMember, type ChannelNotify } from '../../../generated/prisma/index.js';
+import type { ChannelMember, ChannelNotify, Prisma } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
@@ -104,22 +104,24 @@ async function createMember(
   who: Participant,
   settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
 ): Promise<ChannelMember | null> {
-  try {
-    return await db.channelMember.create({
-      data: {
-        channelId: head.channelId,
-        ...(who.userId ? { userId: who.userId } : { workerId: who.workerId! }),
-        canPost: settings.canPost,
-        ...(settings.notify ? { notify: settings.notify } : {}),
-        lastSeenSeq: head.lastSeq,
-        channelIncarnation: head.incarnation,
-        addedBy: settings.addedBy,
-      },
-    });
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return null;
-    throw e;
-  }
+  // #9401: the doors call this inside their transaction, under the host memory's structure key and its row FOR SHARE
+  // (`addUnderHostLocks` in `resolvers.channelMembers.ts`). In a transaction a failed INSERT ends it, so the unique decides
+  // with ON CONFLICT DO NOTHING instead of a caught P2002. The table's only unique keys are the id (generated, never given)
+  // and the two participant pairs, so the only insert this skips is the participant's own row (#9414 BLIND F2).
+  const { count } = await db.channelMember.createMany({
+    data: [{
+      channelId: head.channelId,
+      ...(who.userId ? { userId: who.userId } : { workerId: who.workerId! }),
+      canPost: settings.canPost,
+      ...(settings.notify ? { notify: settings.notify } : {}),
+      lastSeenSeq: head.lastSeq,
+      channelIncarnation: head.incarnation,
+      addedBy: settings.addedBy,
+    }],
+    skipDuplicates: true,
+  });
+  if (count === 0) return null;
+  return db.channelMember.findUniqueOrThrow({ where: participantWhere(head.channelId, who) });
 }
 
 /** End a membership, keeping the row (and its read mark). False when there was no active row to end. */
