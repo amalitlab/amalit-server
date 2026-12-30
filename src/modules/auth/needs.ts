@@ -176,9 +176,10 @@ export interface AuthNeeds {
   /**
    * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
    * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
-   * receipt yet, or a claim of it is open).
+   * receipt yet, or a claim of it is open). `replacesClaimId` (amalit-server#8927): the open claim row this reservation replaces (a rename
+   * claimed again past the commit window); that row does not count as an open claim.
    */
-  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string }) => Promise<RootReservation | null>;
+  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string; replacesClaimId?: string }) => Promise<RootReservation | null>;
   confirmRootInTx: (
     tx: Prisma.TransactionClient,
     reservation: RootReservation | null,

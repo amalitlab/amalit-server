@@ -7,7 +7,7 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { isUniqueViolationOn } from '../../auth/userProvision.js';
 import { runOwnerRootRenamed } from '../hooks/ownerRoot.js';
-import { mintPrincipal, releasePrincipal, RootNameTakenError } from '../principal/mintPrincipal.js';
+import { mintPrincipal, releasePrincipal, restoreReleasedPrincipal, RootNameTakenError } from '../principal/mintPrincipal.js';
 
 const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
 
@@ -28,10 +28,14 @@ export async function renameOrganizationRootInTx<I extends Prisma.OrganizationIn
     data?: Prisma.OrganizationUncheckedUpdateInput;
     include?: I;
     actor: string | null;
+    /** As in `renameUserHandleInTx`: the account's own released principal for `newUrn` comes back instead of a mint. */
+    restorePrincipalId?: string;
   },
 ) {
   const { organizationId, oldUrn, oldPrincipalId, newUrn } = input;
-  const principal = await mintPrincipal(tx, { kind: 'org', name: newUrn });
+  const principal = input.restorePrincipalId
+    ? await restoreReleasedPrincipal(tx, input.restorePrincipalId, newUrn)
+    : await mintPrincipal(tx, { kind: 'org', name: newUrn });
   if (oldPrincipalId) await releasePrincipal(tx, oldPrincipalId, { reason: 'rename' });
   const updated = await tx.organization
     .update({
