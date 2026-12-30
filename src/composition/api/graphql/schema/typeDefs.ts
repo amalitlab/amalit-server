@@ -14057,6 +14057,11 @@ const restTypeDefs = `#graphql
     creation; under DENY it says this App does not create users. The App Key,
     Agent and operation-key checks answer first, and a refused call writes nothing
     (hrn:node:hadronmemory.com:specs:cor:api:260:01).
+    #6909: when the end user's memory in this App is a personal memory its owner
+    has encrypted, the call is refused PERSONAL_MEMORY_ENCRYPTED (extension
+    memoryId) and nothing is written: only its owner, signed in as themselves,
+    opens it, never an App session, even one that sends the right key
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02).
     """
     startAgentSession(
       agentRef: ID!

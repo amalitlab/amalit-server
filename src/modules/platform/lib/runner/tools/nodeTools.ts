@@ -16,6 +16,7 @@ import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mut
 import type { AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
 import { refuseNulInClaimTask } from '../../../../core/lib/taskUsed.js';
 import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
+import { RUN_INCLUDE_TAG_POLICY } from '../../../../core/lib/includes/runWriteTags.js';
 import { runAuthoring, runReadsNode } from '../runAuthoring.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../../shared/lib/urn.js';
@@ -194,7 +195,7 @@ export const amalitCreateNode: RunToolDef = {
         { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args),
           // #9109: the created node is judged as written (stamped, so literal: its tags are text, #9105); the policy also lets a
           // userless run's grant reach the include rules instead of refusing every `{{>`.
-          includeTagPolicy: 'no-more' },
+          includeTagPolicy: RUN_INCLUDE_TAG_POLICY },
       );
       return { created: true, urn, id: written.id };
     } catch (err) {
@@ -261,7 +262,7 @@ export const amalitUpdateNode: RunToolDef = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id,
           // #9012/#9104 (QAJF = yes): a run's replace keeps the page's own tags; one it adds is refused unless the node is literal.
-          includeTagPolicy: 'no-more' },
+          includeTagPolicy: RUN_INCLUDE_TAG_POLICY },
       );
       return { updated: true, urn, id: written.id };
     } catch (err) {

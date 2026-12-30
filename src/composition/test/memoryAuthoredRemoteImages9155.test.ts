@@ -130,16 +130,21 @@ describe('#9155 setting it', () => {
     expect(await view(priv.id)).toEqual({ enabled: true, isSet: false });
   });
 
-  it('only a person acting as themselves: a worker session, an App key and a run are refused with FORBIDDEN (the manage gate passing); an impersonation is refused as not found by the manage gate; the owner in person is not', async () => {
+  it('only a person acting as themselves: a worker session and an App key are refused with FORBIDDEN (the manage gate passing); a run is refused as not found by the manage gate (hadron-internal#131); an impersonation is refused as not found by the manage gate; the owner in person is not', async () => {
     const mem = await make('private');
     const refused: Array<[string, Partial<Context>]> = [
       ['worker session', { workerCredential: { workerId: 'w' } } as never],
       ['App key', { appKeyId: generateId() } as never],
-      ['run', { clientId: 'run:abc' } as never],
     ];
     for (const [label, extra] of refused) {
       await expect(set(mem.id, false, ctxOf(owner.id, extra)), label).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     }
+    // hadron-internal#131: a run never reaches a private memory, so the manage gate refuses it first and the setter answers as for a missing memory.
+    await expect(set(mem.id, false, ctxOf(owner.id, { clientId: 'run:abc' } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+    // The setter's own refusal of a run, behind a gate that admits it: a personal memory of the run's user (cor:acl:040:02).
+    const personal = await make('personal');
+    await expect(set(personal.id, false, ctxOf(owner.id, { clientId: 'run:abc' } as never))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: personal.id } })).toBe(0);
     await expect(set(mem.id, false, ctxOf(owner.id, { impersonation: { actorUserId: other.id } } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
     expect(await view(mem.id)).toEqual({ enabled: true, isSet: false });
     expect(await db.memoryRemoteImagesAudit.count({ where: { memoryId: mem.id } })).toBe(0);

@@ -7,6 +7,7 @@ import { channelOfChatRoot, openChatChannel, seatedWorkerId } from '../../../lib
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 import { canonicalChatAgent } from '../../../lib/auth/canonicalChatAgent.js';
 import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
+import { findUnsplitAppMemberHolding } from '../../../../core/lib/appMemberHolding.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { assertAuthoring, attestedAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
@@ -745,10 +746,7 @@ export const chatMutations = {
           prospectiveAppId = app.id;
           // An unmarked App-scoped legacy home refuses provisioning until the offline split has run (internal#5): read-only,
           // after the gate above, so a caller who may not use the App still sees an unknown Agent, and before any write.
-          if (await ctx.db.memory.findFirst({ where: {
-            appMemberHolding: false, userId: ctx.userId, userMemoryOfAgentId: { not: null }, appId: { not: null },
-            class: { in: ['personal', 'private'] }, deletedAt: null,
-          }, select: { id: true } })) {
+          if (await findUnsplitAppMemberHolding(ctx.db, ctx.userId)) {
             throw new GraphQLError('The member holding requires an operator-reviewed split before use.', { extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
           }
           const homeUserId = ctx.userId;
