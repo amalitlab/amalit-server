@@ -38,9 +38,14 @@ describe('#6332 A1 the only door', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('the audit inventory names only the audit-actor columns of the table', () => {
+  it('the merge names only the audit-actor columns of the table and the ids and write times its freshness check compares', () => {
     const text = readFileSync(new URL('src/modules/auth/controller/operations/mergeUsers.ts', root), 'utf8');
-    expect(text.split('\n').filter((l) => NAMES.test(l)).map((l) => l.trim())).toEqual(["chatbot_values: ['created_by', 'updated_by'],"]);
+    expect(text.split('\n').filter((l) => NAMES.test(l)).map((l) => l.trim())).toEqual([
+      "chatbot_values: ['created_by', 'updated_by'],",
+      // #6332 Slice B: the merge's stale-snapshot check (findings:serializable-advisory-wait-keeps-old-snapshot) compares
+      // row ids and write times about the two accounts; it reads no value, key or place. The move itself is store.ts's.
+      "SELECT 'chatbot:' || id || ':' || updated_at::text FROM chatbot_values WHERE user_id IN (${sourceUserId}, ${targetUserId})",
+    ]);
   });
 
   it('the purge inventory names only the cascade keys of the table', () => {
