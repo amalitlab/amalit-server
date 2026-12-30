@@ -457,7 +457,7 @@ export const authTypeDefs = `#graphql
     updatedAt: DateTime!
   }
 
-  "#9342 — one page of Organization.members. 'total' is the whole list members answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.members. 'total' is the whole list members answers; 'hasMore' is whether rows remain past this page."
   type OrganizationMembersPage {
     items: [OrgMember!]!
     total: Int!

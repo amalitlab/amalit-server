@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parse } from 'graphql';
+import { parse, print } from 'graphql';
 import type { ObjectTypeDefinitionNode } from 'graphql';
 import { typeDefs } from './typeDefs.js';
 import { PAGE_ARGS_TEXT } from '../../../../shared/api/graphql/schema/typeDefs.js';
@@ -69,8 +69,8 @@ describe('#9569 the eighteen Page descriptions', () => {
 
   it('the lists that said "in its order" name the order, down to the last tie-breaker', () => {
     expect(description('App', 'membersPage')).toMatch(/createdAt, then user id/);
-    expect(description('App', 'appAgentsPage')).toMatch(/createdAt, then Agent id/);
-    expect(description('App', 'agentsPage')).toMatch(/createdAt, then Agent id/);
+    expect(description('App', 'appAgentsPage')).toMatch(/install's createdAt, then Agent id/);
+    expect(description('App', 'agentsPage')).toMatch(/install's createdAt, then Agent id/);
     expect(description('Agent', 'importsPage')).toMatch(/position/);
     expect(description('Agent', 'importsPage')).toMatch(/unique/);
   });
@@ -93,13 +93,22 @@ describe('#9569 item 3: the page of an App\'s Agents is named for its items', ()
   it('the other two names keep their names, and each description states its item type', () => {
     expect(typeNames().has('AppAppAgentsPage')).toBe(true);
     expect(typeNames().has('AgentAppAgentsPage')).toBe(true);
-    expect(description('App', 'appAgentsPage')).toMatch(/AppAgent/);
-    expect(description('Agent', 'appAgentsPage')).toMatch(/AppAgent/);
+    expect(description('App', 'appAgentsPage')).toMatch(/\bAppAgent\b/);
+    expect(description('Agent', 'appAgentsPage')).toMatch(/\bAppAgent\b/);
   });
 
-  it('the fields, their arguments and their nullability are unchanged', () => {
-    const agents = fieldOf('App', 'agentsPage');
-    expect(agents.arguments?.map((a) => a.name.value)).toEqual(['limit', 'offset']);
-    expect(agents.type.kind).toBe('NamedType'); // still nullable
+  it('the three fields keep their arguments (names and types), their result type and their nullability', () => {
+    const shape = (type: string, field: string) => {
+      const f = fieldOf(type, field);
+      return { args: f.arguments?.map((a) => `${a.name.value}: ${print(a.type)}`), result: print(f.type) };
+    };
+    expect(shape('App', 'agentsPage')).toEqual({ args: ['limit: Int', 'offset: Int'], result: 'AppInstalledAgentsPage' });
+    expect(shape('App', 'appAgentsPage')).toEqual({ args: ['limit: Int', 'offset: Int'], result: 'AppAppAgentsPage' });
+    expect(shape('Agent', 'appAgentsPage')).toEqual({ args: ['limit: Int', 'offset: Int'], result: 'AgentAppAgentsPage!' });
+  });
+
+  it('the new type has the envelope of its siblings: items of Agent, total, hasMore', () => {
+    const def = document.definitions.find((n) => n.kind === 'ObjectTypeDefinition' && n.name.value === 'AppInstalledAgentsPage') as ObjectTypeDefinitionNode;
+    expect(def.fields?.map((f) => `${f.name.value}: ${print(f.type)}`)).toEqual(['items: [Agent!]!', 'total: Int!', 'hasMore: Boolean!']);
   });
 });

@@ -132,91 +132,91 @@ const restTypeDefs = `#graphql
     ATTACHED
   }
 
-  "#9342 — one page of Session.events, read to the last event. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Session.events, read to the last event. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type SessionEventsPage {
     items: [UsageEvent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.attachedMemories. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.attachedMemories. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppAttachedMemoriesPage {
     items: [AppAttachedMemory!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.members. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.members. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppMembersPage {
     items: [AppMember!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppAppAgentsPage {
     items: [AppAgent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppInstalledAgentsPage {
     items: [Agent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type OrganizationAgentsPage {
     items: [Agent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.apps. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.apps. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type OrganizationAppsPage {
     items: [App!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.agentOrgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.agentOrgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type OrganizationAgentOrgGrantsPage {
     items: [AgentOrgGrant!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.memoryItems. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.memoryItems. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentMemoryItemsPage {
     items: [AgentMemoryItem!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.imports. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.imports. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentImportsPage {
     items: [AgentImport!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.importedBy. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.importedBy. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentImportedByPage {
     items: [AgentImport!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentAppAgentsPage {
     items: [AppAgent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.orgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.orgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentOrgGrantsPage {
     items: [AgentOrgGrant!]!
     total: Int!
@@ -2544,8 +2544,9 @@ const restTypeDefs = `#graphql
     """
     appAgents: [AppAgent!]
     """
-    One page of appAgents (its items are AppAgent installs): exactly its entries, in its order (createdAt, then Agent
-    id; the Agent id alone for a caller who cannot read every installed Agent), with 'total' the length of that whole
+    One page of appAgents (its items are AppAgent installs): exactly its entries, in its order (the install's
+    createdAt, then Agent id; the Agent id alone for a caller who cannot read every installed Agent; an Agent id is unique
+    within an App), with 'total' the length of that whole
     list (one entry per install). null exactly where appAgents is null (WITHHELD). ${PAGE_ARGS_TEXT} Never changes what
     appAgents answers.
     """
@@ -2566,8 +2567,8 @@ const restTypeDefs = `#graphql
     agents: [Agent!]
     """
     One page of agents (its items are Agent rows, not installs): exactly the Agents it lists (only those this caller may
-    read), in its order (createdAt, then Agent id, the install's createdAt; the Agent id alone for a caller who cannot
-    read every installed Agent), with 'total' the length of that whole list. null exactly where agents is null
+    read), in its order (the install's createdAt, then Agent id; the Agent id alone for a caller who cannot read every
+    installed Agent; an Agent id is unique within an App), with 'total' the length of that whole list. null exactly where agents is null
     (WITHHELD). ${PAGE_ARGS_TEXT} Never changes what agents answers.
     """
     agentsPage(limit: Int, offset: Int): AppInstalledAgentsPage
@@ -3231,7 +3232,8 @@ const restTypeDefs = `#graphql
     agentsPage(limit: Int, offset: Int): OrganizationAgentsPage!
     """
     One page of apps (only the Apps this caller may read), in its order (name, then id), with 'total' the length of that
-    whole list. ${PAGE_ARGS_TEXT} Never changes what apps answers.
+    whole list. ${PAGE_ARGS_TEXT} An organization closed to the caller answers an empty page with total 0. Never changes what
+    apps answers.
     """
     appsPage(limit: Int, offset: Int): OrganizationAppsPage!
     """

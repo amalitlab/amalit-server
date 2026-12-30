@@ -437,14 +437,14 @@ export const coreTypeDefs = `#graphql
     total: Int!
   }
 
-  "#9342 — one page of a node's edges (Node.outgoingEdgesPage, Node.incomingEdgesPage). 'total' is the whole list the old field answers; 'hasMore' is whether rows remain past this page."
+  "One page of a node's edges (Node.outgoingEdgesPage, Node.incomingEdgesPage). 'total' is the whole list the old field answers; 'hasMore' is whether rows remain past this page."
   type NodeEdgesPage {
     items: [Edge!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of a comment thread's replies (CommentThread.repliesPage). 'total' equals replyCount; 'hasMore' is whether rows remain past this page."
+  "One page of a comment thread's replies (CommentThread.repliesPage). 'total' equals replyCount; 'hasMore' is whether rows remain past this page."
   type CommentRepliesPage {
     items: [Comment!]!
     total: Int!
@@ -1753,28 +1753,28 @@ export const coreTypeDefs = `#graphql
     subscriptionsPage(limit: Int, offset: Int): OrganizationSubscriptionsPage!
   }
 
-  "#9342 — one page of Organization.memories. 'total' is the whole list memories answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.memories. 'total' is the whole list memories answers; 'hasMore' is whether rows remain past this page."
   type OrganizationMemoriesPage {
     items: [Memory!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
   type OrganizationSubscriptionsPage {
     items: [MemorySubscription!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Memory.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
+  "One page of Memory.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
   type MemorySubscriptionsPage {
     items: [MemorySubscription!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Memory.shares. 'total' is the whole list shares answers; 'hasMore' is whether rows remain past this page."
+  "One page of Memory.shares. 'total' is the whole list shares answers; 'hasMore' is whether rows remain past this page."
   type MemorySharesPage {
     items: [MemoryShare!]!
     total: Int!
