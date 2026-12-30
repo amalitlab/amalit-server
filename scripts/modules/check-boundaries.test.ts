@@ -929,6 +929,62 @@ describe('#6867 the check holds the tests of auth and core that import the compo
   }, SPAWNING_CASE_TIMEOUT_MS);
 });
 
+// ── #9491 (A1 of #9490): the memory-only composition is free for the tests of auth and core ──────────────────────────
+
+/** COMPOSITION_TREE plus a memory-only server, one composition file it uses, and core tests that reach them. */
+const MEMORY_ONLY_TREE: Record<string, string> = {
+  ...COMPOSITION_TREE,
+  'src/modules/auth/lib/user.ts': 'export const user = 1;\n',
+  'src/composition/lib/serve.ts': "import { db } from '../../shared/lib/db.js';\nexport const serve = db;\n",
+  'src/composition/memoryOnly/server.ts':
+    "import { node } from '../../modules/core/lib/node.js';\nimport { user } from '../../modules/auth/lib/user.js';\nimport { serve } from '../lib/serve.js';\nexport const memoryOnly = [node, user, serve];\n",
+  'src/composition/memoryOnly/test/fixture.ts': "import { memoryOnly } from '../server.js';\nexport const startMemoryOnly = () => memoryOnly;\n",
+  'src/modules/core/lib/memoryOnly.test.ts': "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nexport const t = memoryOnly;\n",
+  'src/modules/core/lib/closure.test.ts': "import { serve } from '../../../composition/lib/serve.js';\nexport const t = serve;\n",
+  'src/modules/auth/lib/memoryOnlyFixture.test.ts': "import { startMemoryOnly } from '../../../composition/memoryOnly/test/fixture.js';\nexport const t = startMemoryOnly;\n",
+  'src/modules/core/lib/both.test.ts':
+    "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nimport { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';\nexport const t = [memoryOnly, resolvers];\n",
+};
+
+describe('#9491 the memory-only composition is free for the tests of auth and core', () => {
+  it('counts no row for a test that reaches only the memory-only server and the composition files it is made of', () => {
+    const root = fixture(MEMORY_ONLY_TREE);
+    try {
+      const rows = compositionRows(root);
+      expect(rows['test-composition\tsrc/modules/core/lib/memoryOnly.test.ts']).toBeUndefined();
+      expect(rows['test-composition\tsrc/modules/core/lib/closure.test.ts']).toBeUndefined();
+      expect(rows['test-composition\tsrc/modules/auth/lib/memoryOnlyFixture.test.ts']).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('still counts a test that also reaches a composition file outside the memory-only closure, and names only that file', () => {
+    const root = fixture(MEMORY_ONLY_TREE);
+    try {
+      expect(compositionRows(root)['test-composition\tsrc/modules/core/lib/both.test.ts']).toBe(1);
+      expect(countTree(root).why.get('test-composition\tsrc/modules/core/lib/both.test.ts')).toEqual(['src/composition/api/graphql/schema/resolvers.ts']);
+      expect(countTree(root).testComposition).toEqual({ held: { auth: 0, core: 3 }, reported: {} });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails, naming the edge, when the memory-only closure reaches a module above core, directly or through a composition file', () => {
+    for (const [file, text, edge] of [
+      ['src/composition/memoryOnly/server.ts', "import { app } from '../../modules/platform/lib/app.js';\nexport const memoryOnly = app;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/lib/serve.ts', "export const serve = async () => (await import('../../modules/platform/lib/app.js')).app;\n", 'src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts'],
+    ]) {
+      const root = fixture({ ...MEMORY_ONLY_TREE, 'src/modules/platform/lib/app.ts': 'export const app = 1;\n', [file]: text });
+      try {
+        expect(() => countTree(root)).toThrow(edge);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
 // #7690: `spawnSync` blocks the event loop, so a case's own limit cannot interrupt a child that hangs: every call here must
 // carry its own `timeout`, and the per-case limit is named as in report-transactions.test.ts.
 describe('this file bounds its children (#7690)', () => {
