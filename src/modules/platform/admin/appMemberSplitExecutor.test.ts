@@ -10,7 +10,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES, sourceAgentOf } from './appMemberSplitExecutor.js';
 import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
@@ -160,6 +160,29 @@ describe('encrypted migration capability',()=>{
   const history=await db.nodeRevision.findMany({where:{nodeId:child}});
   expect(history.length).toBeGreaterThan(0);
   for(const r of history){expect(r.memoryId).toBe(n.memoryId);expect(decryptNodeFieldsWithKey({...r},newKey).content).toBe('private B message');}
+ });
+ // amalit-server#8859 P2: the Agent stamp on a chat root is written under the DESTINATION key (the plaintext case is pinned in
+ // 'lists and resolves the Agent of a migrated legacy chat').
+ it('stamps the chat Agent and App of an encrypted source chat under the destination key, never in plaintext',async()=>{
+  const oldKey=generateDataKey(),newKey=generateDataKey();
+  for(const n of await db.node.findMany({where:{memoryId:source}})){
+   const enc=encryptNodeFieldsWithKey({content:n.content,abstract:n.abstract,data:n.data},oldKey);
+   await db.node.update({where:{id:n.id},data:{content:enc.content,abstract:enc.abstract,data:enc.data as any}});
+  }
+  await db.memory.update({where:{id:source},data:{class:'private',isEncrypted:true,keyVerifier:makeKeyVerifier(oldKey),vectorIndexEnabled:false}});
+  const sourceRow=await db.memory.findUniqueOrThrow({where:{id:source}});
+  const keys=new Map([[source,oldKey],[`app:${a}`,oldKey],[`app:${b}`,newKey]]);
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys});
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,keys,expectedProofHash:p.manifest.proofHash});
+  const row=await db.node.findUniqueOrThrow({where:{id:root}});
+  expect((await db.memory.findUniqueOrThrow({where:{id:row.memoryId}})).isEncrypted).toBe(true);
+  // Stored encrypted: no plaintext Agent or App id anywhere in the row, and the data is only the `__enc` envelope.
+  expect(Object.keys(row.data as object)).toEqual(['__enc']);
+  expect(JSON.stringify(row.data)).not.toContain(sourceRow.userMemoryOfAgentId!);
+  expect(JSON.stringify(row.data)).not.toContain(b);
+  // The stamp decrypts under the destination key and was written with that key only.
+  expect(decryptNodeFieldsWithKey({...row},newKey).data).toMatchObject({scope:'private',agentId:sourceRow.userMemoryOfAgentId,appId:b});
+  expect(()=>decryptNodeFieldsWithKey({...row},oldKey)).toThrow();
  });
  it('moves channel identity and its address reservation together',async()=>{
   await db.node.update({where:{id:root},data:{nodeType:'chat',data:{}}});
@@ -470,6 +493,71 @@ it('pins the persisted chat App conflict before any promotion',async()=>{
  expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
 });
 
+// #8859 D1: a chat whose persisted data.agentId differs from its source home's Agent is a blocker in the
+// preview, as a differing persisted App is. Nothing is restamped silently; the operator resolves the conflict and previews again.
+it.each([['another Agent id','agent-other'],['a value that is not an id',42]])('blocks the preview when a chat persists %s as data.agentId, and applies nothing',async(_label,persisted)=>{
+ await db.node.update({where:{id:root},data:{data:{scope:'private',agentId:persisted} as never}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers).toContainEqual(expect.objectContaining({code:'CHAT_PERSISTED_AGENT_CONFLICT',ids:[root]}));
+ expect(p.manifest.blockers.map(b=>b.code)).not.toContain('CHAT_PERSISTED_APP_CONFLICT');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ const kept=await db.node.findUniqueOrThrow({where:{id:root}});
+ expect(kept.memoryId).toBe(source);
+ expect(kept.data).toEqual({scope:'private',agentId:persisted});
+ expect(await db.memory.count({where:{userId:owner,appMemberHolding:true}})).toBe(0);
+ expect(await db.chatRootCounter.count({where:{chatRootNodeId:root}})).toBe(0);
+});
+
+it('blocks a persisted Agent conflict on a chat-typed root, and previews clean once the operator resolves it',async()=>{
+ await db.node.update({where:{id:root},data:{nodeType:'chat',data:{agentId:'agent-other'}}});
+ const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(blocked.manifest.blockers).toContainEqual(expect.objectContaining({code:'CHAT_PERSISTED_AGENT_CONFLICT',ids:[root]}));
+ const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
+ expect(agentId).toBeTruthy();
+ await db.node.update({where:{id:root},data:{data:{agentId}}});
+ const again=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(again.manifest.blockers).toEqual([]);
+ expect(again.manifest.proofHash).not.toBe(blocked.manifest.proofHash);
+});
+
+it('splits as today a chat whose persisted data.agentId is its source home\'s Agent,',async()=>{
+ const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
+ expect(agentId).toBeTruthy();
+ await db.node.update({where:{id:root},data:{data:{scope:'private',agentId}}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers).toEqual([]);
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).data).toMatchObject({appId:b,agentId});
+ expect((await db.chatRootCounter.findUniqueOrThrow({where:{chatRootNodeId:root}})).agentId).toBe(agentId);
+});
+
+it.each([['no agentId',{scope:'private'}],['a null agentId',{scope:'private',agentId:null}]])('treats a chat with %s as a legacy chat: no blocker, and the apply stamps the source home\'s Agent',async(_label,persisted)=>{
+ await db.node.update({where:{id:root},data:{data:persisted as never}});
+ const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
+ expect(agentId).toBeTruthy();
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers).toEqual([]);
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).data).toMatchObject({appId:b,agentId});
+});
+
+it('blocks a persisted Agent conflict inside an encrypted source chat (the decrypted value is judged)',async()=>{
+ const oldKey=generateDataKey(),newKey=generateDataKey();
+ for(const n of await db.node.findMany({where:{memoryId:source}})){
+  const data=n.id===root?{scope:'private',agentId:'agent-other'}:n.data;
+  const enc=encryptNodeFieldsWithKey({content:n.content,abstract:n.abstract,data},oldKey);
+  await db.node.update({where:{id:n.id},data:{content:enc.content,abstract:enc.abstract,data:enc.data as any}});
+ }
+ await db.memory.update({where:{id:source},data:{class:'private',isEncrypted:true,keyVerifier:makeKeyVerifier(oldKey),vectorIndexEnabled:false}});
+ const keys=new Map([[source,oldKey],[`app:${a}`,oldKey],[`app:${b}`,newKey]]);
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys});
+ expect(p.manifest.blockers).toContainEqual(expect.objectContaining({code:'CHAT_PERSISTED_AGENT_CONFLICT',ids:[root]}));
+ // No plaintext Agent id in what the operator reads.
+ expect(JSON.stringify(p.manifest)).not.toContain('agent-other');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,keys,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
+});
+
 it.each(['deletedAt','uninstalledAt'] as const)('refuses a destination with %s set',async(field)=>{
  await db.app.update({where:{id:b},data:{[field]:new Date()}});
  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
@@ -582,6 +670,23 @@ it('counts a content-only file reference inside a verified encrypted foreign mem
  expect(JSON.stringify(preview)).not.toContain('Foreign content sentinel');
 });
 
+// amalit-server#8859 P1: the second half of M6. The asset's URN is only in the encrypted `abstract` of the foreign node.
+it('counts an abstract-only file reference inside a verified encrypted foreign memory',async()=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'private.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+ const other=await db.user.create({data:{handle:`u-${generateId()}`}});
+ const key=generateDataKey();
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:encrypted`,class:'private',ownerUserId:other.id,userId:other.id,isEncrypted:true,keyVerifier:makeKeyVerifier(key),vectorIndexEnabled:false}});
+ const urn=`hrn:asset:${origin.urn}:assets:${asset.id}`;
+ const fields=encryptNodeFieldsWithKey({content:null,abstract:`Foreign abstract sentinel ${urn}`,data:{unrelated:'x'}},key);
+ expect(fields.abstract).not.toContain('Foreign abstract sentinel');
+ const row=await db.node.create({data:{memoryId:foreign.id,loc:'private',name:'private',content:fields.content,abstract:fields.abstract,data:fields.data as never}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[foreign.id,key]])});
+ expect(preview.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[row.id]});
+ expect(JSON.stringify(preview)).not.toContain('Foreign abstract sentinel');
+});
+
 describe('#9356 a refused table lock names its holders',()=>{
  it('reports who holds the table when the apply is refused SPLIT_TABLES_BUSY, a second connection holding org_members',async()=>{
   const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
@@ -596,4 +701,16 @@ describe('#9356 a refused table lock names its holders',()=>{
   expect(err.message).toContain('LOCK TABLE org_members');
   expect(err.cause).toBeDefined();
  },30_000);
+});
+
+// #9565: the split's "a source home always has an Agent" assumption (the source query selects userMemoryOfAgentId not null, and
+// chk_memory_personal_agent_id requires it on an App-scoped personal or private memory) is asserted where the Agent is read, so it
+// cannot go stale: a null Agent is a loud error naming the memory, never a conflict judged against null or a stamp of null.
+describe('#9565 a source home with no Agent is refused loudly',()=>{
+ it('returns the source home\'s Agent',()=>{
+  expect(sourceAgentOf({id:'mem-1',userMemoryOfAgentId:'agent-1'})).toBe('agent-1');
+ });
+ it.each([null,undefined,''])('throws SPLIT_SOURCE_AGENT_MISSING, naming the memory, for %j',(missing)=>{
+  expect(()=>sourceAgentOf({id:'mem-1',userMemoryOfAgentId:missing as never})).toThrow(/SPLIT_SOURCE_AGENT_MISSING.*mem-1/);
+ });
 });

@@ -122,6 +122,18 @@ export const authTypeDefs = `#graphql
     total: Int!
   }
 
+  """
+  The server that holds a name's registry receipt when it is not this one (amalit-server#8926): the only server that may rename the
+  name. \`state\` is the server's state in the directory this server last stored; \`unknown\` when it does not list it, and
+  \`revoked\` means the name cannot be renamed until it has been re-homed.
+  """
+  type RenameServer {
+    id: String!
+    "The server's address in the stored directory; null when the directory does not list it."
+    url: String
+    state: String!
+  }
+
   type User {
     "Live organization memberships, visible only to the person and platform admins. Empty for anyone else, and under impersonation, App keys, runs and worker sessions; \`organizationMembershipsWithheld\` tells such an empty list from a person with no organizations. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
@@ -137,6 +149,8 @@ export const authTypeDefs = `#graphql
     "Live shared memberships only; null for unsupported viewers or deleted users, empty for no intersection. Default 20, cap 200, nonnegative offset, organization id order. Impersonation stays in its one organization. Pages are live across requests."
     sharedOrganizations(limit: Int, offset: Int): SharedOrganizationsPage
     id: ID!
+    "Where this person's handle can be renamed when it is not this server (amalit-server#8926). Null on an island, on the holder, and for anyone but the person themselves."
+    renameServer: RenameServer
     handle: String
     "User-layer action-policy link (cor:acl:040:02, #510) — constrains runs made on the user's behalf. Null = no restriction, or hidden from viewers without personal-field access. Self-authored via updateMyPolicy."
     policy: JSON
@@ -418,6 +432,8 @@ export const authTypeDefs = `#graphql
   """
   type Organization {
     id: ID!
+    "Where this organization's URN can be renamed when it is not this server (amalit-server#8926). Null on an island, on the holder, and for anyone who may not rename it (not an organization admin)."
+    renameServer: RenameServer
     name: String!
     urn: String!
     "Org-layer action-policy link (cor:acl:040:02, #510). Null = no restriction. Org-admin-authored via updateOrganization."
@@ -890,6 +906,15 @@ export const authTypeDefs = `#graphql
     alarm, whose sealed chain cannot follow a merge yet. Acknowledge
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
+
+    The chatbot's saved values about the merged account move to the
+    survivor (hrn:node:hadronmemory.com:specs:cor:cht:010:02, #9545). The
+    merge refuses, and nothing changes, with
+    MERGE_CHATBOT_SHAPES_MIXED when one account holds a name in one
+    place in more than one shape, MERGE_CHATBOT_LOG_ENCRYPTED when a log
+    both accounts have in one place is encrypted on either side, and
+    MERGE_CHATBOT_LOG_MALFORMED when such a log is malformed. Each carries
+    extension valueCount and never a key, a value or a row id.
 
     Each approval is judged again, under the merge's locks, against its
     account as it is now (#9068): an account that gained a strong sign-in

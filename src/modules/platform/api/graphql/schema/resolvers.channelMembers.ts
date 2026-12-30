@@ -45,6 +45,7 @@ import {
   type Participant,
   ensureChannelMember,
   endChannelMember,
+  lockMembershipWriters,
   hostMemoryOpen,
   requireHostMemoryOpen,
   workerLicenceFilter,
@@ -200,7 +201,7 @@ const JOIN_PRIVATE = 'Only the owner may join a Channel in a private memory.';
 const ADD_PRIVATE = 'Only Workers, or the owner, may be added to a Channel in a private memory.';
 
 /** The gate's no-match answer (`cor:api:140:03`), for a Channel deleted, or its memory deleted, before the lock. */
-const channelNoMatch = () => memberCode('CHANNEL_NOT_FOUND', 'No match for channelRef.');
+const makeChannelNoMatch = () => memberCode('CHANNEL_NOT_FOUND', 'No match for channelRef.');
 
 /** The Channel moved to another memory (a merge) between the gate and the lock: the door starts again on its new host. */
 class HostMoved extends Error {
@@ -270,6 +271,7 @@ type PreparedAdd = {
  */
 async function addUnderHostLocks(
   ctx: Context,
+  callerId: string,
   open: () => Promise<Gate>,
   prepare: (gate: Gate) => Promise<PreparedAdd>,
 ): Promise<ChannelMember> {
@@ -280,20 +282,17 @@ async function addUnderHostLocks(
       return await ctx.db.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${ADD_LOCK_TIMEOUT_MS}ms`}, true)`;
         await lockMemoryStructure(tx, gate.memoryId);
-        if (personId) {
-          const person = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${personId} AND deleted_at IS NULL FOR KEY SHARE`;
-          // Gone since the door resolved them (an erasure soft-deletes the row, a tombstone, so the row alone does not say so: #9487
-          // item 2): the same answer the door gives a ref that names nobody.
-          if (person.length === 0) throw memberCode('USER_NOT_FOUND', 'No match for userRef.');
-        }
+        // #9473: the caller (whose id the row is stamped with) FOR SHARE, and the added person FOR KEY SHARE, in id order. A
+        // person gone since the door resolved them (an erasure soft-deletes the row, #9487 item 2) answers as a ref that names nobody (USER_NOT_FOUND).
+        await lockMembershipWriters(tx, callerId, personId);
         const [host] = await tx.$queryRaw<{ class: string; user_id: string | null; deleted_at: Date | null }[]>`
           SELECT class::text AS class, user_id, deleted_at FROM memories WHERE id = ${gate.memoryId} FOR SHARE`;
         const channel = await tx.channel.findUnique({ where: { id: gate.channelId }, select: { memoryId: true, deletedAt: true } });
-        if (!channel || channel.deletedAt) throw channelNoMatch();
+        if (!channel || channel.deletedAt) throw makeChannelNoMatch();
         // Before the host's own state: a merge that moved the Channel may since have deleted its old host (LOCAL F3), and the
         // Channel is then judged on its new one, not answered as gone.
         if (channel.memoryId !== gate.memoryId) throw new HostMoved();
-        if (!host || host.deleted_at) throw channelNoMatch();
+        if (!host || host.deleted_at) throw makeChannelNoMatch();
         return write(tx, { class: host.class, userId: host.user_id });
       }, { timeout: ADD_TX_TIMEOUT_MS, maxWait: ADD_TX_MAX_WAIT_MS });
     } catch (e) {
@@ -303,7 +302,7 @@ async function addUnderHostLocks(
         });
       }
       if (!(e instanceof HostMoved)) throw e;
-      if (attempt >= MAX_HOST_ATTEMPTS) throw channelNoMatch();
+      if (attempt >= MAX_HOST_ATTEMPTS) throw makeChannelNoMatch();
     }
   }
 }
@@ -396,7 +395,7 @@ export const channelMemberMutations = {
     if (await callerWorkerId(ctx)) {
       throw memberCode('CHANNEL_MEMBER_WORKER_CANNOT_JOIN', 'A Worker never joins a Channel by itself; someone who may write the host memory adds it.');
     }
-    return addUnderHostLocks(ctx, () => gateChannel(ctx, channelRef), async (gate) => {
+    return addUnderHostLocks(ctx, userId, () => gateChannel(ctx, channelRef), async (gate) => {
       // The order of the checks, once: the read gate first (a caller who cannot read the memory has had the Channel's no-match
       // answer and learns nothing from a membership code), then the private-memory rule, then the write check.
       refusePrivateHost(await hostMemory(ctx, gate.memoryId), userId, JOIN_PRIVATE);
@@ -437,7 +436,7 @@ export const channelMemberMutations = {
     ctx: Context,
   ): Promise<ChannelMember> => {
     const callerId = requireWritingCaller(ctx);
-    return addUnderHostLocks(ctx, () => gateChannel(ctx, args.channelRef), async (gate) => {
+    return addUnderHostLocks(ctx, callerId, () => gateChannel(ctx, args.channelRef), async (gate) => {
       if (!!args.userRef === !!args.workerRef) {
         throw memberCode('BAD_USER_INPUT', 'Name exactly one of userRef and workerRef.');
       }
@@ -502,6 +501,8 @@ export const channelMemberMutations = {
     // first is the one judged. Only a row that is still a member changes: a removal that lands first wins (Jimmy's BLIND
     // P3 8). A refusal writes nothing, the other fields of the call included.
     const outcome = await ctx.db.$transaction(async (tx) => {
+      // #9473: the caller's users row first (a pause stamps their id), then the member row.
+      await lockMembershipWriters(tx, callerId);
       await tx.$queryRaw`SELECT id FROM channel_members WHERE id = ${row.id} FOR UPDATE`;
       const locked = await tx.channelMember.findUnique({ where: { id: row.id } });
       if (!locked || locked.removedAt) return 'gone' as const;
