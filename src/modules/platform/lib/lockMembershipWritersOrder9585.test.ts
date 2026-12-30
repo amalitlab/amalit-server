@@ -26,7 +26,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Wait until some backend is blocked on a lock behind a `users` row statement (the writer is waiting on the holder). */
 async function writerIsWaiting(): Promise<void> {
   for (let i = 0; i < 100; i++) {
-    const waiting = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*)::bigint AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%FROM users%FOR%SHARE%'`;
+    const waiting = await db.$queryRaw<{ n: bigint }[]>`SELECT count(*)::bigint AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%FROM users%FOR%SHARE%'`;
     if (waiting[0] && waiting[0].n > 0n) return;
     await sleep(50);
   }
