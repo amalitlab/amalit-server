@@ -104,6 +104,6 @@ Any failure is silence with exit 0.
   `skip: error` is the catch-all for an unexpected failure anywhere in the run and carries no event (the event may not have
   been read yet when it happens). The skip log's format changed in #9474 (the `event=` suffix; `bad-transcript-path` split into
   the sub-reasons above); nothing outside this directory parses it (#9636: a search of this repository for `bad-transcript-path`,
-  `skip: ` followed by a reason, `skip: no-usage`, `reminder.log` and `hadron-worker-shed` finds them only in the four files here;
+  `skip: ` followed by a reason, `skip: no-usage`, `reminder.log` and `hadron-worker-shed` finds them only in the files here;
   `scripts/hostScriptsBinaryName7469.test.ts` and `src/shared/lib/renamedEnv.ts` name the script and its environment variable,
   not the log text). Other repositories and Hadron memory nodes were not searched.
