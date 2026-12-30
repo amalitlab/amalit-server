@@ -129,10 +129,11 @@ export function assertRunIncludePolicy(_policy: IncludeTagPolicy, prior: NodeSta
  * A literal one takes its tags as text (#9105); in any other, each live tag is one the run added to a page, and a malformed one
  * counts as a tag, since nothing else would judge it there.
  *
- * #9287: no run door reaches the refusal today; it is defensive. The two doors that create (`amalit_create_node` and the headless
- * output write; `amalit_update_node` creates nothing) stamp what they create (`data.appRunId`, set after the model's own fields, so
- * no argument overrides it), which makes the stored row literal, and a revived tombstone is stamped the same way (#9040). The
- * refusal is the net for a door that stops stamping, or a caller that passes `includeTagPolicy` without the run's data. The create-wiring test builds that caller by hand (grantRunIncludeTags9109.test.ts).
+ * #9287: no run door reaches the refusal today; it is defensive. Every run door that creates a node stamps it (`data.appRunId`; in
+ * `amalit_create_node` set after the model's own fields, so no argument overrides it), which makes the stored row literal, and a
+ * revived tombstone is stamped the same way (#9040). `amalit_update_node` creates nothing; `amalit_store_file` creates and stamps
+ * but passes no policy (its text is the tool's own), so it never asks. The refusal is the net for a door that stops stamping, or a
+ * caller that passes `includeTagPolicy` without the run's data. The create-wiring test builds that caller by hand (grantRunIncludeTags9109.test.ts).
  */
 export function assertRunCreateIncludePolicy(writtenLiteral: boolean, content: string | null | undefined): void {
   if (writtenLiteral) return;
