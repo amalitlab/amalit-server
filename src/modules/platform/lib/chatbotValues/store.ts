@@ -71,7 +71,7 @@ export function countChatbotValuesRemovedWith(
  * - `MIXED_SHAPES` (`MERGE_CHATBOT_SHAPES_MIXED`): one account holds a name in one place in more than one shape, the
  *   state hrn:node:hadronmemory.com:specs:cor:cht:010:02 says cannot exist (A2's write door refuses it under the name's lock,
  *   #6332). It means a write door failed, and settling it would delete a person's words on a guess, so the merge refuses
- *   (Xenophon's ruling on #9545). The count is the number of such names, both accounts together.
+ *   (Xenophon's ruling on #9545). The count is the number of (account, name) pairs: one name mixed on both accounts counts 2.
  * - `ENCRYPTED_LOG` (`MERGE_CHATBOT_LOG_ENCRYPTED`): a log in one place that both accounts have, where EITHER side is
  *   encrypted. Both sealed: appending needs the memory's key. One sealed: plaintext is never appended into a sealed log, and a
  *   sealed log is never appended into plaintext (#6909 replaces this refusal).
@@ -147,7 +147,7 @@ function sidesByName(rows: MergeRow[]): Map<string, NameSide> {
  * - nothing is cut past a limit (Q3: a merge is not a write; the next write is refused by the normal rule).
  * Two shapes under one name, one on each account (Holger's QAOV, answered A): the shape written last stays, judged by each
  * side's latest write under that name (a tie keeps the survivor's); the other side's values under that name are deleted, and
- * the merge reports only how many (`merge.chatbot_values_shape_settled`, the shared logger). Each side is one shape here: one
+ * the merge reports only how many (`merge.chatbot_values_shape_settled`, the shared logger, after its last write). Each side is one shape here: one
  * account never holds a name in two shapes (A2's write door, under the name's lock), and if one does the merge refuses
  * before anything else ({@link ChatbotValueMergeRefused} `MIXED_SHAPES`, Xenophon's ruling on #9545), as it does for a log
  * pair that either side has encrypted (`ENCRYPTED_LOG`, #6909) or that is malformed (`MALFORMED_LOG`). Every refusal is
@@ -213,7 +213,6 @@ export async function mergeChatbotValuesOfUsers(
   if (readable.length < appends.length) throw new ChatbotValueMergeRefused('MALFORMED_LOG', appends.length - readable.length);
 
   // Every refusal is judged; the writes start here.
-  if (settled > 0) log.info({ event: 'merge.chatbot_values_shape_settled', deleted: settled }, 'chatbot values settled by shape on an account merge');
   for (const { source, target, merged } of readable) {
     await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(merged.value)}::jsonb, log_next_seq = ${merged.logNextSeq}
       WHERE id = ${target.id}`;
@@ -226,4 +225,8 @@ export async function mergeChatbotValuesOfUsers(
   // A list or log mixing share settings becomes not shared as a whole (every row of the name is now the survivor's).
   const unshareIds = rows.filter((r) => unshareNames.has(nameOf(r)) && !deletions.has(r.id)).map((r) => r.id);
   if (unshareIds.length > 0) await tx.$executeRaw`UPDATE chatbot_values SET shared = false WHERE id = ANY(${unshareIds})`;
+  // The report comes after this handler's last write, so a refused or failed merge step here emits none. It is written inside
+  // the account merge's transaction: a later step of that merge that aborts it (or a 40001 the merge retries) can still leave
+  // a line for a merge that did not commit, so it reports what was settled in an attempt, not what committed.
+  if (settled > 0) log.info({ event: 'merge.chatbot_values_shape_settled', deleted: settled }, 'chatbot values settled by shape on an account merge');
 }

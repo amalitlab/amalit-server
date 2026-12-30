@@ -68,12 +68,21 @@ const get = (id: string) => db.chatbotValue.findUnique({ where: { id } });
 /** Every value row as it is: what a refused merge must leave exactly in place. */
 const everyRow = () => db.chatbotValue.findMany({ orderBy: { id: 'asc' } });
 
-/** A refusal names its case by code and a count, never a key, a value, a person or a row id. */
-function expectNamesNothing(error: GraphQLError | null) {
-  expect(error?.message).not.toMatch(/secretkey|secretvalue|secretitem|\{|01[0-9a-f]{20}/);
-  expect(JSON.stringify(error?.extensions)).not.toMatch(/secretkey|secretvalue|secretitem|01[0-9a-f]{20}/);
-  expect(JSON.stringify(error?.extensions)).not.toContain(source);
-  expect(JSON.stringify(error?.extensions)).not.toContain(target);
+/** A refusal names its case by code and a count, never a key, a value, a person or a row id (the real ids, BLIND F4). */
+async function expectNamesNothing(error: GraphQLError | null) {
+  const said = JSON.stringify([error?.message, error?.extensions]);
+  expect(error?.message).not.toContain('{');
+  for (const secret of ['secretkey', 'secretvalue', 'secretitem', source, target, ...(await everyRow()).map((r) => r.id)]) {
+    expect(said).not.toContain(secret);
+  }
+}
+
+/** The settle report lines written while `run` runs (shared logger, BLIND .2 F1). */
+async function reportsDuring(run: () => Promise<unknown>) {
+  const lines: string[] = [];
+  const undo = redirectLogOutput((line) => { lines.push(line); }, 'info');
+  try { await run(); } finally { undo(); }
+  return lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'merge.chatbot_values_shape_settled');
 }
 
 async function expectUnmerged(before: unknown) {
@@ -123,7 +132,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     const error = await refusalOf();
     expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     expect(error?.extensions?.valueCount).toBe(1);
-    expectNamesNothing(error);
+    await expectNamesNothing(error);
     await expectUnmerged(before);
   });
 
@@ -133,7 +142,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     const before = await everyRow();
     const error = await refusalOf();
     expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
-    expectNamesNothing(error);
+    await expectNamesNothing(error);
     await expectUnmerged(before);
   });
 
@@ -145,7 +154,7 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     const error = await refusalOf();
     expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
     expect(error?.extensions?.valueCount).toBe(2);
-    expectNamesNothing(error);
+    await expectNamesNothing(error);
     await expectUnmerged(before);
   });
 
@@ -153,6 +162,16 @@ describe('#9545 p2 (2) a name in more than one shape inside one account refuses 
     await mixed(source, T0);
     const before = await everyRow();
     expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
+    await expectUnmerged(before);
+  });
+
+  it('a mixed set on the survivor alone, the source holding nothing under the name, still refuses (BLIND F2)', async () => {
+    await mixed(target, T0);
+    await value(source, T1, { key: 'othername' });
+    const before = await everyRow();
+    const error = await refusalOf();
+    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
+    expect(error?.extensions?.valueCount).toBe(1);
     await expectUnmerged(before);
   });
 
@@ -188,8 +207,48 @@ describe('#9545 p3 (3) coded refusals, every log read before the first write', (
     const error = await refusalOf();
     expect(error?.extensions?.code).toBe('MERGE_CHATBOT_LOG_MALFORMED');
     expect(error?.extensions?.valueCount).toBe(1);
-    expectNamesNothing(error);
+    await expectNamesNothing(error);
     await expectUnmerged(before);
+  });
+
+  it('a refused merge that would also have settled a clash writes no settle report (BLIND F1)', async () => {
+    await value(source, T1);
+    await item(target, T0, 'secretitem');
+    await logOf(source, T0, { key: 'badlog', value: { entries: 'secretvalue' } });
+    await logOf(target, T0, { key: 'badlog' });
+    const before = await everyRow();
+    let error: GraphQLError | null = null;
+    const reports = await reportsDuring(async () => { error = await refusalOf(); });
+    expect((error as GraphQLError | null)?.extensions?.code).toBe('MERGE_CHATBOT_LOG_MALFORMED');
+    expect(reports).toEqual([]);
+    await expectUnmerged(before);
+  });
+
+  it('a malformed log on the survivor\'s side refuses as well', async () => {
+    await logOf(source, T0);
+    await logOf(target, T0, { value: { entries: [{ seq: 1, at: 'secretvalue', value: 1 }] } });
+    const before = await everyRow();
+    expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_LOG_MALFORMED');
+    await expectUnmerged(before);
+  });
+
+  it('two causes at once: a mixed name is judged before a sealed log (BLIND F3)', async () => {
+    await value(source, T0);
+    await item(source, T0, 'secretitem');
+    await logOf(source, T0, { key: 'sealed', memoryId, isEncrypted: true });
+    await logOf(target, T0, { key: 'sealed', memoryId, isEncrypted: true });
+    expect((await refusalOf())?.extensions?.code).toBe('MERGE_CHATBOT_SHAPES_MIXED');
+  });
+
+  it('two causes at once: a sealed log is refused as sealed, never parsed as malformed (BLIND F3)', async () => {
+    // A sealed value is ciphertext, not the log format: parsing it first would answer MALFORMED for an encrypted log.
+    await logOf(source, T0, { memoryId, isEncrypted: true, value: { ciphertext: 'secretvalue' } });
+    await logOf(target, T0, { memoryId, isEncrypted: true, value: { ciphertext: 'secretvalue' } });
+    await logOf(source, T0, { key: 'badlog', value: { entries: 'secretvalue' } });
+    await logOf(target, T0, { key: 'badlog' });
+    const error = await refusalOf();
+    expect(error?.extensions?.code).toBe('MERGE_CHATBOT_LOG_ENCRYPTED');
+    expect(error?.extensions?.valueCount).toBe(1);
   });
 
   it('an encrypted pair refuses MERGE_CHATBOT_LOG_ENCRYPTED with a count', async () => {
@@ -199,7 +258,7 @@ describe('#9545 p3 (3) coded refusals, every log read before the first write', (
     const error = await refusalOf();
     expect(error?.extensions?.code).toBe('MERGE_CHATBOT_LOG_ENCRYPTED');
     expect(error?.extensions?.valueCount).toBe(1);
-    expectNamesNothing(error);
+    await expectNamesNothing(error);
     await expectUnmerged(before);
   });
 });
@@ -232,36 +291,32 @@ describe('#9545 p3 (4) a log encrypted on one side only refuses: plaintext is ne
     const before = await everyRow();
     const error = await refusalOf();
     expect(error?.extensions?.code).toBe('MERGE_CHATBOT_LOG_ENCRYPTED');
-    expectNamesNothing(error);
+    await expectNamesNothing(error);
     await expectUnmerged(before);
   });
 });
 
 describe('#9545 p3 (7) the settle report goes through the shared logger, a count only', () => {
-  let undo: (() => void) | null = null;
-  afterEach(() => { undo?.(); undo = null; });
-
-  it('one line, event merge.chatbot_values_shape_settled, deleted: 2, naming no key, value, person or row', async () => {
-    const lines: string[] = [];
-    undo = redirectLogOutput((line) => { lines.push(line); }, 'info');
+  it('one line with exactly the logger\'s own fields, the event and the count (BLIND F4)', async () => {
     await value(source, T1);
-    await item(target, T0, 'a1');
-    await item(target, T0, 'a2');
-    await merge();
-    const report = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'merge.chatbot_values_shape_settled');
+    await item(target, T0, 'secretitem');
+    await item(target, T0, 'secretitem2');
+    const report = await reportsDuring(merge);
     expect(report).toHaveLength(1);
-    expect(report[0]).toMatchObject({ level: 'info', deleted: 2 });
+    expect(Object.keys(report[0]).sort()).toEqual(['deleted', 'event', 'level', 'msg', 'release', 'service', 'time']);
+    expect(report[0]).toMatchObject({ level: 'info', event: 'merge.chatbot_values_shape_settled', deleted: 2 });
     const line = JSON.stringify(report[0]);
     for (const secret of ['secretkey', 'secretitem', 'from-', source, target]) expect(line).not.toContain(secret);
   });
 });
 
 describe('#9545 p3 (6) the merge on a large fixture: every rule, the expected output computed here', () => {
-  it('300 names across singles, lists, logs and settles end exactly as the rules say', async () => {
+  it('420 names across singles, lists, logs and settles end exactly as the rules say', async () => {
     // A reference model of the rules (store.ts doc comment), independent of the merge's own grouping.
     const expectKept = new Set<string>();
     const expectGone = new Set<string>();
     const logPairs: Array<{ t: string; s: string }> = [];
+    const expectShared = new Set<string>();
     const n = 60;
     for (let i = 0; i < n; i++) {
       const when = (k: number) => [T0, T1, T2][(i + k) % 3];
@@ -291,13 +346,17 @@ describe('#9545 p3 (6) the merge on a large fixture: every rule, the expected ou
       expectGone.add(gS); expectKept.add(gT); logPairs.push({ t: gT, s: gS });
       // A name only the source has, in another App.
       expectKept.add(await value(source, when(0), { key: `o${i}`, appId: otherAppId }));
+      // The same keys again in another App, shared (BLIND F4): another name each, kept whole and still shared.
+      for (const id of [await value(source, when(1), { key: `s${i}`, appId: otherAppId, shared: true }),
+        await item(source, when(2), 'x', { key: `l${i}`, appId: otherAppId, shared: true })]) { expectKept.add(id); expectShared.add(id); }
     }
     await merge();
     const rows = await everyRow();
     expect(new Set(rows.map((r) => r.id))).toEqual(expectKept);
     expect(rows.every((r) => r.userId === target)).toBe(true);
-    // Odd lists mixed share settings (a shared source item 'x'): whatever stays of them is not shared; nothing else was shared.
-    expect(rows.filter((r) => r.shared !== false)).toEqual([]);
+    // Odd lists mixed share settings (a shared source item 'x'): whatever stays of them is not shared. The other App's shared
+    // names keep their setting: neither over- nor under-unsharing passes.
+    expect(new Set(rows.filter((r) => r.shared === true).map((r) => r.id))).toEqual(expectShared);
     for (const { t } of logPairs) {
       const row = rows.find((r) => r.id === t);
       expect(row?.value).toEqual({ entries: [{ seq: 1, at: at(1), value: 'secretvalue' }, { seq: 2, at: at(1), value: 'secretvalue' }] });
