@@ -916,7 +916,11 @@ export const authTypeDefs = `#graphql
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging. A source
     account with a registry identity that is connected to another server, or
-    was ever asked to connect to one, refuses MERGE_SOURCE_LINKED.
+    was ever asked to connect to one, refuses MERGE_SOURCE_LINKED. So does one
+    whose never having been connected this server cannot confirm: it holds no
+    receipt for the account (or one from another server), or its registry
+    settings are gone. The code and the moment it is returned are the same in
+    every case.
 
     The chatbot's saved values about the merged account move to the
     survivor (hrn:node:hadronmemory.com:specs:cor:cht:010:02, #9545). The

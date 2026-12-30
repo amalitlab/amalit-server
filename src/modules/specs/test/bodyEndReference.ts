@@ -8,8 +8,11 @@
  * #6600 (a four-column gap after a marker takes no lazy line, a tab-led line in an item, a blank line ending the
  * HTML block that holds a marker, a lazy line in an item's open fence, a setext underline above a fence, and E001's LOCAL and Cedric's QA fixes at 4e1078ff, narrowed after E001's LOCAL delta at fc3f77cd, and E001's LOCAL delta at b7db1861: a tab break in an open item, a marker and
  * two blanks after a break, a closed top-level fence, a closer under a bare `[b]:`) is brought in the same way.
+ * #9515 (a line that opens with an escaped start, `&lt;`, is a plain line to topFenceOpenPastItems) is brought in the same way.
  * #7708 (three closing lines where CommonMark and marked each hold a fence of the other character: a tab or a tilde after a closer) is brought in the same way.
  * #9514 (a fence opened in a list item and ended with it: `closePastItemFence`, and `topFenceOpenPastItems`' `strict` reading) is brought in the same way.
+ * #9526 (a thematic break or setext underline ending in CRLF is read as the break it is: the walk's `innerNoCr`) is brought in the same way.
+ * #9596 (a `=` line underlines only a paragraph of its own containers directly above it: the walk's `underlinesAbove`) is brought in the same way.
  * #9524 and #9634 (a fence that stands after an ended item: `closeFenceAfterEndedItem`) are brought in the same way, so `referencePass(body) === neutraliseBodyEnd(body)` compares a copy with
  * its original and proves nothing about the output; what makes a comparison an ORACLE is the three-reader assertions of the tests that call both (`losers(out)` is empty in commonmark.js,
  * markdown-it and marked), together with the pins that fix the output byte for byte.
@@ -1324,6 +1327,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const line = text.slice(i, end);
       // Block quote markers do not change what is code inside them.
       const inner = line.replace(/^ {0,3}(?:> ?)+/, '');
+      // #9526 — `inner` without its line's CRLF carriage return, for the patterns that end a line with `[ \t]*$` (a thematic break, a setext
+      // underline): the walk ends a line at LF only, so a CRLF line keeps its CR, and `---\r` would read as paragraph text where `---` is a break.
+      // Only the CR right before the LF (or at the text's end) is dropped; a bare CR inside the line stays the stated limit (#5401).
+      const innerNoCr = inner.endsWith('\r') ? inner.slice(0, -1) : inner;
       let here = containersOf(line);
       const listed = here.list.some((c) => !c.quote);
       // A number other than 1 starts no list in the middle of a paragraph; it is an item only where a list is open already.
@@ -1399,7 +1406,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (depth > listDepth && listCol > 0 && quoteColumns(line, listDepth + 1).marker - quoteColumns(line, listDepth).content < listCol) listCol = -1;
       else if (depth < listDepth) listCol = -1;
       // A line that starts another block closes the item; only a paragraph line may continue it lazily.
-      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(inner))) listCol = -1;
+      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(innerNoCr))) listCol = -1;
       // Inside a deeper quote the item's content is that quote's to measure from.
       const opensQuote = depth > prevDepth;
       // #6424 — markdown-it keeps a quote going through a line with a `>` after four or more columns of indent when the quote line before it
@@ -1430,7 +1437,21 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         inDefinition = label !== null;
         if (label !== null && prevBefore !== 'other') definitionLineAt = i;
         lrd = label ? (label[0].length === content.length ? 1 : titleCloser ? 3 : 2) : 0;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|=+[ \t]*$)/.test(inner) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
+        // #9596 — a `=` line underlines a paragraph only where a paragraph of the same containers is directly above it and the line is no lazy one;
+        // anywhere else (the start, after a blank line, a heading, a rule, a fence, a definition, under a lazy line, or at other containers) it is paragraph text.
+        // Where the containers are a quote inside an item the walk does not follow, the line keeps its old reading, as an underline.
+        const underlinesAbove = (): boolean => {
+          if (prevBefore !== 'other') return false;
+          if (!paraSeq.includes('-')) return lineSeq === paraSeq;
+          if (!/^>*-+$/.test(paraSeq)) return true;
+          const lead = paraSeq.replace(/-+$/, '');
+          // A quote inside the item: the walk does not follow its paragraph, so it is an underline when the line before was in a quote already (the old reading), and text when the quote opens on this line.
+          // `opensQuote` (set above for this line) is true when the line's quote depth is deeper than the line before's: the quote starts on this line.
+          if (lineSeq !== lead && lineSeq.startsWith(lead) && /^>+$/.test(lineSeq.slice(lead.length))) return !opensQuote;
+          // The item is open here (nothing between the paragraph line and this one can close it), so `listCol` is the item's content column and needs no `> 0` test.
+          return depth === listDepth && lineCols >= listCol;
+        };
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
@@ -2775,8 +2796,8 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
   return open !== null ? 'open' : 'not-open';
 }
 
-/** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
-const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
+/** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. #9515: a line may also open with the `&lt;` the first pass writes for an escaped start, then `!`, `?` or `/` (`&lt;!--`, `&lt;?php`, `&lt;/x`), as {@link PLAIN_LINE_TEXT} lets it (#7543): no reader starts a block at a `&`, so such a line continues a paragraph, an item's too, as a letter does. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
+const PLAIN_TEXT_LINE = /^(?:(?:[A-Za-z]|&lt;[!?/]?)[A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
 
 /**
  * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two

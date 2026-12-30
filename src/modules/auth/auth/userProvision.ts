@@ -58,7 +58,11 @@ export class MagicLinkSpentError extends Error {
  * address; no provider or App sign-in comes here.
  */
 async function stampEmailCodeVerified(tx: Prisma.TransactionClient, userId: string, email: string) {
-  await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${userId} AND email = ${email}`;
+  const stamped = await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${userId} AND email = ${email}`;
+  // #9595: the `email =` condition ties the stamp to the address the person proved. A row that no longer matches (the address
+  // changed after it was read) is not stamped, and that must not pass as a sign-in that was: the error rolls the whole transaction
+  // back, the use of the link included, and the person may try again with the same link inside its lifetime.
+  if (stamped !== 1) throw new Error(`the email-verified stamp matched no row for user ${userId}: the address changed during the sign-in`);
 }
 
 /**
