@@ -106,12 +106,55 @@ function exactWhere(place: ChatbotValuePlace, key: string, itemKey: string | nul
   };
 }
 
-/** Serializes every write of one name in one place, in the caller's transaction: the shape check, a list's count, a log's append. */
-async function lockName(tx: Prisma.TransactionClient, place: ChatbotValuePlace, key: string): Promise<void> {
-  const name = ['chatbot-value', place.appId, place.scope, place.taskId, place.channelId, place.memoryId, place.userId === null ? '-' : 'u', key]
+/** The lock that serializes every write of one name in one place: the shape check, a list's count, a log's append. */
+function lockNameOf(place: ChatbotValuePlace, key: string): string {
+  return ['chatbot-value', place.appId, place.scope, place.taskId, place.channelId, place.memoryId, place.userId === null ? '-' : 'u', key]
     .map(p => p ?? '')
     .join('|');
+}
+
+async function lockName(tx: Prisma.TransactionClient, place: ChatbotValuePlace, key: string): Promise<void> {
+  const name = lockNameOf(place, key);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+}
+
+/**
+ * The note of the item a list is talking about, kept with the chat (item 7): `channel.active_<key>` for a channel list, as
+ * the spec names it. A person's list keeps it as that person's own note, with the list's share setting, so one person's turn
+ * never moves another's (BLIND F7 on #9482); an App or task list keeps it under `active-app_<key>` or `active-task_<key>`,
+ * which no field key can spell (a key starts with a letter or digit), so `app.items` and `channel.items` never share one.
+ * Null when the note's key would break the key rules: then the item must be named.
+ */
+function activeNoteOf(write: Pick<ChatbotValueTurnWrite, 'place' | 'key' | 'chat'>): { place: ChatbotValuePlace; key: string } | null {
+  const { place } = write;
+  const key = activeItemKey(place.scope === 'CHANNEL' ? write.key : `${place.scope === 'APP' ? 'app' : 'task'}_${write.key}`);
+  if (!key) return null;
+  return {
+    key: place.scope === 'CHANNEL' ? key : key.replace(/^active_/, 'active-'),
+    place: {
+      appId: place.appId, scope: 'CHANNEL', taskId: null, channelId: write.chat.channelId, memoryId: write.chat.keptMemoryId,
+      userId: place.userId, shared: place.userId === null ? null : place.shared,
+    },
+  };
+}
+
+/** The locks one write takes, for the caller that takes every lock of a turn first, in one order. */
+export function chatbotValueLockNames(write: Pick<ChatbotValueTurnWrite, 'place' | 'key' | 'chat' | 'store'>): string[] {
+  const names = [lockNameOf(write.place, write.key)];
+  const note = write.store === 'list' ? activeNoteOf(write) : null;
+  if (note) names.push(lockNameOf(note.place, note.key));
+  return names;
+}
+
+/**
+ * Take every lock of a turn's writes at once, sorted, before any write: two turns saving `app.a` then `app.b` and `app.b`
+ * then `app.a` would otherwise each hold one and wait for the other (BLIND F3 on #9482). A write's own lock is then one it
+ * already holds, and the memory row it takes `FOR SHARE` is still the last lock.
+ */
+export async function lockChatbotValueNames(tx: Prisma.TransactionClient, names: Iterable<string>): Promise<void> {
+  for (const name of [...new Set(names)].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+  }
 }
 
 /**
@@ -186,11 +229,10 @@ export async function saveChatbotValueInTurn(
   }
 
   // A list item. The model answers a key it was shown or "new", never one it made up; no item means the active one.
-  const activeKey = activeItemKey(key);
-  const activePlace: ChatbotValuePlace = {
-    appId: place.appId, scope: 'CHANNEL', taskId: null, channelId: write.chat.channelId, memoryId: write.chat.keptMemoryId,
-    userId: null, shared: null,
-  };
+  const note = activeNoteOf(write);
+  if (note) await lockName(tx, note.place, note.key);
+  const activeKey = note?.key ?? null;
+  const activePlace = note?.place ?? place;
   let itemKey = write.item;
   if (itemKey === null) {
     const active = activeKey ? await tx.chatbotValue.findFirst({ where: exactWhere(activePlace, activeKey, null), select: { value: true, isEncrypted: true } }) : null;
@@ -213,11 +255,11 @@ export async function saveChatbotValueInTurn(
     const active = await tx.chatbotValue.findFirst({ where: exactWhere(activePlace, activeKey, null), select: { id: true, shape: true } });
     if (!active) {
       await tx.chatbotValue.create({
-        data: { ...activePlace, key: activeKey, itemKey: null, shape: 'SINGLE', value: stored(itemKey), logNextSeq: null, ...columns, shared: null, createdBy: write.writer.userId },
+        data: { ...activePlace, key: activeKey, itemKey: null, shape: 'SINGLE', value: stored(itemKey), logNextSeq: null, ...columns, shared: activePlace.shared, createdBy: write.writer.userId },
         select: { id: true },
       });
     } else if (active.shape === 'SINGLE') {
-      await tx.chatbotValue.update({ where: { id: active.id }, data: { value: stored(itemKey), ...columns, shared: null } });
+      await tx.chatbotValue.update({ where: { id: active.id }, data: { value: stored(itemKey), ...columns, shared: activePlace.shared } });
     }
   }
   return { saved: true };

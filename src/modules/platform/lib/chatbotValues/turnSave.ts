@@ -8,8 +8,12 @@
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { chatbotValueTurnPlace, type ChatbotValueTurn } from './access.js';
-import { CHATBOT_VALUE_LIMITS, readFieldAnswer, valueBytes, isItemKey, type TurnField, type UnsavedReason, type UnsavedValue } from './fields.js';
-import { saveChatbotValueInTurn, type ChatbotValueSealing } from './store.js';
+import { Prisma as PrismaRuntime } from '../../../../generated/prisma/index.js';
+import { CHATBOT_VALUE_LIMITS, readFieldAnswer, valueBytes, isItemKey, UNSAVED_REASONS, type TurnField, type UnsavedReason, type UnsavedValue } from './fields.js';
+import { LogValueShapeError } from './logValue.js';
+import {
+  chatbotValueLockNames, lockChatbotValueNames, saveChatbotValueInTurn, type ChatbotValueSealing, type ChatbotValueTurnWrite,
+} from './store.js';
 import { severalPeople, type ChatPeople } from './turnPeople.js';
 
 export interface TurnSaveInput {
@@ -33,14 +37,42 @@ function recordedName(name: string): string {
   return name.length > 128 ? `${name.slice(0, 127)}…` : name;
 }
 
+/**
+ * The most values one turn's record lists as not saved (BLIND F5 on #9482): the model chooses the names, so the record is
+ * bounded like the values. Past it, one more entry says how many were left out.
+ */
+export const UNSAVED_RECORD_LIMIT = 100;
+
+const isUnsavedReason = (reason: string): reason is UnsavedReason => (UNSAVED_REASONS as readonly string[]).includes(reason);
+
+/**
+ * A write the store could not make, which the turn reports as `NOT_STORED` and goes on (BLIND F2 on #9482): a stored log
+ * that fails its shape check, or the database refusing the row (a constraint, a deadlock, a serialization failure). Any
+ * other error is a fault and fails the turn.
+ */
+function storeRefusalCode(e: unknown): string | null {
+  if (e instanceof LogValueShapeError) return 'LOG_SHAPE';
+  if (e instanceof PrismaRuntime.PrismaClientKnownRequestError) {
+    if (['P2002', 'P2003', 'P2004', 'P2034'].includes(e.code)) return e.code;
+    const pg = (e.meta as { code?: unknown } | undefined)?.code;
+    if (e.code === 'P2010' && typeof pg === 'string' && /^(23|40)/.test(pg)) return pg;
+  }
+  return null;
+}
+
 export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSaveInput): Promise<{ saved: number; unsaved: UnsavedValue[] }> {
   const unsaved: UnsavedValue[] = [];
+  let left = 0;
   let saved = 0;
   const several = severalPeople(input.people);
+  const writes: Array<{ name: string; write: ChatbotValueTurnWrite }> = [];
   for (const [name, raw] of Object.entries(input.data)) {
     // Nothing said: nothing to save, and nothing to report.
     if (raw === null || raw === undefined) continue;
-    const refuse = (reason: UnsavedReason) => unsaved.push({ field: recordedName(name), reason });
+    const refuse = (reason: UnsavedReason) => {
+      if (unsaved.length < UNSAVED_RECORD_LIMIT) unsaved.push({ field: recordedName(name), reason });
+      else left++;
+    };
     const declared = input.fields.get(name);
     if (!declared) { refuse('NOT_DECLARED'); continue; }
     if ('refused' in declared) { refuse(declared.refused); continue; }
@@ -64,22 +96,54 @@ export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSa
       }
     }
     if (valueBytes(answer.value) > CHATBOT_VALUE_LIMITS.valueBytes) { refuse('OVER_LIMIT'); continue; }
-    if (saved >= CHATBOT_VALUE_LIMITS.valuesPerTurn) { refuse('OVER_LIMIT'); continue; }
+    if (writes.length >= CHATBOT_VALUE_LIMITS.valuesPerTurn) { refuse('OVER_LIMIT'); continue; }
     if (answer.item !== null && answer.item !== 'new' && !isItemKey(answer.item)) { refuse('INVENTED_ITEM_KEY'); continue; }
 
     const placed = chatbotValueTurnPlace(input.turn, { scope: field.scope, aboutUserId, shared: field.shared }, input.people.memberIds);
-    if ('refused' in placed) { refuse(placed.refused as UnsavedReason); continue; }
-    const result = await saveChatbotValueInTurn(tx, {
-      place: placed.place,
-      key: field.key,
-      store: field.store,
-      item: field.store === 'list' ? answer.item : null,
-      value: answer.value,
-      chat: { channelId: input.turn.channelId, keptMemoryId: input.turn.keptMemoryId },
-      writer: input.writer,
-    }, input.sealingFor);
+    if ('refused' in placed) {
+      // A turn's place refusals are all reasons the record knows; one that is not is a fault, not a value to report.
+      if (!isUnsavedReason(placed.refused)) throw new Error(`chatbot value place refusal ${placed.refused} is not an unsaved reason`);
+      refuse(placed.refused);
+      continue;
+    }
+    writes.push({
+      name,
+      write: {
+        place: placed.place,
+        key: field.key,
+        store: field.store,
+        item: field.store === 'list' ? answer.item : null,
+        value: answer.value,
+        chat: { channelId: input.turn.channelId, keptMemoryId: input.turn.keptMemoryId },
+        writer: input.writer,
+      },
+    });
+  }
+
+  await lockChatbotValueNames(tx, writes.flatMap(w => chatbotValueLockNames(w.write)));
+  for (const { name, write } of writes) {
+    const refuse = (reason: UnsavedReason) => {
+      if (unsaved.length < UNSAVED_RECORD_LIMIT) unsaved.push({ field: recordedName(name), reason });
+      else left++;
+    };
+    // Each value in its own savepoint: a write the store cannot make is undone alone, and the message still commits.
+    await tx.$executeRaw`SAVEPOINT chatbot_value`;
+    let result: Awaited<ReturnType<typeof saveChatbotValueInTurn>>;
+    try {
+      result = await saveChatbotValueInTurn(tx, write, input.sealingFor);
+    } catch (e) {
+      const code = storeRefusalCode(e);
+      if (code === null) throw e;
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT chatbot_value`;
+      // The code only: an error's message can carry the value.
+      console.warn(JSON.stringify({ event: 'chatbot_value.not_stored', code }));
+      refuse('NOT_STORED');
+      continue;
+    }
+    await tx.$executeRaw`RELEASE SAVEPOINT chatbot_value`;
     if ('refused' in result) { refuse(result.refused); continue; }
     saved++;
   }
+  if (left > 0) unsaved.push({ field: `(${left} more)`, reason: 'OVER_LIMIT' });
   return { saved, unsaved };
 }

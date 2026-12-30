@@ -14039,6 +14039,8 @@ const restTypeDefs = `#graphql
     KEY_TURN_PERSONAL
     "The chat's memory is encrypted and its key is not open."
     MEMORY_LOCKED
+    "The store could not keep it: a stored log that fails its shape check, or the database refused the row. The turn went on."
+    NOT_STORED
   }
 
   "One revision in an Agent's list. #4488"

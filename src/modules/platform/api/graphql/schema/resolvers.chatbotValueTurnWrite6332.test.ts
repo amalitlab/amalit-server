@@ -275,12 +275,18 @@ describe('#6332 A2 acceptance 6 and 24(c): an encrypted memory', () => {
     const chat = await start(ana.id, 'private');
     let release!: () => void;
     const held = new Promise<void>(r => { release = r; });
+    let locked!: () => void;
+    const rowTaken = new Promise<void>(r => { locked = r; });
     // What encryptMemory does: take the memory row, flip the flag, commit.
     const flip = db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${chat.memoryId} FOR UPDATE`;
+      locked();
       await held;
       await tx.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
     }, { timeout: 30_000 });
+    // QA P3 on #9482 (Cameron): the save starts only once the flip holds the row. Started together, the save could take
+    // its FOR SHARE first, the flip would be the waiter, and the value would commit unsealed.
+    await rowTaken;
     const saving = db.$transaction(tx => saveChatbotValueInTurn(tx, write(chat, 'RACE-TOPIC'), () => sealing), { timeout: 30_000 });
     await waitForLockWaitersOfType(db, 'transactionid');
     release();
@@ -462,6 +468,36 @@ describe('#6332 A2 acceptance 22: who is in the chat, until #8889 and #8891', ()
     expect(reasons((await turn(ana.id, chat.chatId, { 'user.age': 30 })).unsavedValues)).toEqual({ 'user.age': 'PERSON_NOT_NAMED' });
   });
 
+  // LOCAL P3 on #9482 (George): the speaker always counts as in the chat, so a speaker who is not a member is held off by
+  // the place's member check alone.
+  it('a sole speaker who is not a member of the channel saves nothing about herself', async () => {
+    const chat = await start(ana.id);
+    await db.channelMember.deleteMany({ where: { channelId: chat.channelId, userId: ana.id } });
+    const out = await turn(ana.id, chat.chatId, { 'user.age': 30 });
+    expect(reasons(out.unsavedValues)).toEqual({ 'user.age': 'NOT_IN_CHAT' });
+    expect(await rows()).toEqual([]);
+  });
+
+  // LOCAL P2 on #9482 (George): a turn's read shows a person's unshared values only while she is alone, and a message of
+  // nobody known ends "alone". Here what the read decides is the list keys the model is shown.
+  it('a message of nobody known hides her unshared list items from the model', async () => {
+    await db.node.update({
+      where: { loc_memoryId: { loc: 'conversations:intake:scope', memoryId: systemMemoryId } },
+      data: { data: { promptRef: 'prompts:intake:scope', extractionSpec: [{ field: 'user.items', store: 'list' }] } as never },
+    });
+    const chat = await start(ana.id);
+    expect((await turn(ana.id, chat.chatId, { 'user.items': { item: 'new', value: 'Secret trip' } })).unsavedValues).toEqual([]);
+    expect((await rows()).filter(r => r.shape === 'LIST_ITEM').map(r => [r.userId, r.itemKey, r.shared])).toEqual([[ana.id, 'secret-trip', false]]);
+    type Tools = { tools: Array<{ parameters: { properties: { data: { properties: Record<string, { properties?: { item?: { enum: string[] } } }> } } } }> };
+    const shown = async () => {
+      const sent = await resolvers.Mutation.sendChatMessage({}, { chatId: chat.chatId, userMessage: 'and?' }, ctxFor(ana.id)) as Tools;
+      return sent.tools[0].parameters.properties.data.properties['user.items'].properties?.item?.enum;
+    };
+    expect(await shown()).toEqual(['secret-trip', 'new']);
+    await postAs(chat, 1, {});
+    expect(await shown()).toEqual(['new']);
+  });
+
   it('one person, the Agent\'s replies and nobody else: alone, so the bare answer is saved about her', async () => {
     const chat = await start(ana.id);
     await resolvers.Mutation.sendChatMessage({}, { chatId: chat.chatId, userMessage: 'hi' }, ctxFor(ana.id));
@@ -482,5 +518,73 @@ describe('#6332 A2 who saved a value (#915, cor:dmo:010:01 on the value rows)', 
     expect(row).toMatchObject({
       value: 'second', createdBy: ana.id, updatedBy: ben.id, writtenByKind: 'AGENT', writtenByAgentId: agentId, sourceChannelId: chat.channelId,
     });
+  });
+});
+
+describe('#6332 A2 the BLIND fixes on #9482 (bf7f28aa)', () => {
+  async function declare(extractionSpec: unknown[]) {
+    await db.node.update({
+      where: { loc_memoryId: { loc: 'conversations:intake:scope', memoryId: systemMemoryId } },
+      data: { data: { promptRef: 'prompts:intake:scope', extractionSpec } as never },
+    });
+  }
+
+  it('F2: a stored log that fails its shape check is NOT_STORED; the other values and the message still commit', async () => {
+    const chat = await start(ana.id);
+    await turn(ana.id, chat.chatId, { 'channel.notes': 'one' });
+    await db.chatbotValue.updateMany({ where: { appId, key: 'notes' }, data: { value: { entries: 'not-a-list' } as never } });
+    const out = await turn(ana.id, chat.chatId, { 'channel.notes': 'two', 'channel.topic': 'trains' });
+    expect(out.displayMessage).toBe('reply-6332');
+    expect(reasons(out.unsavedValues)).toEqual({ 'channel.notes': 'NOT_STORED' });
+    expect((await rows()).filter(r => r.key === 'topic').map(r => r.value)).toEqual(['trains']);
+    expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
+  });
+
+  it('F5: the record lists at most 100 names and says how many more were left out', async () => {
+    const chat = await start(ana.id);
+    const data = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`channel.undeclared${i}`, i]));
+    const out = await turn(ana.id, chat.chatId, data);
+    expect(out.unsavedValues).toHaveLength(101);
+    expect(out.unsavedValues.slice(0, 100).every(u => u.reason === 'NOT_DECLARED')).toBe(true);
+    expect(out.unsavedValues[100]).toEqual({ field: '(50 more)', reason: 'OVER_LIMIT' });
+  });
+
+  it('F7: app.items and channel.items each keep the item being talked about', async () => {
+    await declare([{ field: 'app.items', store: 'list' }, { field: 'channel.items', store: 'list' }]);
+    const chat = await start(ana.id);
+    await turn(ana.id, chat.chatId, { 'app.items': { item: 'new', value: 'App one' } });
+    await turn(ana.id, chat.chatId, { 'channel.items': { item: 'new', value: 'Chat one' } });
+    const out = await turn(ana.id, chat.chatId, { 'app.items': 'App one, again', 'channel.items': 'Chat one, again' });
+    expect(out.unsavedValues).toEqual([]);
+    expect((await rows()).filter(r => r.shape === 'LIST_ITEM').map(r => [r.scope, r.itemKey, r.value])).toEqual([
+      ['APP', 'app-one', 'App one, again'],
+      ['CHANNEL', 'chat-one', 'Chat one, again'],
+    ]);
+  });
+
+  it('F7: one person\'s turn never moves another person\'s item being talked about', async () => {
+    await declare([{ field: 'user.items', store: 'list', shared: true }]);
+    const chat = await start(ana.id);
+    await addMember(chat.channelId, ben.id);
+    await turn(ana.id, chat.chatId, { 'user.items': { person: '@ana-6332', item: 'new', value: 'Ana trip' } });
+    await turn(ben.id, chat.chatId, { 'user.items': { person: '@ben-6332', item: 'new', value: 'Ben trip' } });
+    const out = await turn(ana.id, chat.chatId, { 'user.items': { person: '@ana-6332', value: 'Ana trip, later' } });
+    expect(out.unsavedValues).toEqual([]);
+    expect((await rows()).filter(r => r.shape === 'LIST_ITEM').map(r => [r.userId, r.itemKey, r.value])).toEqual(
+      [[ana.id, 'ana-trip', 'Ana trip, later'], [ben.id, 'ben-trip', 'Ben trip']],
+    );
+  });
+
+  it('F3: two turns saving the same App names in opposite orders both save everything', async () => {
+    await declare([{ field: 'app.a' }, { field: 'app.b' }, { field: 'app.c' }]);
+    const one = await start(ana.id);
+    const two = await start(ben.id);
+    for (let round = 0; round < 5; round++) {
+      const [x, y] = await Promise.all([
+        turn(ana.id, one.chatId, { 'app.a': round, 'app.b': round, 'app.c': round }),
+        turn(ben.id, two.chatId, { 'app.c': -round, 'app.b': -round, 'app.a': -round }),
+      ]);
+      expect([x.unsavedValues, y.unsavedValues]).toEqual([[], []]);
+    }
   });
 });

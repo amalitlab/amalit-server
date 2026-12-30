@@ -176,14 +176,17 @@ async function requireChatHostWrite(ctx: ContextBase, memoryId: string): Promise
  */
 async function turnFieldsOfChat(
   ctx: Context,
+  // The message's transaction: a read on a second connection while it holds the chat lock could exhaust the pool under
+  // load (BLIND F4 on #9482).
+  tx: Prisma.TransactionClient,
   chatNode: { id: string; memoryId: string },
   chatData: Record<string, unknown>,
 ): Promise<{ fields: TurnFields; agentId: string | null }> {
   try {
-    const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId } });
-    const agent = memory ? (await resolveChatHomeAgent(ctx.db, memory, ctx, chatNode.id)).agent as { id?: string; systemMemoryId?: string | null } | null : null;
+    const memory = await tx.memory.findUnique({ where: { id: chatNode.memoryId } });
+    const agent = memory ? (await resolveChatHomeAgent(tx, memory, ctx, chatNode.id)).agent as { id?: string; systemMemoryId?: string | null } | null : null;
     if (!agent?.systemMemoryId) return { fields: new Map(), agentId: agent?.id ?? null };
-    const script = await loadChatScript(ctx.db, agent.systemMemoryId, (chatData.startedWithRevision as string | null) ?? null);
+    const script = await loadChatScript(tx, agent.systemMemoryId, (chatData.startedWithRevision as string | null) ?? null);
     const conv = typeof chatData.conversationName === 'string' ? chatData.conversationName : null;
     const stage = await script.node(`conversations:${conv}:${chatData.stageName as string}`);
     const stageData = (stage?.data as Record<string, unknown> | undefined) ?? {};
@@ -1938,7 +1941,7 @@ export const chatMutations = {
           // #6332 A2: the values commit with the message, and the message records each that was not saved (its field
           // name and reason, never the value). The turn never fails over a value (item 6). The stage is the one read under
           // the chat lock (its engine state), so the fields are those of the stage this turn answers.
-          const turnValueFields = hasExtraction ? await turnFieldsOfChat(ctx, chatNode, lockedChatData) : null;
+          const turnValueFields = hasExtraction ? await turnFieldsOfChat(ctx, tx, chatNode, lockedChatData) : null;
           if (data && turnValueFields) {
             const values = await saveTurnValuesOfChat(tx, {
               chat: chatRef,

@@ -18,7 +18,7 @@ export const UNSAVED_REASONS = [
   // The place (`access.ts`, `chatbotValueTurnPlace`).
   'NO_TASK', 'APP_OUTSIDE_SHARED_MEMORY', 'TASK_OUTSIDE_SHARED_MEMORY', 'NOT_IN_CHAT', 'NOT_OWN_WORDS', 'NO_PERSON',
   // The turn.
-  'NO_PLACE', 'KEY_TURN_PERSONAL', 'MEMORY_LOCKED',
+  'NO_PLACE', 'KEY_TURN_PERSONAL', 'MEMORY_LOCKED', 'NOT_STORED',
 ] as const;
 export type UnsavedReason = (typeof UNSAVED_REASONS)[number];
 
@@ -142,7 +142,9 @@ export interface FieldContext {
 /** The tool property of one field. A list, and a field about a person in a chat of several, take an object around the value. */
 export function fieldToolProperty(field: TurnField, context: FieldContext): Record<string, unknown> {
   const value = { type: field.valueType, description: field.description };
-  const namePerson = field.aboutPerson && context.handles !== null;
+  // No handle to offer (several people, none of them a member with one): an empty enum is not a valid schema, so the
+  // person is left out and the turn reports PERSON_NOT_NAMED (BLIND F6 on #9482).
+  const namePerson = field.aboutPerson && context.handles !== null && context.handles.length > 0;
   if (field.store !== 'list' && !namePerson) return value;
   const properties: Record<string, unknown> = {};
   const required: string[] = ['value'];

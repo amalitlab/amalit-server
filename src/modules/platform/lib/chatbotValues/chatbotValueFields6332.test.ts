@@ -159,3 +159,12 @@ describe('#6332 A2 the log codec', () => {
     expect(() => appendLogEntries(emptyLog().log, 1, [{ at: 'yesterday', value: 1 }])).toThrow(LogValueShapeError);
   });
 });
+
+describe('#6332 A2 BLIND F6 on #9482: a tool schema the model can be given', () => {
+  it('no handle to offer leaves the person out, never an empty enum', () => {
+    const field = parseTurnField({ field: 'user.age' }, 'channel');
+    if ('refused' in field) throw new Error('user.age parses');
+    expect(fieldToolProperty(field, { handles: [], itemKeys: [] })).toEqual({ type: field.valueType, description: field.description });
+    expect(JSON.stringify(fieldToolProperty(field, { handles: ['ana'], itemKeys: [] }))).toContain('"enum":["ana"]');
+  });
+});
