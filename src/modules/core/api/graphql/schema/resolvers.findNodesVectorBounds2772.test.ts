@@ -12,7 +12,7 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import {
   VECTOR_ANN_MAX_K, VECTOR_TX_MARGIN_MS, isStatementTimeout, iterativeScanSupported, setIterativeScanSupportForTests, vectorSearchNodes,
 } from '../../../services/embedding/vectors.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const DIM = 768;
 const qvec = () => { const q = new Array(DIM).fill(0); q[1] = 1; return q; };

@@ -19,7 +19,7 @@
  * broken every `::`-stored row.
  */
 import { describe, it, expect } from 'vitest';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/memoryOnly/resolvers.js';
 import { memoryRowToRef } from '../../../../auth/api/graphql/schema/publicRefs.js';
 
 const urnOf = (stored: string) =>
