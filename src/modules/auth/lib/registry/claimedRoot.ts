@@ -15,12 +15,15 @@ import { authNeeds, type RootReservation } from '../../needs.js';
 import { handleCandidates } from '../userHandle.js';
 import { RootNameInvalidError, RootNameTakenError } from '../principal/mintPrincipal.js';
 import { setUserIdentityId } from './identityColumns.js';
+import { RenameClaimOpen, RenameIdentityMismatch } from './renameRefusals.js';
 import { ReservationExpired } from './reservationExpired.js';
 
 /** A name and, in registry mode, the reservation that holds it. `reservation` null = this server is an island. */
 export interface RootClaim {
   readonly name: string;
   readonly reservation: RootReservation | null;
+  /** A rename (amalit-server#8926): the principal whose name this claim replaces. Its receipt goes with the confirm as `previousReceipt`. */
+  readonly renameOfPrincipalId?: string;
 }
 
 /** What the transaction of a claim minted for `claim.name`: the principal the registry's claim names. */
@@ -36,9 +39,21 @@ const isRegistryMode = inRegistryMode;
  * Reserves `name` at the registry. Throws `RootNameTakenError` or `RootNameInvalidError` (a name the person typed: the caller
  * tells them) or `RegistryUnavailable`. On an island: no call, a claim with no reservation.
  */
-export async function reserveRootClaim(name: string): Promise<RootClaim> {
+export async function reserveRootClaim(name: string, opts: { renameOfPrincipalId?: string } = {}): Promise<RootClaim> {
   if (!isRegistryMode()) return { name, reservation: null };
-  return { name, reservation: await authNeeds.use('reserveRoot')(name) };
+  const reservation = await authNeeds.use('reserveRoot')(name, opts.renameOfPrincipalId ? { renameOfPrincipalId: opts.renameOfPrincipalId } : undefined);
+  return { name, reservation, ...(opts.renameOfPrincipalId ? { renameOfPrincipalId: opts.renameOfPrincipalId } : {}) };
+}
+
+/**
+ * Reserves the NEW name of a rename of `currentPrincipalId`'s name (amalit-server#8926). In registry mode a name with no principal
+ * (an account not yet claimed, for example before S6's backfill ran) is refused `RenameClaimOpen`: the old name is never claimed
+ * on the fly. Before any registry call `fed` also refuses `RenameNotOnHolder` and a name whose claim is open. On an island: no call.
+ */
+export async function reserveRenameClaim(name: string, currentPrincipalId: string | null): Promise<RootClaim> {
+  if (!isRegistryMode()) return { name, reservation: null };
+  if (!currentPrincipalId) throw new RenameClaimOpen();
+  return reserveRootClaim(name, { renameOfPrincipalId: currentPrincipalId });
 }
 
 /**
@@ -92,8 +107,20 @@ export async function reportClaim(db: PrismaClient, claim: RootClaim): Promise<v
  */
 export async function confirmClaimInTx(tx: Prisma.TransactionClient, claim: RootClaim, minted: MintedRoot): Promise<void> {
   if (!claim.reservation) return;
-  const { identityId } = await authNeeds.use('confirmRootInTx')(tx, claim.reservation, { kind: minted.kind, principalId: minted.principalId });
-  if (minted.kind === 'user' && identityId) await setUserIdentityId(tx, minted.userId, identityId);
+  const { identityId } = await authNeeds.use('confirmRootInTx')(tx, claim.reservation, {
+    kind: minted.kind,
+    principalId: minted.principalId,
+    ...(claim.renameOfPrincipalId ? { renameOfPrincipalId: claim.renameOfPrincipalId } : {}),
+  });
+  if (minted.kind !== 'user') return;
+  if (!claim.renameOfPrincipalId) {
+    if (identityId) await setUserIdentityId(tx, minted.userId, identityId);
+    return;
+  }
+  // A rename keeps the identity id (the registry's new receipt names the same id): an answer that differs from the one stored fails the
+  // transaction, so the local rename and the registry's confirm succeed or fail together and an account never changes identity.
+  const stored = (await tx.user.findUnique({ where: { id: minted.userId }, select: { identityId: true } }))?.identityId ?? null;
+  if (!identityId || identityId !== stored) throw new RenameIdentityMismatch();
 }
 
 /**
@@ -125,7 +152,7 @@ export async function withClaimedRoot<T>(
       await releaseClaim(claim);
       if (err instanceof ReservationExpired && attempt === 0) {
         try {
-          claim = await reserveRootClaim(claim.name);
+          claim = await reserveRootClaim(claim.name, claim.renameOfPrincipalId ? { renameOfPrincipalId: claim.renameOfPrincipalId } : {});
         } catch (again) {
           if (!opts.regenerate || !(again instanceof RootNameTakenError || again instanceof RootNameInvalidError)) throw again;
           claim = await opts.regenerate();

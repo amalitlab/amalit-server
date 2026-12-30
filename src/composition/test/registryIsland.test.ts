@@ -74,6 +74,20 @@ describe('#8921 the registry settings and a server', () => {
         expect(u.identityId).toBeNull();
       }
       expect(await db.registryClaim.count()).toBe(0);
+      // amalit-server#8926: an organization is created and renamed, and a handle renamed, with no claim and no call; the renames
+      // release the old principal as a rename and `renameServer` is null.
+      const me = made[0]!;
+      const ctx = { workerCredential: null, db, userId: me.id, roles: ['READER'] } as never;
+      const M = (await import('./../api/graphql/schema/resolvers.js')).resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
+      const org = await M.createOrganization({}, { name: 'Island Org', urn: 'island8926' }, ctx);
+      await M.updateOrganization({}, { ref: org.id, urn: 'island8926b' }, ctx);
+      const oldHandle = me.handle;
+      await M.updateMyProfile({}, { handle: 'island8926h' }, ctx);
+      expect((await db.user.findUniqueOrThrow({ where: { id: me.id } })).handle).toBe('island8926h');
+      expect((await db.principal.findUniqueOrThrow({ where: { name: 'island8926' } })).releaseReason).toBe('rename');
+      expect((await db.principal.findUniqueOrThrow({ where: { name: oldHandle! } })).releaseReason).toBe('rename');
+      expect(await db.registryClaim.count()).toBe(0);
+      expect(await authNeeds.use('rootHolderServer')(db, me.principalId!)).toBeNull();
       expect(outbound).toEqual([]);
       // amalit-server#8925: the six remaining user mint sites, on an island (the existing tests of each stay green):
       const noPrincipal = await db.user.create({ data: { handle: 'np8925i', identityProvider: 'EMAIL' } });

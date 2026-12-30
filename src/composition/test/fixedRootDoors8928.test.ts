@@ -10,6 +10,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import { setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
 import { fillFedSlots } from '../../modules/fed/fill.js';
+import { provisionEmailUser } from '../../modules/auth/auth/userProvision.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const realFetch = globalThis.fetch;
@@ -64,21 +65,26 @@ describe.each(MODES)('#8928 `ama` at the doors: $mode', ({ mode, enter }) => {
     // The control: the same caller and context create an ordinary org.
     await resolvers.Mutation.createOrganization({}, { name: 'Fine', urn: 'fine8928.test' }, ctxFor(owner.id));
     expect(await db.organization.count({ where: { urn: 'fine8928.test' } })).toBe(1);
+    // amalit-server#8926: in registry mode the control above is itself claimed, so the pin is on the calls the REFUSED door makes.
+    const callsBefore = fake.calls().length;
     expect(kindOf(await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'Ama', urn: 'ama' }, ctxFor(owner.id)))))
       .toEqual(EXPECTED_REFUSAL);
     expect(await db.organization.count({ where: { urn: 'ama' } })).toBe(0);
     expect(await db.principal.count({ where: { name: 'ama' } })).toBe(0);
-    expect(fake.calls()).toEqual([]);
+    expect(fake.calls().slice(callsBefore)).toEqual([]);
   });
 
   it('a handle change to `ama` is refused, keeps the handle, and calls no registry', async () => {
-    const user = await db.user.create({ data: { id: generateId(), handle: 'holder8928', roles: ['READER'] } });
+    // amalit-server#8926: a handle change in registry mode needs a claimed account (a stored receipt), so the user signs up through the door.
+    const user = await provisionEmailUser(db, 'holder8928@example.test');
+    const callsBefore = fake.calls().length;
+    const handleBefore = (await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle;
     expect(kindOf(await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle: 'ama' }, ctxFor(user.id))))).toEqual(EXPECTED_REFUSAL);
-    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('holder8928');
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe(handleBefore);
+    expect(fake.calls().slice(callsBefore)).toEqual([]); // the refused door called nobody; the control below may (S4, #8926)
     // The control: the same caller and context change the handle to an ordinary one.
     await resolvers.Mutation.updateMyProfile({}, { handle: 'fine8928' }, ctxFor(user.id));
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('fine8928');
     expect(await db.principal.count({ where: { name: 'ama' } })).toBe(0);
-    expect(fake.calls()).toEqual([]);
   });
 });

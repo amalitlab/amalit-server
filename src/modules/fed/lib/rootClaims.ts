@@ -13,8 +13,9 @@ import { authNeeds, type RootReservation } from '../../auth/needs.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { ReservationExpired } from '../../auth/lib/registry/reservationExpired.js';
 import { ensureFeedCursor } from './feedCursor.js';
+import { RegistryReceiptRefused, RenameClaimOpen, RenameNotOnHolder, type RootHolder } from '../../auth/lib/registry/renameRefusals.js';
 import { callRegistry } from './registryClient.js';
-import { storeReceipt } from './receiptStore.js';
+import { deleteReceipt, readReceipt, storeReceipt } from './receiptStore.js';
 
 /**
  * The longest the confirm call may take. Choice (not in the plan): the confirm runs inside the sign-up's transaction, whose limit
@@ -22,11 +23,37 @@ import { storeReceipt } from './receiptStore.js';
  */
 export const CONFIRM_TIMEOUT_MS = 3_000;
 
-export async function reserveRoot(name: string): Promise<RootReservation> {
-  // amalit-server#8929: the cursor is set from the feed's `last` before this server's first claim.
-  // Loaded here, not at the top: `fill.ts` runs before the database client is wanted (`composition/hooks.ts` is every script's first import).
+/**
+ * A server as a person can be told where to go (amalit-server#8926): its address and state from the directory copy this server stored
+ * (`registry_state.directory`, S2a), which lists unlisted servers too. A server the copy does not list is `unknown`.
+ */
+export async function holderInfo(db: Pick<PrismaClient, 'registryState'>, serverId: string): Promise<RootHolder> {
+  const directory = (await db.registryState.findUnique({ where: { id: 1 }, select: { directory: true } }))?.directory as { servers?: Array<{ id?: string; url?: string; state?: string }> } | null;
+  const entry = directory?.servers?.find((x) => x.id === serverId);
+  const state = entry?.state === 'joined' || entry?.state === 'suspended' || entry?.state === 'revoked' ? entry.state : 'unknown';
+  return { id: serverId, url: typeof entry?.url === 'string' ? entry.url : null, state };
+}
+
+/**
+ * A rename is offered only on the server that holds the principal's receipt (D-2026-12-25-008), and only when nothing about the name is
+ * open. Read from this server's own tables, BEFORE any registry call: refuses `RenameNotOnHolder` when the stored receipt names another
+ * holder, `RenameClaimOpen` when there is no stored receipt yet or a claim of the name is open.
+ */
+async function assertRenameAllowed(principalId: string): Promise<void> {
   const { db } = await import('../../../shared/integrations/db/client.js');
-  await ensureFeedCursor(db);
+  const receipt = await readReceipt(db, principalId);
+  const own = activeRegistryConfig()?.serverId;
+  if (receipt && receipt.holderServer !== own) throw new RenameNotOnHolder(await holderInfo(db, receipt.holderServer));
+  const open = receipt ? await db.registryClaim.findFirst({ where: { OR: [{ principalId }, { previousPrincipalId: principalId }] }, select: { id: true } }) : null;
+  if (!receipt || open) throw new RenameClaimOpen();
+}
+
+export async function reserveRoot(name: string, opts?: { renameOfPrincipalId?: string }): Promise<RootReservation> {
+  if (opts?.renameOfPrincipalId) await assertRenameAllowed(opts.renameOfPrincipalId);
+  // amalit-server#8929: the cursor is set from the feed's `last` before this server's first claim (after the own-table rename check, which
+  // asks the registry nothing). Loaded here, not at the top: `fill.ts` runs before the database client is wanted (`composition/hooks.ts` is every script's first import).
+  const { db: stateDb } = await import('../../../shared/integrations/db/client.js');
+  await ensureFeedCursor(stateDb);
   try {
     const { reservation } = await callRegistry((c) => c.reserve(name));
     return { name, token: reservation };
@@ -66,14 +93,27 @@ async function within<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): 
 export async function confirmRootInTx(
   tx: Prisma.TransactionClient,
   reservation: RootReservation | null,
-  input: { kind: 'user' | 'org'; principalId: string },
+  input: { kind: 'user' | 'org'; principalId: string; renameOfPrincipalId?: string },
 ): Promise<{ identityId: string | null }> {
   if (!reservation) return { identityId: null };
+  // A rename sends the old name's receipt with the confirm (`previousReceipt`); the registry retires the old name in the commit and the
+  // new receipt keeps the identity id. Read in this transaction, so it is the receipt as of the rename.
+  const previous = input.renameOfPrincipalId ? await readReceipt(tx, input.renameOfPrincipalId) : null;
+  if (input.renameOfPrincipalId && !previous) throw new RenameClaimOpen();
   let answer: { id?: string; commitBy: string };
   try {
-    answer = await within(CONFIRM_TIMEOUT_MS, (signal) => callRegistry((c) => c.confirm({ reservation: reservation.token, kind: input.kind }), { signal }));
+    answer = await within(CONFIRM_TIMEOUT_MS, (signal) => callRegistry((c) => c.confirm({
+      reservation: reservation.token,
+      kind: input.kind,
+      ...(previous ? { previousReceipt: previous.receipt } : {}),
+    }), { signal }));
   } catch (err) {
-    if (err instanceof RegistryClientError && err.code === 'RESERVATION_NOT_FOUND') throw new ReservationExpired();
+    if (err instanceof RegistryClientError) {
+      if (err.code === 'RESERVATION_NOT_FOUND') throw new ReservationExpired();
+      if (previous && err.code === 'NOT_HOLDER') throw new RenameNotOnHolder(await holderInfo(tx, previous.holderServer));
+      if (previous && (err.code === 'RECEIPT_STALE' || err.code === 'RECEIPT_INVALID')) throw new RegistryReceiptRefused();
+      if (previous && err.code === 'REISSUE_OPEN') throw new RegistryUnavailable();
+    }
     throw err;
   }
   await tx.registryClaim.create({
@@ -83,6 +123,7 @@ export async function confirmRootInTx(
       kind: input.kind,
       identityId: answer.id ?? null,
       principalId: input.principalId,
+      previousPrincipalId: input.renameOfPrincipalId ?? null,
       commitBy: new Date(answer.commitBy),
     },
   });
@@ -111,7 +152,10 @@ export async function reportRoot(db: PrismaClient, reservation: RootReservation 
     // Read again: another report may have finished while the commit was on the wire.
     const claim = await tx.registryClaim.findUnique({ where: { reservation: reservation.token } });
     if (!claim) return;
+    // A rename: the new receipt goes under the NEW principal and the old principal's receipt row goes, in this one transaction. Until
+    // this commits the old receipt and `previousPrincipalId` stay, which is what S3b needs to repair a rename reported late.
     await storeReceipt(tx, { principalId, receipt, hops: [], holderServer });
+    if (claim.previousPrincipalId) await deleteReceipt(tx, claim.previousPrincipalId);
     await tx.registryClaim.delete({ where: { id: claim.id } });
   });
 }
@@ -132,4 +176,18 @@ export function provideRootClaimSlots(): void {
   authNeeds.provide('confirmRootInTx', 'fed', confirmRootInTx);
   authNeeds.provide('reportRoot', 'fed', reportRoot);
   authNeeds.provide('releaseRoot', 'fed', releaseRoot);
+  authNeeds.provide('rootHolderServer', 'fed', rootHolderServer);
+}
+
+/**
+ * `rootHolderServer` (amalit-server#8926): which server holds this principal's receipt when it is not this one: its id, address and
+ * state, from the stored receipt and the stored directory copy. `null` on an island, when this server is the holder, and when the
+ * principal has no receipt. Reads local tables only; no registry call.
+ */
+export async function rootHolderServer(db: PrismaClient, principalId: string): Promise<RootHolder | null> {
+  const own = activeRegistryConfig()?.serverId;
+  if (!own) return null;
+  const receipt = await readReceipt(db, principalId);
+  if (!receipt || receipt.holderServer === own) return null;
+  return holderInfo(db, receipt.holderServer);
 }

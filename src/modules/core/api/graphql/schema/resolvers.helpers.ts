@@ -1315,6 +1315,10 @@ export async function requireMemoryManageAccess(
   // ask (seeing who may read it) as reading it.
   if (!(await credentialReaches(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
+    // hadron-internal#131 (cor:agt:010:01, #1719 R5a): no run reaches a private memory; an Agent's turn in a chat there happens live, in the
+    // owner's own request. Every read and write gate already refuses the run there, so this one does too (a personal memory keeps the run's
+    // authority within its App, cor:acl:040:02).
+    if (memory.class === 'private' && isRunPrincipal(ctx)) throw authorizationDenied();
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
   }
