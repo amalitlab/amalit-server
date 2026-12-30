@@ -4,22 +4,24 @@
  * the values' door (`chatbotValues/store.ts`, whose places `chatbotValues/access.ts` decides). Nobody writes by hand, so no
  * GraphQL or MCP type names the store (`chatbotValueOnlyDoor6332.test.ts`); the resolvers reach it only through this file.
  *
- * Three things a turn needs:
+ * Four things a turn needs:
  * - the fields its stage declares, parsed into words (`turnFieldsOf`);
  * - what the model is shown: whom it may name and a list's item keys (`turnToolContext`);
- * - saving what the model returned, in the assistant message's transaction (`saveTurnValuesOfChat`).
+ * - saving what the model returned, in the assistant message's transaction (`saveTurnValuesOfChat`);
+ * - (A3) the values its prompt and its conditions name, for `core`'s four words (`turnValueWords`, `startValueWords`).
  */
 import type { Prisma } from '../../../generated/prisma/index.js';
+import type { ValueWordsReader } from '../../core/lib/valueWords.js';
 import { decryptNodeFields, encryptNodeFields } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { channelOfChatRoot, seatedWorkerId } from './chatChannel.js';
-import type { ChatbotValueTurn } from './chatbotValues/access.js';
+import type { ChatbotValueReadTurn, ChatbotValueTurn } from './chatbotValues/access.js';
 import { chatbotValueTurnPlace } from './chatbotValues/access.js';
 import {
   defaultWord, fieldToolProperty, parseTurnField,
   type ExtractionFieldEntry, type FieldContext, type TurnField, type UnsavedValue,
 } from './chatbotValues/fields.js';
-import { chatbotValueListKeys, type ChatbotValueSealing } from './chatbotValues/store.js';
+import { chatbotValueListKeys, readTurnValueWords, type ChatbotValueSealing } from './chatbotValues/store.js';
 import { chatPeople, personAlone, severalPeople, type ChatPeople } from './chatbotValues/turnPeople.js';
 import { saveTurnValues } from './chatbotValues/turnSave.js';
 
@@ -135,6 +137,52 @@ function sealingFor(memoryId: string): ChatbotValueSealing | 'locked' {
   return {
     seal: value => encryptNodeFields({ data: value }, memory).data as Prisma.InputJsonValue,
     open: stored => decryptNodeFields({ data: stored }, memory).data,
+  };
+}
+
+/**
+ * #6332 A3: the reader of a turn's values, for its prompt (`compileTemplate`) and its conditions (`evaluateEdgeCondition`).
+ * It reads only what they name, through the turn's own access (the Agent in its turn, `access.ts`): a value about the
+ * turn's person that is not shared only when that person is alone in the chat, by the same count of who is in it as the
+ * save (`turnPeople.ts`). Who the turn's person is follows the save too: the speaker; nobody in a turn an App key takes
+ * (until A5). The chat is looked up once, on the first read, and a chat with no App or no live Channel reads nothing.
+ */
+export function turnValueWords(db: Db, chat: TurnChat, who: TurnWho): ValueWordsReader {
+  let turn: Promise<ChatbotValueTurn | null> | null = null;
+  return async refs => {
+    turn ??= (async () => {
+      const channel = await channelOfChatRoot(db, chat.id);
+      const people = await chatPeople(db, { memoryId: chat.memoryId, loc: chat.loc, channelId: channel?.id ?? null }, who);
+      return chatTurnOf(db, chat, who.speakerId, people);
+    })();
+    const resolved = await turn;
+    return resolved ? readTurnValueWords(db, resolved, refs, sealingFor) : {};
+  };
+}
+
+/**
+ * #6332 A3: the reader for a chat's start (its first prompt and its entry conditions), before the chat and its Channel
+ * exist: the App's values and the starter's own. The chat will have one person, the one it is started for, so a value the
+ * starter has not shared is read only when the starter is that person. No `channel.` value exists yet; `task.` is empty
+ * until #6854.
+ */
+export function startValueWords(db: Db, start: { memoryId: string; starterId: string | null; memberId: string | null }): ValueWordsReader {
+  let turn: Promise<ChatbotValueReadTurn | null> | null = null;
+  return async refs => {
+    turn ??= (async () => {
+      const memory = await db.memory.findUnique({ where: { id: start.memoryId }, select: { id: true, appId: true, class: true } });
+      if (!memory?.appId) return null;
+      return {
+        appId: memory.appId,
+        channelId: null,
+        keptMemoryId: memory.class === 'app' ? null : memory.id,
+        taskId: null,
+        personId: start.starterId,
+        personAlone: start.starterId !== null && start.memberId === start.starterId,
+      };
+    })();
+    const resolved = await turn;
+    return resolved ? readTurnValueWords(db, resolved, refs, sealingFor) : {};
   };
 }
 

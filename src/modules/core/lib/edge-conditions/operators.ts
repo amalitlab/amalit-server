@@ -36,6 +36,11 @@ export const VALID_SCOPE_PREFIXES: readonly string[] = [
   'chat.',
   'agent.',
   'message.data.',
+  // #6332 A3: the chatbot's saved values, read only in a chat's turn (`../valueWords.ts`).
+  'app.',
+  'task.',
+  'channel.',
+  'user.',
 ] as const;
 
 /**

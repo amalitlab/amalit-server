@@ -11,6 +11,7 @@ import {
   multiHumanDataView,
 } from '../memoryDataView.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
+import { readValueWords, templateValueWordRefs, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
 
 /**
  * Compile a Mustache template against node data.
@@ -31,6 +32,11 @@ import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
  * it when there is no attributable person: such a compile reads memory-wide
  * values only. Single-human memories ignore it.
  *
+ * amalit-server#6332 A3: `{{app.x}}`, `{{task.x}}`, `{{channel.x}}` and `{{user.x}}` (and `task.user.x`,
+ * `channel.user.x`) are reserved (`valueWords.ts`): they read only `includes.valueWords`, the view a chat's turn hands in,
+ * never the `data` node, a node of that name or the node's own data. With no view they are empty. A bare `{{x}}` reads
+ * what the authors wrote.
+ *
  * hadron-internal#40: the whole compile (splice, data and reference lookups, render) runs under
  * one `ResolutionBudget` — `includes.budget`, or a fresh default one, so no caller compiles
  * unbounded. Over a limit it throws `ContentResolutionLimitError`; it never returns partial text.
@@ -43,7 +49,7 @@ export async function compileTemplate(
   accessFilter: Record<string, unknown>,
   personId?: string | null,
   /** `includer` names the node being compiled so a cycle back through it is caught at once (#2041). */
-  includes: SpliceOptions & { includer?: { id?: string } } = {},
+  includes: SpliceOptions & { includer?: { id?: string }; valueWords?: ValueWordsReader } = {},
 ): Promise<string> {
   if (!rawContent.includes('{{')) return rawContent;
   const content = rawContent;
@@ -112,6 +118,14 @@ export async function compileTemplate(
     if (nodeData && typeof nodeData === 'object' && !('__enc' in nodeData)) {
       Object.assign(view, nodeData as Record<string, unknown>);
     }
+
+    // #6332 A3: the four words read the turn's values only, never a field of that name in the data above, and (being in
+    // the view now) never a node of that name below. The whole spliced text is scanned, includes too.
+    const valueRefs = templateValueWordRefs(content);
+    if (valueRefs.length > 0 && includes.valueWords) budget.chargeLookup();
+    const words = await readValueWords(includes.valueWords, valueRefs);
+    for (const word of VALUE_WORDS) view[word] = words[word as keyof typeof words];
+    if (valueRefs.length > 0) budget.chargeLoaded(JSON.stringify(words));
 
     // 3. Find cross-node references ({{node-name.field}})
     // Mustache uses dot paths — we need to pre-populate referenced nodes

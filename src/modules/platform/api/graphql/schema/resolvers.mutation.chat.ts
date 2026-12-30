@@ -93,7 +93,9 @@ import { type Context,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { buildRespondToolSchema, resolveTurnFields } from './resolvers.helpers.chat.js';
-import { saveTurnValuesOfChat, turnToolContext, writerHandles, type TurnFields, type UnsavedValue } from '../../../lib/chatTurnValues.js';
+import {
+  saveTurnValuesOfChat, startValueWords, turnToolContext, turnValueWords, writerHandles, type TurnFields, type UnsavedValue,
+} from '../../../lib/chatTurnValues.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../lib/chatAiConfig.js';
@@ -963,6 +965,8 @@ export const chatMutations = {
                   edge: { id: conv.loc, sourceNodeUrn: conv.loc },
                   memoryLayers: layers,
                   agent: agentBag,
+                  // #6332 A3: `app.` and `user.` read the App's values and the starter's own; no home, no values.
+                  valueWords: homeMemoryId ? startValueWords(txCtx.db as Prisma.TransactionClient, { memoryId: homeMemoryId, starterId: personId, memberId: effectiveUserId !== 'anonymous' ? effectiveUserId : null }) : undefined,
                 });
                 if (!result.ok) {
                   throw entryFailed(result.error.code, { conversation, field: result.error.detail.field, operator: result.error.detail.operator });
@@ -1074,7 +1078,13 @@ export const chatMutations = {
               // #910: the first prompt reads the starter's own extracted values only.
               // #40: a served resolved read, so it counts toward the request's aggregate like any other.
               // Authorization/render reads use txCtx; the served-byte aggregate belongs to the original request.
-              systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, targetMemoryId, txCtx.db, access, txCtx.userId ?? null));
+              // #6332 A3: the four words read the App's values and the starter's own (the chat has no Channel yet).
+              const valueWords = startValueWords(txCtx.db as Prisma.TransactionClient, {
+                memoryId: targetMemoryId,
+                starterId: txCtx.userId ?? null,
+                memberId: effectiveUserId !== 'anonymous' ? effectiveUserId : null,
+              });
+              systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, targetMemoryId, txCtx.db, access, txCtx.userId ?? null, { valueWords }));
             }
 
             // Build tool schema from hierarchical extraction spec
@@ -1487,7 +1497,9 @@ export const chatMutations = {
             // #910: the sender's own extracted values, never another participant's
             // (the same identity the user message is attributed to, #914).
             // #40: a served resolved read, so it counts toward the request's aggregate like any other.
-            systemMessage = await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId);
+            // #6332 A3: the four words read this turn's values (`chatTurnValues.ts`), by the save's count of who is here.
+            const valueWords = turnValueWords(ctx.db as Prisma.TransactionClient, chatRef, { speakerId: senderUserId, admittedForUserId: sentByApp?.forUserId ?? null });
+            systemMessage = await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId, { valueWords });
             // A rebuild that compiles the same text serves it once, so it is charged once.
             if (!charged.has(systemMessage)) charged.add(chargeRequestServed(ctx, promptContent, systemMessage));
           } else {
@@ -2028,6 +2040,10 @@ export const chatMutations = {
           ));
         }
       }
+      // #6332 A3: the rules read this turn's values, the ones it has just saved included (they committed with the message).
+      const routingValueWords = turnValueWords(ctx.db as Prisma.TransactionClient, chatRef, {
+        speakerId: sentByApp ? null : ctx.userId ?? null, admittedForUserId: sentByApp?.forUserId ?? null,
+      });
       let fallback: { name: string; stageOrder: string[] } | null = null;
       if (script && toolResponse.goal_reached === true) {
         const picked = pickFallbackConversation(await script.nodesByPrefix('conversations:'));
@@ -2043,7 +2059,7 @@ export const chatMutations = {
             condition: edge.condition,
             edge: { id: edge.id, sourceNodeUrn: formatUrn('node', `${sysMemUrn}:${currentStageLoc}`) },
             memoryLayers, chat: { message_count: messageCount, conversation_name: origin.conversationName, stage: origin.stageName },
-            agent: agentBag, messageData: data ?? undefined,
+            agent: agentBag, messageData: data ?? undefined, valueWords: routingValueWords,
           });
           if (!evaluated.ok) {
             console.error('[edge-conditions] evaluation failed', { edgeId: edge.id, code: evaluated.error.code, message: evaluated.error.message, detail: evaluated.error.detail });
