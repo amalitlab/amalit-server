@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const memoryMembers = (args: Record<string, unknown>, c: Context) => (resolvers.Query as any).memoryMembers(null, args, c);
 const typeMembers = (m: object, c: Context) => (resolvers.Memory as any).members(m, {}, c);
