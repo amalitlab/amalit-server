@@ -12761,6 +12761,8 @@ const restTypeDefs = `#graphql
     #8888 (#6382 C4): add a person (\`userRef\`) or a Worker (\`workerRef\`), exactly one, to a Channel. You must be
     able to write the host memory. A person must be able to read it, and is added with \`canPost\` false if they can
     only read it. In a private memory only Workers, or the owner, may be added (CHANNEL_MEMBER_PRIVATE_MEMORY).
+    Adding a member whose row was removed restores it. As with joinChannel, if the membership changes while it is being
+    restored, the call is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, and sending it again is safe.
     A person erased while the call waited answers USER_NOT_FOUND and no row is written. When a merge, a transfer or a delete of the
     host memory holds it longer than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true);
     nothing was written, and calling again is safe.
