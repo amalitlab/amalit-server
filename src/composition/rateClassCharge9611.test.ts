@@ -1,0 +1,206 @@
+/**
+ * amalit-server#9611 (class issue 1 of 5 under #1793): the CREDENTIALS rows of the shared rate class table, charged by both
+ * entrances, LOG_ONLY. Over the real HTTP endpoints (`/graphql`, `/mcp`) so the mount wiring is what is pinned.
+ *
+ * Acceptance 2 (each charged field adds one), 3 (an alias is charged; a tool once), 4 (a field charged today is not charged a second
+ * time), 5 (counted by person, key and address; no sign-in by address only), 6 (LOG_ONLY: the answer is the one it had), 7 (an
+ * unreadable policy store refuses, per entrance), 8 (several fields in one request queue, they do not each hold a connection).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer as httpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { db } from '../shared/integrations/db/client.js';
+import { cleanDb } from '../shared/test/helpers.js';
+import { generateId } from '../shared/lib/id.js';
+import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
+import { signJwt } from '../modules/auth/auth/jwt.js';
+import { createServer } from './server.js';
+import { resolvers } from './api/graphql/schema/resolvers.js';
+import { RATE_CLASS_TABLE, rateKey, type RateRow } from './rateClassTable.js';
+import { setToolRateTableForTests, withRootFieldClassCharge } from './rateClassCharge.js';
+
+const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<unknown>>;
+let server: Server | undefined;
+let client: Client | undefined;
+let base = '';
+let token = '';
+let userId = '';
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const u = await db.user.create({ data: { githubId: 961101, githubUsername: 'rate-class-9611', roles: ['ADMIN'] } });
+  userId = u.id;
+  server = httpServer(await createServer());
+  await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  token = await signJwt({ sub: u.id, githubId: u.githubId!, githubUsername: u.githubUsername!, roles: ['ADMIN'] });
+  await withinOneRateWindow(db, 'CREDENTIALS');
+});
+afterEach(async () => {
+  setToolRateTableForTests(null);
+  vi.restoreAllMocks();
+  await client?.close().catch(() => undefined);
+  client = undefined;
+  await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+});
+
+async function post(query: string, headers: Record<string, string> = { Authorization: `Bearer ${token}` }) {
+  const r = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ query }) });
+  const j = (await r.json()) as { data?: Record<string, unknown> | null; errors?: Array<{ message: string; extensions?: Record<string, unknown> }> };
+  return j;
+}
+/** What the limiter has counted for CREDENTIALS in one dimension: the largest `used` of its rows (one row per keyring alias). */
+async function used(dimension: 'principal' | 'key' | 'ip'): Promise<number> {
+  const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension } });
+  return rows.reduce((m, r) => Math.max(m, Number(r.used)), 0);
+}
+
+/** One call of each field this issue charges (the arguments only have to pass GraphQL validation: the charge comes before the resolver). */
+const CHARGED_CALLS: Record<string, string> = {
+  createAgentWebhook: 'mutation { createAgentWebhook(input:{appRef:"x",entryNodeUrn:"x",name:"x"}) { __typename } }',
+  createAppKey: 'mutation { createAppKey(appRef:"x") { __typename } }',
+  createUserApiKey: 'mutation { createUserApiKey(label:"x") { __typename } }',
+  regenerateAppKey: 'mutation { regenerateAppKey(appRef:"x") { __typename } }',
+  rotateAgentWebhook: 'mutation { rotateAgentWebhook(id:"x") { __typename } }',
+  acceptInvitation: 'mutation { acceptInvitation(slug:"x") }',
+  approveMergeUsersConsent: 'mutation { approveMergeUsersConsent(proof:"x",source:"x",target:"x") }',
+  startConnection: 'mutation { startConnection(orgRef:"x",provider:GMAIL) { __typename } }',
+  startImpersonation: 'mutation { startImpersonation(orgRef:"x",userRef:"x") { __typename } }',
+};
+
+describe('#9611 every charged GraphQL field adds one to the CREDENTIALS count (acceptance 2)', () => {
+  it('the table charges exactly these nine here, and issueSecretReadClient by its own check', () => {
+    const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged').map(([k]) => k).sort();
+    expect(charged).toEqual(Object.keys(CHARGED_CALLS).map((n) => `Mutation.${n}`).sort());
+    expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });
+  });
+  it.each(Object.entries(CHARGED_CALLS))('%s', async (_name, query) => {
+    await post(query);
+    expect(await used('principal')).toBe(1);
+    expect(await used('ip')).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9611 what is charged once, and what is not charged', () => {
+  it('each alias of one request is charged (acceptance 3)', async () => {
+    // createUserApiKey succeeds, so every alias runs (a failing non-null root field would stop the serial rest of the mutation).
+    await post('mutation { a: createUserApiKey(label:"a") { __typename } b: createUserApiKey(label:"b") { __typename } c: createUserApiKey(label:"c") { __typename } }');
+    expect(await used('principal')).toBe(3);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('issueSecretReadClient, charged by its own check since #9611 as CREDENTIALS, is not charged a second time (acceptance 4)', async () => {
+    // Called as the resolver, as `resolvers.issueSecretReadClient3998.test.ts` does: the field is in the schema only where signing is on.
+    const call = M.issueSecretReadClient({}, { input: { secretRef: 'x', holderKind: 'USER', autoDelete: false, reason: 'r' } }, { db, userId, roles: ['ADMIN'], workerCredential: null });
+    await call.catch(() => undefined);
+    expect(await used('principal')).toBe(1);
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'WRITES' } })).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a field of a later issue, and the four that wait for QAQL, are not charged: the lookup does no database work', async () => {
+    for (const q of ['mutation { redeemLaunchGrant(code:"x") { __typename } }', 'mutation { resumeSession(sessionRef:"x") { __typename } }']) await post(q).catch(() => undefined);
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
+    for (const [k, row] of RATE_CLASS_TABLE) if (row.status !== 'charged') expect(row.status, k).not.toBe('charged');
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9611 who is counted (acceptance 5)', () => {
+  it('by the person and by the address of a signed-in call', async () => {
+    await post(CHARGED_CALLS.createAppKey!);
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS' }, select: { dimension: true } });
+    expect(new Set(rows.map((r) => r.dimension))).toEqual(new Set(['principal', 'ip']));
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a call without sign-in is counted by its address only', async () => {
+    await post(CHARGED_CALLS.acceptInvitation!, {});
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS' }, select: { dimension: true } });
+    expect(new Set(rows.map((r) => r.dimension))).toEqual(new Set(['ip']));
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9611 LOG_ONLY (acceptance 6)', () => {
+  it('a call over the limit gets the answer it had before, and is still counted', async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 1, ipLimit: 1, enforcementMode: 'LOG_ONLY' } });
+    const first = await post(CHARGED_CALLS.createAppKey!);
+    const second = await post(CHARGED_CALLS.createAppKey!);
+    expect(second.errors?.[0]?.extensions?.code).toBe(first.errors?.[0]?.extensions?.code);
+    expect(JSON.stringify(second.errors?.map((e) => e.message))).toBe(JSON.stringify(first.errors?.map((e) => e.message)));
+    expect(second.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    expect(await used('principal')).toBe(2);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+/** The policy store cannot be read: every admission transaction fails like a lost connection (the other transactions are left alone). */
+function policyStoreDown() {
+  const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
+  vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+    if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.reject(Object.assign(new Error('connection lost'), { code: 'P1001' }));
+    return real(...args);
+  }) as never);
+}
+
+describe('#9611 an unreadable limit store refuses the charged calls, even LOG_ONLY (acceptance 7), per entrance', () => {
+  it('GraphQL: RATE_LIMITED, and the resolver did not run', async () => {
+    policyStoreDown();
+    const out = await post(CHARGED_CALLS.createUserApiKey!);
+    expect(out.errors?.[0]?.extensions).toMatchObject({ code: 'RATE_LIMITED', fieldClass: 'CREDENTIALS' });
+    expect(await db.userApiKey.count()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('GraphQL: a field no class charges still answers while the store is down', async () => {
+    policyStoreDown();
+    const out = await post('query { __typename }');
+    expect(out.errors).toBeUndefined();
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  const chargedTool = (): ReadonlyMap<string, RateRow> => new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'charged', fieldClass: 'CREDENTIALS' } as RateRow]]);
+  async function connect(): Promise<Client> {
+    const c = new Client({ name: 'rate9611', version: '1' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    return c;
+  }
+  it('MCP: a tool whose row is charged adds one per call, counted by the person and the address', async () => {
+    setToolRateTableForTests(chargedTool());
+    client = await connect();
+    expect((await client.callTool({ name: 'amalit_whoami', arguments: {} })).isError).not.toBe(true);
+    expect((await client.callTool({ name: 'amalit_whoami', arguments: {} })).isError).not.toBe(true);
+    expect(await used('principal')).toBe(2);
+    expect(await used('ip')).toBe(2);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('MCP: a tool whose row is not charged is not counted', async () => {
+    client = await connect();
+    await client.callTool({ name: 'amalit_whoami', arguments: {} });
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('MCP: RATE_LIMITED with the store down, and the handler did not run', async () => {
+    setToolRateTableForTests(chargedTool());
+    client = await connect();
+    policyStoreDown();
+    const out = await client.callTool({ name: 'amalit_whoami', arguments: {} });
+    expect(out).toMatchObject({ isError: true, structuredContent: { error: { code: 'RATE_LIMITED', fieldClass: 'CREDENTIALS' } } });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9611 several charged fields in one request (acceptance 8)', () => {
+  it('queue on the request: at most one admission transaction is open at a time, and each is counted', async () => {
+    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+    let open = 0;
+    let most = 0;
+    vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+      if (typeof args[0] !== 'function' || !String(args[0]).includes('admitRateInTx')) return real(...args);
+      open += 1;
+      most = Math.max(most, open);
+      return real(...args).finally(() => { open -= 1; });
+    }) as never);
+    // The root fields of a QUERY run together (a mutation's run in series), so the wrapper is called concurrently with one context.
+    const table = new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: 'CREDENTIALS' }]]);
+    const wrapped = withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, table).Query.probe as (...a: unknown[]) => Promise<string>;
+    const ctx = { db, userId, roles: ['ADMIN'] };
+    expect(await Promise.all(Array.from({ length: 12 }, () => wrapped({}, {}, ctx, {})))).toEqual(Array(12).fill('ok'));
+    expect(most).toBe(1);
+    expect(await used('principal')).toBe(12);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+

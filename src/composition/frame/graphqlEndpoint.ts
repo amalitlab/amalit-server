@@ -30,6 +30,7 @@ import { formatGraphQLError, isExpectedClientError } from '../../modules/core/ap
 import { encryptMemoryTargetRef, stageRequestMemoryKeys, MemoryUnlockError } from '../../modules/core/lib/memoryUnlock.js';
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../../modules/core/lib/requestKeys.js';
 import { requestHostKeyUseStorage, withRootFieldOrdinals } from '../../shared/lib/requestHostKeyUse.js';
+import { withRootFieldClassCharge } from '../rateClassCharge.js';
 import { bindRequestId } from '../../shared/lib/requestContext.js';
 import { requestOperationKeyStorage, stageRequestOperationKey } from '../../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../../shared/lib/requestActor.js';
@@ -152,7 +153,8 @@ export async function mountGraphqlEndpoint(
     status400ForVariableCoercionErrors: false,
     typeDefs,
     // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
-    resolvers: withRootFieldOrdinals(deploymentResolvers),
+    // #9611: the root fields the rate class table marks `charged` charge their class first (log-only: the answer is unchanged).
+    resolvers: withRootFieldOrdinals(withRootFieldClassCharge(deploymentResolvers)),
     plugins: [...plugins()],
     // #918 — typed client errors carry their stable `extensions.code`.
     // The mapping list lives beside the Sentry predicate that reads it.

@@ -623,7 +623,7 @@ async function holderAgentIdToAnchor(ctx: Context, secretId: string, appId: stri
  * issuer rule again. A client with an auto-delete mark needs a window or a read budget.
  */
 async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) {
-  await admitOperationRate(ctx, ctx.db, 'WRITES', appRateIdentity(ctx));
+  await admitOperationRate(ctx, ctx.db, 'CREDENTIALS', appRateIdentity(ctx));
   // The refusals that depend only on the INPUT come first, before the secret is looked up: judged after it, a stranger could tell an
   // existing secret from a missing one by which refusal came back (existence oracle, Rook's partial §10 at f610b2e5).
   // #4434: an AGENT holder is read through the role agent's live workers (cor:sec:060:02). A REVEAL client has no App holder (an App

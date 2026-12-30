@@ -213,7 +213,7 @@ describe('#3998 issueSecretReadClient', () => {
     // Each row also names the SPECIFIC code it must get (#4443 item 5): removing one guard changes that row's code, so it cannot pass
     // vacuously as two equal FORBIDDENs. The 'bad time' row is refused by `asTime` (BAD_USER_INPUT) because the test calls the resolver
     // directly, so GraphQL DateTime coercion is not in play (item 9). The cases make 12 calls under one identity, well inside the
-    // WRITES class limit of 600 a minute (item 8).
+    // CREDENTIALS class (log-only, so nothing here is refused; #9611 moved this field from WRITES).
     const cases: Array<[string, Record<string, unknown>, string]> = [
       // #4434: an agent holder is no longer an input refusal, so an outsider gets the plain uniform FORBIDDEN for it, existing secret or not.
       ['agent holder', { holderKind: 'AGENT', holderRef: generateId() }, 'FORBIDDEN'],
