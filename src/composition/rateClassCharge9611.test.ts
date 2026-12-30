@@ -14,6 +14,7 @@ import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { generateId } from '../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
+import { admitRate } from '../modules/auth/lib/rateLimit/index.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
@@ -50,9 +51,9 @@ async function post(query: string, headers: Record<string, string> = { Authoriza
   const j = (await r.json()) as { data?: Record<string, unknown> | null; errors?: Array<{ message: string; extensions?: Record<string, unknown> }> };
   return j;
 }
-/** What the limiter has counted for CREDENTIALS in one dimension: the largest `used` of its rows (one row per keyring alias). */
-async function used(dimension: 'principal' | 'key' | 'ip'): Promise<number> {
-  const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension } });
+/** What the limiter has counted for the charged rows (count-only: the bucket class `CREDENTIALS:count`; pass `CREDENTIALS` for a row that refuses) in one dimension: the largest `used` of its rows (one row per keyring alias). */
+async function used(dimension: 'principal' | 'key' | 'ip', bucketClass = 'CREDENTIALS:count'): Promise<number> {
+  const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: bucketClass, dimension } });
   return rows.reduce((m, r) => Math.max(m, Number(r.used)), 0);
 }
 
@@ -99,7 +100,7 @@ describe('#9611 what is charged once, and what is not charged', () => {
 
   it('a field of a later issue, and the four that wait for QAQL, are not charged: the lookup does no database work', async () => {
     for (const q of ['mutation { redeemLaunchGrant(code:"x") { __typename } }', 'mutation { resumeSession(sessionRef:"x") { __typename } }']) await post(q).catch(() => undefined);
-    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'CREDENTIALS' } } })).toBe(0);
     for (const [k, row] of RATE_CLASS_TABLE) if (row.status !== 'charged') expect(row.status, k).not.toBe('charged');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
@@ -107,13 +108,13 @@ describe('#9611 what is charged once, and what is not charged', () => {
 describe('#9611 who is counted (acceptance 5)', () => {
   it('by the person and by the address of a signed-in call', async () => {
     await post(CHARGED_CALLS.createAppKey!);
-    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS' }, select: { dimension: true } });
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: { startsWith: 'CREDENTIALS' } }, select: { dimension: true } });
     expect(new Set(rows.map((r) => r.dimension))).toEqual(new Set(['principal', 'ip']));
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call without sign-in is counted by its address only', async () => {
     await post(CHARGED_CALLS.acceptInvitation!, {});
-    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS' }, select: { dimension: true } });
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: { startsWith: 'CREDENTIALS' } }, select: { dimension: true } });
     expect(new Set(rows.map((r) => r.dimension))).toEqual(new Set(['ip']));
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
@@ -153,7 +154,7 @@ describe('#9611 an unreadable limit store refuses the charged calls, even LOG_ON
     expect(out.errors).toBeUndefined();
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  const chargedTool = (): ReadonlyMap<string, RateRow> => new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'charged', fieldClass: 'CREDENTIALS' } as RateRow]]);
+  const chargedTool = (): ReadonlyMap<string, RateRow> => new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true } as RateRow]]);
   async function connect(): Promise<Client> {
     const c = new Client({ name: 'rate9611', version: '1' });
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
@@ -171,7 +172,7 @@ describe('#9611 an unreadable limit store refuses the charged calls, even LOG_ON
   it('MCP: a tool whose row is not charged is not counted', async () => {
     client = await connect();
     await client.callTool({ name: 'amalit_whoami', arguments: {} });
-    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'CREDENTIALS' } } })).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('MCP: RATE_LIMITED with the store down, and the handler did not run', async () => {
@@ -200,7 +201,7 @@ describe('#9611 several charged fields in one request (acceptance 8)', () => {
     const ctx = { db, userId, roles: ['ADMIN'] };
     expect(await Promise.all(Array.from({ length: 12 }, () => wrapped({}, {}, ctx, {})))).toEqual(Array(12).fill('ok'));
     expect(most).toBe(1);
-    expect(await used('principal')).toBe(12);
+    expect(await used('principal', 'CREDENTIALS')).toBe(12);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
@@ -210,11 +211,11 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
 
   it('a user API key and an App key are each counted in the key dimension', async () => {
     await probe(async () => 'ok')({}, {}, { db, userId, roles: ['ADMIN'], apiKeyId: 'k1' }, {});
-    expect(await used('key')).toBe(1);
-    await db.rateLimitBucket.deleteMany({ where: { fieldClass: 'CREDENTIALS' } });
+    expect(await used('key', 'CREDENTIALS')).toBe(1);
+    await db.rateLimitBucket.deleteMany({ where: { fieldClass: { startsWith: 'CREDENTIALS' } } });
     await probe(async () => 'ok')({}, {}, { db, appId: 'a1', appKeyId: 'ak1' }, {});
-    expect(await used('key')).toBe(1);
-    const keyRows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'key' } });
+    expect(await used('key', 'CREDENTIALS')).toBe(1);
+    const keyRows = await db.rateLimitBucket.findMany({ where: { fieldClass: { startsWith: 'CREDENTIALS' }, dimension: 'key' } });
     expect(keyRows.length).toBeGreaterThan(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
@@ -262,7 +263,7 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     client = new Client({ name: 'rate9611', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
     await client.callTool({ name: 'amalit_whoami', arguments: {} });
-    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'CREDENTIALS' } } })).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
@@ -306,5 +307,29 @@ describe('#9611 count only (the amendment): a new row never refuses over a limit
     const second = (await run()) as { extensions?: { code?: string } };
     expect(second?.extensions?.code).not.toBe('RATE_LIMITED');
     expect(await used('principal')).toBe(2);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9611 second amendment: a count-only call never uses up the limit that older calls share', () => {
+  const countOnlyRow: RateRow = { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true };
+  const countOnlyCall = withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, new Map([['Query.probe', countOnlyRow]])).Query.probe as (...a: unknown[]) => Promise<string>;
+  const identity = () => ({ principal: `USER:${userId}`, key: 'USER_KEY:k9', ip: '203.0.113.9', internal: false });
+  beforeEach(async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 2, keyLimit: 2, ipLimit: 2, enforcementMode: 'ENFORCING' } });
+  });
+  it('past the limit for the person, the key and the address, an older call by the same ones is still served', async () => {
+    const ctx = { db, userId, roles: ['ADMIN'], limiterIdentity: identity() };
+    for (let i = 0; i < 6; i += 1) expect(await countOnlyCall({}, {}, ctx, {})).toBe('ok');
+    expect(await used('principal')).toBe(6);
+    expect(await used('key')).toBe(6);
+    expect(await used('ip')).toBe(6);
+    // The older call: a refusing admission of the class, by the same person, key and address.
+    await expect(admitRate(db, 'CREDENTIALS', identity())).resolves.toMatchObject({ admitted: true });
+    expect(await used('principal', 'CREDENTIALS')).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it('the older calls still refuse past their own count', async () => {
+    await admitRate(db, 'CREDENTIALS', identity());
+    await admitRate(db, 'CREDENTIALS', identity());
+    await expect(admitRate(db, 'CREDENTIALS', identity())).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });

@@ -8,6 +8,8 @@ import { generateId } from '../../../../shared/lib/id.js';
 export { RateConfigurationError } from './config.js';
 export type { FieldClass } from './config.js';
 export type RateTx = Prisma.TransactionClient;
+/** The bucket class a count-only call counts in: the class name and this suffix (#9611). */
+export const COUNT_ONLY_SUFFIX = ':count';
 // PostgreSQL two-int lock space is disjoint from the one-bigint subject lock space.
 const RETENTION_MS = 86400_000;
 const MAX_COUNT = 9223372036854775807n;
@@ -230,22 +232,25 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     observe(fieldClass, 'ip', p.enforcementMode);
     if (closed && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, p.windowSeconds);
   }
+  // #9611 second amendment: a count-only call counts in a bucket class of its own, which no refusing call reads, so it never uses up the
+  // limit that sign-in, token refresh and the older calls share. The class's policy and limits still decide `over` (for the log).
+  const bucketClass = countOnly ? `${fieldClass}${COUNT_ONLY_SUFFIX}` : fieldClass;
   const dimensions: Array<{ dim: 'principal'|'key'|'ip'; subject: string; limit: number }> = [];
   if (identity.principal) dimensions.push({ dim: 'principal', subject: identity.principal, limit: p.principalLimit });
   if (identity.key) dimensions.push({ dim: 'key', subject: identity.key, limit: p.keyLimit });
   if (identity.ip) dimensions.push({ dim: 'ip', subject: identity.ip, limit: p.ipLimit });
-  const aliases = dimensions.map(d => ({ ...d, aliases: manifest.keyIds.map(id => `${id}:${createHmac('sha256', keys.get(id)!).update(JSON.stringify(['v1',fieldClass,d.dim,d.subject])).digest('hex')}`) }));
+  const aliases = dimensions.map(d => ({ ...d, aliases: manifest.keyIds.map(id => `${id}:${createHmac('sha256', keys.get(id)!).update(JSON.stringify(['v1',bucketClass,d.dim,d.subject])).digest('hex')}`) }));
   // A savepoint contains an aborted SQL statement before a fail-open decision; no partial counter writes survive.
   await tx.$executeRawUnsafe('SAVEPOINT rate_limit_admission');
   try {
-    await subjectLocks(tx, aliases.flatMap(d => d.aliases.map(s => `${fieldClass}:${d.dim}:${s}`)));
+    await subjectLocks(tx, aliases.flatMap(d => d.aliases.map(s => `${bucketClass}:${d.dim}:${s}`)));
     const [{ now }] = await tx.$queryRaw<Array<{now: Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
     const windowStart = new Date(Math.floor(now.getTime() / (p.windowSeconds * 1000)) * p.windowSeconds * 1000);
     const retry = Math.max(1, Math.ceil((windowStart.getTime() + p.windowSeconds*1000 - now.getTime()) / 1000));
     const counts: Array<{ dim: typeof aliases[number]; used: bigint }> = [];
     let over = false;
     for (const d of aliases) {
-      const rows = await tx.rateLimitBucket.findMany({ where: { fieldClass, dimension: d.dim, subject: { in: d.aliases }, windowStart }, select: { used: true } });
+      const rows = await tx.rateLimitBucket.findMany({ where: { fieldClass: bucketClass, dimension: d.dim, subject: { in: d.aliases }, windowStart }, select: { used: true } });
       const used = rows.reduce((m,r) => r.used > m ? r.used : m, 0n);
       counts.push({ dim: d, used });
       if (used >= BigInt(d.limit)) { over = true; observe(fieldClass, d.dim, p.enforcementMode); }
@@ -253,8 +258,8 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     if (over && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, retry);
     for (const { dim: d, used } of counts) for (const subject of d.aliases) {
       if (used > MAX_COUNT - units) throw new RateConfigurationError();
-      await tx.rateLimitBucket.upsert({ where: { fieldClass_dimension_subject_windowStart: { fieldClass, dimension: d.dim, subject, windowStart } },
-        create: { id: generateId(), fieldClass, dimension: d.dim, subject, windowStart, used: used+units, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+units } });
+      await tx.rateLimitBucket.upsert({ where: { fieldClass_dimension_subject_windowStart: { fieldClass: bucketClass, dimension: d.dim, subject, windowStart } },
+        create: { id: generateId(), fieldClass: bucketClass, dimension: d.dim, subject, windowStart, used: used+units, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+units } });
     }
     await tx.$executeRawUnsafe('RELEASE SAVEPOINT rate_limit_admission');
     return { admitted: true, retryAfterSeconds: over ? retry : 0, fieldClass };
