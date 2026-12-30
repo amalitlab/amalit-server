@@ -9,6 +9,7 @@
  * HTML block that holds a marker, a lazy line in an item's open fence, a setext underline above a fence, and E001's LOCAL and Cedric's QA fixes at 4e1078ff, narrowed after E001's LOCAL delta at fc3f77cd, and E001's LOCAL delta at b7db1861: a tab break in an open item, a marker and
  * two blanks after a break, a closed top-level fence, a closer under a bare `[b]:`) is brought in the same way.
  * #7708 (three closing lines where CommonMark and marked each hold a fence of the other character: a tab or a tilde after a closer) is brought in the same way.
+ * #9526 (a thematic break or setext underline ending in CRLF is read as the break it is: the walk's `innerNoCr`) is brought in the same way.
  *
  * REMOVAL CONDITION (hadron-internal#167): until then every change to the pass that alters what it writes is made here as well, unchanged. This file and the
  * comparison in `bodyEndLookups153.test.ts` ("the output is the one the pass gave before", and the reference halves of its work tests) go together,
@@ -1320,6 +1321,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const line = text.slice(i, end);
       // Block quote markers do not change what is code inside them.
       const inner = line.replace(/^ {0,3}(?:> ?)+/, '');
+      // #9526 — `inner` without its line's CRLF carriage return, for the patterns that end a line with `[ \t]*$` (a thematic break, a setext
+      // underline): the walk ends a line at LF only, so a CRLF line keeps its CR, and `---\r` would read as paragraph text where `---` is a break.
+      // Only the CR right before the LF (or at the text's end) is dropped; a bare CR inside the line stays the stated limit (#5401).
+      const innerNoCr = inner.endsWith('\r') ? inner.slice(0, -1) : inner;
       let here = containersOf(line);
       const listed = here.list.some((c) => !c.quote);
       // A number other than 1 starts no list in the middle of a paragraph; it is an item only where a list is open already.
@@ -1395,7 +1400,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (depth > listDepth && listCol > 0 && quoteColumns(line, listDepth + 1).marker - quoteColumns(line, listDepth).content < listCol) listCol = -1;
       else if (depth < listDepth) listCol = -1;
       // A line that starts another block closes the item; only a paragraph line may continue it lazily.
-      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(inner))) listCol = -1;
+      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(innerNoCr))) listCol = -1;
       // Inside a deeper quote the item's content is that quote's to measure from.
       const opensQuote = depth > prevDepth;
       // #6424 — markdown-it keeps a quote going through a line with a `>` after four or more columns of indent when the quote line before it
@@ -1426,7 +1431,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         inDefinition = label !== null;
         if (label !== null && prevBefore !== 'other') definitionLineAt = i;
         lrd = label ? (label[0].length === content.length ? 1 : titleCloser ? 3 : 2) : 0;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|=+[ \t]*$)/.test(inner) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|=+[ \t]*$)/.test(innerNoCr) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
