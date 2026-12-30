@@ -2989,11 +2989,11 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
     const probe = commonmarkProbeLines ? `${text}${sep(closingLines.join('\n'))}${commonmarkProbeLines.join('\n')}` : t;
     if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
-  // #9526: a `</textarea>` line (CommonMark and markdown-it: an HTML block up to the blank line; marked: plain text) puts a later fence at the top level in
-  // one reader and inside the block in the other, so no closer of one or two lines serves both. A fence line, a `~` run marked takes as the first fence's
-  // closer and CommonMark as an info-string line it cannot close with, then a bare `~` run, does. Tried only where every candidate above failed, so no body
+  // #9526: a `</textarea>`, `</pre>`, `</script>` or `</style>` line (the end tags of CommonMark's type 1 blocks, which marked's generic closing-tag block leaves out; CommonMark and markdown-it: an HTML block up to the blank line; marked: plain text) puts a later fence at the top level in
+  // one reader and inside the block in the other, so no closer of one or two lines serves both. The three lines found by trying every
+  // closer of one to three lines (a fence line, a `~~~x` info-string line, a bare `~` run of the longest fence's length) are the ones both readers end on. Tried only where every candidate above failed, so no body
   // that has a closer today gets another one, and not in the legacy pass.
-  if (!legacy && container === false && /(?:^|\n) {0,3}<\/textarea(?=[\s>]|$)/i.test(text)) {
+  if (!legacy && container === false && /(?:^|\n) {0,3}<\/(?:textarea|pre|script|style)(?=[\s>]|$)/i.test(text)) {
     for (const closingLines of [['```', '~~~x', bare('~')], [bare('`'), `${bare('~')}x`, bare('~')]]) {
       const t = `${text}${sep(closingLines.join('\n'))}${closingLines.join('\n')}`;
       if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;

@@ -30,6 +30,11 @@ function keepsAnchor(body: string, render: (source: string) => string): boolean 
 const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
 const all = ['commonmark', 'markdownIt', 'marked'];
 
+const SHAPES: [string, string][] = [
+  ['</textarea>\n  ```\n\n ```\n~~~', '\n```\n~~~x\n~~~'],
+  ['</textarea>\n  ~~~\n\n~~~~\n```', '\n```\n~~~x\n~~~~'],
+];
+
 describe('#9526 </textarea> line with fences across the blank line', () => {
   it.each([
     ['</textarea>\n  ```\n\n ```\n~~~', '</textarea>\n  ```\n\n ```\n~~~\n```\n~~~x\n~~~'],
@@ -39,6 +44,28 @@ describe('#9526 </textarea> line with fences across the blank line', () => {
     expect(neutraliseBodyEnd(body)).toBe(out);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
     expect(reference(body)).toBe(out);
+  });
+
+  // BLIND P2-2 (Joshua): marked's generic closing-tag block leaves out every end tag of CommonMark's type 1 blocks, so `</pre>`, `</script>` and `</style>` are the same shape.
+  it.each(['pre', 'script', 'style'])('closes the same two shapes behind </%s>', (tag) => {
+    for (const [shape, closer] of SHAPES) {
+      const body = shape.replace('</textarea>', `</${tag}>`);
+      expect(losers(body)).toEqual(all);
+      expect(neutraliseBodyEnd(body)).toBe(`${body}${closer}`);
+      expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+      expect(reference(body)).toBe(`${body}${closer}`);
+    }
+  });
+
+  // BLIND P2-1 (Joshua): the second candidate, for a backtick fence longer than three (its run and the tilde run follow the longest fence).
+  it.each([
+    ['</textarea>\n```js\n   ~~~\n `` \n  ~~~\n\n   ````  \n~~~', '\n````\n~~~~x\n~~~~'],
+    [' ```` \n</div>\n````\n</textarea>\n ````` x\n\n  ~~~~ \n  ``\t', '\n`````\n~~~~~x\n~~~~~'],
+  ])('uses the longer closer for %j', (body, closer) => {
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}${closer}`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+    expect(reference(body)).toBe(`${body}${closer}`);
   });
 
   it('keeps the neighbour that works today: the same body behind </x>', () => {
