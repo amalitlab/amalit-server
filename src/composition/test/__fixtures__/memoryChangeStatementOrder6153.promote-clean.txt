@@ -9,6 +9,7 @@ BEGIN
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding-user'), hashtext(?))","values":["<APP_USER>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding'), hashtext(?))","values":["[\"<APP>\",\"<APP_USER>\"]"]}
 Memory.findFirst {"select":{"id":true},"where":{"appId":"<APP>","appMemberHolding":true,"deletedAt":null,"userId":"<APP_USER>"}}
+Memory.findFirst {"select":{"id":true},"where":{"appId":{"not":null},"appMemberHolding":false,"class":{"in":["personal","private"]},"deletedAt":null,"userId":"<APP_USER>","userMemoryOfAgentId":{"not":null}}}
 $queryRaw {"sql":"SELECT handle, principal_id FROM users WHERE id = ? AND deleted_at IS NULL FOR SHARE","values":["<APP_USER>"]}
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
 Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
