@@ -59,6 +59,9 @@ describe('#9530 CommonMark ends in an HTML block, marked holds the fence: `F`', 
     ['a heading between, an indented opener', '- a\n</div>\n# h\n  ~~~', '\n~~~'],
     ['a rule between, a numbered item', '1. a\n</div>\n---\n```', '\n```'],
     ['a backtick opener with an info string after a fence-looking line', '- b\n</div>\n```\n ``~', '\n```'],
+    ['a column-0 === is paragraph text, not an underline', '- a\n===\n</div>\np\n~~~', '\n~~~'],
+    ['text, then a column-0 ===', '- b\nt\n===\n</div>\np\n~~~js', '\n~~~'],
+    ['=== between the tag and the fence', '- b\n</div>\n===\n~~~', '\n~~~'],
     ['CRLF line ends', '- b\r\n</div>\r\np\r\n~~~js', '\r\n~~~'],
   ])('%s', (_name, body, closer) => {
     expect(losers(body)).toEqual(['marked']);
@@ -77,6 +80,8 @@ describe('#9530 what the rule keeps as it was', () => {
   it.each([
     ['fences inside an HTML block that a blank line ends', '<div>\n\n</div>\n   ~~~ x\n~~~js\n\n</textarea>'],
     ['a closing tag right after a heading opens an HTML block', '# h\n# h\n</x>\n   ~~~\n\n</textarea>'],
+    ['an indented setext underline ends the item paragraph, so the tag opens a block', '- b\n  ===\n</x>\n````'],
+    ['a bare CR is a line end the walk does not read', '- b\r</div>\rp\r~~~'],
     ['a quote above the fence is not modelled', '- b\n</div>\n> q\n~~~'],
     ["an opener at the item's column is the item's own fence", '- b\n</div>\n  ~~~x\n```'],
   ])('%s: unchanged', (_name, body) => {
