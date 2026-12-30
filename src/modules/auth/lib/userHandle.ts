@@ -293,6 +293,11 @@ export async function ensureUserHandle(db: EnsureHandleDb, userId: string): Prom
   throw new Error('ensureUserHandle: could not assign a URN-legal handle');
 }
 
+/** A type guard, not a cast: a client that can open a transaction (a transaction client cannot). */
+function canOpenTransaction(db: EnsureHandleDb): db is PrismaClient {
+  return typeof (db as { $transaction?: unknown }).$transaction === 'function';
+}
+
 type ClaimBody<T> = (tx: Prisma.TransactionClient, claim: RootClaim) => Promise<{ value: T; minted: MintedRoot | null }>;
 
 /** `withClaimedRoot`, or on an island given a client with no `$transaction` (a caller inside its own transaction), the body on that client as before. */
@@ -302,7 +307,7 @@ async function claimedOrDirect<T>(
   body: ClaimBody<T>,
   opts: { regenerate?: () => Promise<RootClaim> } = {},
 ): Promise<T> {
-  if (typeof (db as { $transaction?: unknown }).$transaction === 'function') return (await claimed()).withClaimedRoot(db as PrismaClient, claim, body, opts);
+  if (canOpenTransaction(db)) return (await claimed()).withClaimedRoot(db, claim, body, opts);
   return (await body(db as unknown as Prisma.TransactionClient, claim)).value;
 }
 
