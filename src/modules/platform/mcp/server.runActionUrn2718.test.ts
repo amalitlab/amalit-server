@@ -43,8 +43,8 @@ let agent: { id: string; urn: string };
 let memoryId: string;
 let memoryUrn: string;
 
-const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const nodeUrn = (code = CODE) => emitNodeUrnV2(memoryUrn, `register:${code}`);
 const run = (as: string, urn: string, args?: Record<string, string>) =>

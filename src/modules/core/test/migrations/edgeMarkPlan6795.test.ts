@@ -20,10 +20,10 @@
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { generateId } from '../../../../shared/lib/id.js';
-import {
-  PARALLEL_DBS, baseDbName, createDatabaseFromTemplate, maintenanceUrl, quoteDbIdent, runTemplateDbName, testRunId, withDbName,
-} from '../../../../shared/test/dbWorkers.js';
+import { PARALLEL_DBS, baseDbName, createDatabaseFromTemplate, maintenanceUrl, quoteDbIdent, runTemplateDbName, testRunId, withDbName, scratchDbName } from '../../../../shared/test/dbWorkers.js';
+import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const FIRST = '20261214170000_node_edge_marks';
@@ -36,7 +36,7 @@ const functionIn = (sql: string, name: string): string | null =>
   [...sql.matchAll(new RegExp(`CREATE OR REPLACE FUNCTION (?:public\\.)?${name}\\(\\)[\\s\\S]*?\\nEND \\$\\$;`, 'g'))].at(-1)?.[0] ?? null;
 
 async function withClone(body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `em6795_${generateId().toLowerCase()}`;
+  const name = scratchDbName('em6795'); // under the base: the merge train's role reaches only those (#8028)
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let failure: unknown;
@@ -251,7 +251,9 @@ describe('#6853 the plan readers (hand-made plans)', () => {
   });
 });
 
-describe('#6853 the update function pairs old and new rows without joining the transition tables', () => {
+// #8028: LOAD 'auto_explain' needs a superuser (it is not in $libdir/plugins); skips, visibly, under the merge train's
+// role (ROLE_SKIPS) and runs locally and in hosted CI.
+describe.skipIf(!caps.superuser)('#6853 the update function pairs old and new rows without joining the transition tables', () => {
   type Seen = { query: string; scans: number; ties: string[] };
   /**
    * The plans of the statements `fn` (null: the installed function, otherwise that SQL text installed first) runs for an
@@ -260,7 +262,7 @@ describe('#6853 the update function pairs old and new rows without joining the t
    * in the setting test above, which only needs the functions to run). Each statement:
    * its text, how many transition-table scans its plan has, and the nodes that tie one to another (see {@link pairings}).
    * `LOAD 'auto_explain'` needs the contrib module and a superuser (or the module in $libdir/plugins): CI's
-   * pgvector/pgvector:pg17 runs as `postgres`, and orca1's test role is a superuser. A plan that cannot be read fails the
+   * pgvector/pgvector:pg17 runs as `postgres`, a superuser; the merge train's role is not one, so the plan tests skip under it (ROLE_SKIPS). A plan that cannot be read fails the
    * test rather than being skipped.
    */
   async function updatePlans(fn: string | null): Promise<Seen[]> {

@@ -17,7 +17,7 @@ let orgId: string;
 let admin: { id: string };
 let appId: string;
 
-const userCtx = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const userCtx = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const search = (query: string, fields: string[] = ['name']) =>
   Q.globalSearch({}, { query, entityTypes: ['agentTask'], fields, limit: 200 }, userCtx(admin));
 const ids = (r: { hits: Array<{ id: string }> }) => r.hits.map((h) => h.id);

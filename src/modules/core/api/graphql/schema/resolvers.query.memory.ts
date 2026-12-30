@@ -1,4 +1,8 @@
-// memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
+// memoryQueries — extracted from resolvers.ts Query (split step 3).
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { asMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
+import { platformAdminOpensMemoryMetadata } from '../../../lib/auth/platformAdminMetadata.js';
+import { GraphQLError } from 'graphql';
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -13,13 +17,17 @@ import {
   pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
+  accessibleMemoryIdsAmong,
   shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
+  resolveMemoryIdOrNull,
+  readableMemoryIdOrNull,
   resolveNodeReadableMemoryRef,
   isMemoryReadableCached,
   MEMORY_INCLUDE,
 } from './resolvers.helpers.js';
+import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAccess.js';
@@ -79,6 +87,97 @@ const GRAPH_PAGE_MAX = 2000;
 export function clampGraphTake(limit?: number | null): number {
   if (limit == null) return GRAPH_PAGE_DEFAULT;
   return Math.min(GRAPH_PAGE_MAX, Math.max(0, limit));
+}
+
+const graphCursorRefusal = () => new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
+
+/**
+ * #471 / cor:api:120:05: the cursor window of one graph-view page, or null for an offset-only call (which is unchanged).
+ *
+ * `after` with ANY non-null `offset` (0 included) is refused before a single read; so is `after` with a limit of 0 or
+ * less (the built cursor lists refuse it too: a count-only page has nowhere to continue from). The cursor is the shared
+ * authenticated list cursor, bound to its list (`memoryNodes` or `memoryEdges`), its order and the memory's id, and a
+ * malformed, tampered or mismatched one gets the one refusal below, with no lookup of the row it names. The memory is
+ * resolved WITHOUT the read gate only to name that binding: a memory that is missing or unreadable binds to nothing a
+ * cursor could carry, so a bad cursor is refused the same for a readable, an unreadable and a missing memory and the
+ * refusal is no existence oracle. The read gate itself runs afterwards, on every page, and answers the empty page.
+ */
+async function graphCursorWindow(
+  ctx: Context,
+  list: 'memoryNodes' | 'memoryEdges',
+  memoryRef: string,
+  { limit, offset, after }: { limit?: number | null; offset?: number | null; after?: string | null },
+): Promise<{ window: ListWindow; memoryId: string | null } | null> {
+  if (after == null) return null;
+  if (offset != null || clampGraphTake(limit) < 1) throw graphCursorRefusal();
+  const memoryId = await resolveMemoryIdOrNull(ctx, memoryRef); // exactly the offset path's resolution, errors included
+  const window = listPageArgs({ first: clampGraphTake(limit), after }, `${list}:${memoryId ?? '-'}`, 'loc-asc-id-asc', GRAPH_PAGE_MAX);
+  return { window, memoryId };
+}
+
+/**
+ * The memories named by the live nodes at either end of a live edge of `memoryId`, by one grouped read in the database (not
+ * a row per node deduplicated here), so the cost follows the number of memories and not the number of edges.
+ */
+async function edgeEndMemoryIds(ctx: Context, memoryId: string): Promise<string[]> {
+  const live = { memoryId, deletedAt: null };
+  const [targets, sources] = await Promise.all([
+    ctx.db.node.groupBy({ by: ['memoryId'], where: { deletedAt: null, incomingEdges: { some: live } } }),
+    ctx.db.node.groupBy({ by: ['memoryId'], where: { deletedAt: null, outgoingEdges: { some: live } } }),
+  ]);
+  return [...new Set([...targets, ...sources].map((r) => r.memoryId))];
+}
+
+/** The shared read gate's set-limited question, asked in chunks: its ids go into `IN` lists, so an unbounded list is not sent at once. */
+const GATE_CHUNK = 500;
+async function accessibleMemoryIdsInChunks(ctx: Context, ids: readonly string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i += GATE_CHUNK) out.push(...await accessibleMemoryIdsAmong(ctx, ids.slice(i, i + GATE_CHUNK)));
+  return out;
+}
+
+/** An offset-only call's window: it still names where to continue, so a caller may switch to the cursor mid-walk. */
+const graphOffsetWindow = (list: 'memoryNodes' | 'memoryEdges', memoryId: string, take: number, offset: number): ListWindow =>
+  ({ take, offset, after: null, scope: `${list}:${memoryId}`, order: 'loc-asc-id-asc' });
+
+/** The `loc, id` boundary after a cursor's last row; `loc` is unique per memory, the id makes the order total. */
+const afterGraphRow = (w: ListWindow | undefined) =>
+  w?.after ? { OR: [{ loc: { gt: w.after.loc! } }, { loc: w.after.loc!, id: { gt: w.after.id } }] } : {};
+
+
+/**
+ * The gate of `memoryUsageSummary` and `memoryUsageSummaryPage` (#9341), judged in one place.
+ * 007-entity-id-or-urn: memoryRef may be ID, bare URN, or prefixed URN.
+ * Access control (#250, extended from usageEvents): the node-content gate (getAccessibleMemoryIds: principals + the spec-034
+ * class rules). Previously this resolver had no gate at all: any authenticated caller could read any tenant's per-node usage
+ * counts. #1316: a denied memory used to answer `[]` while a missing one threw MEMORY_NOT_FOUND, so the `[]` itself disclosed
+ * existence; both now throw the same error.
+ */
+async function usageSummaryMemoryId(ctx: Context, memoryRef: string): Promise<string> {
+  requireRole(ctx, 'READER');
+  return (await resolveNodeReadableMemoryRef(ctx, memoryRef)).id;
+}
+
+/**
+ * One row per node and event type of a memory, as a SQL fragment both fields read, so they cannot count differently.
+ * #796: scoped on the `memoryId` COLUMN (FK-precise, and it survives node deletion: counts can only go up relative to the
+ * older relation join). `node_loc IS NOT NULL` guards `UsageSummaryEntry.nodeLoc` (String!). #5607: reads older than 90 days
+ * are folded into daily per-node counts and their raw rows deleted, so a node's `read` total is its raw reads plus its folded
+ * ones, in ONE statement, so a fold that commits meanwhile is counted once, on one side (blind seat on PR #5951).
+ */
+function usageSummaryRows(memoryId: string) {
+  return Prisma.sql`
+    SELECT u.node_loc, u.type, sum(u.n)::bigint AS n FROM (
+      SELECT e.node_loc, e.type, count(*)::bigint AS n FROM usage_events e
+      WHERE e.memory_id = ${memoryId} AND e.node_loc IS NOT NULL
+      GROUP BY e.node_loc, e.type
+      UNION ALL
+      SELECT d.node_loc, 'read', sum(d.reads)::bigint FROM usage_node_read_days d
+      WHERE d.memory_id = ${memoryId} AND d.node_loc IS NOT NULL
+      GROUP BY d.node_loc
+    ) u
+    GROUP BY u.node_loc, u.type
+    HAVING sum(u.n) <> 0`;
 }
 
 export const memoryQueries = {
@@ -151,47 +250,28 @@ export const memoryQueries = {
     },
 
     memoryUsageSummary: async (_: unknown, { memoryRef }: { memoryRef: string }, ctx: Context) => {
-      requireRole(ctx, 'READER');
-      // 007-entity-id-or-urn: memoryRef may be ID, bare URN, or prefixed URN.
-      // Access control (#250, extended from usageEvents): the node-content
-      // gate (getAccessibleMemoryIds — principals + the spec-034 class rules).
-      // Previously this resolver had no gate at all — any authenticated caller
-      // could read any tenant's per-node usage counts. #1316: a denied memory
-      // used to answer `[]` while a missing one threw MEMORY_NOT_FOUND, so the
-      // `[]` itself disclosed existence; both now throw the same error.
-      const { id: resolvedMemoryId } = await resolveNodeReadableMemoryRef(ctx, memoryRef);
-
-      // #796: scope on the `memoryId` COLUMN. This was #253's UsageEvent→Node
-      // relation join, which kept the FK precision the older `nodeLoc: { in: locs }`
-      // scoping lacked (a node named `alpha` in another memory no longer inflates
-      // this memory's counts) but paid for it with silent data loss: `nodeId` is
-      // SetNull, so deleting a node erased its whole read/write history from the
-      // memory. The column is FK-precise AND survives node deletion, so counts
-      // can only go UP relative to the join — never down. Events written before
-      // the backfill whose node was already gone stay unattributable.
-      //
-      // `nodeLoc: { not: null }` still guards the schema: the result feeds
-      // UsageSummaryEntry.nodeLoc (String!), and an event can carry a memoryId
-      // with a null nodeLoc.
-      //
-      // #5607: reads older than 90 days are folded into daily per-node counts and their raw rows deleted, so a node's
-      // `read` total is its raw reads plus its folded ones, scoped by the same memory column (another memory's counts
-      // never reach this one; the gate above already ran). ONE statement, so both sides read one snapshot: a fold that
-      // commits meanwhile is counted once, on one side (blind seat on PR #5951).
+      const resolvedMemoryId = await usageSummaryMemoryId(ctx, memoryRef);
       const rows = await ctx.db.$queryRaw<Array<{ node_loc: string; type: string; n: bigint }>>`
-        SELECT u.node_loc, u.type, sum(u.n)::bigint AS n FROM (
-          SELECT e.node_loc, e.type, count(*)::bigint AS n FROM usage_events e
-          WHERE e.memory_id = ${resolvedMemoryId} AND e.node_loc IS NOT NULL
-          GROUP BY e.node_loc, e.type
-          UNION ALL
-          SELECT d.node_loc, 'read', sum(d.reads)::bigint FROM usage_node_read_days d
-          WHERE d.memory_id = ${resolvedMemoryId} AND d.node_loc IS NOT NULL
-          GROUP BY d.node_loc
-        ) u
-        GROUP BY u.node_loc, u.type
-        HAVING sum(u.n) <> 0
-        ORDER BY u.node_loc, u.type`;
+        WITH u AS (${usageSummaryRows(resolvedMemoryId)})
+        SELECT node_loc, type, n FROM u ORDER BY node_loc, type`;
       return rows.map((r) => ({ nodeLoc: r.node_loc, type: r.type, count: Number(r.n) }));
+    },
+
+    /**
+     * #9341 (#2213 S5, cor:api:120:04): `memoryUsageSummary` as a page. The same gate (`usageSummaryMemoryId`: a denied and a
+     * missing memory throw the same error) and the same rows in the same order (node loc, then event type: unique), with the
+     * real total: one row per node and event type. The count and the rows are one statement, so they share a snapshot.
+     */
+    memoryUsageSummaryPage: async (_: unknown, a: { memoryRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const resolvedMemoryId = await usageSummaryMemoryId(ctx, a.memoryRef);
+      const { take, skip } = pageArgs(a);
+      const rows = await ctx.db.$queryRaw<Array<{ total: number; node_loc: string | null; type: string | null; n: bigint | null }>>`
+        WITH u AS MATERIALIZED (${usageSummaryRows(resolvedMemoryId)})
+        SELECT c.total, p.node_loc, p.type, p.n FROM (SELECT count(*)::int AS total FROM u) c
+        LEFT JOIN LATERAL (SELECT node_loc, type, n FROM u ORDER BY node_loc, type LIMIT ${take} OFFSET ${skip}) p ON true
+        ORDER BY p.node_loc, p.type`;
+      const items = rows.flatMap((r) => (r.node_loc === null ? [] : [{ nodeLoc: r.node_loc, type: r.type!, count: Number(r.n) }]));
+      return pageEnvelope(items, rows[0]?.total ?? 0, skip);
     },
 
     memory: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
@@ -207,7 +287,9 @@ export const memoryQueries = {
           // the same null as a missing one.
           ({ id: resolvedId } = await resolveReadableMemoryRef(ctx.db, ref, async (id) => {
             const claimant = await ctx.db.memory.findUnique({ where: { id }, include: MEMORY_INCLUDE });
-            return !!claimant && !claimant.deletedAt && (await canReadMemoryRecord(ctx, claimant));
+            // #8700: a claimant a role-only admin opens as its metadata record counts, as by id below.
+            return !!claimant && !claimant.deletedAt
+              && ((await canReadMemoryRecord(ctx, claimant)) || (await platformAdminOpensMemoryMetadata(ctx, claimant)));
           }));
         } catch (e) {
           if (!(e instanceof MemoryNotFoundError)) throw e;
@@ -228,8 +310,12 @@ export const memoryQueries = {
       // URNs are guessable, so an error only on the existing branch is a
       // cross-tenant name oracle. Malformed refs and DB faults still propagate
       // normally; only the shared record gate's ordinary denial is concealed.
-      if (!(await canReadMemoryRecord(ctx, memory))) return null;
-      return memory;
+      if (await canReadMemoryRecord(ctx, memory)) return memory;
+      // #8700 (QAES = a, cor:acl:060:01): a platform admin by the stored role alone opens a person's knowledge or group
+      // memory as its METADATA record, a marked copy every other field answers nothing on (`metadataOnlyRecord.ts`).
+      // Anyone else, and any other memory, gets the same null as a missing one.
+      if (await platformAdminOpensMemoryMetadata(ctx, memory)) return asMetadataOnlyRecord('Memory', memory);
+      return null;
     },
 
     // #473 — the uniform paginated memory list. Replaces myMemories (the
@@ -681,25 +767,27 @@ export const memoryQueries = {
     // the payload is a fraction of the full node fragment.
     memoryNodes: async (
       _: unknown,
-      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      { memoryRef, limit, offset, after }: { memoryRef: string; limit?: number | null; offset?: number | null; after?: string | null },
       ctx: Context,
     ) => {
       // #2990: graph view off (default). Before ANY read, so the cost is gone and readable, unreadable and missing
-      // memories answer the same page: the flag creates no existence oracle.
+      // memories answer the same page: the flag creates no existence oracle. A cursor is not looked at either (#471).
       if (graphViewDisabled()) return { nodes: [], total: 0 };
-      const resolvedId = await resolveReadableMemoryId(ctx, memoryRef);
+      const cursor = await graphCursorWindow(ctx, 'memoryNodes', memoryRef, { limit, offset, after });
+      const resolvedId = cursor ? (cursor.memoryId && await readableMemoryIdOrNull(ctx, cursor.memoryId)) : await resolveReadableMemoryId(ctx, memoryRef);
       if (!resolvedId) return { nodes: [], total: 0 };
 
       const take = clampGraphTake(limit);
-      const skip = Math.max(0, offset ?? 0);
+      const skip = cursor ? 0 : Math.max(0, offset ?? 0);
       const where = { memoryId: resolvedId, deletedAt: null };
       const [total, rows] = await Promise.all([
         ctx.db.node.count({ where }),
-        ctx.db.node.findMany({
-          where,
-          orderBy: { loc: 'asc' }, // loc is unique per memory → stable paging
+        // One row past the page says whether another page remains (cor:api:120:05 point 3); a count-only page reads none.
+        take === 0 ? Promise.resolve([]) : ctx.db.node.findMany({
+          where: { AND: [where, afterGraphRow(cursor?.window)] },
+          orderBy: [{ loc: 'asc' }, { id: 'asc' }], // loc is unique per memory; the id last makes the order total (120:05)
           skip,
-          take,
+          take: take + 1,
           // #513: seq / isRunnable / description are small scalars the portal's
           // tree + graph render (sibling order, action dot, tooltip). Kept in
           // the slim projection — the heavy body (content/abstract/data) stays out.
@@ -715,15 +803,17 @@ export const memoryQueries = {
           },
         }),
       ]);
+      const page = listPage(rows, cursor?.window ?? graphOffsetWindow('memoryNodes', resolvedId, take, skip), total, (r) => ({ id: r.id, loc: r.loc }));
       return {
         total,
+        nextCursor: page.nextCursor,
         // GraphNode is a distinct slim type (not Node), so it has no Node.tags
         // field resolver — deserialize the stored tags here. name/nodeType/tags
         // are NOT NULL columns (nodeType defaults to 'info'), so they're typed
         // non-null here to match GraphNode's String! / [String!]! — no null path.
         // seq/isRunnable/description are nullable columns → passed through as-is
         // (GraphQL Int / Boolean / String, all nullable).
-        nodes: rows.map(
+        nodes: page.items.map(
           (r: {
             id: string;
             loc: string;
@@ -801,16 +891,17 @@ export const memoryQueries = {
     // dropped client-side as a dangling endpoint.
     memoryEdges: async (
       _: unknown,
-      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      { memoryRef, limit, offset, after }: { memoryRef: string; limit?: number | null; offset?: number | null; after?: string | null },
       ctx: Context,
     ) => {
       // #2990: graph view off (default); see memoryNodes.
       if (graphViewDisabled()) return { edges: [], total: 0 };
-      const resolvedId = await resolveReadableMemoryId(ctx, memoryRef);
+      const cursor = await graphCursorWindow(ctx, 'memoryEdges', memoryRef, { limit, offset, after });
+      const resolvedId = cursor ? (cursor.memoryId && await readableMemoryIdOrNull(ctx, cursor.memoryId)) : await resolveReadableMemoryId(ctx, memoryRef);
       if (!resolvedId) return { edges: [], total: 0 };
 
       const take = clampGraphTake(limit);
-      const skip = Math.max(0, offset ?? 0);
+      const skip = cursor ? 0 : Math.max(0, offset ?? 0);
       // Only edges whose BOTH endpoints are live nodes. deleteNode soft-deletes
       // just the node row and leaves its edges live (only `hard` cascades), so
       // an edge to/from a soft-deleted node would otherwise dangle — memoryNodes
@@ -819,22 +910,42 @@ export const memoryQueries = {
       // the graph consistent and total accurate, without changing delete
       // semantics. (A cross-memory edge's target may still fall outside this
       // memory's node page — that legitimate dangling is dropped client-side.)
-      const where = {
-        memoryId: resolvedId,
-        deletedAt: null,
-        source: { deletedAt: null },
-        target: { deletedAt: null },
-      };
-      const [total, edges] = await Promise.all([
-        ctx.db.edge.count({ where }),
-        ctx.db.edge.findMany({
-          where,
-          orderBy: { loc: 'asc' }, // edge loc is unique per memory → stable paging
-          skip,
-          take,
-          select: { id: true, loc: true, name: true, sourceId: true, targetId: true, governedKind: true },
-        }),
-      ]);
-      return { total, edges };
+      // A row carries the raw ids of its source and its target, so a row is listed only when the caller may also read the
+      // memory of each end: the rule Edge.source and Edge.target apply (#781), asked of the shared read gate for the memories
+      // named here: the source is asked like the target.
+      // The memories at the ends are looked up once; only the caller's reach over them is read again below, so a memory
+      // that gains an edge end during the read is left out of every pass (fewer rows, never more).
+      const endMemories = await edgeEndMemoryIds(ctx, resolvedId);
+      const readEnds = async () => new Set([resolvedId, ...await accessibleMemoryIdsInChunks(ctx, endMemories.filter((id) => id !== resolvedId))]);
+      // The reach is read once before the count and the page and once after them: if it moved in between (a revocation, or
+      // a grant), the page is cut again from the newer reach, so no row of a memory the caller has just lost is listed.
+      // A reach that keeps moving across three passes answers the empty page, the answer for a memory that cannot be read.
+      let reach = await readEnds();
+      let total = 0;
+      let edges: Array<{ id: string; loc: string; name: string | null; sourceId: string; targetId: string; governedKind: unknown }> = [];
+      for (let pass = 0; ; pass++) {
+        const where = {
+          memoryId: resolvedId,
+          deletedAt: null,
+          source: { deletedAt: null, memoryId: { in: [...reach] } },
+          target: { deletedAt: null, memoryId: { in: [...reach] } },
+        };
+        [total, edges] = await Promise.all([
+          ctx.db.edge.count({ where }),
+          take === 0 ? Promise.resolve([]) : ctx.db.edge.findMany({
+            where: { AND: [where, afterGraphRow(cursor?.window)] },
+            orderBy: [{ loc: 'asc' }, { id: 'asc' }], // edge loc is unique per memory; the id last makes the order total (120:05)
+            skip,
+            take: take + 1, // one past the page: whether another remains
+            select: { id: true, loc: true, name: true, sourceId: true, targetId: true, governedKind: true },
+          }),
+        ]);
+        const now = await readEnds();
+        if (now.size === reach.size && [...now].every((id) => reach.has(id))) break;
+        if (pass >= 2) return { edges: [], total: 0, nextCursor: null };
+        reach = now;
+      }
+      const page = listPage(edges, cursor?.window ?? graphOffsetWindow('memoryEdges', resolvedId, take, skip), total, (r) => ({ id: r.id, loc: r.loc }));
+      return { total, edges: page.items, nextCursor: page.nextCursor };
     },
 };

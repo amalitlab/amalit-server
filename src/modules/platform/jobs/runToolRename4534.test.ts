@@ -6,7 +6,7 @@
  * that lists neither name. The deny cases come first in each block. The script node (cor:agt:010:04) is the run path:
  * it names its tool in stored content, has no model, and is admitted by the same gate as a model's call.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLink } from '@hadron-memory/access-control';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbRunConsentPrincipal } from '../../../shared/test/helpers.js';
@@ -229,6 +229,52 @@ describe('#4534 a stored script node under either name, against stored policies 
     const run = await mint();
     expect(await executeAppRun(db, run.id, deps().d)).toBe('failed');
     expect((await failureOf(run.id)) as { code?: string; message?: string }).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining('hadron_teleport') });
+  });
+
+  describe('#8160 F4: the grant tools exist only while signing is on, and the error names what the author wrote', () => {
+    const GRANT = 'hadron_create_grant'; // rename:keep
+    const GRANT_NOW = 'amalit_create_grant';
+    afterEach(() => vi.unstubAllEnvs());
+    const messageOf = async (id: string) => ((await failureOf(id)) as { code?: string; message?: string });
+
+    it('signing off, a tools node declaring the former name: the error names it, then the current name', async () => {
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
+      await makeNode('flow:s', { content: 'Ask.', data: { tools: [GRANT] } as never });
+      const run = await mint();
+      const { d, llmTools } = deps({ noConfig: false });
+      expect(await executeAppRun(db, run.id, d)).toBe('failed');
+      expect(await messageOf(run.id)).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringMatching(new RegExp(`^Unknown tool\\(s\\) on ".*": ${GRANT} \\(${GRANT_NOW}\\)\\.$`)) });
+      expect(llmTools).not.toHaveBeenCalled();
+    });
+
+    it('signing off, a tools node declaring the current name: the error names the current name once, as written', async () => {
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
+      await makeNode('flow:s', { content: 'Ask.', data: { tools: [GRANT_NOW] } as never });
+      const run = await mint();
+      expect(await executeAppRun(db, run.id, deps({ noConfig: false }).d)).toBe('failed');
+      expect((await messageOf(run.id)).message).toMatch(new RegExp(`": ${GRANT_NOW}\\.$`));
+    });
+
+    it('signing off, a script node declaring the former name: the same error', async () => {
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
+      await makeNode('flow:s', script(GRANT));
+      const run = await mint();
+      expect(await executeAppRun(db, run.id, deps().d)).toBe('failed');
+      expect((await messageOf(run.id)).message).toMatch(new RegExp(`": ${GRANT} \\(${GRANT_NOW}\\)\\.$`));
+    });
+
+    it('signing on, either name loads the one current tool', async () => {
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+      for (const declared of [[GRANT], [GRANT_NOW], [GRANT, GRANT_NOW]]) {
+        await db.node.deleteMany({ where: { memoryId } });
+        await makeNode('flow:s', { content: 'Ask.', data: { tools: declared } as never });
+        const run = await mint();
+        const { d, llmTools } = deps({ noConfig: false });
+        await executeAppRun(db, run.id, d);
+        expect(llmTools, declared.join('+')).toHaveBeenCalledTimes(1);
+        expect((llmTools.mock.calls[0] as unknown[])[3]).toEqual([GRANT_NOW]);
+      }
+    });
   });
 
   it('a tools node that declares a former name, or both names, gets the current tool once', async () => {

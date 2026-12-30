@@ -10,7 +10,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-gv' });
 
 const memoryNodes = (args: any, c: Context = admin()) => (resolvers.Query as any).memoryNodes(null, args, c);

@@ -17,7 +17,7 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 let admin: { id: string }; let writer: { id: string }; let decider: { id: string }; let stranger: { id: string };
 let outsider: { id: string }; let gone: { id: string }; let memory: { id: string }; let logId: string;
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const outcome = async (p: Promise<unknown>) => {
@@ -137,7 +137,7 @@ describe('#5887 questions(assigneeRef:) read side', () => {
 
 describe('#5887 MCP twin passes the ref through', () => {
   it('amalit_ask_question and amalit_amend_question accept an hrn:user: URN and refuse a bare handle', async () => {
-    const mcp = createTestableMcpServer({ userId: writer.id, roles: [] as never, clientId: `user:${writer.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: writer.id, roles: [] as never, clientId: `user:${writer.id}` });
     const args = { logRef: logId, yesno: true, recommendation: { key: 'yes', reason: 'r' } };
     await mcp.callToolText('amalit_ask_question', { ...args, title: 'Via MCP?', assignee: urn('ar-decider') });
     const viaMcp = await db.node.findMany({ where: { memoryId: memory.id, loc: { startsWith: 'questions:' } } });

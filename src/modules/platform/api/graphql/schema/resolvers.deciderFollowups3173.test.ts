@@ -10,7 +10,7 @@ const M = resolvers.Mutation as any;
 const refusal = { extensions: { code: 'QUESTION_DECIDER_NOT_ELIGIBLE' } };
 const input = { title: 'Proceed?', yesno: true, recommendation: { key: 'yes', reason: 'ready' } };
 let admin: string, candidate: string, orgId: string, memoryId: string;
-const ctx = (client = db): Context => ({ db: client, userId: admin, roles: ['ADMIN'] });
+const ctx = (client = db): Context => ({ workerCredential: null, db: client, userId: admin, roles: ['ADMIN'] });
 const membership = () => ({ organizationId_userId: { organizationId: orgId, userId: candidate } });
 const role = (next: 'READER' | 'CONTRIBUTOR') => db.orgMember.update({ where: membership(), data: { role: next } });
 const createLog = (defaultDeciders = [admin], eligibleDeciders: string[] = []) =>
@@ -89,8 +89,8 @@ describe('#3173 question-log eligibility follow-ups', () => {
           return (fn: (tx: any) => Promise<unknown>, options: any) => target.$transaction(async tx => {
             injected++;
             await tx.orgMember.update({ where: membership(), data: { role: 'READER' } });
-            expect(await canWriteToMemory(tx as unknown as Context['db'], { userId: candidate, roles: [] }, memoryId)).toBe(false);
-            expect(await canWriteToMemory(db, { userId: candidate, roles: [] }, memoryId)).toBe(true);
+            expect(await canWriteToMemory(tx as unknown as Context['db'], { workerCredential: null, userId: candidate, roles: [] }, memoryId)).toBe(false);
+            expect(await canWriteToMemory(db, { workerCredential: null, userId: candidate, roles: [] }, memoryId)).toBe(true);
             return fn(tx);
           }, options);
         },
@@ -107,7 +107,7 @@ describe('#3173 question-log eligibility follow-ups', () => {
       expect(await snapshot()).toEqual(before);
       expect((await db.orgMember.findUniqueOrThrow({ where: membership() })).role).toBe('CONTRIBUTOR');
       // The refusal rolled back the synthetic demotion; the same operation can now succeed normally.
-      expect(await canWriteToMemory(db, { userId: candidate, roles: [] }, memoryId)).toBe(true);
+      expect(await canWriteToMemory(db, { workerCredential: null, userId: candidate, roles: [] }, memoryId)).toBe(true);
       const accepted = await act(ctx());
       expect(door === 'ask' ? accepted.shown.deciders : accepted.data.defaultDeciders).toEqual([candidate]);
     });

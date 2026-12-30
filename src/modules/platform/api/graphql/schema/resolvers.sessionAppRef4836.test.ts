@@ -51,7 +51,7 @@ import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js'
 const M = resolvers.Mutation as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 const startSession = (c: Context, input: Record<string, unknown>) =>

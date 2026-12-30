@@ -17,7 +17,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { dropTestActions, ensureTestAction, seedWorld, TEST_ACTION, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { dropTestActions, ensureTestAction, seedWorld, TEST_ACTION, type World } from '../../../test/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';

@@ -17,8 +17,8 @@ let ann: string;
 let memoryId: string;
 let configId: string;
 let v: string;
-const NODE = 'hrn:node:vtm-org:mem:doc';
-const V_URN = 'hrn:node:vtm-org:mem:validate-v';
+const NODE = 'ama:node:vtm-org:mem:doc';
+const V_URN = 'ama:node:vtm-org:mem:validate-v';
 
 const as = (userId: string, extra: Partial<AuthContext> = {}) => createTestableMcpServer(
   { roles: ['READER'], organizationId: orgId, userId, clientId: `user:${userId}`, ...extra } as AuthContext,
@@ -55,7 +55,7 @@ describe('#3659 k. the read line, the same on both tools', () => {
 
   it('no rule, a broken rule, and a reader who is not a writer', async () => {
     await db.node.create({ data: { id: generateId(), memoryId, loc: 'plain', name: 'P', content: 'x' } });
-    expect(await both(as(leo), 'hrn:node:vtm-org:mem:plain')).toEqual(onBoth('Validation tasks: none configured'));
+    expect(await both(as(leo), 'ama:node:vtm-org:mem:plain')).toEqual(onBoth('Validation tasks: none configured'));
     expect(await both(as(ann))).toEqual(onBoth('Validation tasks: unavailable'));
     await db.node.update({ where: { id: v }, data: { isRunnable: false } });
     expect(await both(as(leo))).toEqual(onBoth('Validation tasks: broken'));
@@ -95,8 +95,8 @@ describe('#3659 k. the read line, the same on both tools', () => {
       { roles: [], appId: app.id, appKeyId: appKey.id, sessionId: session.id, clientId: `app:${app.id}` } as unknown as AuthContext,
       { sessionId: `vt-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
     );
-    expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'hrn:node:vtm-org:scratch:doc' })))
-      .toBe('Validation tasks: hrn:node:vtm-org:pub:pub-validate @ revision 1');
+    expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'ama:node:vtm-org:scratch:doc' })))
+      .toBe('Validation tasks: ama:node:vtm-org:pub:pub-validate @ revision 1');
   });
 
   it('an inherited read prints no line, for a caller who could read the base too', async () => {
@@ -110,16 +110,16 @@ describe('#3659 k. the read line, the same on both tools', () => {
     const admin = (await db.user.create({ data: { handle: 'vtm-admin', roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
     const server = createTestableMcpServer({ userId: admin, roles: ['READER'], clientId: `user:${admin}` } as AuthContext);
-    const ref = 'hrn:node:vtm-org:child-system:guide-node';
+    const ref = 'ama:node:vtm-org:child-system:guide-node';
     const text = await server.callToolText('amalit_get_node', { urn: ref });
     expect(text).toContain('Inherited from:');
     expect(lineOf(text)).toBeNull();
     expect(lineOf(await server.callToolText('amalit_get_nodes', { refs: [ref] }))).toBeNull();
     // Control: the same node read directly does get a line.
-    expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'hrn:node:vtm-org:base-system:guide-node' }))).not.toBeNull();
+    expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'ama:node:vtm-org:base-system:guide-node' }))).not.toBeNull();
     // BLIND 6704825426: one batch naming the node directly AND inherited returns one copy (the first);
     // the line follows that copy, never the other one's.
-    const direct = 'hrn:node:vtm-org:base-system:guide-node';
+    const direct = 'ama:node:vtm-org:base-system:guide-node';
     const inheritedFirst = await server.callToolText('amalit_get_nodes', { refs: [ref, direct] });
     expect(inheritedFirst.match(/^Inherited from:/gm)?.length).toBe(1);
     expect(lineOf(inheritedFirst)).toBeNull();

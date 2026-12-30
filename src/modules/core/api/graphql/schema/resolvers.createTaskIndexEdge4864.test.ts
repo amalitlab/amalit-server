@@ -35,9 +35,9 @@ let otherMem: { id: string; urn: string };
 let agent: { id: string; urn: string };
 let indexId: string;
 
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: [], clientId: `user:${u.id}` });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [], clientId: `user:${u.id}` });
 const mcp = (u: { id: string }, tool: string, params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText(tool, params);
+  createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText(tool, params);
 const nodeUrn = (mem: { urn: string }, loc: string) => `hrn:node:${mem.urn}:${loc}`;
 const INDEX = () => ({ agent: agent.id, trigger: 'when asked to deploy' });
 

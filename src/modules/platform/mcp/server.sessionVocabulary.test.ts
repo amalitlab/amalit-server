@@ -36,7 +36,7 @@ import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 /** Descriptions are static, so the weakest possible auth context will do. */
-const anyAuth: AuthContext = { roles: [], clientId: 'anonymous' };
+const anyAuth: AuthContext = { workerCredential: null, roles: [], clientId: 'anonymous' };
 const srv = () => createTestableMcpServer(anyAuth);
 
 /**

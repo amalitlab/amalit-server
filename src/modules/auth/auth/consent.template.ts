@@ -25,7 +25,7 @@
  *     variant replaces that line).
  */
 
-import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
+import { HADRON_HEADER_STYLE } from './hadron-header.template.js';
 export const CONSENT_TEMPLATE = `<!doctype html>
 <html lang="en">
 <head>
@@ -103,6 +103,11 @@ export const CONSENT_TEMPLATE = `<!doctype html>
       font-size: 0.9em;
       margin: -0.5rem 0 1rem;
     }
+    /* #8250 — the "I'm on another computer" choice above the decision: a checkbox and its helper text. */
+    .another-computer { margin: 1rem 0 0; }
+    .another-computer label { display: flex; gap: 0.5rem; align-items: center; font-weight: 500; min-height: 24px; }
+    .another-computer input { width: 1.1rem; height: 1.1rem; margin: 0; }
+    .another-computer .helper { color: var(--text); font-size: 0.9em; margin: 0.25rem 0 0 1.6rem; }
     .warn-sub {
       color: var(--text);
       font-size: 0.9em;
@@ -150,10 +155,10 @@ ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
-    ${HADRON_HEADER}
+    {{brandHeader}}
     <h1>Authorize {{clientName}}</h1>
     <p id="signed-in-as">Signed in as <strong>{{account}}</strong> <span class="switch-line">Not you? <button type="submit" form="switch-account" class="switch">Switch account</button></span></p>
-    <p>The application <strong>{{clientName}}</strong> is requesting access to your Amalit account.</p>
+    <p>The application <strong>{{clientName}}</strong> is requesting access to your {{brandName}} account.</p>
     <p>Returns to: <code>{{redirectAnchor}}</code></p>
     <ul>
       <li>Scope: <code>{{scope}}</code></li>
@@ -162,7 +167,8 @@ ${HADRON_HEADER_STYLE}
     <p>If you approve, the application will be issued an authorization code that it can exchange for an access token to act on your behalf.</p>
     <p class="warn"><strong>{{grantHeading}}</strong> {{grantBody}}</p>
     <p class="warn-sub">{{grantSub}}</p>
-    <form method="post" action="/oauth/authorize" autocomplete="off">
+    {{anotherComputerOption}}
+    <form method="post" action="/oauth/authorize" autocomplete="off" id="consent-decision">
       <input type="hidden" name="_csrf"                 value="{{csrfToken}}">
       <input type="hidden" name="grant_proof"           value="{{grantProof}}">
       <input type="hidden" name="client_id"             value="{{clientId}}">

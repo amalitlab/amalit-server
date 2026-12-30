@@ -18,6 +18,8 @@ export function keptMemoryChangeFillers(): () => void {
   const heldBack = coreNeeds.use('memoryEncryptionHeldBack');
   const before = coreNeeds.use('beforeMemoryVisibilityChange');
   const changed = coreNeeds.use('memoryVisibilityChanged');
+  const softDeleted = coreNeeds.use('afterMemorySoftDeleted');
+  const channels = coreNeeds.use('channelsOfMemory');
   const acts = coreNeeds.use('appRowActs');
   const actsProvider = coreNeeds.providers().appRowActs[0]!;
   const gitFields = coreNeeds.use('memoryGitFields');
@@ -38,5 +40,7 @@ export function keptMemoryChangeFillers(): () => void {
     coreNeeds.provide('memoryEncryptionHeldBack', 'platform', heldBack);
     coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', before);
     coreNeeds.provide('memoryVisibilityChanged', 'platform', changed);
+    coreNeeds.provide('afterMemorySoftDeleted', 'platform', softDeleted);
+    coreNeeds.provide('channelsOfMemory', 'platform', channels);
   };
 }

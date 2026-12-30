@@ -30,7 +30,7 @@ const M = resolvers.Mutation as any;
 const DAY = '2026-10-09';
 const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm}:00Z`);
 const iso = (hhmm: string): string => at(hhmm).toISOString();
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const server = new ApolloServer<Context>({ typeDefs, resolvers: { ...resolvers, Query: settledTeamEventQueries(resolvers.Query, db) } });
 
 let app: { id: string };

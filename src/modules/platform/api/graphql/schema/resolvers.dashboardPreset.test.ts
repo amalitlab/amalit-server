@@ -23,7 +23,7 @@ const M = resolvers.Mutation as any;
 
 let user: { id: string };
 let other: { id: string };
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 /** Create a preset for `user`, defaults filled in. */
 const create = (over: Record<string, unknown> = {}, as = () => ctx(user.id)) =>

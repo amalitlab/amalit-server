@@ -24,7 +24,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
 let org: any, admin: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -36,7 +36,7 @@ beforeEach(async () => {
 type Create = (args: { name: string; slug?: string | null }) => Promise<{ id: string }>;
 const doors: [string, Create, (id: string) => Promise<string>, string][] = [
   ['createMemory', (a) => M.createMemory({}, { orgRef: org.id, ...a }, ctx(admin.id)),
-    async (id) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn, 'CONFLICT'],
+    async (id) => (await db.memory.findUniqueOrThrow({ where: { id } })).urn, 'MEMORY_NAME_UNAVAILABLE'], // hadron-internal#71
   ['createAgent', (a) => M.createAgent({}, { orgRef: org.id, ...a }, ctx(admin.id)),
     async (id) => (await db.agent.findUniqueOrThrow({ where: { id } })).urn, 'AGENT_URN_TAKEN'],
 ];

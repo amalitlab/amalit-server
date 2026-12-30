@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 const M = resolvers.Mutation as any, Q = settledTeamEventQueries(resolvers.Query, db) as any;
 let userId: string, outsiderId: string, appId: string, foreignAppId: string;
-const ctx = (id = userId): Context => ({ db, userId: id, roles: ['READER'] });
+const ctx = (id = userId): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
 const record = (args: Record<string, unknown> = {}, c = ctx()) => M.recordAppAction({}, { appRef: appId, code: 'app.team.design.approved', ...args }, c);
 beforeEach(async () => {
   await cleanDb(db);
@@ -176,7 +176,7 @@ describe('register and App-wide access', () => {
   it('an App participant and own key see actions regardless of task, another key never does', async () => {
     await db.appMember.create({ data: { appId, userId: outsiderId, role: 'member' } });
     const key = await db.appKey.create({ data: { id: generateId(), appId, keyHash: generateId(), keyPreview: 'test' } });
-    const keyCtx = { db, appId, appKeyId: key.id, roles: [] } as Context;
+    const keyCtx = { workerCredential: null, db, appId, appKeyId: key.id, roles: [] } as Context;
     const task = await M.createAgentTask({}, { input: { appRef: appId, title: 'Action task' } }, ctx());
     const a = await record(), b = await record({ taskRef: task.id });
     for (const c of [ctx(outsiderId), keyCtx]) {

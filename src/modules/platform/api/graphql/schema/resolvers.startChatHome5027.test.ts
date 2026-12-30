@@ -113,7 +113,7 @@ describe('#5027 (a) a chat started with memoryRef lives in the named memory', ()
       const chat = await listed(ann, started.chatId);
       expect(chat, 'the chat is listed for its starter').toBeDefined();
       expect({ homeMemoryClass: chat.homeMemoryClass, homeMemoryUrn: chat.homeMemoryUrn, scope: chat.scope })
-        .toEqual({ homeMemoryClass: host.klass, homeMemoryUrn: `hrn:mem:${memory.urn}`, scope: host.label });
+        .toEqual({ homeMemoryClass: host.klass, homeMemoryUrn: `ama:mem:${memory.urn}`, scope: host.label });
     });
   }
 
@@ -398,7 +398,7 @@ describe('#5027 (g) an encrypted personal home', () => {
   it('works with a cached key, and answers MEMORY_ENCRYPTED_NO_KEY without one, writing nothing', async () => {
     const personal = await appUserMemory('personal');
     await db.memory.update({ where: { id: personal }, data: { isEncrypted: true } });
-    sessionKeyCache.set(generateId(), personal, generateDataKey());
+    sessionKeyCache.set(generateId(), personal, generateDataKey(), { memoryClass: 'private' });
     const started = await start(as(ann), { memoryRef: personal });
     expect((await chatNodeByLocOrThrow(db, started.chatId)).memoryId).toBe(personal);
     sessionKeyCache.clear();
@@ -737,5 +737,23 @@ describe('#5027 x #5394: the home is a memory of the identified App', () => {
       expect(err.extensions?.code).toBe('CHAT_APP_NOT_IDENTIFIED');
     }
     expect(await footprint(), 'nothing written').toEqual(before);
+  });
+});
+
+describe('hadron-internal#272: a start never picks a knowledge holding as the caller\'s home', () => {
+  it('with only an App-bound knowledge holding of the caller, the start provisions a personal home and leaves the knowledge row alone', async () => {
+    const k = await db.memory.create({ data: { id: generateId(), class: 'knowledge', visibility: 'ORGANIZATION', name: 'AppKnow', urn: `${orgUrn}:appknow`, organizationId: orgId, appId, userMemoryOfAgentId: agentId, createdBy: ann } });
+    const started = await start(as(ann));
+    const root = await chatNodeByLocOrThrow(db, started.chatId);
+    expect(root.memoryId).not.toBe(k.id);
+    const home = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
+    expect({ class: home.class, userId: home.userId, appId: home.appId }).toEqual({ class: 'personal', userId: ann, appId });
+    expect(await db.node.count({ where: { memoryId: k.id } })).toBe(0);
+  });
+
+  it('CONTROL: the caller\'s personal home is still reused', async () => {
+    const first = await start(as(ann));
+    const second = await start(as(ann));
+    expect((await chatNodeByLocOrThrow(db, second.chatId)).memoryId).toBe((await chatNodeByLocOrThrow(db, first.chatId)).memoryId);
   });
 });

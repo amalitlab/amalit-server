@@ -55,13 +55,13 @@ export function registerNodeDataTools(
         governedCanReplay: () => true,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       };
 
       try {

@@ -25,7 +25,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { urn: 'phrase2421.example', name: 'phrase' } });
   const user = await db.user.create({ data: { handle: 'reader2421', roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'READER' } });
-  ctx = { db, userId: user.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
   async function agent(slug: string, extendsAgentId?: string) {
     const memory = await db.memory.create({ data: { urn: `phrase2421.example:${slug}`, name: slug, class: 'system', organizationId: org.id } });
     const a = await db.agent.create({ data: { urn: `phrase2421.example:${slug}`, name: slug, visibility: 'ORGANIZATION', organizationId: org.id, systemMemoryId: memory.id, extendsAgentId } });
@@ -92,8 +92,11 @@ it('keeps unfiltered GraphQL and MCP lists byte-identical when phrase is absent'
   const locs = taskPhrases2421.map(row=>row.loc).sort();
   expect(before.map((entry:any)=>[entry.node.loc,entry.trigger])).toEqual(locs.map(loc=>[loc,null]));
   const srv = createTestableMcpServer({ ...ctx, clientId: `user:${ctx.userId}` });
-  expect(await srv.callToolText('amalit_agent_tasks', { agentRef: child.id, limit: 1 })).toBe(await srv.callToolText('amalit_agent_tasks', { agentRef: child.id }));
-  const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — hrn:node:phrase2421.example:child:${loc}`)].join('\n');
+  // #9340: without a phrase MCP's `limit` is the page size (it was ignored before): one row and the cut line, while a list that fits is unchanged.
+  const paged = await srv.callToolText('amalit_agent_tasks', { agentRef: child.id, limit: 1 });
+  expect(paged).toContain('10 task(s) for Agent');
+  expect(paged).toContain('[cut] Showing entries 1-1 of 10 (limit 1); send offset: 1 for the next page.');
+  const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — ama:node:phrase2421.example:child:${loc}`)].join('\n');
   expect(await srv.callToolText('amalit_agent_tasks',{agentRef:child.id})).toBe(legacyText);
 });
 it('keeps the missing-system-memory refusal rather than an empty ranked list', async () => {

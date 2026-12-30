@@ -24,7 +24,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = resolvers as any;
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
   try { await p; return 'NO_ERROR'; } catch (e) {
@@ -73,6 +73,7 @@ beforeEach(async () => {
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: appOwnerMember.id, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
   await db.appMember.create({ data: { appId: app.id, userId: appOwnerMember.id, role: 'owner' } });
   ada = await worker(app.id, 'Ada');
   marco = await worker(app.id, 'Marco');
@@ -185,7 +186,7 @@ describe('who may change it (#1726; Dan #7909, as recommended; claims narrowed b
   });
 
   it('a worker id with no person behind it proves nothing: a bare App key is refused', async () => {
-    const appKey: Context = { db, roles: [], appId: app.id };
+    const appKey: Context = { workerCredential: null, db, roles: [], appId: app.id };
     expect(await codeOf(asWorker(ada, () => set(appKey, dan.id, ada.id)))).not.toBe('NO_ERROR');
     expect(await reportsToOf(dan)).toBeNull();
   });

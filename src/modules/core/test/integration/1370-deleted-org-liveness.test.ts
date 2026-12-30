@@ -68,7 +68,7 @@ describe('#1370 — org liveness at the shared membership gates', () => {
     expect(await isOrgMemberOrAdmin(ctx(), dead.id)).toBe(false);
     expect(await getMemberOrgIds(db, admin.id)).not.toContain(dead.id);
     expect(await getOrgReadableMemoryIds(db, admin.id)).not.toContain(deadMem.id);
-    expect(await canReadMemory(db, { userId: admin.id, roles: [] }, deadMem.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, userId: admin.id, roles: [] }, deadMem.id)).toBe(false);
   });
 
   it('after a soft delete, the resolver door is closed: updateMemory on the dead org memory is refused', async () => {
@@ -86,7 +86,7 @@ describe('#1370 — org liveness at the shared membership gates', () => {
     expect(await isOrgMemberOrAdmin(ctx(), live.id)).toBe(true);
     expect(await getMemberOrgIds(db, admin.id)).toEqual([live.id]);
     expect(await getOrgReadableMemoryIds(db, admin.id)).toContain(liveMem.id);
-    expect(await canReadMemory(db, { userId: admin.id, roles: [] }, liveMem.id)).toBe(true);
+    expect(await canReadMemory(db, { workerCredential: null, userId: admin.id, roles: [] }, liveMem.id)).toBe(true);
     const updated = await resolvers.Mutation.updateMemory({}, { ref: liveMem.id, name: 'still-mine' } as never, ctx());
     expect(updated.name).toBe('still-mine');
   });

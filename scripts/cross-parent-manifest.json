@@ -15,6 +15,8 @@
     "AgentTaskMatchPreviewRefusal": "value",
     "AgentTaskSkippedCandidate": "value",
     "NodeVectorMeta": "value",
+    "MemoryRemoteImages": "value",
+    "ChatReadMark": "value",
     "NodeHit": "value",
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
@@ -35,6 +37,7 @@
     "ScopesPage": "envelope",
     "ScopeExplanation": "value",
     "ChannelsPage": "envelope",
+    "ChannelMemberConnection": "envelope",
     "RegisterEntriesPage": "envelope",
     "SpecDocument": "envelope",
     "SpecDocumentEntry": "value",
@@ -67,6 +70,8 @@
     "RecoveryNodesPage": "envelope",
     "RecoveryEdgesPage": "envelope",
     "CompiledBootPrompt": "value",
+    "CompiledPromptPartChanges": "value",
+    "CompiledPromptPartState": "value",
     "BootPromptServeOutcome": "value",
     "BootPromptSigningPreview": "envelope",
     "BootPromptSigningPreviewRow": "value",
@@ -188,6 +193,7 @@
     "HomeAssistantOp": "value",
     "EmailDraftInfo": "value",
     "CalendarInfo": "value",
+    "ExchangeFolder": "value",
     "CalendarEventTime": "value",
     "CalendarAttendee": "value",
     "CalendarPerson": "value",
@@ -288,9 +294,13 @@
     "TickerPage": "envelope",
     "NodePage": "envelope",
     "NodeRevisionPage": "envelope",
+    "NodeEdgeRemovalPage": "envelope",
     "SessionPage": "envelope",
     "UsageEventPage": "envelope",
     "ExchangeConnectionPage": "envelope",
+    "ExchangeFolderPage": "envelope",
+    "CalendarInfoPage": "envelope",
+    "McpServerToolPage": "envelope",
     "DashboardWidgetPresetPage": "envelope",
     "DashboardWidgetPage": "envelope",
     "AppKeyPage": "envelope",
@@ -331,6 +341,7 @@
     "TeamRosterTaskSummary": "value",
     "TeamRosterPerson": "value",
     "TeamRosterPersonTask": "value",
+    "TeamRosterTierCount": "value",
     "RegisterRoleCandidatePage": "envelope",
     "ActionRegisterIndexPage": "envelope",
     "ActionRegisterIndexEntry": "value",
@@ -341,6 +352,8 @@
     "TeamCompositionWorker": "value",
     "TeamWorkerLoad": "value",
     "TeamWorkerLoadTask": "value",
+    "TaskWeightInputValue": "value",
+    "WorkerOpenTaskLimit": "value",
     "TeamRoleCount": "value",
     "TeamRoleFamilyCount": "value",
     "TeamAvailability": "value",
@@ -615,6 +628,13 @@
       "resolver": "src/modules/billing/api/graphql/schema/resolvers.metering.ts::aiModelPrices",
       "target": "AiModelPrice"
     },
+    "AiServiceConfigPage.items": {
+      "class": "parent-implies-child",
+      "audience": "any member of the App (or the owner of a person's App, or a platform admin) through requireAiConfigPickerAccess, run once before the Agent is resolved; an Agent not installed in the App answers as no such Agent; each row is the masked picker view, params and apiKeyPreview nulled unless canManageResolvedConfig (#8375)",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.agent.ts::readGatedAiServiceConfigs",
+      "gate": "requireAiConfigPickerAccess",
+      "target": "AiServiceConfig"
+    },
     "AiServiceConfigsPage.items": {
       "class": "parent-implies-child",
       "audience": "owner admins of the filtered owner (requireAiConfigOwnerAdmin) or a platform admin; aiServiceConfig(ref) uses the same gate; carries hasApiKey/apiKeyPreview only",
@@ -626,6 +646,12 @@
       "target": "Agent",
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
+      "gate": "readableNestedAgent"
+    },
+    "App.mainAgent": {
+      "target": "Agent",
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.mainAgent",
       "gate": "readableNestedAgent"
     },
     "App.agentInstallation": {
@@ -713,6 +739,12 @@
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::selfJoin",
       "gate": "canReadApp"
+    },
+    "App.viewerManageSources": {
+      "target": "AccessGrant",
+      "class": "closed-projection",
+      "projection": "AccessGrant",
+      "why": "AccessGrant(source,role,via): only the viewer's own claims that managesAppBatch admits (appManageSourcesBatch names nothing it refuses); via is the viewer's own organization URN or null; no other member's grant, no key, no secret"
     },
     "AppAgent.agent": {
       "target": "Agent",
@@ -903,10 +935,40 @@
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.channel.ts::channelFieldResolvers",
       "gate": "loadReadableMemoryRecord"
     },
+    "ChannelMemberConnection.items": {
+      "class": "parent-implies-child",
+      "audience": "callers who passed the Channel read gate (resolveMembershipChannel) of the Channel the page lists, or, for myChannels, the caller's own rows in Channels whose host memory they can read and that are open; #8888",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channelMembers.ts::memberPage",
+      "target": "ChannelMember"
+    },
+    "ChannelMember.channel": {
+      "class": "parent-implies-child",
+      "audience": "callers who passed the read gate of this member row's own Channel: every door that hands out a ChannelMember runs resolveMembershipChannel on it (gateChannel / gateMember), or lists only Channels whose host memory the caller reads (myChannels); #8888",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channelMembers.ts::gateChannel",
+      "target": "Channel"
+    },
+    "ChannelMember.user": {
+      "class": "closed-projection",
+      "projection": "ChannelMemberUser",
+      "why": "ChannelMemberUser(handle, displayName) only: another tenant's person beyond handle and display name is never shown (#552, #8888 item 5)",
+      "target": "ChannelMemberUser"
+    },
+    "ChannelMember.worker": {
+      "class": "closed-projection",
+      "projection": "ChannelMemberWorker",
+      "why": "ChannelMemberWorker(id, name, displayName, runBy, agent), never the Worker type (no boot prompt, working memory or history counts); null for a Worker workerLicenceVisibility hides (plan 4.4, #8888)",
+      "target": "ChannelMemberWorker"
+    },
+    "ChannelMemberWorker.agent": {
+      "target": "Agent",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channelMembers.ts::channelMemberFieldResolvers",
+      "gate": "readableNestedAgent"
+    },
     "ChannelsPage.items": {
       "class": "parent-implies-child",
       "audience": "callers whose accessible memory ids include the channel's host memory; Query.channel (readableChannel) applies the same check",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channel.ts::readableMemoryWhere",
+      "resolver": "src/modules/platform/lib/listedChannels.ts::listedChannelsWhere",
       "target": "Channel"
     },
     "AgentTaskPage.items": {
@@ -914,6 +976,12 @@
       "audience": "callers who passed the App's task gate (participant or the App's live key via withReadableApp); Query.agentTasksPage reads through the same agentTaskListWhere as Query.agentTasks, and task reads are App-wide for that audience",
       "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
       "target": "AgentTask"
+    },
+    "ChatMessagePage.items": {
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.chat.ts::chatTranscriptHost",
+      "gate": "chatTranscriptHost",
+      "target": "ChatMessage"
     },
     "ChatPage.items": {
       "class": "self-gated",
@@ -972,11 +1040,23 @@
       "evidence": "private follow-up (hadron-internal#30); details withheld",
       "target": "CommentActorRef"
     },
+    "CommentRepliesPage.items": {
+      "target": "Comment",
+      "class": "parent-implies-child",
+      "audience": "Replies of a thread whose target node the caller may read (CommentThread.repliesPage re-asks resolveReadableNode); comments live in the target's memory.",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.comments.ts::commentFieldResolvers"
+    },
     "CommentThread.replies": {
       "target": "Comment",
       "class": "parent-implies-child",
       "audience": "Same as root: replies are comments of the same readable target node's memory.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.comments.ts::commentThreads"
+    },
+    "CommentThread.repliesPage": {
+      "target": "CommentRepliesPage",
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.comments.ts::commentFieldResolvers",
+      "gate": "resolveReadableNode"
     },
     "CommentThread.root": {
       "target": "Comment",
@@ -1029,6 +1109,64 @@
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.dashboard.ts::dashboardWidgetsPage",
       "target": "DashboardWidget"
     },
+    "SecretChangeRequestsPage.items": {
+      "class": "parent-implies-child",
+      "audience": "secretChangeRequestsPage: only the caller's own open requests (requester = the person acting as themselves); every other caller gets the empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.secretChanges.ts::secretChangeRequestsPage",
+      "target": "SecretChangeRequest"
+},
+    "HostLaunchConsentPage.items": {
+      "class": "parent-implies-child",
+      "audience": "myHostLaunchConsentsPage: only the caller's own permissions (holder = the person acting as themselves); every other caller gets the empty page",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostLaunchConsent.ts::myHostLaunchConsentsPage",
+      "target": "HostLaunchConsent"
+},
+    "AgentTeamHostPage.items": {
+      "class": "parent-implies-child",
+      "audience": "agentTeamHostsPage gated by withReadableApp, as agentTeamHosts: whoever reads the App's tasks; a host key reads only its own host",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.agentTeamHost.ts::agentTeamHostsPage",
+      "target": "AgentTeamHost",
+      "gate": "withReadableApp"
+},
+    "HostSweepRunPage.items": {
+      "class": "parent-implies-child",
+      "audience": "hostSweepRunsPage gated by withReadableApp, as hostSweepRuns: whoever reads the App's tasks; a host key reads only its own host",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostSweepRuns.ts::hostSweepRunsPage",
+      "target": "HostSweepRun",
+      "gate": "withReadableApp"
+},
+    "AgentTaskTreePage.items": {
+      "class": "parent-implies-child",
+      "audience": "agentTaskTreePage gated by withReadableTask, as agentTaskTree: the tasks below a root the caller may read, in that root's App",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::agentTaskTreePage",
+      "target": "AgentTask",
+      "gate": "withReadableTask"
+},
+    "ChatAiConfigChoicePage.items": {
+      "class": "parent-implies-child",
+      "audience": "chatAiConfigChoicesPage gated as chatAiConfigChoices: an App member, the owner of a person's App or a platform admin, acting as themselves",
+      "resolver": "src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.ts::chatAiConfigChoicesPage",
+      "target": "ChatAiConfigChoice"
+},
+    "AgentTickerSubscriptionPage.items": {
+      "class": "parent-implies-child",
+      "audience": "agentTickerSubscriptionsPage gated by resolveReadableAgentRef, as agentTickerSubscriptions",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.agentTickerSubscription.ts::agentTickerSubscriptionsPage",
+      "target": "AgentTickerSubscription",
+      "gate": "resolveReadableAgentRef"
+},
+    "QuestionLogPage.items": {
+      "class": "parent-implies-child",
+      "audience": "questionLogsPage gated as questionLogs: the logs of the memories the caller may read; an unreadable scope is the empty page",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.questions.ts::questionLogsPage",
+      "target": "QuestionLog"
+},
+    "PasskeyCredentialPage.items": {
+      "class": "parent-implies-child",
+      "audience": "myPasskeysPage: only the owner's own user credential; an App key, an impersonation and no user are refused before any passkey is read",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.passkeys.ts::myPasskeysPage",
+      "target": "PasskeyCredential"
+},
     "HostRegistrationPage.items": {
       "class": "parent-implies-child",
       "audience": "hostRegistrationsPage gated by withReadableApp, as hostRegistrations: App participants plus the App's own key",
@@ -1294,7 +1432,7 @@
     },
     "EffectiveAccess.grants": {
       "class": "parent-implies-child",
-      "audience": "EffectiveAccess is returned only by Query.effectiveAccess after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
+      "audience": "EffectiveAccess is returned only by Query.effectiveAccess and Query.effectiveAccesses (#8600: the same gates per resource, admitAudit) after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::effectiveAccess",
       "maskingTest": "src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts::a non-privileged caller gets FORBIDDEN, not an empty result",
       "target": "AccessGrant"
@@ -1705,11 +1843,29 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::nodeFields.memory",
       "gate": "loadReadableMemoryRecord"
     },
+    "NodeEdgesPage.items": {
+      "target": "Edge",
+      "class": "parent-implies-child",
+      "audience": "Only the edges Node.outgoingEdgesPage / incomingEdgesPage list, which are the edges of the already readable node that the old field lists; no authorization widening.",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::nodeEdgesPage"
+    },
     "Node.outgoingEdges": {
       "target": "Edge",
       "class": "parent-implies-child",
       "audience": "Edge reads follow the edge's memory through the accessible-memory gate; edges are preloaded only by node reads that apply that gate; endpoints re-gated by Edge.source/target. Agent did not enumerate every Node-returning path.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::batchReadEdges"
+    },
+    "Node.incomingEdgesPage": {
+      "target": "NodeEdgesPage",
+      "class": "parent-implies-child",
+      "audience": "The same edges as Node.outgoingEdges / incomingEdges, by the same predicate (edgeListWhere in resolvers.nodeBatchEdges.ts): a live edge whose own memory and far end's memory the reader may list. The page reads for itself and never from the edges the node was loaded with; endpoints re-gated by Edge.source/target. A concealed install, a branch-only node and an inherited node read without its child answer an empty page with total 0 (installConcealment.ts, branchNodeFields.ts, resolvers.inheritedNode.ts).",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::nodeEdgesPage"
+    },
+    "Node.outgoingEdgesPage": {
+      "target": "NodeEdgesPage",
+      "class": "parent-implies-child",
+      "audience": "The same edges as Node.outgoingEdges / incomingEdges, by the same predicate (edgeListWhere in resolvers.nodeBatchEdges.ts): a live edge whose own memory and far end's memory the reader may list. The page reads for itself and never from the edges the node was loaded with; endpoints re-gated by Edge.source/target. A concealed install, a branch-only node and an inherited node read without its child answer an empty page with total 0 (installConcealment.ts, branchNodeFields.ts, resolvers.inheritedNode.ts).",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts::nodeEdgesPage"
     },
     "Node.signingRequests": {
       "class": "parent-implies-child",
@@ -1818,6 +1974,12 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
       "target": "NodeRevision"
     },
+    "NodeEdgeRemovalPage.items": {
+      "class": "parent-implies-child",
+      "audience": "callers who can read the node's memory (nodeRevisionsScope); an entry recorded in an unreadable memory is dropped, and the deleted target's loc and the edge's loc are null where the target's memory is unreadable (maskEdgeRemovals)",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
+      "target": "NodeEdgeRemoval"
+    },
     "NodeRoleRule.sourceTemplate": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
@@ -1872,8 +2034,11 @@
       "target": "ExchangeConnection"
     },
     "Organization.members": {
-      "class": "open",
-      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "class": "parent-implies-child",
+      "audience": "a reader of the organization: every door hands the roster only with a row its own gate admitted (preloaded ORG_OWN_INCLUDE, or attached after the READER gate by attachOrganizationMembers, #8588); a closed organization lists none; an App key or userless caller gets []; the field reads no roster of its own; OrgMember.role re-gated (cor:acl:070:01)",
+      "spec": "cor:acl:110:02",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::Organization.members",
+      "gate": "isKeyOrUserlessCaller",
       "target": "OrgMember"
     },
     "Organization.memories": {
@@ -1893,6 +2058,24 @@
       "audience": "platform ADMIN/OWNER or live org members (resolveOrgScope); Query.organization admits exactly members or platform admins",
       "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::organizations",
       "target": "Organization"
+    },
+    "AccountUseByWorkerPage.rows": {
+      "class": "parent-implies-child",
+      "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #7987): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A row holds an account label its own session recorded, counts and token sums of the App's own usage events, and sanitized projections of the App's own worker and task: an event the App stamped from another App's session is reported with no worker and no account, so nothing another tenant owns is reachable",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
+      "target": "AccountUseRow"
+    },
+    "AccountUseRow.task": {
+      "class": "parent-implies-child",
+      "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #7987): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A sanitized projection (id, handle, title) of one of the App's own tasks, read with appId = the gated App: no AgentTask field resolver is reachable",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
+      "target": "AccountUseTask"
+    },
+    "AccountUseRow.worker": {
+      "class": "parent-implies-child",
+      "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #7987): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A sanitized projection (id, name) of one of the App's own workers, read with appId = the gated App: no Worker field resolver is reachable",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
+      "target": "AccountUseWorker"
     },
     "AccountUsageAccounts.accounts": {
       "class": "parent-implies-child",
@@ -2324,7 +2507,7 @@
     "TeamRole.roleAgent": {
       "class": "self-gated",
       "resolver": "src/modules/team/api/graphql/schema/resolvers.teamRole.ts::buildTeamRole",
-      "gate": "requireAgentAccess",
+      "gate": "agentRowReadable",
       "target": "Agent"
     },
     "TeamRolesPage.items": {
@@ -2549,12 +2732,13 @@
     "WorkerContinuity.handoffAuthor": {
       "class": "closed-projection",
       "projection": "WorkerContinuityAuthor",
-      "why": "userHandle (identity tier, cor:acl:070:01) and the writing session id only, never the Session or User; the session is looked up among this worker's own sessions; the parent continuity is masked unless maySeeWorkerInternals passes",
+      "why": "userHandle (identity tier, cor:acl:070:01) and the writing session id only, never the Session or User; the session is looked up among this worker's own sessions and its id goes only to a caller who may read that session (cor:acl:090:02); the parent continuity is masked unless maySeeWorkerInternals passes",
       "target": "WorkerContinuityAuthor"
     },
     "WorkerContinuity.previousSession": {
-      "class": "open",
-      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.worker.ts::continuity",
+      "gate": "canReadSession",
       "target": "WorkerContinuitySession"
     },
     "WorkerTerminal.host": {
@@ -2640,6 +2824,18 @@
       "audience": "Only signing requests of the already readable Node; no authorization widening.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.signing.ts::signingRequestsPage",
       "target": "SigningRequest"
+    },
+    "MySignIns.signIns": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mySignIns, to the signed-in person about their own account; each row describes one of their own provider sign-ins",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.signIns.ts::mySignIns",
+      "target": "MySignIn"
+    },
+    "ServerInfo.signInPages": {
+      "class": "parent-implies-child",
+      "audience": "any caller, as the rest of serverInfo: the fixed addresses of the pages this deployment serves, which grant nothing and name no user",
+      "resolver": "src/composition/api/graphql/schema/resolvers.serverInfo.ts::serverInfo",
+      "target": "SignInPages"
     }
   }
 }

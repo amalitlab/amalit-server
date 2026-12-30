@@ -78,6 +78,7 @@ async function seedContext(): Promise<{ ctx: RunToolContext; credentialName: str
       run,
       log: vi.fn(),
       principal: {
+        workerCredential: null,
         db,
         appId: app.id,
         organizationId: org.id,

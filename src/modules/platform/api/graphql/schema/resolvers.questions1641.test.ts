@@ -10,7 +10,7 @@ import { GraphQLError } from 'graphql';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { lockWaitersBehind, waitUntilWaitingBehind } from '../../../../../shared/test/lockWait.js';
+import { backendPid, lockWaitersBehind, waitUntilWaitingBehind } from '../../../../../shared/test/lockWait.js';
 import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
@@ -30,7 +30,7 @@ let platformAdmin: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (userId = admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra });
+const as = (userId = admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const D = (resolvers as unknown as { Question: Record<string, (v: any, a: unknown, ctx: Context) => any> }).Question;
@@ -244,8 +244,7 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question.log' } })).toBe(0);
   });
 
-  let holderPid = 0;
-  const waitForRootSeqWaiter = async (pid: number): Promise<void> => {
+  const waitForRootSeqWaiter = async (holderPid: number, pid: number): Promise<void> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       // #8117: an advisory wait behind the holder, directly or queued behind another waiter.
@@ -263,15 +262,15 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     // Hold the memory's root-sequence key: a root create asks for it AFTER its in-transaction gate, so the create passes the gate and then waits.
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const isLocked = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const isLocked = new Promise<number>((r) => { locked = r; });
     const holder = db.$transaction(async (tx) => {
-      holderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      const pid = await backendPid(tx);
       await lockRootSiblings(tx, memory.id);
-      locked();
+      locked(pid);
       await held;
     }, { timeout: 30_000 });
-    await isLocked;
+    const holderPid = await isLocked;
 
     const observed = observeTransactionBackend(db);
     const create = createLog({ defaultDeciders: [reader.id] }, reader.id, { db: observed.db });
@@ -287,7 +286,7 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     try {
       const pid = await observed.backendFor(create);
       // The create is past its gate and waiting for the root-sequence key the holder owns.
-      await waitForRootSeqWaiter(pid);
+      await waitForRootSeqWaiter(holderPid, pid);
       demotion = db.$transaction(async (tx) => {
         demotionPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
         await tx.appMember.update({ where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' } });
@@ -446,7 +445,7 @@ describe('askQuestion (§4, §5, §7; #4426)', () => {
     try {
       const results = await Promise.all([
         ...Array.from({ length: 4 }, () => ask(log.row.id)),
-        ...Array.from({ length: 4 }, () => M.askQuestion(null, { logRef: log.row.id, input: simple() }, { db: second as never, userId: writer.id, roles: [] })),
+        ...Array.from({ length: 4 }, () => M.askQuestion(null, { logRef: log.row.id, input: simple() }, { workerCredential: null, db: second as never, userId: writer.id, roles: [] })),
       ]);
       const locs = results.map((r) => r.row.loc).sort();
       expect(new Set(locs).size).toBe(8);
@@ -980,12 +979,14 @@ describe('#1715 — merge-aware identity: stored ids follow mergeUsers, and no r
     const d = await ask(log.row.id);
     const survivor = await fresh(8);
     await merge(holger.id, survivor.id);
-    const view = await Q.question(null, { ref: d.row.id }, as(survivor.id));
-    const shown = await D.identityMerges(view, {}, as(survivor.id));
+    // hadron-internal#199: a link goes to a caller who may see both ends' personal fields (here a platform admin).
+    const reader = as(platformAdmin.id, { roles: ['ADMIN'] });
+    const view = await Q.question(null, { ref: d.row.id }, reader);
+    const shown = await D.identityMerges(view, {}, reader);
     expect(shown).toEqual([expect.objectContaining({ fromUserId: holger.id, toUserId: survivor.id })]);
     expect(shown[0].to).toMatchObject({ id: survivor.id });
-    const logView = await Q.questionLog(null, { ref: log.row.id }, as(survivor.id));
-    expect(await L.identityMerges(logView, {}, as(survivor.id))).toEqual([expect.objectContaining({ fromUserId: holger.id, toUserId: survivor.id })]);
+    const logView = await Q.questionLog(null, { ref: log.row.id }, reader);
+    expect(await L.identityMerges(logView, {}, reader)).toEqual([expect.objectContaining({ fromUserId: holger.id, toUserId: survivor.id })]);
     // A question naming no merged account shows none.
     const other = await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'other', defaultDeciders: [admin.id] }, as());
     const untouched = await ask(other.row.id);

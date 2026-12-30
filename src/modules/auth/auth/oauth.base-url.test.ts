@@ -161,6 +161,15 @@ describe('getServerOrigin — BASE_URL precedence', () => {
     expect(() => buildOAuthRouter()).toThrow(/BASE_URL must be of the form/);
   });
 
+  it('getServerOrigin called before the mount, with a malformed BASE_URL, throws at the call, as the mount does (#8249)', async () => {
+    // Wanted: a caller that builds an absolute URL from a value the server would refuse to start with must not get a
+    // derived origin instead. The server's mount runs before any request, so a request never reaches this throw.
+    vi.stubEnv('BASE_URL', 'not-a-url');
+    const { getServerOrigin } = await import('./oauth.js');
+    const req = { protocol: 'http', get: () => '127.0.0.1:4000' } as unknown as Request;
+    expect(() => getServerOrigin(req)).toThrow(/BASE_URL must be of the form/);
+  });
+
   it('BASE_URL === "/" is treated as the Vite-sentinel for unset (test-mode collision avoidance)', async () => {
     // Vite/vitest derives BASE_URL from config.base (default `/`) and
     // writes it to process.env.BASE_URL globally during test runs.

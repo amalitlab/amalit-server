@@ -118,7 +118,7 @@ const userCtx = (userId: string, extra: Partial<Context> = {}): Context =>
   ({ db, userId, roles: [], ...extra }) as unknown as Context;
 
 const userAuth = (userId: string): AuthContext =>
-  ({ userId, roles: [], clientId: `user:${userId}` }) as AuthContext;
+  ({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` }) as AuthContext;
 
 /** Is `memoryId` in the caller's accessible set? */
 async function inAccessibleSet(ctx: Context, memoryId: string): Promise<boolean> {

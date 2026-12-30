@@ -23,7 +23,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getMemoryAccess, canReadMemory } from '../../../../core/mcp/access-control.js';
 import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
@@ -36,8 +36,8 @@ let orgApp: { id: string }; // the org's App
 let userApp: { id: string }; // otto's App
 
 const asUser = (userId: string): Context => ({ db, userId, roles: [] } as unknown as Context);
-const keyAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: `app:${appId}` } as AuthContext);
-const runAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: 'run:r1' } as AuthContext);
+const keyAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: `app:${appId}` } as AuthContext);
+const runAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: 'run:r1' } as AuthContext);
 const keyCtx = (appId: string, auth: AuthContext = keyAuth(appId)): Context => ({ db, ...auth } as unknown as Context);
 /** #5321: a pure key of `appId` holding the `grant:read` scope (what a `memory.read` grant needs to reach a key). */
 async function scopedKey(appId: string): Promise<AuthContext> {

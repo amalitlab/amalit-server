@@ -46,7 +46,7 @@ beforeEach(async () => {
   userId = user.id;
   await db.orgMember.create({ data: { userId: user.id, organizationId: org.id, role: 'ADMIN' } });
   memoryId = (await db.memory.create({ data: { id: generateId(), urn: memoryUrn, name: 'knowledge', class: 'knowledge', organizationId: org.id } })).id;
-  mcp = createTestableMcpServer({ userId: user.id, roles: ['READER'] });
+  mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'] });
 });
 afterEach(() => vi.restoreAllMocks());
 

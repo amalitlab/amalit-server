@@ -121,9 +121,9 @@ describe('#1793 atomic shared admission', () => {
     expect((await cleanupRateBuckets(db)).count).toBe(0);
   });
   it('JWT omits key, impersonation charges actor, mapped IPv4 and /56 normalize', () => {
-    expect(transportRateIdentity({userId:'u'},'::ffff:192.0.2.1')).toEqual({principal:'USER:u',key:undefined,ip:'192.0.2.1',internal:false});
-    expect(transportRateIdentity({userId:'target',impersonation:{actorUserId:'actor'} as any},'2001:db8:1234:56aa::1').principal).toBe('USER:actor');
-    expect(transportRateIdentity({},'2001:db8:1234:56aa::1').ip).toBe(transportRateIdentity({},'2001:db8:1234:56ff::2').ip);
+    expect(transportRateIdentity({ workerCredential: null,userId:'u'},'::ffff:192.0.2.1')).toEqual({principal:'USER:u',key:undefined,ip:'192.0.2.1',internal:false});
+    expect(transportRateIdentity({ workerCredential: null,userId:'target',impersonation:{actorUserId:'actor'} as any},'2001:db8:1234:56aa::1').principal).toBe('USER:actor');
+    expect(transportRateIdentity({ workerCredential: null },'2001:db8:1234:56aa::1').ip).toBe(transportRateIdentity({ workerCredential: null },'2001:db8:1234:56ff::2').ip);
     expect(internalRateIdentity('app')).toEqual({principal:'APP:app',internal:true});
   });
   it('missing external IP refuses credentials but trusted internal has no IP bucket', async () => {

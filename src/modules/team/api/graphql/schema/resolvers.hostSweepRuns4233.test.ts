@@ -29,7 +29,7 @@ let channel: { id: string };
 let key: { id: string };
 let otherKey: { id: string };
 
-const hostCtx = (keyId = key.id): Context => ({ db, appId: app.id, appKeyId: keyId, organizationId: org.id, roles: [] }) as Context;
+const hostCtx = (keyId = key.id): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: keyId, organizationId: org.id, roles: [] }) as Context;
 const ago = (min: number) => new Date(Date.now() - min * 60_000);
 let n = 0;
 const run = (over: Record<string, unknown> = {}) => ({

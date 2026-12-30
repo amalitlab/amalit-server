@@ -8,7 +8,7 @@ let orgA: { id: string; urn: string };
 let adminUser: { id: string };
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: adminUser.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

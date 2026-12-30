@@ -37,7 +37,9 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendAvailabilityEvent, PLATFORM_ACTOR, type EventActor } from '../../../platform/lib/agentTasks/events.js';
 import { loadAvailabilityByFamily, recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT } from '../agentTasks/hosts.js';
+import { resolveWorkerWorkspaceById, locInWorkspace } from '../../../platform/lib/workerWorkspace.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
+import { acquireLockSet, ancestorLocs } from '../../../core/lib/nodeSubtreeLock.js';
 import { hasUnstorableJsonText } from '../../../platform/lib/agentTasks/references.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { hostReportTimeoutMinutes } from '../hostOperations/settle.js';
@@ -62,6 +64,10 @@ export type ContextResetRow = Prisma.ContextResetGetPayload<Record<string, never
 
 export const CHECKPOINT_CONTENT_MAX_BYTES = 65_536;
 export const CHECKPOINT_TITLE_MAX_CHARS = 200;
+/** The address a host-written checkpoint takes in the worker's workspace, before its prefix (#8882): `sheds:auto-<UTC stamp>`. */
+const checkpointLoc = (stamp: string): string => `sheds:auto-${stamp}`;
+/** A checkpoint write's lock request: the stamp in; the memory and full loc whose ancestors' keys were taken out (#9023). */
+type CheckpointLock = { stamp: string; locked?: { memoryId: string; loc: string } };
 
 export const CONTEXT_RESET_REQUESTED_EVENT = 'task.context-reset-requested';
 // Task-scoped, like the request: chk_agent_team_events_shape allows no hyphen in an event type's first segment.
@@ -95,7 +101,11 @@ export class ContextResetError extends Error {
 export type ContextResetStep = { reset: ContextResetRow; refused: ContextResetReason | null; replayed: boolean };
 
 /** Test seam: runs inside the issue step, after its eligibility reads and before its first insert. */
-export const __contextResetTesting: { beforeIssueInsert?: (tx: Prisma.TransactionClient) => Promise<void> } = {};
+export const __contextResetTesting: {
+  beforeIssueInsert?: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** #9333: the cap-sweep tests drive the cap protocol on a clearing host, which production refuses until the handoff is settled. */
+  capToClearingHosts?: boolean;
+} = {};
 
 // ── Reads ─────────────────────────────────────────────────────────────────
 
@@ -257,6 +267,9 @@ export async function issueReset(
     LEFT JOIN agent_task_stall_schedule s ON s.app_id = r.app_id
     WHERE r.app_id = ${a.appId} AND r.lost_at IS NULL
       AND 'worker.reset-context' = ANY (r.capabilities)
+      -- #9333: the host's opt-in, checked at issue time, so turning it off works at once. A context-cap reset is issued to no
+      -- clearing host until the handoff question is settled.
+      AND r.reset_context_enabled AND (${a.cause} = 'task-end' OR ${__contextResetTesting.capToClearingHosts === true})
       AND r.refreshed_at + make_interval(secs => r.poll_interval_seconds * COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT}))
           >= ${toNaiveUtc(a.now)}::timestamp
     ORDER BY r.host_id`;
@@ -460,19 +473,34 @@ export async function readContextResetForHost(tx: Prisma.TransactionClient, host
 
 /**
  * Lock and load a reset for a host step, in the #2162 order: the per-worker lock, the worker's availability row, then
- * the reset row. Another App's or another host's reset reads as not found. The operation must have been collected by
+ * the reset row. A checkpoint write (`checkpoint`) also takes, between the per-worker lock and the availability row,
+ * the worker row, its address keys in the workspace's memory and that memory's row, in that order (#3276, #9023, #8882). Another App's or another host's reset reads as not found. The operation must have been collected by
  * this host (cor:agt:070:04): a host acts on what it collected, never on an id it guessed.
  */
-async function lockForHost(tx: Prisma.TransactionClient, host: ResetHost, resetId: string, options: {collectedTimestamp?:boolean;checkpointMemory?:boolean} = {}): Promise<ContextResetRow> {
+async function lockForHost(tx: Prisma.TransactionClient, host: ResetHost, resetId: string, options: {collectedTimestamp?:boolean;checkpoint?:CheckpointLock} = {}): Promise<ContextResetRow> {
   const notFound = () => new ContextResetError('CONTEXT_RESET_NOT_FOUND', 'Context reset not found.');
   if (typeof resetId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(resetId)) throw notFound();
   const head = await tx.contextReset.findUnique({ where: { id: resetId }, select: { workerId: true, appId: true, hostId: true } });
   if (!head || head.appId !== host.appId || head.hostId !== host.hostId) throw notFound();
   await lockWorkersForAssignment(tx, [head.workerId]);
   // #3276: follow the shared worker-row → availability → reset-row order. These reads decide no refusal.
-  if (options.checkpointMemory) {
-    const [worker] = await tx.$queryRaw<{memoryId:string|null}[]>`SELECT memory_id AS "memoryId" FROM workers WHERE id=${head.workerId} FOR SHARE`;
-    if (worker?.memoryId) await tx.$queryRaw`SELECT id FROM memories WHERE id=${worker.memoryId} FOR SHARE`;
+  if (options.checkpoint) {
+    await tx.$queryRaw`SELECT id FROM workers WHERE id=${head.workerId} FOR SHARE`;
+    // #8882: the workspace's memory, the App's shared memory for a main-Agent Worker with none of its own.
+    const workspace = await resolveWorkerWorkspaceById(tx, head.workerId);
+    if (workspace) {
+      // #9023: the checkpoint is a create under the workspace's `sheds`, so it takes its ancestors' address keys in the
+      // workspace's memory (`workers:<id>:sheds` and above in the shared memory, #8882), the keys a recursive delete, a move
+      // or a restore of that subtree holds to its commit; without them it joined a subtree a delete had already judged and
+      // stayed live under the deleted root. The keys come after the per-worker lock and the worker row (which names the
+      // workspace) and BEFORE the memory row: a move takes its keys and then the memory FOR NO KEY UPDATE, and a delete of
+      // the memory's root page upgrades to it through its trigger, so a writer holding the memory's FOR SHARE while it waited
+      // for a key would close a cycle with either. No structure key: a create takes none.
+      const loc = `${workspace.locPrefix}${checkpointLoc(options.checkpoint.stamp)}`;
+      await acquireLockSet(tx, ancestorLocs(loc).map((key) => ({ memoryId: workspace.memoryId, loc: key })));
+      await tx.$queryRaw`SELECT id FROM memories WHERE id=${workspace.memoryId} FOR SHARE`;
+      options.checkpoint.locked = { memoryId: workspace.memoryId, loc };
+    }
   }
   await lockMark(tx, head.workerId);
   await tx.$queryRaw`SELECT id FROM context_resets WHERE id = ${resetId} FOR UPDATE`;
@@ -587,7 +615,14 @@ export async function registerContextResetRecovery(
   ref: { checkpointNode?: unknown; checkpoint?: {title: string; content: string} | null; sessionId: unknown; taskId?: unknown }, now: Date,
   checkpointWritten?: (write: CheckpointWrite) => void,
 ): Promise<ContextResetStep> {
-  const r = await lockForHost(tx, host, resetId, {collectedTimestamp:ref.checkpoint != null,checkpointMemory:ref.checkpoint != null});
+  // The checkpoint's address, from the transaction's start (CURRENT_TIMESTAMP is fixed for the transaction): known before
+  // the locks, so lockForHost takes its ancestors' address keys (#9023).
+  let checkpoint: CheckpointLock | undefined;
+  if (ref.checkpoint != null) {
+    const [clock] = await tx.$queryRaw<{stamp:string}[]>`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24MISS"Z"') AS stamp`;
+    checkpoint = { stamp: clock!.stamp };
+  }
+  const r = await lockForHost(tx, host, resetId, {collectedTimestamp:ref.checkpoint != null,checkpoint});
   // The write's lease is judged after all potentially blocking admission locks, never from a pre-wait clock.
   if (ref.checkpoint != null) now = new Date();
   requireEpoch(r, epoch);
@@ -603,8 +638,10 @@ export async function registerContextResetRecovery(
   if ((typeof ref.taskId === 'string' && ref.taskId !== '' ? ref.taskId : null) !== r.taskId) throw invalid('The recovery reference names another task.');
   const writesCheckpoint = ref.checkpoint != null;
   if (writesCheckpoint === (ref.checkpointNode != null)) throw invalid('Supply exactly one of checkpointNode and checkpoint.');
-  const worker = await tx.worker.findUnique({where:{id:r.workerId},select:{memoryId:true}});
-  if (!worker?.memoryId) throw invalid('The worker has no working memory.');
+  // #8882: the Worker's workspace: its own memory, or its `workers:<id>:` prefix of the App's shared memory.
+  const workspace = await resolveWorkerWorkspaceById(tx, r.workerId);
+  if (!workspace) throw invalid('The worker has no working memory, neither its own nor the App\'s shared memory.');
+  const worker = { memoryId: workspace.memoryId };
   let nodeId: string | null = null;
   let checkpointNodeUrn: string;
   let write: CheckpointWrite | undefined;
@@ -626,8 +663,10 @@ export async function registerContextResetRecovery(
     const memory = await tx.memory.findUnique({where:{id:worker.memoryId},select:{id:true,urn:true,isEncrypted:true,deletedAt:true}});
     if (!memory || memory.deletedAt) throw invalid('The working memory is unavailable.');
     if (memory.isEncrypted) throw new ContextResetError('CHECKPOINT_MEMORY_ENCRYPTED','A host key cannot unlock an encrypted working memory.');
-    const [clock] = await tx.$queryRaw<{stamp:string}[]>`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24MISS"Z"') AS stamp`;
-    const loc = `sheds:auto-${clock!.stamp}`;
+    // The address whose ancestors' keys lockForHost took, in the memory it took them in (#9023).
+    const locked = checkpoint!.locked;
+    if (!locked || locked.memoryId !== worker.memoryId) throw invalid('The working memory is unavailable.');
+    const loc = locked.loc;
     if (await tx.node.findUnique({where:{loc_memoryId:{loc,memoryId:worker.memoryId}},select:{id:true}})) {
       throw new ContextResetError('CHECKPOINT_LOC_TAKEN','The checkpoint address is already occupied.');
     }
@@ -648,7 +687,7 @@ export async function registerContextResetRecovery(
     if (typeof ref.checkpointNode !== 'string' || ref.checkpointNode.trim() === '') throw invalid('Name the checkpoint node.');
     try { nodeId = (await resolveNodeRef(tx, ref.checkpointNode.trim())).id; } catch { nodeId=null; }
     const node = nodeId ? await tx.node.findFirst({where:{id:nodeId,deletedAt:null},select:{memoryId:true,loc:true,memory:{select:{urn:true}}}}) : null;
-    if (!node || node.memoryId !== worker.memoryId) throw invalid("The checkpoint is a live node in the worker's own working memory.");
+    if (!node || node.memoryId !== worker.memoryId || !locInWorkspace(workspace, node.loc)) throw invalid("The checkpoint is a live node in the worker's own working memory.");
     checkpointNodeUrn = emitNodeUrnV2(node.memory.urn, node.loc);
   }
   const registered = await tx.contextReset.update({
@@ -774,6 +813,51 @@ export async function reportContextResetAgentStopped(
   return step(stopped);
 }
 
+/**
+ * #9333 (cor:agt:050:27 part 3): the host reports it cleared the worker's conversation in the same process: nothing was
+ * stopped and nothing relaunched, so the report names the claim's own process. Taken from `claimed` (no checkpoint) or
+ * `checkpointed`, while the claim lease runs and the worker has not acted since the claim. The host reports this BEFORE it
+ * types the recovery line: the `resetting` mark then ends at the worker's first activity after the report, or at the
+ * operation's deadline. A reset with no registered recovery hands over none, and clears a checkpoint still waiting on the
+ * worker's session, so an older one is never handed over. A replay returns the same step.
+ */
+export async function reportContextResetCleared(
+  tx: Prisma.TransactionClient, host: ResetHost, resetId: string, epoch: unknown, process: unknown, now: Date,
+): Promise<ContextResetStep> {
+  const observed = parseProcess(process);
+  const r = await lockForHost(tx, host, resetId);
+  requireEpoch(r, epoch);
+  if (r.clearedAt && !r.endedAt) {
+    if (!sameProcess(r.claimProcess, observed)) {
+      throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', 'The clear was reported for another process.');
+    }
+    return step(r, null, true);
+  }
+  if (r.phase !== 'claimed' && r.phase !== 'checkpointed') {
+    throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; a clear is reported after the claim.`);
+  }
+  if (claimLapsed(r, now)) return endReset(tx, r, 'CLAIM_LAPSED', now).then((e) => step(e, 'CLAIM_LAPSED'));
+  if (!sameProcess(r.claimProcess, observed)) return endReset(tx, r, 'PROCESS_CHANGED', now).then((e) => step(e, 'PROCESS_CHANGED'));
+  const active = await lastActivity(tx, r.workerId, now);
+  if (active && r.claimedAt && active.getTime() > r.claimedAt.getTime()) {
+    return endReset(tx, r, 'NOT_IDLE', now).then((e) => step(e, 'NOT_IDLE'));
+  }
+  const cleared = await tx.contextReset.update({ where: { id: r.id }, data: { phase: 'cleared', clearedAt: now } });
+  // No checkpoint registered: none is handed over, and one still waiting on the session is dropped (raw, so the session's
+  // updated_at does not move: the check above reads session activity since the claim).
+  if (r.phase === 'claimed') {
+    await tx.$executeRaw`UPDATE sessions SET pending_checkpoint_node_id = NULL WHERE id = ${r.sessionId} AND ended_at IS NULL`;
+  }
+  const mark = await lockMark(tx, r.workerId);
+  if (ownsMark(mark, r) && recordInEffect(mark, now)) {
+    const op = await tx.hostOperation.findUniqueOrThrow({ where: { id: r.hostOperationId! }, select: { collectedAt: true } });
+    const minutes = await hostReportTimeoutMinutes(tx, r.appId);
+    const deadline = new Date((op.collectedAt ?? now).getTime() + minutes * 60_000);
+    await moveMark(tx, r.workerId, { until: deadline.getTime() > now.getTime() ? deadline : new Date(now.getTime() + 60_000), clearsOnActivityAfter: now });
+  }
+  return step(cleared);
+}
+
 /** The host reports the agent relaunched under its wrapper, with the new process. The mark waits for its activity. */
 export async function reportContextResetRelaunched(
   tx: Prisma.TransactionClient, host: ResetHost, resetId: string, epoch: unknown, process: unknown, now: Date,
@@ -798,7 +882,7 @@ export async function reportContextResetRelaunchFailed(
   const r = await lockForHost(tx, host, resetId);
   if (r.endedAt && r.reason === reason && epoch === r.epoch - 1) return replayEnded(r);
   requireEpoch(r, epoch);
-  if (!(['claimed', 'checkpointed', 'stop-granted', 'agent-stopped'] as string[]).includes(r.phase)) {
+  if (!(['claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'cleared'] as string[]).includes(r.phase)) {
     throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; nothing is left to fail.`);
   }
   const ended = await endReset(tx, r, reason as ContextResetFailure, now);
@@ -818,8 +902,9 @@ export async function onContextResetReported(
   const r = await lockForHost(tx, { appId: op.appId, hostId: op.hostId }, head.id);
   if (outcome === 'succeeded') {
     if (r.phase === 'done') return;
-    if (r.phase !== 'relaunched') {
-      throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; report it SUCCEEDED once the agent is relaunched.`);
+    // #9333: SUCCEEDED requires only "cleared" (the server cannot see a boot prompt read); the legacy `relaunched` stays.
+    if (r.phase !== 'relaunched' && r.phase !== 'cleared') {
+      throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; report it SUCCEEDED once the host reports it cleared.`);
     }
     await tx.contextReset.update({ where: { id: r.id }, data: { phase: 'done', endedAt: now } });
     await appendResetEvent(tx, {
@@ -916,7 +1001,7 @@ async function sweepOne(db: PrismaClient, d: { id: string; workerId: string }, n
     const session = await tx.session.findUnique({ where: { id: r.sessionId }, select: { endedAt: true, deletedAt: true } });
     const worker = await tx.worker.findUnique({ where: { id: r.workerId }, select: { retiredAt: true } });
     let reason: ContextResetReason | null = null;
-    if (op?.status === 'succeeded' && r.phase === 'relaunched') {
+    if (op?.status === 'succeeded' && (r.phase === 'relaunched' || r.phase === 'cleared')) {
       await tx.contextReset.update({ where: { id: r.id }, data: { phase: 'done', endedAt: now } });
       await appendResetEvent(tx, {
         appId: r.appId, taskId: r.taskId, workerId: r.workerId, type: CONTEXT_RESET_DONE_EVENT, now, payload: { resetId: r.id },
@@ -929,6 +1014,7 @@ async function sweepOne(db: PrismaClient, d: { id: string; workerId: string }, n
       const code = (op.failureReason ?? '').split(/[\s:]/, 1)[0] ?? '';
       reason = (hostReportedReasons(r.phase) as readonly string[]).includes(code) ? code as ContextResetReason
         : r.phase === 'stop-granted' || r.phase === 'agent-stopped' ? 'RELAUNCH_UNVERIFIED'
+        : r.phase === 'cleared' ? 'CLEAR_UNVERIFIED'
         : !op.collectedAt ? 'HOST_LOST'
         : 'REPORT_TIMEOUT';
     } else if ((r.phase === 'claimed' || r.phase === 'checkpointed') && claimLapsed(r, now)) reason = 'CLAIM_LAPSED';

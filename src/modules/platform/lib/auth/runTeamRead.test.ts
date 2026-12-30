@@ -27,7 +27,7 @@ async function app(name: string) {
     select: { id: true, organizationId: true, deletedAt: true },
   });
 }
-const runCtx = (run: ScheduledRun): Context => ({ db, appId: run.appId, organizationId: org.id, clientId: `run:${run.runId}`, roles: [] });
+const runCtx = (run: ScheduledRun): Context => ({ workerCredential: null, db, appId: run.appId, organizationId: org.id, clientId: `run:${run.runId}`, roles: [] });
 
 beforeEach(async () => {
   // Drops an unused stubbed answer; the wrapped real lookup stays.

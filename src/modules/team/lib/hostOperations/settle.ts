@@ -5,11 +5,13 @@
  *   collected (default {@link HOST_REPORT_TIMEOUT_DEFAULT_MINUTES} minutes, 5 to 1440: Proposed).
  * - An ISSUED operation no host has collected is settled when its host's registration lapses (recorded lost), or when
  *   its reason goes away. The reasons that can go away are a `worker.start`'s (its worker retired, its hold changed,
- *   or the task it was for is no longer that worker's open task) and a `worker.end`'s (its session already ended).
+ *   or the task it was for is no longer that worker's open task) and a `worker.end`'s or (amalit-server#8997) a
+ *   `worker.relaunch`'s (its session already ended).
  *   A `worktree.create` / `worktree.remove` has no reason that can vanish, so only its host's lapse settles it.
  *
  * Settling gives the outcome a FAILED report would have: a `worker.start` whose session is bound succeeded, a
- * `worker.end` whose session ended succeeded (cor:agt:020:10: it fails only if the session did not end), anything
+ * `worker.end` whose session ended succeeded (cor:agt:020:10: it fails only if the session did not end), a
+ * `worker.relaunch` whose grant was redeemed succeeded, anything
  * else failed with why. A failure revokes the start's unconsumed grant. Each settlement writes
  * `host.operation.succeeded` / `.failed`, as a report does.
  *
@@ -18,11 +20,13 @@
  * setter of the timeout takes EXCLUSIVE: a timeout cannot fire under a value a manager has just raised.
  */
 
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendHostOperationEvent } from '../../../platform/lib/agentTasks/events.js';
 import { lockAppHostLapse } from '../agentTasks/hosts.js';
-import { handoffSessionId, newestHandoff } from '../workerHandoff.js';
+import { handoffSessionId, handoffsParentLocIn, newestHandoff } from '../workerHandoff.js';
+import { resolveWorkerWorkspaceById } from '../../../platform/lib/workerWorkspace.js';
 import { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES, HOST_REPORT_TIMEOUT_MAX_MINUTES, HOST_REPORT_TIMEOUT_MIN_MINUTES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
 /** #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names. */
@@ -39,9 +43,10 @@ export async function hostReportTimeoutMinutes(db: Db, appId: string): Promise<n
 
 /** Did the worker write its closing handoff for this session (cor:agt:020:10)? Its newest handoff names the session. */
 export async function sessionHasHandoff(tx: Prisma.TransactionClient, workerId: string, sessionId: string): Promise<boolean> {
-  const worker = await tx.worker.findUnique({ where: { id: workerId }, select: { memoryId: true } });
-  if (!worker?.memoryId) return false;
-  const newest = await newestHandoff(tx, worker.memoryId);
+  // #8882: in the Worker's workspace (the App's shared memory under `workers:<id>:` for a main-Agent Worker).
+  const workspace = await resolveWorkerWorkspaceById(tx, workerId);
+  if (!workspace) return false;
+  const newest = await newestHandoff(tx, workspace.memoryId, handoffsParentLocIn(workspace.locPrefix));
   return Boolean(newest && handoffSessionId(newest.data) === sessionId);
 }
 
@@ -60,7 +65,7 @@ function reasonSql(now: Date): Prisma.Sql {
            ${HOST_REPORT_TIMEOUT_DEFAULT_MINUTES})::int) <= ${at}
       THEN 'timeout'
     WHEN o.status <> 'issued' THEN NULL
-    WHEN o.type = 'worker.end' AND EXISTS (
+    WHEN o.type IN ('worker.end', 'worker.relaunch') AND EXISTS (
            SELECT 1 FROM sessions se WHERE se.id = o.args ->> 'sessionId' AND se.ended_at IS NOT NULL)
       THEN 'session-ended'
     WHEN NOT EXISTS (
@@ -103,7 +108,7 @@ export async function sweepUnreportedHostOperations(db: PrismaClient, now = new 
     try {
       if (await settleOne(db, c, now)) settled += 1;
     } catch (err) {
-      console.error('[host-ops] settling an unreported operation failed:', c.id, err);
+      console.error('[host-ops] settling an unreported operation failed:', c.id, ...hostKeyErrorDiagnostic(err));
     }
   }
   return settled;
@@ -145,6 +150,14 @@ export async function settleAsFailedReport(
     if (bound) {
       outcome = 'succeeded';
       result = { sessionId: bound.id };
+    }
+  }
+  if (op.type === 'worker.relaunch') {
+    // amalit-server#8997: a relaunch whose grant was redeemed succeeded.
+    const used = await tx.launchGrant.findFirst({ where: { operationId: op.id, consumedAt: { not: null } }, select: { sessionId: true } });
+    if (used) {
+      outcome = 'succeeded';
+      result = { sessionId: used.sessionId };
     }
   }
   if (op.type === 'worker.end') {

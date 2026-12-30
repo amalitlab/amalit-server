@@ -45,7 +45,7 @@ beforeEach(async () => {
   const manager = await db.user.create({ data: { handle: `lockmode-${generateId()}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
   appId = (await db.app.create({ data: { name: 'Team', urn: `${org.urn}:team`, organizationId: org.id } })).id;
-  ctx = { db: pool, userId: manager.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db: pool, userId: manager.id, roles: ['READER'] };
 });
 
 describe('#7703 F1: inTaskWriteTx keeps lockMode', () => {

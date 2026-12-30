@@ -19,8 +19,8 @@ let agent: { id: string };
 let systemMemory: { id: string };
 let appId: string;
 
-const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: adminUser.id });
-const userCtx = (): Context => ({ db, roles: ['READER'], userId: adminUser.id });
+const adminCtx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminUser.id });
+const userCtx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: adminUser.id });
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const Q = resolvers.Query as any;
 let appId: string, memberId: string, outsiderId: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const capture = (f: () => Promise<unknown>) => f().then(() => null, (e: any) => ({ message: e.message, extensions: e.extensions }));
 
 beforeEach(async () => {

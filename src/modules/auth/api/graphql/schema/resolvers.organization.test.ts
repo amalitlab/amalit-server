@@ -23,7 +23,7 @@ let org: { id: string; urn: string };
 let admin: { id: string };
 
 function adminCtx(): Context {
-  return { db, userId: admin.id, roles: ['ADMIN'] };
+  return { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
 }
 
 beforeEach(async () => {

@@ -12,7 +12,7 @@ import fixture from './format.fixture.json';
 import { publishAutomationVersion as publish, approveAutomationVersion as approve, revokeAutomationVersion as revoke } from './versions.js';
 
 let appId: string; let orgId: string; let ownerId: string; let adminId: string; let readerId: string;
-const context = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const context = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const object = () => ({ ...structuredClone(fixture.cases[0].value), app: appId }) as CompiledAutomation;
 const live = async () => ({ environment: object().environment, resolvesTool: (name: string) => name === 'amalit_read_node', resolvesCredential: (ref: string) => ref === 'known-ref' });
 const publishAs = (tier: 'APP' | 'PERSON' = 'APP', runAsUserId?: string) => publish(context(ownerId), { appId, json: object(), tier, runAsUserId }, live);
@@ -49,7 +49,7 @@ describe('immutable automation store', () => {
   it('refuses non-management publishers, App keys, impersonation, stale environments and unresolved tools/refs', async () => {
     await expect(publish(context(readerId), { appId, json: object(), tier: 'APP' }, live)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     await expect(publish({ ...context(readerId), roles: ['ADMIN'] }, { appId, json: object(), tier: 'APP' }, live)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    await expect(publish({ db, appId, roles: [] }, { appId, json: object(), tier: 'APP' }, live)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(publish({ workerCredential: null, db, appId, roles: [] }, { appId, json: object(), tier: 'APP' }, live)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     await expect(publish({ ...context(ownerId), impersonation: { sessionId: 'session', actorUserId: adminId, orgId, expiresAt: new Date() } }, { appId, json: object(), tier: 'APP' }, live)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     const drift = object(); drift.environment.budgets.tokens++;
     await expect(publish(context(ownerId), { appId, json: drift, tier: 'APP' }, live)).rejects.toMatchObject({ extensions: { code: 'AUTOMATION_ENVIRONMENT_DRIFT' } });

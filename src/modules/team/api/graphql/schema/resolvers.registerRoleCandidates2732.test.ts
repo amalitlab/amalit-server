@@ -11,7 +11,7 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, teamId: string, memoryId: string;
-const context = (client = db): Context => ({ db: client, userId, roles: ['READER'] });
+const context = (client = db): Context => ({ workerCredential: null, db: client, userId, roles: ['READER'] });
 const pick = (client = db) => resolvers.Query.registerRoleCandidates({}, { appRef: appId, code: 'finish', limit: 200 }, context(client));
 beforeEach(async () => {
   await cleanDb(db);
@@ -76,10 +76,10 @@ it('matches the unchanged singular gate for public, deleted, owner, platform, im
     row('other-owner', { organizationId: null, ownerUserId: generateId() }), row('public', { visibility: 'PUBLIC' }),
     row('deleted-public', { visibility: 'PUBLIC', deletedAt: new Date() })];
   const impersonation = (orgId: string) => ({ sessionId: generateId(), actorUserId: generateId(), orgId, expiresAt: new Date(Date.now() + 60000) });
-  const contexts: Context[] = [context(), { db, roles: [] }, { db, userId: generateId(), roles: ['READER'] },
-    { db, userId, roles: ['ADMIN'] }, { db, userId, roles: ['OWNER'] },
-    { db, userId, roles: [], impersonation: impersonation(live.id) },
-    { db, userId, roles: [], impersonation: impersonation(revoked.id) }];
+  const contexts: Context[] = [context(), { workerCredential: null, db, roles: [] }, { workerCredential: null, db, userId: generateId(), roles: ['READER'] },
+    { workerCredential: null, db, userId, roles: ['ADMIN'] }, { workerCredential: null, db, userId, roles: ['OWNER'] },
+    { workerCredential: null, db, userId, roles: [], impersonation: impersonation(live.id) },
+    { workerCredential: null, db, userId, roles: [], impersonation: impersonation(revoked.id) }];
   for (const c of contexts) {
     const canRead = await registerReadableAgents(c, rows);
     for (const a of [...rows, null]) {

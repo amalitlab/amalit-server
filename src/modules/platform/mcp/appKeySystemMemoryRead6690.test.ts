@@ -124,7 +124,7 @@ describe('#6690 (4) to (6) nothing else widens', () => {
     const personKey = await db.appKey.create({ data: { id: generateId(), appId: personApp.id, label: 'pk', keyHash: `pk-${generateId()}`, keyPreview: 'pk' } });
     await db.agent.update({ where: { id: second.id }, data: { visibility: 'PUBLIC' } });
     await db.agentSubscription.create({ data: { userId: admin.id, agentId: second.id, activatedAt: new Date() } });
-    const key = { appId: personApp.id, appKeyId: personKey.id, roles: [], clientId: 'app' } as AuthContext;
+    const key = { workerCredential: null, appId: personApp.id, appKeyId: personKey.id, roles: [], clientId: 'app' } as AuthContext;
     expect(await canReadMemory(db, key, second.systemMemoryId)).toBe(false);
     expect((await getPrincipalAppMemoryAccess(db, key)).has(second.systemMemoryId)).toBe(false);
   });

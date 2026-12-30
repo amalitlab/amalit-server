@@ -73,7 +73,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.useRealTimers(); injected.effects = null; vi.restoreAllMocks(); });
 
-const ctxWith = (database: Context['db']) => ({ db: database, userId: adminId, roles: [], clientId: `user:${adminId}` }) as Context;
+const ctxWith = (database: Context['db']) => ({ workerCredential: null, db: database, userId: adminId, roles: [], clientId: `user:${adminId}` }) as Context;
 const snapshot = async () => ({ nodes: await db.node.count(), revisions: await db.compiledPromptRevision.count(), edges: await db.edge.count() });
 const outcome = async (p: Promise<unknown>) => {
   try { await p; return { code: 'NO_ERROR', message: '' }; } catch (e) {

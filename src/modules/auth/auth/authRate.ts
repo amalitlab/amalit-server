@@ -57,7 +57,7 @@ async function authRateIdentity(req: Request, db: PrismaClient, source: Credenti
       if (!(error instanceof joseErrors.JOSEError) && !(error instanceof SignInNotLive)) throw error;
     }
   }
-  return transportRateIdentity({ userId }, req.ip);
+  return transportRateIdentity({ workerCredential: null, userId }, req.ip);
 }
 
 /** #419 auth-route adoption of #1793 ("Rate-limit API fields across the GraphQL and MCP surface", the shared

@@ -16,13 +16,13 @@ let adminId: string;
 let memoryId: string;
 let ids: { s: string; targets: Record<string, string>; sources: Record<string, string> };
 
-const auth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const LETTERS = ['a', 'b', 'c', 'd', 'e'] as const;
 // Edge priority per letter: priority order (e, b, d, c, a) disagrees with loc order (a..e).
 const PRIORITY: Record<string, number> = { a: 3, b: 1, c: 2, d: 1, e: 0 };
 const PRIORITY_ORDER = ['e', 'b', 'd', 'c', 'a'];
-const MEM = 'hrn:mem:edge-org:edgemem';
-const urnOf = (loc: string) => `hrn:node:edge-org:edgemem:${loc}`;
+const MEM = 'ama:mem:edge-org:edgemem';
+const urnOf = (loc: string) => `ama:node:edge-org:edgemem:${loc}`;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -54,7 +54,7 @@ async function seedEdges(order: 'sorted' | 'reversed') {
   await db.edge.createMany({ data: order === 'sorted' ? byLoc : byLoc.reverse() });
 }
 
-const lines = (text: string) => text.split('\n').filter((l) => l.startsWith('  - hrn:node:'));
+const lines = (text: string) => text.split('\n').filter((l) => l.startsWith('  - ama:node:'));
 const endpointOrder = (text: string, side: 'out' | 'in') =>
   lines(text).filter((l) => l.includes(side === 'out' ? ':ord:t:' : ':ord:i:')).map((l) => l.match(/:ord:[ti]:(\w)/)![1]);
 const referencedOrder = (text: string) => [...text.matchAll(/CONTENT-ord:t:(\w)/g)].map((m) => m[1]);

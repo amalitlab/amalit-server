@@ -58,7 +58,7 @@ beforeEach(async () => {
   });
 
   fx = {
-    ctx: { db, roles: ['ADMIN'], userId: admin.id, clientId: `user:${admin.id}` },
+    ctx: { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id, clientId: `user:${admin.id}` },
     memory: await resolvers.Mutation.createMemory(
       {},
       { orgRef: org.id, name: 'rolemem' },
@@ -187,7 +187,7 @@ describe('#1219 MCP: amalit_create_node / amalit_update_node (inline parity writ
   // (Xavier #13258 / Celine #13261, the P2 of the first head). These pins
   // drive the REAL handlers.
   const mcp = () =>
-    createTestableMcpServer({ userId: (fx.ctx as { userId: string }).userId, roles: ['ADMIN'] });
+    createTestableMcpServer({ workerCredential: null, userId: (fx.ctx as { userId: string }).userId, roles: ['ADMIN'] });
 
   it('create: an empty or whitespace role stores null, not verbatim', async () => {
     await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${fx.memory.urn}:m-empty`, name: 'M empty', role: '' });

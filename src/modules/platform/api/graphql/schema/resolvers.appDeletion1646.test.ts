@@ -13,6 +13,7 @@ vi.mock('../../../../core/lib/asset/purge.js', async importOriginal => {
   return { ...actual, purgeCollectedAssetObjects: vi.fn(async () => undefined) };
 });
 import { purgeCollectedAssetObjects } from '../../../../core/lib/asset/purge.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
 beforeEach(async () => { await cleanDb(db); vi.clearAllMocks(); });
 
@@ -53,7 +54,7 @@ async function assertPreserved(f: Awaited<ReturnType<typeof fixture>>) {
     expect(await db.nodeRevision.findUniqueOrThrow({ where: { id: revision.id } })).toEqual(revision);
     expect(await db.asset.findUniqueOrThrow({ where: { id: asset.id } })).toEqual(asset);
     for (const ref of [memory.id, memory.urn]) {
-      const read = await resolvers.Query.memory({}, { ref }, { db, userId: f.owner.id, roles: ['READER'] });
+      const read = await resolvers.Query.memory({}, { ref }, { workerCredential: null, db, userId: f.owner.id, roles: ['READER'] });
       expect(read?.id).toBe(memory.id);
     }
   }
@@ -96,7 +97,7 @@ describe('App hard-delete retention', () => {
     const f = await fixture(true, userTenant);
     const own = await db.memory.create({ data: { name: 'Own', urn: 'retention.test:own', organizationId: f.org.id, appId: f.app.id, userMemoryOfAgentId: f.agent.id, userId: f.actor.id, class: 'private' } });
     const admin = kind === 'self' ? f.actor : await db.user.create({ data: { handle: 'deleter-admin', roles: ['ADMIN'] } });
-    await resolvers.Mutation.deleteUser({}, { userRef: f.actor.id, reason: 'test erasure' }, { db, userId: admin.id, roles: ['ADMIN'] });
+    await resolvers.Mutation.deleteUser({}, { userRef: f.actor.id, reason: 'test erasure' }, { db, userId: admin.id, roles: ['ADMIN'], ...portalPersonFields(admin.id) });
     await assertPreserved(f);
     expect(purgeCollectedAssetObjects).toHaveBeenCalled();
     for (const [collected] of vi.mocked(purgeCollectedAssetObjects).mock.calls) {

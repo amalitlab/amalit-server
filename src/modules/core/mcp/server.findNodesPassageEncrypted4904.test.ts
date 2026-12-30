@@ -39,7 +39,7 @@ beforeEach(async () => {
   encUrn = await memory('encmcp', true);
   plainUrn = await memory('plainmcp', false);
   const user = await db.user.create({ data: { githubId: 509401, githubUsername: 'p5094', handle: 'p5094', roles: [] } });
-  mcp = createTestableMcpServer({ userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
+  mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 });
 afterAll(() => { resetEmbeddingClientForTests(); delete process.env.EMBEDDING_API_URL; });
 

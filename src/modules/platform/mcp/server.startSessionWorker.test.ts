@@ -68,7 +68,7 @@ beforeEach(async () => {
 
 /** Hybrid principal: user credential + the team App as active selection. */
 function hybridAuth(): AuthContext {
-  return { userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` };
+  return { workerCredential: null, userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` };
 }
 
 describe('amalit_start_session without a worker (#940, #990)', () => {

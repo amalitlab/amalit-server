@@ -1,9 +1,11 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { remedyLine, remedyOf } from './nodeAdviceRemedy.js';
 
 export const REVERSE_EDGE_CODE = 'edge.create.reverse-exists';
 export const REVERSE_EDGE_TEXT = 'A link with the same name already points in the opposite direction.';
-export type ReverseEdgeWarning = { code: typeof REVERSE_EDGE_CODE; text: string; edgeUrn: string };
+export const REVERSE_EDGE_REMEDY = remedyOf('edge.create.reverse-exists');
+export type ReverseEdgeWarning = { code: typeof REVERSE_EDGE_CODE; text: string; remedy: string; edgeUrn: string };
 
 /** Bound a post-commit read: an unavailable or timed-out gate never fails the write (cor:agt:110:02 rule 7). */
 export const REVERSE_EDGE_READ_TIMEOUT_MS = 4000;
@@ -39,7 +41,7 @@ export async function reverseEdgeWarning(
         for (const edge of page) {
           if (Date.now() >= deadline) throw new Error('advisory budget');
           if (edge.deletedAt || !await canRead(tx, edge.id, edge.memoryId)) continue;
-          return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.urn, edge.loc) };
+          return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, remedy: REVERSE_EDGE_REMEDY, edgeUrn: safeEdgeUrnV2(edge.urn, edge.loc) };
         }
         if (page.length < 64) return null;
         const last = page[page.length - 1];
@@ -71,7 +73,8 @@ export async function reverseEdgeWarning(
  */
 export const REVERSE_EDGE_MORE_CODE = 'edge.create.reverse-more';
 export const REVERSE_EDGE_MORE_TEXT = 'More links in this call have a link with the same name in the opposite direction. Only the first ones are named.';
-export type ReverseEdgeMoreWarning = { code: typeof REVERSE_EDGE_MORE_CODE; text: string };
+export const REVERSE_EDGE_MORE_REMEDY = remedyOf('edge.create.reverse-more');
+export type ReverseEdgeMoreWarning = { code: typeof REVERSE_EDGE_MORE_CODE; text: string; remedy: string };
 export type ReverseEdgeAdvice = ReverseEdgeWarning | ReverseEdgeMoreWarning;
 export const REVERSE_EDGE_ADVICE_CAP = 5;
 /**
@@ -79,10 +82,10 @@ export const REVERSE_EDGE_ADVICE_CAP = 5;
  * links with the same source, target and exact name that the source held before the call; the lookup decides from the
  * caller's reads whether they mean the link is not new (hadron-internal#152).
  */
-export interface NewLink { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string; heldIn?: readonly string[] }
+export interface WrittenLink { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string; heldIn?: readonly string[] }
 /** Whether the caller may read a link that had its row and both ends in these memories. */
 export type CanReadHeldLink = (tx: Prisma.TransactionClient, memories: { edge: string; source: string; target: string }) => Promise<boolean>;
-export type NewLinkLookup = (links: NewLink[]) => Promise<ReverseEdgeAdvice[]>;
+export type WrittenLinkLookup = (links: WrittenLink[]) => Promise<ReverseEdgeAdvice[]>;
 
 /**
  * #6948: a call that made more new links than this gives no advice: the lookup is skipped, with its own fixed event, as
@@ -92,6 +95,8 @@ export type NewLinkLookup = (links: NewLink[]) => Promise<ReverseEdgeAdvice[]>;
 export const REVERSE_EDGE_LINK_LIMIT = 500;
 export const REVERSE_EDGE_SKIPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.skipped' });
 const UNAVAILABLE_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' });
+/** A gate that could not answer for an earlier link: one fixed event, no id, name or link text (the log must not carry what the advice hides). */
+export const REVERSE_EDGE_GATE_UNANSWERED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.gate_unanswered' });
 const DROPPED_EVENT = JSON.stringify({ event: 'edge.create.reverse_warning.dropped' });
 
 const at = (memoryId: string, loc: string) => `${memoryId}\u0000${loc}`;
@@ -101,7 +106,14 @@ export const linkKey = (targetId: string, name: string | null) => name === null 
 
 /**
  * #6948: the live outgoing links of a node, read in the write's transaction before it changes them: per
- * {@link linkKey}, the memories that hold one. It judges nothing: a caller's read gate must not run inside the write.
+ * {@link linkKey}, the memories that hold one. It judges nothing: a caller's read gate must not run inside the write
+ * (the advice is read-only and best effort: a gate fault or a slow gate inside the write's transaction would fail or delay
+ * a write the advice must never touch, cor:agt:110:02 rule 7; the gate runs after the commit, in
+ * {@link reverseEdgeWarnings}'s own transaction).
+ *
+ * It does not run `edge()`'s own checks on a link: `edge()` resolves its ref before reading the row, and the earlier
+ * link is read here by id already (a live row, `deletedAt: null`), so the one check left is the memory gate, which
+ * {@link alreadyReadable} asks afterwards (hadron-internal#165, BLIND F3).
  */
 export async function liveOutgoingLinks(tx: Prisma.TransactionClient, sourceNodeId: string): Promise<Map<string, string[]>> {
   const held = new Map<string, string[]>();
@@ -119,19 +131,22 @@ export async function liveOutgoingLinks(tx: Prisma.TransactionClient, sourceNode
 /**
  * hadron-internal#152 (cor:agt:110:02 rule 6): the links of `links` the caller could already read before the call, so
  * they are not new to them. Judged once per combination of memories; a gate that cannot be answered counts the earlier
- * link as unreadable.
+ * link as unreadable and logs {@link REVERSE_EDGE_GATE_UNANSWERED_EVENT}. A gate that fails with a database error inside
+ * this transaction leaves the transaction aborted (Postgres refuses every later statement in it), so the lookup's next
+ * query throws and the whole call gives no advice (`unavailable` event): that is the documented answer, not a fault to
+ * repair here (hadron-internal#165).
  */
 async function alreadyReadable(
-  tx: Prisma.TransactionClient, links: readonly NewLink[], readable: ReadonlySet<string>,
+  tx: Prisma.TransactionClient, links: readonly WrittenLink[], readable: ReadonlySet<string>,
   canReadHeld: CanReadHeldLink, deadline: number,
-): Promise<Set<NewLink>> {
+): Promise<Set<WrittenLink>> {
   const held = links.filter(l => l.heldIn?.length);
   if (!held.length) return new Set();
   const memoryOf = new Map((await tx.node.findMany({
     where: { id: { in: [...new Set(held.flatMap(l => [l.sourceId, l.targetId]))] } }, select: { id: true, memoryId: true },
   })).map(n => [n.id, n.memoryId]));
   const answers = new Map<string, boolean>();
-  const known = new Set<NewLink>();
+  const known = new Set<WrittenLink>();
   for (const link of held) {
     const source = memoryOf.get(link.sourceId);
     const target = memoryOf.get(link.targetId);
@@ -142,7 +157,10 @@ async function alreadyReadable(
       let answer = answers.get(key);
       if (answer === undefined) {
         if (Date.now() >= deadline) throw new Error('advisory budget');
-        answer = await canReadHeld(tx, { edge, source, target }).catch(() => false);
+        answer = await canReadHeld(tx, { edge, source, target }).catch(() => {
+          console.warn(REVERSE_EDGE_GATE_UNANSWERED_EVENT);
+          return false;
+        });
         answers.set(key, answer);
       }
       if (answer) { known.add(link); break; }
@@ -156,7 +174,7 @@ async function alreadyReadable(
  * drop one). Ids past {@link REVERSE_EDGE_LINK_LIMIT} mean the merge is too large for advice. Never fails the merge: a
  * fault logs the fixed event and gives none.
  */
-export async function movedLinksAfterMerge(db: Pick<PrismaClient, 'edge'>, ids: readonly string[]): Promise<NewLink[]> {
+export async function movedLinksAfterMerge(db: Pick<PrismaClient, 'edge'>, ids: readonly string[]): Promise<WrittenLink[]> {
   if (!ids.length) return [];
   if (ids.length > REVERSE_EDGE_LINK_LIMIT) {
     console.warn(REVERSE_EDGE_SKIPPED_EVENT);
@@ -174,23 +192,25 @@ export async function movedLinksAfterMerge(db: Pick<PrismaClient, 'edge'>, ids: 
 }
 
 export async function reverseEdgeWarnings(
-  db: PrismaClient, newLinks: readonly NewLink[],
+  db: PrismaClient, writtenLinks: readonly WrittenLink[],
   readableMemories: (tx: Prisma.TransactionClient) => Promise<string[]>,
   canRead: (tx: Prisma.TransactionClient, edgeId: string, memoryId: string) => Promise<boolean>,
   canReadHeld: CanReadHeldLink,
 ): Promise<ReverseEdgeAdvice[]> {
   const seen = new Set<string>();
-  const links: Array<NewLink & { name: string }> = [];
-  for (const link of newLinks) {
+  const links: Array<WrittenLink & { name: string }> = [];
+  for (const link of writtenLinks) {
     if (!link.name || link.sourceId === link.targetId) continue;
     const key = triple(link.sourceId, link.targetId, link.name);
     if (seen.has(key)) continue;
     seen.add(key);
-    links.push(link as NewLink & { name: string });
+    links.push(link as WrittenLink & { name: string });
   }
   if (!links.length) return [];
   // Links the source did not hold are new whatever the caller reads, so too many of them skip the lookup outright.
-  if (links.filter(l => !l.heldIn?.length).length > REVERSE_EDGE_LINK_LIMIT) {
+  // So do too many it held: each costs a node lookup and gate calls before anything else is judged (#165).
+  if (links.filter(l => !l.heldIn?.length).length > REVERSE_EDGE_LINK_LIMIT
+    || writtenLinks.filter(l => l.heldIn?.length).length > REVERSE_EDGE_LINK_LIMIT) {
     console.warn(REVERSE_EDGE_SKIPPED_EVENT);
     return [];
   }
@@ -200,14 +220,14 @@ export async function reverseEdgeWarnings(
       const readable = await readableMemories(tx);
       if (!readable.length) return [];
       const deadline = Date.now() + 3000; // started after the gate read, as #6762's single-link lookup does
-      const known = await alreadyReadable(tx, newLinks, new Set(readable), canReadHeld, deadline);
+      const known = await alreadyReadable(tx, writtenLinks, new Set(readable), canReadHeld, deadline);
       const made = links.filter(l => !known.has(l));
       if (!made.length) return [];
       if (made.length > REVERSE_EDGE_LINK_LIMIT) {
         console.warn(REVERSE_EDGE_SKIPPED_EVENT);
         return [];
       }
-      const created = new Set(newLinks.filter(link => !known.has(link)).map(link => at(link.memoryId, link.loc)));
+      const created = new Set(writtenLinks.filter(link => !known.has(link)).map(link => at(link.memoryId, link.loc)));
       // A live link outside this call's new set with the same source, target and exact name: the link is not new. Only a
       // link the caller may read counts (#7327): a hidden same-name link must not suppress the advice, or the advice
       // would tell the caller that one exists (rule 7 of cor:agt:110:02: a link whose gate is not answered is left out).
@@ -241,7 +261,7 @@ export async function reverseEdgeWarnings(
           if (Date.now() >= deadline) throw new Error('advisory budget');
           if (created.has(at(edge.memoryId, edge.loc)) || edge.memory.deletedAt) continue;
           if (!await canRead(tx, edge.id, edge.memoryId)) continue;
-          named.push({ code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) });
+          named.push({ code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, remedy: REVERSE_EDGE_REMEDY, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) });
           if (named.length > REVERSE_EDGE_ADVICE_CAP) break;
         }
         if (named.length > REVERSE_EDGE_ADVICE_CAP || page.length < 64) break;
@@ -249,7 +269,7 @@ export async function reverseEdgeWarnings(
         after = { id: last.id, loc: last.loc };
       }
       if (named.length <= REVERSE_EDGE_ADVICE_CAP) return named;
-      return [...named.slice(0, REVERSE_EDGE_ADVICE_CAP - 1), { code: REVERSE_EDGE_MORE_CODE, text: REVERSE_EDGE_MORE_TEXT }];
+      return [...named.slice(0, REVERSE_EDGE_ADVICE_CAP - 1), { code: REVERSE_EDGE_MORE_CODE, text: REVERSE_EDGE_MORE_TEXT, remedy: REVERSE_EDGE_MORE_REMEDY }];
     }, { maxWait: REVERSE_EDGE_MAX_WAIT_MS, timeout: REVERSE_EDGE_READ_TIMEOUT_MS });
   } catch {
     // Fixed structured event only: never put errors or inaccessible addresses in logs.
@@ -260,7 +280,7 @@ export async function reverseEdgeWarnings(
 
 /** #6948: the MCP rendering, after the result's own text: one block per item, a URN only on a named link. */
 export function renderReverseEdgeAdvice(advice: readonly ReverseEdgeAdvice[]): string {
-  return advice.map(w => `\n\nWarning [${w.code}]: ${w.text}${'edgeUrn' in w ? `\n  ${w.edgeUrn}` : ''}`).join('');
+  return advice.map(w => `\n\nWarning [${w.code}]: ${w.text}${'edgeUrn' in w ? `\n  ${w.edgeUrn}` : ''}${remedyLine(w.remedy)}`).join('');
 }
 
 // Key advice by the returned object, never a reusable caller context. #6948: a list, since one write can name several.
@@ -282,11 +302,11 @@ export function takeReverseEdgeWarnings(result: object): ReverseEdgeAdvice[] {
  * many nodes and the cap and the time limit are per operation. The writer records after its commit; the response
  * runs one lookup per operation whose write did not fail. Keyed by the request's Context; reset per request.
  */
-const recorded = new WeakMap<object, Map<string, { links: NewLink[]; lookup: NewLinkLookup }>>();
+const recorded = new WeakMap<object, Map<string, { links: WrittenLink[]; lookup: WrittenLinkLookup }>>();
 export function resetNewLinkWarnings(ctx: object): void {
   recorded.delete(ctx);
 }
-export function recordNewLinks(ctx: object, path: string, links: readonly NewLink[], lookup: NewLinkLookup): void {
+export function recordNewLinks(ctx: object, path: string, links: readonly WrittenLink[], lookup: WrittenLinkLookup): void {
   if (!links.length) return;
   let perRequest = recorded.get(ctx);
   if (!perRequest) { perRequest = new Map(); recorded.set(ctx, perRequest); }

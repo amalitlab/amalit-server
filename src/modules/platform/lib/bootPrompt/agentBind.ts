@@ -8,7 +8,7 @@
  * Self-guarding: it judges {@link requireAgentBindable} itself, so no caller can read a prompt through it that a bind
  * would refuse. It records no ServedPrompt: that table's rows name a worker for every bind (chk_served_prompts_shape).
  */
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireAgentBindable } from '../auth/agentSessionBind.js';
 import { applyPlatformVariables } from '../personaDescription.js';
 import { clientReportedChatModel } from './chatModel.js';
@@ -16,7 +16,7 @@ import { resolveServedBootPrompt } from './serve.js';
 import { noWorkerVariables } from './variables.js';
 
 export async function readAgentBindBriefing(
-  ctx: Context,
+  ctx: ContextBase,
   bind: { agentId: string; appId: string | null; llmModel: string | null; ref: string },
 ): Promise<{ agent: { name: string; urn: string }; text: string }> {
   const llmModel = clientReportedChatModel(bind.llmModel);

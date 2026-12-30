@@ -11,6 +11,7 @@ import { materializeHaRunTools } from '../lib/runner/tools/haTools.js';
 import { ToolExecutionError } from '../lib/llm/index.js';
 import { captureAutomationPin, storedAutomationPin } from '../lib/automation/pins.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { inPinScheme } from '../../../shared/lib/urnScheme.js';
 import { makeProdRunDeps } from './appRunDeps.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -38,7 +39,7 @@ async function fixture() {
   const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: 'pin.test:runner', name: 'runner' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
-  const ctx = { db, userId: user.id, roles: [] };
+  const ctx = { workerCredential: null, db, userId: user.id, roles: [] };
   const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Pinned', cron: '* * * * *', entryNodeUrn: 'hrn:node:pin.test:flow:entry', runAsSelf: true, agentRef: agent.id } }, ctx);
   const run = () => mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, userId: user.id, agentId: agent.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
   const llm = vi.fn(async () => ({ text: 'ok', tokensIn: 1, tokensOut: 1, provider: 'test', model: 'test' }));
@@ -604,11 +605,13 @@ it('a URN tag pins a readable same-organization target and records an unreadable
   expect(pin.absentPartials.map((p) => p.urn)).toEqual(['hrn:node:foreign.test:f:secret']);
 });
 
-// hadron-server#4534, PR 2: the server reads `ama:` and still writes `hrn:`. A stored pin hashed node URNs under `hrn:`, so
+// hadron-server#4534, PR 2: the server reads `ama:`; since #7852 it writes `ama:` everywhere except a pin. A stored pin hashed node URNs under `hrn:`, so
 // an `ama:` include tag must key the same entry, or every such automation would read as changed and stop.
 describe('#4534 pins keep the hrn: scheme while ama: is read', () => {
-  it('the server still writes hrn:', () => {
-    expect(emitNodeUrnV2('pin.test:flow', 'entry')).toBe('hrn:node:pin.test:flow:entry');
+  // The one test here whose meaning moved with #7852: the server's own emission is `ama:` now, and a pin keeps `hrn:`.
+  it('the server writes ama:, and a pin keeps hrn:', () => {
+    expect(emitNodeUrnV2('pin.test:flow', 'entry')).toBe('ama:node:pin.test:flow:entry');
+    expect(inPinScheme(emitNodeUrnV2('pin.test:flow', 'entry'))).toBe('hrn:node:pin.test:flow:entry');
   });
   it('a v3 pin records every node and missing partial under hrn: and still verifies on a run', async () => {
     const f = await fixture();

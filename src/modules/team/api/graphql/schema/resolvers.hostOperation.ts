@@ -74,7 +74,15 @@ import { appendAvailabilityEvent, appendHostOperationEvent, eventActor, PLATFORM
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
-import { fenceHostDecision, insertWorkerStart, LaunchRefusal, liveRegistrationsFor, lockStartableWorker, mintLaunchGrants } from '../../../lib/hostOperations/launch.js';
+import {
+  consumeGrant, failOperation, fenceHostDecision, insertWorkerStart, LaunchRefusal, liveRegistrationsFor, loadLiveRelaunchGrant,
+  lockStartableWorker, mintLaunchGrants, mintRelaunchGrants,
+} from '../../../lib/hostOperations/launch.js';
+import {
+  attachIssuedCredential, reissueWorkerSessionCredential, workerSessionCredentialEnabled, type CredentialReissueRefusal,
+} from '../../../../platform/lib/workerSessionCredential.js';
+import { lockLiveHostLaunchConsent } from '../../../../platform/lib/hostLaunchConsent.js';
+import { SESSION_INCLUDE } from '../../../../platform/api/graphql/schema/resolvers.helpers.session.js';
 import { HOST_WORKER_NOT_ASSIGNED } from '../../../lib/hostOperations/assignments.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { sessionHasHandoff } from '../../../lib/hostOperations/settle.js';
@@ -83,7 +91,7 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { normalizeAvailability, type AvailabilityInput } from '../../../../proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
 import { noteRelaunchReports, type StoredRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
-import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput, type WorkerTerminal } from '../../../lib/workerTerminal.js';
+import { buildWorkerTerminal, lockedSinceAfter, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput, type WorkerTerminal } from '../../../lib/workerTerminal.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   authorizeContextResetStop,
@@ -96,6 +104,7 @@ import {
   onContextResetReported,
   registerContextResetRecovery,
   reportContextResetAgentStopped,
+  reportContextResetCleared,
   reportContextResetRelaunched,
   reportContextResetRelaunchFailed,
   type ContextResetStep,
@@ -228,7 +237,90 @@ export async function recordingRefusal<T>(ctx: Context, action: HostKeyAction, o
   }
 }
 
+/** The one answer for a relaunch grant that is not live, not this host's or not this session's: no oracle. */
+const relaunchGrantInvalid = () =>
+  new GraphQLError('This relaunch grant is not valid.', { extensions: { code: 'LAUNCH_GRANT_INVALID' } });
+
+/** Why a redeemed relaunch grant was refused: the operation fails with it, and the grant with it. */
+const RELAUNCH_REFUSAL_REASONS: Record<CredentialReissueRefusal, string> = {
+  'host-permission-withdrawn': "The holder's permission for this host was withdrawn.",
+  'not-host-launched': 'The session was not launched by this host.',
+  'session-dormant': 'The session is dormant.',
+  'session-ended': 'The session ended.',
+  'session-expired': 'The session expired.',
+  'session-rebound': 'The session was bound again.',
+  'session-deleted': 'The session was deleted.',
+  'holder-deleted': "The holder's account was deleted.",
+  'holder-may-not-hold': 'The holder may no longer hold the worker, or the App was installed again.',
+  'hold-changed': 'The worker changed hands.',
+  'worker-retired': 'The worker was retired.',
+  'issued-before-switch-on': 'The credential was ended when credentials were switched on; bind the worker again.',
+  'host-launched': 'The session was launched by a host.',
+  'no-credential': 'The session has no credential to replace.',
+};
+
+/**
+ * amalit-server#8997 (S6 of #1880, deltas 1, 3 and 4): a host redeems a relaunch grant, with no bearer: the grant is its
+ * only credential, as a launch grant's is (#8996). The grant must be live, this host's and this session's
+ * (`LAUNCH_GRANT_INVALID` for each, alike). Under the bind's authority anchors and then the holder's live permission for
+ * this host (FOR SHARE, so a withdrawal waits or was first), the session's credential is replaced by a rotation
+ * (`reissueWorkerSessionCredential` with `relaunch`): a new one, issued `relaunch`, that descends from that permission.
+ * The grant is used by that rotation and by nothing else: a second redemption is refused. A refusal (`RELAUNCH_REFUSED`,
+ * with its reason) fails the operation, which revokes the grant.
+ */
+async function redeemRelaunch(input: { relaunchGrant?: unknown; hostId?: unknown; sessionId?: unknown } | null | undefined, ctx: Context) {
+  if (!workerSessionCredentialEnabled()) {
+    throw new GraphQLError('Relaunch grants are not redeemed yet: worker session credentials are off.', { extensions: { code: 'LAUNCH_REDEEM_UNAVAILABLE' } });
+  }
+  if (ctx.userId || ctx.appId || ctx.appKeyId || ctx.apiKeyId || ctx.workerCredential || ctx.impersonation || ctx.clientId) {
+    throw new GraphQLError('redeemRelaunchGrant takes no bearer: the relaunch grant is its only credential.', { extensions: { code: 'REDEEM_TAKES_NO_BEARER' } });
+  }
+  const { relaunchGrant, hostId, sessionId } = input ?? {};
+  if (typeof relaunchGrant !== 'string' || relaunchGrant === '' || typeof hostId !== 'string' || typeof sessionId !== 'string') {
+    throw badInput('redeemRelaunchGrant needs input.relaunchGrant, input.hostId and input.sessionId.');
+  }
+  const grant = await loadLiveRelaunchGrant(ctx.db, relaunchGrant, new Date());
+  if (!grant || grant.hostId !== hostId || grant.relaunchSessionId !== sessionId) throw relaunchGrantInvalid();
+  const app = await ctx.db.app.findUnique({ where: { id: grant.appId }, select: { organizationId: true, ownerUserId: true } });
+  const anchors: AuthorityAnchor[] = [
+    { kind: 'app', id: grant.appId },
+    ...(app?.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+    ...(app?.ownerUserId && app.ownerUserId !== grant.holderUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    { kind: 'user', id: grant.holderUserId },
+  ];
+  const outcome = await ctx.db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, anchors, 'shared');
+    const now = new Date();
+    const consentId = await lockLiveHostLaunchConsent(tx, { appId: grant.appId, hostId, holderUserId: grant.holderUserId });
+    const done = consentId
+      ? await reissueWorkerSessionCredential(tx, { sessionId, holderUserId: grant.holderUserId, lineage: { kind: 'launch-consent', consentId }, relaunch: { hostId, consentId }, now })
+      : { refused: 'host-permission-withdrawn' as const };
+    if ('refused' in done) {
+      // A concurrent redemption that won used the grant: that is a spent grant, not a refusal of the relaunch.
+      if (await tx.launchGrant.findFirst({ where: { id: grant.id, consumedAt: { not: null } }, select: { id: true } })) return { invalid: true as const };
+      await failOperation(tx, grant.operationId, now, RELAUNCH_REFUSAL_REASONS[done.refused]);
+      return done;
+    }
+    // Used by this rotation only. Of two redemptions, the second waits on the worker's lock, finds the grant used here
+    // and rolls back the rotation it made.
+    if (!(await consumeGrant(tx, grant.id, sessionId, now))) throw relaunchGrantInvalid();
+    return done;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  if ('invalid' in outcome) throw relaunchGrantInvalid();
+  if ('refused' in outcome) {
+    throw new GraphQLError(`The relaunch was refused: ${RELAUNCH_REFUSAL_REASONS[outcome.refused]}`, {
+      extensions: { code: 'RELAUNCH_REFUSED', reason: outcome.refused, operationId: grant.operationId },
+    });
+  }
+  const session = await ctx.db.session.findUniqueOrThrow({ where: { id: sessionId }, include: SESSION_INCLUDE });
+  return attachIssuedCredential(session, outcome.raw);
+}
+
 export const hostOperationMutations = {
+  /** amalit-server#8997: a host redeems a relaunch grant; see {@link redeemRelaunch}. */
+  redeemRelaunchGrant: (_: unknown, { input }: { input: { relaunchGrant?: unknown; hostId?: unknown; sessionId?: unknown } }, ctx: Context) =>
+    redeemRelaunch(input, ctx),
+
   /**
    * cor:agt:070:01, :04 — a host registers, or refreshes, which of its App's workers it can launch, as which model
    * family, and in which existing worktrees. The host id is the key's; the request names none.
@@ -246,8 +338,9 @@ export const hostOperationMutations = {
       if (!given.has(id)) given.set(id, w.worker);
     }
     let notAssigned: string[] = [];
+    let capabilitiesNotAccepted: string[] = [];
     try {
-      ({ notAssigned } = await registerHost(
+      ({ notAssigned, capabilitiesNotAccepted } = await registerHost(
         ctx.db,
         {
           appId: app.id, hostId: host.hostId, label: input.label, pollIntervalSeconds: input.pollIntervalSeconds, workers,
@@ -271,7 +364,10 @@ export const hostOperationMutations = {
     // #4222: under a server-held setup, the workers this host listed that the platform did not assign to it. One
     // code for every reason (unassigned, another host's, retired, another App's, naming nothing): no oracle.
     const refusedWorkers = notAssigned.map((id) => ({ worker: given.get(id) ?? id, code: HOST_WORKER_NOT_ASSIGNED }));
-    return { ...(await loadRegistrationView(ctx, app.id, host.hostId)), refusedWorkers };
+    const view = await loadRegistrationView(ctx, app.id, host.hostId);
+    // #9059: each ACCEPTED worker (the stored registration's own list, never all of `given`, which also holds the refs
+    // of refused ones) says the one ref the host sent for it; registerHost refuses a worker listed twice, so there is one.
+    return { ...view, workers: view.workers.map((w) => ({ ...w, ref: given.get(w.workerId) ?? null })), refusedWorkers, capabilitiesNotAccepted };
   }),
 
   /**
@@ -305,6 +401,11 @@ export const hostOperationMutations = {
         // is left out too, so a re-collect never revokes a launch in flight.
         const starts = await tx.hostOperation.findMany({ where: { id: { in: ids }, type: 'worker.start' } });
         const { grants, withheld } = await mintLaunchGrants(tx, starts, now);
+        // amalit-server#8997: each worker.relaunch collected gets its own grant, bound to its session, the same way.
+        const relaunches = await tx.hostOperation.findMany({ where: { id: { in: ids }, type: 'worker.relaunch' } });
+        const minted = await mintRelaunchGrants(tx, relaunches, now);
+        for (const [id, g] of minted.grants) grants.set(id, g);
+        for (const id of minted.withheld) withheld.add(id);
         const ops = await tx.hostOperation.findMany({ where: { id: { in: ids }, status: 'collected' } });
         const byId = new Map(ops.filter((o) => !withheld.has(o.id)).map((o) => [o.id, o]));
         for (const id of ids) if (byId.has(id)) out.push({ ...byId.get(id)!, launchGrant: grants.get(id) ?? null });
@@ -382,6 +483,17 @@ export const hostOperationMutations = {
         if (bound) {
           outcome = 'succeeded';
           result = { sessionId: bound.id };
+        }
+      }
+      if (op.type === 'worker.relaunch') {
+        // amalit-server#8997: done means the relaunched agent redeemed its grant, so its session holds the new credential.
+        const used = await tx.launchGrant.findFirst({ where: { operationId: op.id, consumedAt: { not: null } }, select: { sessionId: true } });
+        if (status === 'succeeded' && !used) {
+          throw taskError('HOST_OPERATION_NOT_DONE', 'This relaunch\'s grant was not redeemed yet; report SUCCEEDED once it is.', { id: op.id });
+        }
+        if (used) {
+          outcome = 'succeeded';
+          result = { sessionId: used.sessionId };
         }
       }
       if (op.type === 'worker.end') {
@@ -615,8 +727,8 @@ export const hostOperationMutations = {
         const twice = [...byId.values()].find((list) => list.length > 1) ?? [];
         throw badInput(`Worker ${twice.map((r) => `"${r}"`).join(' and ')} is reported at most once per call.`);
       }
-      const locked = await tx.$queryRaw<{ id: string; appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }[]>`
-        SELECT id, app_id AS "appId", retired_at AS "retiredAt", slug, terminal
+      const locked = await tx.$queryRaw<{ id: string; appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null; lockedSince: Date | null }[]>`
+        SELECT id, app_id AS "appId", retired_at AS "retiredAt", slug, terminal, terminal_locked_since AS "lockedSince"
         FROM workers WHERE id = ANY(${named}::text[]) ORDER BY id FOR UPDATE`;
       const rows = new Map(locked.map((w) => [w.id, w]));
       const [reg] = await tx.$queryRaw<{ id: string; label: string }[]>`
@@ -628,7 +740,7 @@ export const hostOperationMutations = {
       );
       const stored: { id: string; urn: string }[] = [];
       const refused: { worker: string; code: string }[] = [];
-      const writes: { id: string; terminal: WorkerTerminal }[] = [];
+      const writes: { id: string; terminal: WorkerTerminal; lockedSince: Date | null }[] = [];
       const notes: { workerId: string; report: StoredRelaunchReport }[] = [];
       for (const r of checked.reports) {
         const id = refs.get(r.worker) ?? null;
@@ -647,7 +759,11 @@ export const hostOperationMutations = {
           refused.push({ worker: r.worker, code: refusal });
           continue;
         }
-        writes.push({ id, terminal: buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now) });
+        writes.push({
+          id,
+          terminal: buildWorkerTerminal(r, { id: host.hostId, label: reg.label }, now),
+          lockedSince: lockedSinceAfter(w.terminal, w.lockedSince, r, now),
+        });
         notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
       }
@@ -714,7 +830,27 @@ export const hostOperationMutations = {
         FROM workers WHERE id = ${workerId} FOR SHARE`;
       if (!target || target.appId !== freshApp.id) throw workerNotFound();
       if (target.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
-      if (validated.type === 'worker.end') {
+      if (validated.type === 'worker.relaunch') {
+        // amalit-server#8997 (S6 of #1880, delta 1): by whoever may start the worker (whoever manages the App), to an open
+        // session this host launched. The grant it mints at collection is bound to that session and host.
+        if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
+          throw taskError('HOST_OPERATION_NOT_PERMITTED', "Only whoever manages the App relaunches a worker's session through its host.");
+        }
+        const [session] = await tx.$queryRaw<{ workerId: string | null; endedAt: Date | null; deletedAt: Date | null; launchHostId: string | null }[]>`
+          SELECT worker_id AS "workerId", ended_at AS "endedAt", deleted_at AS "deletedAt", launch_host_id AS "launchHostId"
+          FROM sessions WHERE id = ${args.sessionId} FOR NO KEY UPDATE`;
+        // FOR NO KEY UPDATE, not FOR SHARE (Andi, SECOND P2): two issues of a relaunch for one session queue here, so the
+        // second reads the first's operation below (a fresh statement under READ COMMITTED) and is refused, instead of
+        // both passing a read-then-insert. After the worker's lock, the order a rotation takes them in.
+        if (!session || session.workerId !== workerId || session.endedAt || session.deletedAt || session.launchHostId !== hostId) {
+          throw taskError('BAD_HOST_OPERATION_ARGS', 'worker.relaunch names an open session of this worker that this host launched.');
+        }
+        const pending = await tx.hostOperation.findFirst({
+          where: { workerId, type: 'worker.relaunch', status: { in: ['issued', 'collected'] }, args: { path: ['sessionId'], equals: args.sessionId } },
+          select: { id: true },
+        });
+        if (pending) throw taskError('WORKER_RELAUNCH_PENDING', 'A relaunch of this session is already in flight.', { operationId: pending.id });
+      } else if (validated.type === 'worker.end') {
         // Starting or ending a worker is whoever manages the App's (070:05); worktree authority alone is not enough.
         if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
           throw taskError('HOST_OPERATION_NOT_PERMITTED', "Only whoever manages the App ends a worker's session through its host.");
@@ -730,10 +866,14 @@ export const hostOperationMutations = {
           "A worktree is created or removed by the worker's holder, the worker it reports to, or whoever manages the App.",
         );
       }
-      const [reg] = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM host_registrations WHERE app_id = ${freshApp.id} AND host_id = ${hostId} FOR SHARE`;
+      const [reg] = await tx.$queryRaw<{ id: string; capabilities: string[] }[]>`
+        SELECT id, capabilities FROM host_registrations WHERE app_id = ${freshApp.id} AND host_id = ${hostId} FOR SHARE`;
       if (!reg) throw taskError('HOST_NOT_FOUND', 'No host with that id is registered in this App.'); // #5225: hostId not relayed
-      if (validated.type === 'worker.end') {
+      if (validated.type === 'worker.relaunch' && !reg.capabilities.includes('worker.relaunch')) {
+        // cor:agt:070:01: a host that never declared the type is never issued it.
+        throw taskError('HOST_OPERATION_NOT_ISSUABLE', 'That host has not declared worker.relaunch among its capabilities.');
+      }
+      if (validated.type === 'worker.end' || validated.type === 'worker.relaunch') {
         const listed = await tx.hostRegistrationWorker.findFirst({ where: { registrationId: reg.id, workerId }, select: { workerId: true } });
         if (!listed) throw taskError('BAD_HOST_OPERATION_ARGS', 'That host does not register this worker.');
       }
@@ -794,6 +934,10 @@ export const hostOperationMutations = {
   /** The old agent stopped: the mark now waits for the relaunched agent's first activity. */
   reportContextResetAgentStopped: (_: unknown, { input }: { input: ResetStepInput & { lateStopMs?: number | null } }, ctx: Context) =>
     resetStep(ctx, input, (tx, host, now) => reportContextResetAgentStopped(tx, host, input.resetId, input.epoch, now, input.lateStopMs)),
+
+  /** #9333: the host cleared the conversation in the same process (no stop, no relaunch). */
+  reportContextResetCleared: (_: unknown, { input }: { input: ResetStepInput & { process: unknown } }, ctx: Context) =>
+    resetStep(ctx, input, (tx, host, now) => reportContextResetCleared(tx, host, input.resetId, input.epoch, input.process, now)),
 
   /** The agent was relaunched under its wrapper, with the new process. */
   reportContextResetRelaunched: (_: unknown, { input }: { input: ResetStepInput & { process: unknown } }, ctx: Context) =>
@@ -952,9 +1096,11 @@ async function loadRegistrationViews(ctx: ContextBase, appId: string, hostId?: s
     refreshedAt: r.refreshedAt,
     live: isRegistrationLive(r, now, checkIns),
     capabilities: r.capabilities,
-    workers: r.workers.map((w) => ({ workerId: w.workerId, family: w.family, worktrees: w.worktrees })),
+    /** #9059: `ref` is set only on registerHost's own answer, below; a read has no sent ref. */
+    workers: r.workers.map((w) => ({ workerId: w.workerId, family: w.family, worktrees: w.worktrees, ref: null as string | null })),
     /** #4222: set only on registerHost's own answer. */
     refusedWorkers: [] as { worker: string; code: string }[],
+    capabilitiesNotAccepted: [] as string[],
   }));
 }
 

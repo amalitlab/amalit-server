@@ -8,6 +8,9 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { purgeExpiredPiiAccessRecords } from './purge.js';
+import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 const file = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 /** One ACCESS row recorded `age` ago (a Postgres interval). */
@@ -54,7 +57,8 @@ describe('the 13-month purge', () => {
     expect(await ids()).toEqual([young]);
   });
 
-  it('runs with the grants of the serve role, which may not update the table', async () => {
+  // #8028: creates a role (CREATEROLE or a superuser); skips, visibly, under the merge train's role, and runs in hosted CI.
+  it.skipIf(!caps.createRole)('runs with the grants of the serve role, which may not update the table', async () => {
     const young = await row('12 months');
     await row('13 months 1 day');
     const role = `pii_sweep_probe_${generateId()}`;

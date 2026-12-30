@@ -20,7 +20,7 @@ const M = resolvers.Mutation as any;
 const salt = generateId();
 const id = (name: string) => createHash('sha256').update(`${salt}:${name}`).digest('hex').slice(0, 32);
 let org: string, organizationId: string, admin: any, appId: string, coordinatorId: string, flowsMemoryId: string;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

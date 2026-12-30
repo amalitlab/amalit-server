@@ -161,14 +161,21 @@ async function turnChoice(h: Home) {
 const listed = async (agent: string, userId = member) => (await Q.myChats(null, { agentRef: agent }, ctx(userId))).map((c: { loc: string }) => c.loc).sort();
 
 /**
- * #8192: the walk is four `myChatsPage` calls, one `myChats` and one ordering query, about 0.9 s on an idle machine (about 170 ms a
- * call, measured). The 5 s default left 5x headroom, and a loaded shard (test-shard 11 of #8139) went past it. The call count is pinned
- * in the case, so this budget bounds a fixed amount of work: 30 s is 30x the idle walk.
+ * #8192, #8281: the budget of the five cases whose body reads the most: the table (17 turn choices and 4 lists), the nobody case (7 lists),
+ * the page walk (four pages, a list and an ordering query), the soft-deleted home (5 lists) and the page-items case (10 calls). Each is a
+ * FIXED number of round trips (the table is pinned at 17 homes and the walk at its page count), and the body alone takes 0.17 to 0.39 s on
+ * an idle host (measured; the 0.5 s `beforeEach` is no part of it: a test's timeout covers its body only, and a 200 ms timeout on a case with
+ * a 50 ms body and that setup passes). On the loaded shards of #8139 and #8274 four of them ran past the 5 s default (the reports, 6125 and
+ * 6008 ms, are the 5 s plus the setup): a body at least 19x its idle time, while the setup ran about 2x. That ratio, not a slow case, is the
+ * cause shared by the four, and the default leaves 13x headroom to the slowest body (20x to the others). 30 s is about 80x the slowest idle
+ * body and 6x the 5 s seen failing: it bounds a fixed amount of work, never a loop that runs away. The five cases with a body of 30 to 90 ms
+ * keep the default.
  */
-const PAGE_WALK_BUDGET_MS = 30_000;
+const LIST_CASE_BUDGET_MS = 30_000;
 
 describe('#3464 slice C: the list and the turn choose the same Agent', () => {
   it('the table: each chat is in exactly the list of the Agent a turn picks, and a chat nobody answers is in none', async () => {
+    expect(homes).toHaveLength(17); // the work the budget above bounds: a longer table is a reason to size it again
     for (const h of homes) expect(await turnChoice(h), `turn choice of ${h.name}`).toBe(h.expected);
     const byAgent = (id: string) => homes.filter((h) => h.expected === id).map((h) => `chats:${h.name}`).sort();
     expect(await listed(A)).toEqual(byAgent(A));
@@ -180,7 +187,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
       'chats:group-recorded', 'chats:legacy-b', 'chats:legacy-deleted', 'chats:legacy-empty-system', 'chats:legacy-no-system',
       'chats:legacy-recorded', 'chats:named-legacy', 'chats:personal', 'chats:recorded', 'chats:shared',
     ]);
-  });
+  }, LIST_CASE_BUDGET_MS);
 
   it('a chat no Agent would answer is listed under no Agent, the skipped ones included', async () => {
     const nobody = homes.filter((h) => h.expected === null).map((h) => `chats:${h.name}`).sort();
@@ -191,7 +198,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     }
     // The skipped Agents list nothing of this table: each is linked, never chosen.
     for (const agent of [noSystem, emptySystem]) expect(await listed(agent)).toEqual([]);
-  });
+  }, LIST_CASE_BUDGET_MS);
 
   it('a page walk over the three arms (recorded, pointer, legacy) returns the list, in order, once each', async () => {
     const expected = homes.filter((h) => h.expected === B).length;
@@ -222,7 +229,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     expect(walked).toEqual(ordered);
     // The walk crossed every arm: a recorded Agent, a shared pointer, a personal pointer and a legacy link.
     expect(walked).toEqual(expect.arrayContaining(['chats:recorded', 'chats:shared', 'chats:personal', 'chats:legacy-b']));
-  }, PAGE_WALK_BUDGET_MS);
+  }, LIST_CASE_BUDGET_MS);
 
   it('a chat in a soft-deleted home lists nowhere, whichever arm chose it', async () => {
     // A fresh App: this App and App2 already hold B's one shared pointer each.
@@ -243,7 +250,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     expect(await listed(A)).not.toContain('chats:deleted-home-legacy');
     expect(await listed(B)).not.toContain('chats:deleted-home-pointer');
     expect(await listed(B)).not.toContain('chats:deleted-home-named');
-  });
+  }, LIST_CASE_BUDGET_MS);
 
   it('an App member outside the group sees the App\'s team-space chats and none of the group\'s', async () => {
     // Exactly the team-space rows of the App: not the groups, and not the member's own personal or private homes.
@@ -261,7 +268,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
       expect(page.items.map((c: { loc: string }) => c.loc).sort()).toEqual(await listed(a));
       expect([page.total, count.total]).toEqual([(await listed(a)).length, (await listed(a)).length]);
     }
-  });
+  }, LIST_CASE_BUDGET_MS);
 
   it('history survives a lapse: an App that no longer installs the Agent keeps listing the chats it chose', async () => {
     await db.appAgent.deleteMany({ where: { appId, agentId: B } });

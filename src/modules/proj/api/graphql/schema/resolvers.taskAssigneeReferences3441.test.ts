@@ -13,7 +13,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, owner: any, manager: any, assignee: any, sibling: any, outsider: any, task: any;
-const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string = owner.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const PR1 = 'https://github.com/amalitlab/hadron-server/pull/1';
 const PR2 = 'https://github.com/amalitlab/hadron-server/pull/2';
 const ISSUE = 'https://github.com/amalitlab/hadron-server/issues/3441';

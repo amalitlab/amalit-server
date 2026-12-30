@@ -35,7 +35,7 @@ async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }, appId = app.id): Context => ({ db, appId, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }, appId = app.id): Context => ({ workerCredential: null, db, appId, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const managerCtx = (): Context => ({ db, userId: manager.id, roles: ['READER'] }) as Context;
 const outsiderCtx = (): Context => ({ db, userId: outsider.id, roles: ['READER'] }) as Context;
 
@@ -94,7 +94,7 @@ describe('#6922: workerUrn on each row', () => {
     await place('orca1', kit);
     const r = row(await view(managerCtx()), kit);
     expect(r.workerName).toBe('Kit');
-    expect(r.workerUrn).toBe(`hrn:worker:${org.urn}:team:${slug}`);
+    expect(r.workerUrn).toBe(`ama:worker:${org.urn}:team:${slug}`);
   });
 
   it('is null for every row when the App URN cannot be composed, and the page and the other fields stay intact', async () => {
@@ -124,6 +124,6 @@ describe('#6922: workerUrn on each row', () => {
     const page = await view(keyCtx(host('orca1')));
     expect(page.items.map((i: any) => i.workerId)).toEqual([kit.id]);
     expect(page.total).toBe(1);
-    expect(page.items[0].workerUrn).toBe(`hrn:worker:${org.urn}:team:${await slugOf(kit)}`);
+    expect(page.items[0].workerUrn).toBe(`ama:worker:${org.urn}:team:${await slugOf(kit)}`);
   });
 });

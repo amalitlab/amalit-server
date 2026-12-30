@@ -60,7 +60,7 @@ async function gql(p: Promise<unknown>): Promise<string> {
   }
 }
 async function mcp(name: string, args: Record<string, unknown>): Promise<string> {
-  const server = createTestableMcpServer({ userId: adminId, roles: [], clientId: `user:${adminId}` });
+  const server = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: [], clientId: `user:${adminId}` });
   let r: { content: Array<{ text: string }>; isError?: boolean };
   try { r = await server.callTool(name, args) as typeof r; } catch (e) {
     return e instanceof GraphQLError ? String(e.extensions?.code ?? 'NO_CODE') : `THROWN ${(e as Error).message.slice(0, 160)}`;
@@ -261,7 +261,7 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
   });
 
   it('every MCP door answers the refusal as a typed text result, in the same words', async () => {
-    const server = createTestableMcpServer({ userId: adminId, roles: [], clientId: `user:${adminId}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: [], clientId: `user:${adminId}` });
     await seed(system, 'x');
     await seed(system, 'rt', { tags: ['specx'] });
     await seed(knowledge, 'm', { tags: ['spec'] });

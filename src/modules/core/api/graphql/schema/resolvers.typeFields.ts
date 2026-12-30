@@ -11,6 +11,7 @@ import { userUrn } from '../../../../auth/lib/userHandle.js';
 import { NODE_URN_FALLBACK_EVENT, nodeUrnFallbackEvent } from '../../../lib/nodeUrnDiagnostic.js';
 import { nodeContentValidationState } from '../../../lib/nodeContentValidation.js';
 import { type Context, getAccessibleMemoryIds, loadMemoryUrn } from './resolvers.helpers.js';
+import { mayNameUsers } from './actorRefGate.js';
 
 /**
  * #481 — the fully-qualified node URN, composed server-side so every
@@ -118,6 +119,8 @@ export function resolveRevisionEditor(
     return pending;
   };
   return (async () => {
+    // hadron-internal#195 (QXH B): no user is named to a caller with neither a user nor an App key.
+    if (!mayNameUsers(ctx)) return null;
     for (const cand of candidates) {
       if (!cand) continue;
       const hit = await lookup(cand);

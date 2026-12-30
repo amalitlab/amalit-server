@@ -14,7 +14,7 @@ vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
 let admin: { id: string };
 let org: { id: string; urn: string };
 
-const ctx = (): Context => ({ db, userId: admin.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn}:${loc}`;
 const createNode = (memoryId: string, loc: string) => db.node.create({
   data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}` },

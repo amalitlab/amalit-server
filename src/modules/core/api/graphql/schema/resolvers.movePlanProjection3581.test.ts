@@ -15,8 +15,8 @@ const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
-const bare = (m: { urn: string }, loc: string) => `hrn:node:${m.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
+const bare = (m: { urn: string }, loc: string) => `hrn:node:${m.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 const mk = (memoryId: string, loc: string, opts: { content?: string } = {}) =>
   createDbNode(db, { memoryId, loc, content: opts.content });
 
@@ -44,7 +44,7 @@ async function planThenMove(args: Record<string, unknown>) {
 const brief = (w: Array<{ target: string; status: string }>) => w.map(x => `${x.target}:${x.status}`).sort();
 
 /** The bare (prefix-less) memory URN, the spelling a hand-written link uses: `org:memory`. */
-const bareMem = (m: { urn: string }) => m.urn.replace(/^hrn:mem:/, '');
+const bareMem = (m: { urn: string }) => m.urn.replace(/^(?:ama|hrn):mem:/, '');
 const toDest = (rootId: string) => ({ sourceRef: rootId, targetMemoryRef: dest.id });
 
 describe('#3581 the plan resolves a memory-qualified link to a moved node exactly as the real move', () => {

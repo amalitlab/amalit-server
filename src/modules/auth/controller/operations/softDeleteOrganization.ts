@@ -53,6 +53,8 @@ export async function softDeleteOrganizationCore(
   await authNeeds.use('detachOwnerFromLedger')(db, { organizationId: orgId });
   await revokeAllOrgInvitations(db, orgId, deletedBy ?? null);
   await authNeeds.use('deleteOwnerSecrets')(db, 'org', orgId);
+  // #8736 (ruling QAFI = b): the Agents' links to the organization's memories go with it, so none dangles.
+  await authNeeds.use('removeOrganizationAgentMemoryLinks')(db, orgId);
   // #5009: a limit is a setting and goes with its owner; the row is kept, so the FK cascade never fires.
   const removedLimits = await deleteOwnerLimits(db, { organizationId: orgId }, 'owner-deleted');
   limitChanges?.push(...removedLimits);

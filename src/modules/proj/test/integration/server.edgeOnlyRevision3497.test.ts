@@ -15,8 +15,8 @@ import { deadline, waitBlocked } from '../../../../shared/test/lockObserver.js';
 const reader = { calls: 0, override: null as boolean | null };
 const realReadsTask = taskReadGate.mcpReadsTask;
 let userId:string,memoryId:string,source:any,a:any,b:any;
-const ctx=():Context=>({db,userId,roles:['ADMIN']});
-const mcp=()=>createTestableMcpServer({userId,roles:['ADMIN'],clientId:`user:${userId}`});
+const ctx=():Context=>({ workerCredential: null,db,userId,roles:['ADMIN']});
+const mcp=()=>createTestableMcpServer({ workerCredential: null,userId,roles:['ADMIN'],clientId:`user:${userId}`});
 const urn=(n:any)=>`hrn:node:edges3497-mcp.example:edges:${n.loc}`;
 const edges=(n:any)=>[{targetUrn:urn(n),name:'uses'}];
 async function state(){const row=await db.node.findUniqueOrThrow({where:{id:source.id}});return{revision:await resolvers.Node.revision(row as never,{},ctx()),count:await db.nodeRevision.count({where:{nodeId:source.id}}),edges:await db.edge.findMany({where:{sourceId:source.id,deletedAt:null},select:{targetId:true,name:true},orderBy:{targetId:'asc'}})};}

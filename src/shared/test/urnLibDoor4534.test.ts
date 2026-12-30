@@ -1,5 +1,5 @@
 /**
- * hadron-server#4534, PR 2: the server reads `ama:` and still writes `hrn:`. The library writes `ama:`, so it enters
+ * hadron-server#4534, PR 2 and #7852: the server reads `ama:` and `hrn:`, and writes `ama:`, the scheme the library writes. It enters
  * `src/` only through `src/shared/lib/urn.ts`, which wraps every export that writes a scheme.
  */
 import { readFileSync, readdirSync } from 'node:fs';
@@ -50,9 +50,11 @@ describe('#4534: the URN library has one door', () => {
   it('no value the library exports hands out its own scheme through the door', () => {
     const values = Object.entries(lib).filter(([, v]) => typeof v !== 'function').map(([name]) => name);
     expect(values).toContain('CANONICAL_SCHEME');
+    // Since #7852 the server writes the library's scheme, so the door's CANONICAL_SCHEME is the library's by design; the
+    // door still names it through `urnScheme.ts`. Every other exported value must stay free of the library's scheme.
     const leaking = values.filter((name) => holdsLibraryScheme((urn as Record<string, unknown>)[name]));
-    expect(leaking).toEqual([]);
-    expect(urn.CANONICAL_SCHEME).toBe('hrn');
+    expect(leaking).toEqual(['CANONICAL_SCHEME']);
+    expect(urn.CANONICAL_SCHEME).toBe(lib.CANONICAL_SCHEME);
   });
 
   // #7955 F1: the library exports no RegExp today, so the scan above cannot show that it would see one; this does.
@@ -66,20 +68,22 @@ describe('#4534: the URN library has one door', () => {
   });
 });
 
-describe('#4534: what the door hands out is written under hrn:', () => {
+describe('#4534: what the door hands out is written under ama:', () => {
   it('composers', () => {
-    expect(urn.composeUrnV2('node', 'acme.com', 'mem1', 'a')).toBe('hrn:node:acme.com:mem1:a');
-    expect(urn.composeAppSecretUrnV2('acme.com', 'ops', 'key')).toBe('hrn:secret:acme.com:app:ops:key');
-    expect(urn.composeGrantUrnV2('acme.com', 'ops', 'g1')).toBe('hrn:grant:acme.com:ops:g1');
-    expect(urn.composeDataFragmentV2('ama:node:acme.com:mem1:a')).toBe('hrn:node:acme.com:mem1:a#data');
-    expect(urn.formatCanonicalUrn('org', 'acme.com')).toBe('hrn:org:acme.com');
-    expect(urn.formatUrn('app', 'acme.com:ops')).toBe('hrn:app:acme.com:ops');
-    expect(['ama:x', 'hrn:x', 'urn:x', 'x'].map(urn.normalizeScheme)).toEqual(['hrn:x', 'hrn:x', 'hrn:x', 'x']);
+    expect(urn.composeUrnV2('node', 'acme.com', 'mem1', 'a')).toBe('ama:node:acme.com:mem1:a');
+    expect(urn.composeAppSecretUrnV2('acme.com', 'ops', 'key')).toBe('ama:secret:acme.com:app:ops:key');
+    expect(urn.composeGrantUrnV2('acme.com', 'ops', 'g1')).toBe('ama:grant:acme.com:ops:g1');
+    expect(urn.composeDataFragmentV2('hrn:node:acme.com:mem1:a')).toBe('ama:node:acme.com:mem1:a#data');
+    expect(urn.composeDataFragmentV2('ama:node:acme.com:mem1:a')).toBe('ama:node:acme.com:mem1:a#data');
+    expect(urn.formatCanonicalUrn('org', 'acme.com')).toBe('ama:org:acme.com');
+    expect(urn.formatUrn('app', 'acme.com:ops')).toBe('ama:app:acme.com:ops');
+    expect(['ama:x', 'hrn:x', 'urn:x', 'x'].map(urn.normalizeScheme)).toEqual(['ama:x', 'ama:x', 'ama:x', 'x']);
   });
 
   it('URN fields of a parse', () => {
-    expect(urn.parseUrn('ama:org:acme.com').parserCanonical).toBe('hrn:org:acme.com');
-    expect(urn.parseDisplayUrn('ama:app:acme.com:ops').fullUrn).toBe('hrn:app:acme.com:ops');
+    expect(urn.parseUrn('ama:org:acme.com').parserCanonical).toBe('ama:org:acme.com');
+    expect(urn.parseUrn('hrn:org:acme.com').parserCanonical).toBe('ama:org:acme.com');
+    expect(urn.parseDisplayUrn('hrn:app:acme.com:ops').fullUrn).toBe('ama:app:acme.com:ops');
     expect(urn.splitNodeUrn('ama:node:acme.com:mem1:a:b')).toEqual(urn.splitNodeUrn('hrn:node:acme.com:mem1:a:b'));
   });
 
@@ -87,31 +91,37 @@ describe('#4534: what the door hands out is written under hrn:', () => {
     const notQualified = thrown(() => urn.assertFullyQualifiedUrn('ama:mem:x', 'memory'));
     expect(notQualified).toBeInstanceOf(lib.UrnNotQualifiedError);
     expect(notQualified.message).toContain('"ama:mem:x"');
-    expect(notQualified.message).toContain('hrn:mem:acme.com:mmdata');
-    expect(notQualified.message.replaceAll('"ama:mem:x"', '')).not.toContain('ama:');
+    expect(notQualified.message).toContain('ama:mem:acme.com:mmdata');
+    expect(notQualified.message.replaceAll('"ama:mem:x"', '')).not.toContain('hrn:');
 
     const madeByLibrary = thrown(() => urn.composeUrnV2('node', 'acme.com', 'mem1'));
     expect(madeByLibrary).toBeInstanceOf(lib.UrnParseError);
-    expect(madeByLibrary.message).not.toContain('ama:');
-    expect((madeByLibrary as lib.UrnParseError).input).toBe('hrn:node:acme.com:mem1');
+    expect(madeByLibrary.message).not.toContain('hrn:');
+    expect((madeByLibrary as lib.UrnParseError).input).toBe('ama:node:acme.com:mem1');
 
-    expect(urn.validateUrnType(urn.parseUrnInput('ama:org:x'), 'memory')).toBe('Expected memory URN (hrn:mem:...), got hrn:org:...');
+    expect(urn.validateUrnType(urn.parseUrnInput('hrn:org:x'), 'memory')).toBe('Expected memory URN (ama:mem:...), got ama:org:...');
+  });
+
+  it('an hrn: value the caller sent keeps its own spelling where the message echoes it (#7852)', () => {
+    const echoed = thrown(() => urn.assertFullyQualifiedUrn('hrn:mem:x', 'memory'));
+    expect(echoed).toBeInstanceOf(lib.UrnNotQualifiedError);
+    expect(echoed.message).toContain('"hrn:mem:x"');
+    expect(echoed.message.replaceAll('"hrn:mem:x"', '')).not.toContain('hrn:');
   });
 
   it('a short value the caller sent cannot hide the library\'s scheme, and a root ending in it is untouched', () => {
     for (const atom of ['a', 'm', 'ma', 'am', 'ama', ':', '"', 'ama:']) {
       const notQualified = thrown(() => urn.assertFullyQualifiedUrn(atom, 'memory'));
-      expect(notQualified.message, atom).toContain('"hrn:mem:acme.com:mmdata"');
-      expect(notQualified.message.replaceAll(`"${atom}"`, ''), atom).not.toContain('ama:');
+      expect(notQualified.message, atom).toContain('"ama:mem:acme.com:mmdata"');
+      expect(notQualified.message.replaceAll(`"${atom}"`, ''), atom).not.toContain('hrn:');
       const prefixed = thrown(() => urn.formatCanonicalUrn('memory', `ama:${atom}`));
-      expect(prefixed.message, atom).toContain('("hrn:" or "urn:")');
-      expect(prefixed.message, atom).toContain('"hrn:<type>:"');
-      expect(prefixed.message, atom).not.toContain('ama:');
+      expect(prefixed.message, atom).toContain('"ama:<type>:"');
+      expect(prefixed.message, atom).not.toContain('hrn:');
     }
     for (const input of ['obama:x', 'ama:x']) {
       const notQualified = thrown(() => urn.assertFullyQualifiedUrn(input, 'node'));
       expect(notQualified.message, input).toContain(`"${input}"`);
-      expect(notQualified.message, input).toContain('"hrn:node:acme.com:mmdata:review:sort-imports"');
+      expect(notQualified.message, input).toContain('"ama:node:acme.com:mmdata:review:sort-imports"');
       expect(notQualified.message, input).not.toContain('obhrn:');
     }
   });
@@ -144,7 +154,7 @@ describe('#4534: parseUrn reports a legacy scheme only for urn:', () => {
     const viaDoor = urn.parseUrn('hrn:org:acme.com');
     const viaLib = lib.parseUrn('hrn:org:acme.com');
     expect(viaDoor.parserRewrites).toEqual(viaLib.parserRewrites.filter((r) => r !== 'legacy-urn-scheme'));
-    expect(viaDoor.parserCanonical).toBe('hrn:org:acme.com');
+    expect(viaDoor.parserCanonical).toBe('ama:org:acme.com');
   });
 });
 

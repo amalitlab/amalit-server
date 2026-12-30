@@ -19,8 +19,8 @@ const SECRET = 'SECRETVALUE';
 const nul = `${SECRET}\0tail`;
 const lone = `${SECRET}\ud800tail`;
 let admin: any, org: any, memory: any, memoryUrn: string, n1: any, n2: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] as any, clientId: `user:${userId}` });
-const mcp = () => createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'] as any, clientId: `user:${admin.id}` });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] as any, clientId: `user:${userId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'] as any, clientId: `user:${admin.id}` });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 
 beforeEach(async () => {

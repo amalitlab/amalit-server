@@ -54,6 +54,7 @@ beforeEach(async () => {
   });
 
   const ctx: Context = {
+    workerCredential: null,
     db,
     roles: ['ADMIN'],
     userId: admin.id,

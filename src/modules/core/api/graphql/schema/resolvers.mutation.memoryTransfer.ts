@@ -1,3 +1,5 @@
+import { coreNeeds } from '../../../needs.js';
+import { CHANNEL_MEMBERS_NOT_ADMITTED, channelMembersNotAdmittedMessage } from '../../../lib/memoryChannels.js';
 import { assetLimitCaller } from '../../../lib/asset/ownerBytes.js';
 import { GraphQLError } from 'graphql';
 import { ownerHeadroomRefusals, requireOwnerHeadroomMany } from '../../../../auth/lib/ownerLimits/gate.js';
@@ -19,11 +21,13 @@ import { type Context,
   requireOrgRole,
   requireCallerIdentity, type ContextBase } from './resolvers.helpers.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { generateId } from '../../../../../shared/lib/id.js';
 import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.js';
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { heldSpecRefusal } from '../../../lib/specPlacement.js';
-import { currentUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
+import { memoryEntryNodePrefixes } from '../../../lib/memory/entryNodePrefixes.js';
+import { memoryTransferLogMessage } from '../../../lib/memory/transferLog.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
@@ -244,9 +248,21 @@ async function transferPreview(
   add('Scope grants', await tx.scopeMemory.count({ where: { memoryId: id } }), 'REFUSE');
   add('Subscriptions', await tx.memorySubscription.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
   add('Licenses', await tx.memoryLicense.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
-  add('Channels', await tx.channel.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
+  // #8892 (QAFQ = a): a memory's Channels stay with it, members and all. Into a private class only its new owner and
+  // Agents may take part (D-2026-12-11-004), so a Channel with another person member refuses the move.
+  const channelsOfMemory = coreNeeds.use('channelsOfMemory')();
+  add('Channels', (await channelsOfMemory.live(tx, id)).length, 'CARRY');
+  if (targetClass === 'private') {
+    const newOwner = destination.kind === 'user' ? destination.id : null;
+    const crowded = await channelsOfMemory.personMemberOtherThan(tx, { memoryId: id, userId: newOwner });
+    if (crowded) blockers.push({ code: CHANNEL_MEMBERS_NOT_ADMITTED, message: channelMembersNotAdmittedMessage(crowded) });
+  }
   add('Marketplace listing', Number(memory.listedOnMarketplace), 'REFUSE');
   add('Active sessions', await tx.session.count({ where: { memoryId: id, endedAt: null } }), 'REFUSE');
+  // #9197 (cor:dmo:060:01): a transfer turns authored remote images OFF, whatever the old value (the readers and writers change with the
+  // owner, and the class default could turn them on). Not a blocker: REMOVE names that the setting is switched off as part of the move
+  // (count 1 when the stored value is not already off, a never-set memory included); the new manager can turn it on again.
+  add('Remote images', memory.authoredRemoteImages === false ? 0 : 1, 'REMOVE');
   // Trigger records retain the entry node's URN rather than a Memory FK. A
   // transfer changes their authorization scope, so the owner must detach them.
   const oldAliases = await tx.urnAlias.findMany({
@@ -254,10 +270,7 @@ async function transferPreview(
   });
   const entryUrns = [...new Set([memory.urn, memory.legacyUrn, ...oldAliases.map((a) => a.urn)]
     .filter((urn): urn is string => !!urn))];
-  const entryPrefixes = entryUrns.flatMap((urn) => [
-    `${urn}:`, `${urn.replace(':', '::')}::`,
-    ...currentUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
-  ]);
+  const entryPrefixes = memoryEntryNodePrefixes(entryUrns);
   const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } })) };
   // Only the source tenant's triggers are dependents the source owner can
   // manage. Counting foreign tenants' refs would leak their trigger inventory
@@ -411,11 +424,19 @@ export const memoryTransferMutations = {
             visibility: plan.targetClass === 'group' ? 'GROUP' : plan.targetClass === 'knowledge'
               ? (current.class === 'knowledge' ? current.visibility : 'ORGANIZATION') : null,
             listedOnMarketplace: false,
+            // #9197: off on every transfer, in this transaction (see the 'Remote images' dependent above).
+            authoredRemoteImages: false,
             urn: plan.newUrn,
             legacyUrn: current.urn,
             updatedBy: ctx.userId ?? ctx.clientId ?? null,
           },
         });
+        if (current.authoredRemoteImages !== false) {
+          // The usual audit row when the stored value changes (none when it was already off); the person who made the transfer is the actor.
+          await tx.memoryRemoteImagesAudit.create({
+            data: { id: generateId(), memoryId: id, actorUserId: ctx.userId!, previousValue: current.authoredRemoteImages, newValue: false },
+          });
+        }
         if (plan.targetClass === 'group') {
           await tx.memoryMember.create({
             data: { memoryId: id, userId: ctx.userId!, role: 'owner', createdBy: ctx.userId },
@@ -436,7 +457,7 @@ export const memoryTransferMutations = {
         await tx.memoryLogEntry.create({
           data: {
             memoryId: id, level: 'INFO', eventType: 'OTHER',
-            message: `Memory transferred from ${plan.fromOwner} to ${plan.toOwner}.`,
+            message: memoryTransferLogMessage(plan.fromOwner, plan.toOwner),
             detail: {
               oldUrn: current.urn, newUrn: plan.newUrn,
               fromOwner: plan.fromOwner, toOwner: plan.toOwner,

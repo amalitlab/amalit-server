@@ -25,7 +25,7 @@ let memoryUrn: string;
 let foreignUrn: string;
 let reader: { id: string };   // reads the local memory only
 let outsider: { id: string }; // reads nothing here
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [] });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
@@ -37,7 +37,7 @@ beforeEach(async () => {
   reader = await db.user.create({ data: { githubId: 204101, githubUsername: 'rd-reader', handle: 'rd-reader', roles: [] } });
   outsider = await db.user.create({ data: { githubId: 204102, githubUsername: 'rd-out', handle: 'rd-out', roles: [] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'ADMIN' } });
-  const gqlAdmin: Context = { db, userId: reader.id, roles: [] };
+  const gqlAdmin: Context = { workerCredential: null, db, userId: reader.id, roles: [] };
   const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'rd' }, gqlAdmin);
   memoryId = m.id; memoryUrn = m.urn;
   const fm = await db.memory.create({
@@ -152,7 +152,7 @@ describe('nodeBatch keeps stored text unless the caller asks (R21 A)', () => {
 });
 
 describe('MCP content tools resolve includes like GraphQL (#2041)', () => {
-  const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+  const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
   const bodyOf = (text: string) => text.split('\n\n---\n\n').slice(1).join('\n\n---\n\n');
 
   it('amalit_get_node: resolves by default, raw:true returns the tag, same text as GraphQL', async () => {
@@ -268,7 +268,7 @@ describe('genuinely sealed targets and the search index (#2041)', () => {
     const encMem = await db.memory.create({
       data: { name: 'sealed', urn: 'rd.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
-    sessionKeyCache.set('rd-session', encMem.id, generateDataKey());
+    sessionKeyCache.set('rd-session', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ content: 'SEALED_TEXT' }, { id: encMem.id, isEncrypted: true });
     const row = await db.node.create({ data: { id: generateId(), memoryId: encMem.id, loc: 'vault', name: 'vault', content: sealed.content } });
     expect(row.content).not.toContain('SEALED_TEXT');
@@ -317,7 +317,7 @@ describe('pinned revisions: the live revision and sealed history (Atilla P2-1/P2
       data: { name: 'sealed2', urn: 'rd.example:sealed2', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
     const info = { id: encMem.id, isEncrypted: true };
-    sessionKeyCache.set('rd-s', encMem.id, generateDataKey());
+    sessionKeyCache.set('rd-s', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const live = await db.node.create({
       data: { id: generateId(), memoryId: encMem.id, loc: 'vault', name: 'vault', content: encryptNodeFields({ content: 'LIVE-SEALED' }, info).content },
     });
@@ -330,7 +330,7 @@ describe('pinned revisions: the live revision and sealed history (Atilla P2-1/P2
     expect((await run(NODE_Q, as(reader), { ref: urn('a') })).data).toEqual({ node: { content: 'PAST-SEALED|LIVE-SEALED' } });
     sessionKeyCache.clear();
     expect((await run(NODE_Q, as(reader), { ref: urn('a') })).data).toEqual({ node: { content: `${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}` } });
-    sessionKeyCache.set('rd-s2', encMem.id, generateDataKey()); // a different key: decrypt fails
+    sessionKeyCache.set('rd-s2', encMem.id, generateDataKey(), { memoryClass: 'private' }); // a different key: decrypt fails
     const wrong = await run(NODE_Q, as(reader), { ref: urn('a') });
     expect(wrong.errors).toBeUndefined();
     expect(wrong.data).toEqual({ node: { content: `${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}` } });
@@ -344,7 +344,7 @@ describe('pinned revisions: the live revision and sealed history (Atilla P2-1/P2
  * main b66708bf; each case reads through the owning GraphQL/MCP code, not the parser.
  */
 describe('literal include examples in Markdown code (#2135)', () => {
-  const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+  const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
   const bodyOf = (text: string) => text.split('\n\n---\n\n').slice(1).join('\n\n---\n\n');
   const read = async (loc: string) =>
     ((await run(NODE_Q, as(reader), { ref: urn(loc) })).data as { node: { content: string } }).node.content;

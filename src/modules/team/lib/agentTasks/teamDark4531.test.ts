@@ -33,7 +33,7 @@ let outsider: { id: string };
 let agent: { id: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 const w: Record<string, { id: string }> = {};
-const ctx = (userId = user.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = user.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 /** Dynamic, so each pin fails on its own assertion on main (the module does not exist there). */
 const teamDark = () => import('./teamDark.js');

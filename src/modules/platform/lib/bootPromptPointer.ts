@@ -22,6 +22,8 @@ import { resolveAppInstallation, lockAppInstallation, lockAppAgentCustomization 
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { lockWorkersForAssignment } from './agentTasks/workerLock.js';
+import { lockInstallWorkers } from './installWorkers.js';
+import { writeAppPointerToWorkers } from './bootPrompt/appPointer.js';
 import { isCompiledBootPrompt } from './bootPrompt.js';
 import { currentActor, currentActorAmbiguity } from '../../../shared/lib/requestActor.js';
 import { managesAgentDefinition, managesApp, type AppManagerCaller } from './auth/appManagement.js';
@@ -99,6 +101,9 @@ export async function loadBootPromptPointerOwner(
       ? await lockAppInstallation(tx as Prisma.TransactionClient,target.appId,target.agentId)
       : await resolveAppInstallation(db,target.appId,target.agentId);
     const app = install ? await db.app.findFirst({where:{id:target.appId,...liveApp},select:APP_OWNER_SELECT}) : null;
+    // #8881: the App's pointer is written to the pair's Workers too, so a writer takes their locks here, before a compile writes
+    // its node (the bind's order: Worker row, then node).
+    if (app && opts?.lockForWrite) await lockPairWorkersForAppPointer(tx as Prisma.TransactionClient, target.appId, target.agentId);
     return app ? {field:'APP_AGENT',app,agentId:target.agentId} : null;
   }
   // #2458: changeWorkerAgent may now land while this worker has an open session, so the placement check below must judge
@@ -125,6 +130,19 @@ export async function loadBootPromptPointerOwner(
     select: { id: true, agentId: true, app: { select: APP_OWNER_SELECT } },
   });
   return worker ? { field: 'WORKER', app: worker.app, worker: { id: worker.id, agentId: worker.agentId } } : null;
+}
+
+/**
+ * #8881 (#6382 W7): the locks an App-level pointer write takes on the pair's Workers, in this order: the pair lock
+ * (`lockInstallWorkers`, which a cast, a reconcile and a move into the pair hold while they make or move a Worker), then the
+ * pair's non-retired Worker rows FOR UPDATE in id order. Taken BEFORE a compile writes its node: a bind holds a Worker row and
+ * then share-locks the compiled node (`resolveServedBootPrompt`), so the reverse order would cycle with it (#2047 PR-C, §10 #2698).
+ * No per-worker assignment lock is taken: a cast takes those before the pair lock, so one taken after it would cycle with the
+ * cast. The caller holds the install structure (`lockAppInstallation`), which comes before the pair lock everywhere.
+ */
+export async function lockPairWorkersForAppPointer(tx: Prisma.TransactionClient, appId: string, agentId: string): Promise<void> {
+  await lockInstallWorkers(tx, appId, agentId);
+  await tx.$queryRaw`SELECT id FROM workers WHERE app_id = ${appId} AND agent_id = ${agentId} AND retired_at IS NULL ORDER BY id FOR UPDATE`;
 }
 
 /** A stored pointer: the two columns every owner table carries. */
@@ -310,6 +328,8 @@ export async function setBootPromptPointer(
   } else if (owner.field === 'APP_AGENT') {
     const install = await lockAppInstallation(tx,owner.app.id,owner.agentId);
     if (!install) throw new Error('Installation changed while setting its boot prompt');
+    // B1 (dual writes until the contract slice, W9): the old home is still written, so a rollback finds it current; readers
+    // read the Workers.
     if (install.installationKind === 'ROW') {
       await tx.appAgent.update({where:{appId_agentId:{appId:owner.app.id,agentId:owner.agentId}},data});
       await tx.appAgentCustomization.updateMany({where:{appId:owner.app.id,agentId:owner.agentId},data});
@@ -319,8 +339,13 @@ export async function setBootPromptPointer(
         create:{appId:owner.app.id,agentId:owner.agentId,...data},update:data,
       });
     }
+    // #8881 (B4, QAFS = a): every non-retired Worker of the pair whose source is not OWN takes the App's pointer, source APP.
+    await lockPairWorkersForAppPointer(tx, owner.app.id, owner.agentId);
+    await writeAppPointerToWorkers(tx, owner.app.id, owner.agentId, target ? data : null);
   } else {
-    await tx.worker.update({ where: { id: owner.worker.id }, data });
+    // #8881: a person's pointer on one Worker is its own (OWN); clearing it leaves none until the next App-level write, and the
+    // serve reads the App's pointer for it meanwhile.
+    await tx.worker.update({ where: { id: owner.worker.id }, data: { ...data, bootPromptSource: target ? 'OWN' : null } });
   }
   return target ? { nodeId: target.id, urn: target.urn, deleted: false } : null;
 }

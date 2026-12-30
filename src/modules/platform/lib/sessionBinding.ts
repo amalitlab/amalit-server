@@ -7,7 +7,7 @@ export interface SessionBindingPrincipal {
   appId?: string;
   userId?: string;
   impersonation?: unknown;
-  workerCredential?: { sessionId: string };
+  workerCredential: { sessionId: string } | null;
 }
 
 export type SessionBinding = { sessionId: string; actor: { workerId: string | null; agentId: string | null } };

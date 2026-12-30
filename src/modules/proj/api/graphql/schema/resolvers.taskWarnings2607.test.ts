@@ -39,7 +39,7 @@ let anne: { id: string };
 const CANCEL = 'task.cancel.open-children';
 const ACK = 'alarm.ack.outside-chain';
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asWorker = (w: { id: string }, agentId: string | null, fn: () => Promise<any>) => runAsActor({ workerId: w.id, agentId }, fn);
 const codes = (c: Context) => (c.taskWarnings ?? []).map((w) => w.warning.code as string);
 const worker = (name: string) =>
@@ -164,7 +164,7 @@ describe('task.cancel.open-children', () => {
     const mapped = ctx(member.id);
     await asWorker(ada, teamAgentId, async () => M.cancelAgentTask({}, { taskRef: (await parent()).id }, mapped));
     expect(mapped.taskWarnings![0].warning.register).toEqual({
-      state: 'mapped', taskLoc: 'tasks:cancel', taskUrn: `hrn:node:${teamMemoryUrn}:tasks:cancel`,
+      state: 'mapped', taskLoc: 'tasks:cancel', taskUrn: `ama:node:${teamMemoryUrn}:tasks:cancel`,
     });
 
     const p = await task({ ownerUserId: member.id });

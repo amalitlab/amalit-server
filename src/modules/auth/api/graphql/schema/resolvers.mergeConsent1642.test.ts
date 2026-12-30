@@ -12,7 +12,7 @@ describe('#1642 dual account consent', () => {
     const source = await db.user.create({ data: { handle: 'consent-source' } });
     const target = await db.user.create({ data: { handle: 'consent-target' } });
     await expect(orgMutations.mergeUsers({}, { input: { source: source.id, target: target.id } },
-      { db, userId: admin.id, roles: ['ADMIN'] })).rejects.toMatchObject({
+      { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] })).rejects.toMatchObject({
       extensions: { code: 'MERGE_CONSENT_REQUIRED' },
     });
     expect((await db.user.findUniqueOrThrow({ where: { id: source.id } })).deletedAt).toBeNull();
@@ -29,10 +29,10 @@ async function fixture() {
   const admin = await db.user.create({ data: { handle: 'admin', roles: ['ADMIN'] } });
   const source = await db.user.create({ data: { handle: 'source' } });
   const target = await db.user.create({ data: { handle: 'target' } });
-  const { proof } = await beginUserMergeConsent(db, source.id, target.id, admin.id, transportRateIdentity({ userId: admin.id }));
+  const { proof } = await beginUserMergeConsent(db, source.id, target.id, admin.id, transportRateIdentity({ workerCredential: null, userId: admin.id }));
   const key = { proofHash: createHash('sha256').update(proof).digest('hex') };
   const c = await db.userMergeConsent.findUniqueOrThrow({ where: key });
-  const context = (userId: string): AuthRequest => ({ db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
+  const context = (userId: string): AuthRequest => ({ workerCredential: null, db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
   const execute = () => mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id, actorUserId: admin.id, consentProof: proof });
   return { admin, source, target, proof, key, c, context, execute };
 }
@@ -54,15 +54,23 @@ it('requires both fresh logins and consumes the proof with a sealed merge receip
 it('rejects old sessions, outsiders, API keys, Apps and impersonation as approvals', async () => {
   const f = await fixture();
   const base = f.context(f.source.id);
+  // A problem with the login or the proof: MERGE_CONSENT_REQUIRED.
   for (const ctx of [
     { ...base, login: undefined },
     { ...base, login: { at: f.c.createdAt.getTime() - 1, method: 'email' as const } },
     { ...base, userId: f.admin.id },
+  ]) {
+    await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  }
+  // #8299 (cor:api:010:02): a caller who may not approve at all is refused FORBIDDEN, as begin refuses it, before the proof is read.
+  for (const ctx of [
     { ...base, apiKeyId: 'key' },
     { ...base, appId: 'app' },
     { ...base, sessionId: 'session' },
     { ...base, impersonation: { adminUserId: f.admin.id, reason: 'test' } },
-  ]) await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  ]) {
+    await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  }
   expect((await db.userMergeConsent.findUniqueOrThrow({ where: f.key })).sourceLoginAt).toBeNull();
 });
 
@@ -136,6 +144,8 @@ it('another platform admin cannot execute the requester’s approved proof', asy
 it('fresh login remains usable with app clock skew in either direction', async () => {
   const { verifiedLoginEvidence } = await import('../../../auth/loginEvidence.js');
   const f = await fixture();
+  // #9068: an approving provider sign-in must be one the account holds; this source has Google, and no strong sign-in.
+  await db.user.update({ where: { id: f.source.id }, data: { googleId: 'g-1642-skew' } });
   const wallTime = Date.now();
   for (const offset of [-3_600_000, 3_600_000]) {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(wallTime + offset);
@@ -150,7 +160,7 @@ it('fresh login remains usable with app clock skew in either direction', async (
 
 it('an admin API key cannot begin consent', async () => {
   const f = await fixture();
-  const ctx = { db, userId: f.admin.id, roles: ['ADMIN' as const], apiKeyId: 'admin-user-key' };
+  const ctx = { workerCredential: null, db, userId: f.admin.id, roles: ['ADMIN' as const], apiKeyId: 'admin-user-key' };
   await expect(orgMutations.beginMergeUsersConsent({}, { source: f.source.id, target: f.target.id }, ctx))
     .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   expect(await db.userMergeConsent.count()).toBe(1);
@@ -158,7 +168,7 @@ it('an admin API key cannot begin consent', async () => {
 
 it('an admin API key cannot execute a dual-approved merge', async () => {
   const f = await fixture();
-  const ctx = { db, userId: f.admin.id, roles: ['ADMIN' as const], apiKeyId: 'admin-user-key' };
+  const ctx = { workerCredential: null, db, userId: f.admin.id, roles: ['ADMIN' as const], apiKeyId: 'admin-user-key' };
   await approveUserMergeConsent(f.context(f.source.id), f.proof, f.source.id, f.target.id);
   await approveUserMergeConsent(f.context(f.target.id), f.proof, f.source.id, f.target.id);
   await expect(orgMutations.mergeUsers({}, { input: { source: f.source.id, target: f.target.id, consentProof: f.proof } }, ctx))

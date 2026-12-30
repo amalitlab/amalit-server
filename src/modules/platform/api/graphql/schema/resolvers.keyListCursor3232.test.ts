@@ -15,6 +15,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { amalitListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { listPage } from '../../../../../shared/lib/listPage.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { FULL_ADMISSION_TABLES } from '../../../../../composition/api/graphql/fullAdmissionTables.js';
 
 const Q = resolvers.Query as any;
 const T0 = Date.UTC(2026, 0, 1);
@@ -27,8 +28,8 @@ async function refusal(p: Promise<unknown>): Promise<{ code: unknown; message: s
 
 describe('key list cursors (#3232)', () => {
   let user: string; let other: string; let admin: string; let appId: string; let otherAppId: string;
-  const uctx = (userId = user): Context => ({ db, userId, roles: ['READER'] });
-  const actx = (userId = admin): Context => ({ db, userId, roles: ['READER'] });
+  const uctx = (userId = user): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+  const actx = (userId = admin): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
   const appKey = (i: number, over: Record<string, unknown> = {}) => ({ id: `k${String(i).padStart(3, '0')}`, appId, keyHash: generateId(), keyPreview: 't', createdAt: at(i), ...over });
   const userKey = (i: number, over: Record<string, unknown> = {}) => ({ id: `u${String(i).padStart(3, '0')}`, userId: user, keyHash: generateId(), keyPreview: 't', oauthScopes: [], createdAt: at(i), ...over });
@@ -215,7 +216,7 @@ describe('key list cursors (#3232)', () => {
 
   describe('the cost of a cursor (#3232 blind F1)', () => {
     const schema = buildSchema(typeDefs);
-    const cost = (q: string) => getComplexity({ schema, query: parse(q), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+    const cost = (q: string) => getComplexity({ schema, query: parse(q), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })] });
     it('a page with `after` costs exactly the page without it, and the size still caps at 200', () => {
       expect(cost('{ appKeysPage(appRef: "a", limit: 50, after: "x") { items { id } total nextCursor } }'))
         .toBe(cost('{ appKeysPage(appRef: "a", limit: 50) { items { id } total nextCursor } }'));

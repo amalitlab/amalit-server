@@ -15,7 +15,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
@@ -40,8 +40,8 @@ let keyX: { id: string };
 let agentId: string;
 let anne: { id: string };
 
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
-const keyCtx = (): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
+const keyCtx = (): Context => ({ workerCredential: null, db, appId: appX.id, appKeyId: keyX.id, roles: [] });
 const mk = (app: { id: string }, title: string, u = alice) => M.createAgentTask({}, { input: { appRef: app.id, title } }, as(u));
 const user = (githubId: number) => db.user.create({ data: { id: generateId(), githubId, githubUsername: `u${githubId}-${generateId().slice(0, 6)}`, roles: ['READER'] }, select: { id: true } });
 
@@ -232,17 +232,17 @@ describe('numbering', () => {
     const zeroId = t.parentTaskId as string;
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM agent_task_counters WHERE parent_task_id = ${zeroId} FOR UPDATE`;
-      locked();
+      locked(await backendPid(tx));
       await held;
     });
-    await lockedP;
+    const holderPid = await lockedP;
     let createDone = false;
     const blockedCreate = mk(appX, 'waits on the counter').then((r: any) => { createDone = true; return r; });
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     // A write to another task of the same App is not stuck behind the create: the App row is only an anchor.
     const cancelled = await M.cancelAgentTask({}, { taskRef: t.id }, as(alice));
     expect(cancelled.status).toBe('cancelled');
@@ -478,7 +478,7 @@ describe('resolution (item 3, 4, 5)', () => {
   it('every task operation takes the handle', everyOperationTakesTheHandle);
 
   it('#6138: the same operations answer while another transaction holds the horizon open (the cause of the flake)', async () => {
-    // The horizon (xmin) is instance-wide: a transaction ANY test file holds open, in any database of the cluster, keeps the
+    // The horizon was instance-wide then (#8569 made it this database's): a transaction ANY test file held open, in any database of the cluster, kept the
     // forward events read from serving a row committed after it began. Before the fix this test read the forward feed, so it
     // waited up to 20 s for such a transaction and failed with "team event horizon: an older transaction stayed open".
     const holder = new pg.Client({ connectionString: process.env.DATABASE_URL });

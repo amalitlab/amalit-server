@@ -47,7 +47,7 @@ async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<
 type Fn = (_: unknown, a: Record<string, unknown>, c: Context) => Promise<any>;
 const create = resolvers.Mutation.createMemoryInApp as Fn;
 const code = (e: unknown) => (e as { extensions?: { code?: string } })?.extensions?.code;
-const asUser = (userId: string): Context => ({ db, userId, roles: [] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 let org: { id: string; urn: string };
 let agent: { id: string; urn: string };
@@ -355,10 +355,10 @@ describe('S3: the slug never changes on a handle rename', () => {
 describe('S12: only the signed-in member acting as themselves', () => {
   const expectedDenied = authorizationDenied() as unknown as { message: string; extensions: { code: string } };
   const principals: Array<[string, (u: string) => Context]> = [
-    ['run principal carrying the member\'s id', (u) => ({ db, userId: u, roles: [], clientId: 'run:abc' } as Context)],
-    ['worker session', (u) => ({ db, userId: u, roles: [], sessionId: 'sess' } as Context)],
-    ['refused session binding', (u) => ({ db, userId: u, roles: [], sessionBindingRefused: true } as Context)],
-    ['App key', (u) => ({ db, userId: u, roles: [], appKeyId: 'k' } as Context)],
+    ['run principal carrying the member\'s id', (u) => ({ workerCredential: null, db, userId: u, roles: [], clientId: 'run:abc' } as Context)],
+    ['worker session', (u) => ({ workerCredential: null, db, userId: u, roles: [], sessionId: 'sess' } as Context)],
+    ['refused session binding', (u) => ({ workerCredential: null, db, userId: u, roles: [], sessionBindingRefused: true } as Context)],
+    ['App key', (u) => ({ workerCredential: null, db, userId: u, roles: [], appKeyId: 'k' } as Context)],
     ['impersonation', (u) => ({ db, userId: u, roles: [], impersonation: { orgId: org.id } } as unknown as Context)],
   ];
   it.each(principals)('%s is refused and nothing is created', async (_n, mkCtx) => {
@@ -368,7 +368,7 @@ describe('S12: only the signed-in member acting as themselves', () => {
     expect(await db.memory.count({ where: { userId: alice.id } })).toBe(0);
   });
   it('a caller with no user id keeps UNAUTHENTICATED', async () => {
-    await expect(mk(alice, 'private', {}, app, { db, roles: [] } as Context)).rejects.toSatisfy((e) => code(e) === 'UNAUTHENTICATED');
+    await expect(mk(alice, 'private', {}, app, { workerCredential: null, db, roles: [] } as Context)).rejects.toSatisfy((e) => code(e) === 'UNAUTHENTICATED');
   });
   it('a non-member is refused FORBIDDEN, org ADMIN included (no bypass)', async () => {
     const adm = await mkUser('adm2', 15);
@@ -441,7 +441,7 @@ describe('S5: a non-owner reads the derived URN as a URN that does not exist', (
     expect(JSON.stringify(held).replaceAll('tutor-alice-private', 'X')).toBe(JSON.stringify(missing).replaceAll('tutor-alice-nothing', 'X'));
     const resolveUrnQ = resolvers.Query.resolveUrn as unknown as Fn;
     const ru = async (urn: string, who: Context) => resolveUrnQ(null, { urn }, who).then((r) => ({ ok: r ?? null }), (e) => ({ code: code(e) }));
-    for (const who of [asUser(bob.id), { db, roles: [] } as Context]) {
+    for (const who of [asUser(bob.id), { workerCredential: null, db, roles: [] } as Context]) {
       expect(await ru('alice:tutor-alice-private', who)).toEqual(await ru('alice:tutor-alice-nothing', who));
     }
   });

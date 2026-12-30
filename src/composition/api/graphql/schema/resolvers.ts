@@ -1,5 +1,6 @@
 import { CHAT_LIMIT_MAXIMUMS } from '../../../../modules/platform/lib/chatTurnLimits.js';
 // The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
+import { guardMetadataOnlyFields } from '../../../../modules/core/lib/auth/metadataOnlyRecord.js';
 import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
 import { teamMetricsQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamMetrics.js';
@@ -95,11 +96,13 @@ import { deliveryBatchMutations, deliveryBatchQueries } from '../../../../module
 import { appKeyScopeMutations, appKeyScopeFieldResolvers, appKeyScopeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.appKeyScope.js';
 import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostOperation.js';
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
+import { hostModelReportMutations } from '../../../../modules/team/api/graphql/schema/resolvers.hostModelReport.js';
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
 import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
+import { hostLaunchConsentMutations, hostLaunchConsentQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostLaunchConsent.js';
 import {
   agentTaskAlarmMutations,
   agentTaskAlarmQueries,
@@ -124,6 +127,7 @@ import { agentOfferReadinessFieldResolvers } from '../../../../modules/platform/
 import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentClonedFrom.js';
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
 import { channelMutations, channelQueries, channelFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channel.js';
+import { channelMemberMutations, channelMemberQueries, channelMemberFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
 import { chatMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.chat.js';
@@ -159,6 +163,9 @@ const ownResolvers = {
   ...agentTaskMatchingFieldResolvers,
   AgentTeamEvent: { ...agentTaskFieldResolvers.AgentTeamEvent, ...agentTaskAlarmFieldResolvers.AgentTeamEvent },
   ...channelFieldResolvers,
+  // #8888: the member types, and Channel.members beside the Channel's own fields.
+  ...channelMemberFieldResolvers,
+  Channel: { ...channelFieldResolvers.Channel, ...channelMemberFieldResolvers.Channel },
   ...registerFieldResolvers,
   // `Agent` already has a block in typeResolvers; the register's field joins
   // it rather than replacing it (a bare spread would clobber the AI-config
@@ -226,6 +233,7 @@ const ownResolvers = {
     ...hostSweepRunQueries,
     ...hostAssignmentQueries,
     ...agentTeamHostQueries,
+    ...hostLaunchConsentQueries,
     ...agentTaskAlarmQueries,
     ...agentTaskMatchingQueries,
     ...agentTaskMatchPreviewQueries,
@@ -237,6 +245,7 @@ const ownResolvers = {
     ...registerRolePickQueries,
     ...actionRegisterIndexQueries,
     ...channelQueries,
+    ...channelMemberQueries,
     ...registerQueries,
     ...readStateQueries,
     ...workerQueries,
@@ -308,9 +317,11 @@ const ownResolvers = {
     ...sessionRestartMutations,
     ...desiredStateMutations,
     ...hostSweepRunMutations,
+    ...hostModelReportMutations,
     ...hostAssignmentMutations,
     ...accountLoginMutations,
     ...agentTeamHostMutations,
+    ...hostLaunchConsentMutations,
     ...agentTaskAlarmMutations,
     ...nodeApprovalMutations,
     ...grantSigningMutations,
@@ -319,6 +330,7 @@ const ownResolvers = {
     ...grantUseMutations,
     ...questionMutations,
     ...channelMutations,
+    ...channelMemberMutations,
     ...registerMutations,
     ...readStateMutations,
     ...appMutations,
@@ -342,4 +354,8 @@ const ownResolvers = {
 
 // #7519: the modules' `composedResolvers` join by type name (specs today, #6896: it has no endpoint of its own). `Node` is
 // skipped: typeResolvers.Node has already merged the modules' fields, behind the Node guards.
-export const resolvers = withComposedResolvers(ownResolvers, Object.values(moduleManifests), objectTypeNames(typeDefs), ['Node']);
+// #8700: every field of Memory and App outside a metadata record's list answers nothing on one (metadataOnlyRecord.ts).
+export const resolvers = guardMetadataOnlyFields(
+  withComposedResolvers(ownResolvers, Object.values(moduleManifests), objectTypeNames(typeDefs), ['Node']),
+  typeDefs,
+);

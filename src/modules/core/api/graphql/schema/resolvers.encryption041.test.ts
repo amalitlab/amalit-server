@@ -17,7 +17,7 @@ import { decryptNodeFields, decryptNodeFieldsWithKey, encryptNodeFieldsWithKey }
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { stageRequestMemoryKeys } from '../../../lib/memoryUnlock.js';
 import { requestKeyStorage } from '../../../lib/requestKeys.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({
@@ -31,7 +31,7 @@ let memoryId: string;
 let nodeId: string;
 
 function ownerCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['READER'], userId: owner.id, ...overrides };
+  return { db, roles: ['READER'], userId: owner.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {
@@ -96,13 +96,13 @@ describe('encryptMemory — passphrase path (spec 041)', () => {
     expect(node.name).toBe('Entry 1'); // plaintext boundary: name stays cleartext
   });
 
-  it('rejects non-private classes and non-owners (typed)', async () => {
-    // personal keeps the owner (chk_personal_visibility_user) and pins the
-    // exact user-facing boundary: personal does NOT encrypt, private does.
+  it('encrypts a personal memory for its owner (#6909) and rejects non-owners (typed)', async () => {
+    // #6909 part 1 (QON A supersedes D-2026-07-06-B): the exact user-facing boundary is now private AND personal encrypt;
+    // the classes with an audience stay refused (encryptedPersonal6909.test.ts).
     await db.memory.update({ where: { id: memoryId }, data: { class: 'personal' } });
     await expect(
-      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, ownerCtx()),
-    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, { ...ownerCtx(), signInCredential: true }),
+    ).resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
     await db.memory.update({ where: { id: memoryId }, data: { class: 'private' } });
     await expect(
       encryptWithSecret(
@@ -163,7 +163,7 @@ describe('encryptMemory — locked conversion (#1346)', () => {
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
       pending = encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ownerCtx());
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, await backendPid(tx));
       await tx.memory.update({ where: { id: memoryId }, data: {
         organizationId: destination.id, userId: null, class: 'knowledge',
       } });

@@ -166,7 +166,7 @@ describe('globalSearch — smart-sniff', () => {
     // Also exercise partial atoms, schemes, case and normalized separators.
     for (const query of [
       'alpha:guide:intro', 'ALPHA::GUIDE:INTRO',
-      'hrn:node:alpha:guide:intro', 'urn:node:alpha::guide::intro',
+      'ama:node:alpha:guide:intro', 'urn:node:alpha::guide::intro',
       'pha:gui', 'alpha:', ':guide', 'org-a:alpha',
     ]) {
       const result = await globalSearch(db, { query, entityTypes: ['node'] }, viewerP());
@@ -237,6 +237,7 @@ describe('globalSearch — smart-sniff', () => {
     }
     expect(ids((await globalSearch(db, { ...params, fields: ['urn'] }, adminP())).hits)).toEqual(new Set([hidden.id]));
     await resolvers.Mutation.createComment({}, { targetRef: fx.nodeA, body: 'A comment' }, {
+      workerCredential: null,
       db, userId: fx.viewer, roles: [],
     } as Context);
     const visible = await globalSearch(db, { query: 'org-a:alpha', fields: ['urn'], entityTypes: ['node'] }, viewerP());
@@ -344,18 +345,18 @@ describe('globalSearch — smart-sniff', () => {
 
 describe('globalSearch — user URN (#325)', () => {
   it('matches a user by hrn:user:<handle> on the urn field', async () => {
-    const { hits } = await globalSearch(db, { query: 'hrn:user:needle' }, viewerP());
+    const { hits } = await globalSearch(db, { query: 'ama:user:needle' }, viewerP());
     const userHits = byType(hits, 'user');
     expect(ids(userHits)).toContain(fx.userNeedle);
     const hit = userHits.find((h) => h.id === fx.userNeedle)!;
     expect(hit.matchedField).toBe('urn');
-    expect(hit.urn).toBe('hrn:user:needle');
+    expect(hit.urn).toBe('ama:user:needle');
   });
 
   it('populates the urn on a name-matched user hit too', async () => {
     const { hits } = await globalSearch(db, { query: 'Needle' }, viewerP());
     const hit = byType(hits, 'user').find((h) => h.id === fx.userNeedle)!;
-    expect(hit.urn).toBe('hrn:user:needle');
+    expect(hit.urn).toBe('ama:user:needle');
   });
 });
 
@@ -540,7 +541,7 @@ describe('globalSearch — an admin finds every matching org (spec 048)', () => 
 });
 
 describe('globalSearch — GraphQL resolver wiring', () => {
-  const ctxFor = (userId: string, admin = false): Context => ({ db, userId, roles: admin ? ['ADMIN'] : [] });
+  const ctxFor = (userId: string, admin = false): Context => ({ workerCredential: null, db, userId, roles: admin ? ['ADMIN'] : [] });
 
   it('finds a partial node URN through the portal resolver without widening scope (#1586 resolver)', async () => {
     const params = { query: 'alpha:guide:intro', entityTypes: ['node'] as SearchEntityType[] };

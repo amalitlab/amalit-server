@@ -27,9 +27,9 @@ let agentA: string;
 let agentB: string;
 let foreignAgent: string;
 
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
-const mcp = () => createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const importInput = (extra: Record<string, unknown> = {}) => ({
   memoryRef: targetMemoryId, loc: 'imports:one', content: 'hello', contentType: 'text/markdown',
   taskRef: taskUrn, appRef: appId, ...extra,
@@ -175,7 +175,7 @@ describe('#2735 several installed Agents', () => {
 
   it('the access gate still answers first: a caller with no manual-run access never learns the App has several Agents', async () => {
     const stranger = (await db.user.create({ data: { githubId: 9736, githubUsername: 'mra-stranger', roles: ['READER'] } })).id;
-    const sctx: Context = { db, roles: ['READER'], userId: stranger, clientId: `user:${stranger}` };
+    const sctx: Context = { workerCredential: null, db, roles: ['READER'], userId: stranger, clientId: `user:${stranger}` };
     const got = await code(M.runTask({}, { nodeRef: taskUrn, appRef: appId }, sctx));
     expect(got).not.toBe('RUN_AGENT_REQUIRED');
     expect(got).not.toBe('RESOLVED');

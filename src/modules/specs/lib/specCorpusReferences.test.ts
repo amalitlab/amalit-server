@@ -28,7 +28,7 @@ let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 let minted: { id: string; urn: string };
 
-const as = (userId = admin.id, clientId?: string): Context => ({ db, userId, roles: [], ...(clientId !== undefined ? { clientId } : {}) });
+const as = (userId = admin.id, clientId?: string): Context => ({ db, userId, roles: [], ...(clientId !== undefined ? { clientId } : {}), workerCredential: null });
 /** A portal link to a spec in the draft, as Micromentor's corpus writes it. */
 const link = (label: string, loc: string) => `[${label} [${loc}]](https://hadronmemory.com/app/u/hrn:node:${draft.urn}:${loc})`;
 const spec = (loc: string, name: string, content: string | null) => db.node.create({
@@ -319,12 +319,14 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     const beforePlan = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
     );
-    const hiddenNode = await db.node.create({ data: {
+    await db.node.create({ data: {
       id: generateId(), memoryId: holder.id, loc: 'pas:010', name: 'Private published node',
     } });
 
+    // hadron-internal#48: the hidden holder's node answers the caller as a missing one (it used to resolve and be filtered after);
+    // the assertions below are the corpus behaviour this test is about, unchanged.
     await expect(resolveNodeRefForCaller(as(), `hrn:node:${formerUrn}:pas:010`))
-      .resolves.toEqual({ id: hiddenNode.id });
+      .rejects.toMatchObject({ name: 'NodeNotFoundError' });
     const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks).toEqual(beforeBacklinks);
     expect(backlinks.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
@@ -346,10 +348,11 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     await db.node.update({ where: { id: other.id }, data: { content: `Foreign: ${citation}.` } });
     const args = { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true };
     const without = await specCorpusRenumberMutations.renumberSpec(null, args, as());
-    const hiddenNode = await db.node.create({ data: {
+    await db.node.create({ data: {
       id: generateId(), memoryId: holder.id, loc: 'pas:010:99', name: 'Private published child',
     } });
-    await expect(resolveNodeRefForCaller(as(), citation)).resolves.toEqual({ id: hiddenNode.id });
+    // hadron-internal#48: an unreadable node answers as a missing one; the corpus assertions below are unchanged.
+    await expect(resolveNodeRefForCaller(as(), citation)).rejects.toMatchObject({ name: 'NodeNotFoundError' });
     const withNode = await specCorpusRenumberMutations.renumberSpec(null, args, as());
     expect(withNode.rewrites).toEqual(without.rewrites);
     expect(withNode.rewrites.filter((row) => row.nodeId === other.id)).toEqual([]);
@@ -780,7 +783,7 @@ describe('an alias claimant the caller cannot read decides nothing (@codex P1 on
     const prior = await unreadablePriorHolder();
     await cites500();
     await db.node.create({ data: { id: generateId(), memoryId: prior.id, loc: 'pas:500', name: 'Theirs' } });
-    const readableCtx: Context = { db, userId: outsider.id, roles: [] };
+    const readableCtx: Context = { workerCredential: null, db, userId: outsider.id, roles: [] };
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: outsider.id }, data: { role: 'ADMIN' } });
     const unresolved = await allUnresolved(null, { memoryRef: draft.id }, readableCtx);
     expect(unresolved.map((r) => r.targetLoc)).not.toContain('pas:500');
@@ -904,7 +907,7 @@ describe('renumber does not expose a node moved into an unreadable corpus', () =
     }) as typeof db;
     const outcome = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true },
-      { db: interleaved, userId: admin.id, roles: [] },
+      { workerCredential: null, db: interleaved, userId: admin.id, roles: [] },
     ).then((r) => JSON.stringify(r), (e: unknown) => JSON.stringify({ message: (e as Error).message, ext: (e as GraphQLError).extensions }));
     expect(moved).toBe(true);
     expect(outcome).not.toContain('secret');

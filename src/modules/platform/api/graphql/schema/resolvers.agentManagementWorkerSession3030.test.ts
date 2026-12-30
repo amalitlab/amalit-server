@@ -46,7 +46,7 @@ beforeEach(async () => {
   const admin = await db.user.create({ data: { id: generateId(), githubId: 303001, githubUsername: 'ws3030-admin', roles: [] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   orgId = org.id;
-  ctx = { db, userId: admin.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db, userId: admin.id, roles: ['READER'] };
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Coordinator role' }, ctx)).id;
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Ws team', urn: `${org.urn}:team` } });
   await db.appAgent.create({ data: { appId: app.id, agentId } });
@@ -220,7 +220,7 @@ describe('#3030 what a refusal reveals is bounded by the holder read access', ()
     const other = await db.organization.create({ data: { id: generateId(), name: 'Foreign3030', urn: 'foreign3030.example' } });
     const otherAdmin = await db.user.create({ data: { id: generateId(), githubId: 303002, githubUsername: 'ws3030-foreign', roles: [] } });
     await db.orgMember.create({ data: { organizationId: other.id, userId: otherAdmin.id, role: 'ADMIN' } });
-    const otherCtx: Context = { db, userId: otherAdmin.id, roles: ['READER'] };
+    const otherCtx: Context = { workerCredential: null, db, userId: otherAdmin.id, roles: ['READER'] };
     const foreignAgent = (await M.createAgent({}, { orgRef: other.id, name: 'Foreign role' }, otherCtx)).id;
     const foreign = await M.createAgentTickerTemplate({}, { agentRef: foreignAgent, input: { name: 'f', cadenceSeconds: 600 } }, otherCtx);
 
@@ -236,7 +236,7 @@ describe('#3030 what a refusal reveals is bounded by the holder read access', ()
     const t = await createTemplate('base');
     const reader = await db.user.create({ data: { id: generateId(), githubId: 303003, githubUsername: 'ws3030-reader', roles: [] } });
     await db.orgMember.create({ data: { organizationId: orgId, userId: reader.id, role: 'CONTRIBUTOR' } });
-    ctx = { db, userId: reader.id, roles: ['READER'] };
+    ctx = { workerCredential: null, db, userId: reader.id, roles: ['READER'] };
     const before = await templates();
 
     expect(await codeOf(asWorker(() => updateTemplate(t.id, 1)))).toBe('FORBIDDEN');

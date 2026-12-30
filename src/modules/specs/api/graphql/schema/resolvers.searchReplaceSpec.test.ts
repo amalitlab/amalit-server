@@ -16,7 +16,7 @@ import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSe
 let admin: { id: string };
 let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: admin.id });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: admin.id });
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
 async function memory(name: string, draftCorpus: boolean) {
@@ -57,6 +57,25 @@ describe('searchReplaceInSpecNodes', () => {
     const applied = await call(request([spec.id], { dryRun: false, expectedPlan: preview.plan }));
     expect(applied.nodesChanged).toBe(1);
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog dog scatter');
+  });
+
+  it('#9203 item 3: a replace that writes an unreadable include tag into a literal spec node saves as text; into a page spec node it is refused', async () => {
+    const UNREADABLE = '{{> missing:nowhere}}';
+    const literal = await node('pas:010:02', { nodeType: 'record' });
+    const page = await node('pas:010:03');
+    const apply = async (nodeId: string) => {
+      const input = request([nodeId], { newText: UNREADABLE });
+      const preview = await call(input);
+      expect(preview.nodesChanged, 'the preview itself does not refuse').toBe(1);
+      return call({ ...input, dryRun: false, expectedPlan: preview.plan });
+    };
+    // The literal row: judged on the row as written (`rowIsWritten`), so the tag is text and no edge is derived.
+    expect((await apply(literal.id)).nodesChanged).toBe(1);
+    expect((await db.node.findUniqueOrThrow({ where: { id: literal.id } })).content).toBe(`${UNREADABLE} ${UNREADABLE} scatter`);
+    expect(await db.edge.count({ where: { sourceId: literal.id, governedKind: 'INCLUDE' } })).toBe(0);
+    // Control: a page takes no unreadable tag.
+    await expect(apply(page.id)).rejects.toMatchObject({ extensions: { code: 'INCLUDE_TARGET_UNAVAILABLE' } });
+    expect((await db.node.findUniqueOrThrow({ where: { id: page.id } })).content).toBe('cat cat scatter');
   });
 
   it('binds a revisioned apply to its exact preview, with CLI word boundaries', async () => {
@@ -348,7 +367,7 @@ describe('searchReplaceInSpecNodes', () => {
     const outsider = await db.user.create({
       data: { githubId: 1294002, githubUsername: 'spec-replace-outsider', roles: [] },
     });
-    const outsiderCtx: Context = { db, roles: [], userId: outsider.id };
+    const outsiderCtx: Context = { workerCredential: null, db, roles: [], userId: outsider.id };
     await expect(resolvers.Mutation.searchReplaceInSpecNodes(
       null, { input: request([spec.id]) } as never, outsiderCtx,
     )).rejects.toThrow();
@@ -424,7 +443,7 @@ describe('searchReplaceInSpecNodes', () => {
     const dataKey = Buffer.alloc(32, 9).toString('base64');
     await encryptWithSecret(null, { memoryRef: privateDraft.id, dataKey }, ctx());
     const key = parseDataKey(dataKey);
-    sessionKeyCache.set('spec-replace-test', privateDraft.id, key);
+    sessionKeyCache.set('spec-replace-test', privateDraft.id, key, { memoryClass: 'private' });
 
     const input = request([spec.id], {
       memoryRef: privateDraft.id, fields: ['content', 'abstract'],

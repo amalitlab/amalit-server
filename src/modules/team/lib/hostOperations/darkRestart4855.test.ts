@@ -3,7 +3,7 @@
  * silently. The worker dedicated to manage agents ends the dark session and starts the worker again, with no person in the loop, under a
  * `worker.session.restart` grant a person who manages the App signed (the grant names its workers, no wildcard): `restartWorkerSession`.
  * A QUIET open session is not dark: an assignment never ends it (S4, #1114, ruling 0265 V16-V19). No role is named anywhere and no table
- * designates anyone: the signed grant is the whole of the authority. Grants are really activated (triggerGrantFixtures3483.ts).
+ * designates anyone: the signed grant is the whole of the authority. Grants are really activated (platform/test/triggerGrantFixtures3483.ts).
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { seedTriggerWorld, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from '../../../platform/lib/grants/triggerGrantFixtures3483.js';
+import { seedTriggerWorld, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from '../../../platform/test/triggerGrantFixtures3483.js';
 import { createPendingGrant } from '../../../platform/lib/grants/create.js';
 import { restartDarkSession } from './darkRestart.js';
 import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
@@ -50,7 +50,7 @@ let kit: string;
 let third: string;
 let orca1: { id: string };
 
-const keyCtx = (k: { id: string }): Context => ({ db, appId: w.appId, appKeyId: k.id, organizationId: w.orgId, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: k.id, organizationId: w.orgId, roles: [] }) as Context;
 const lifecycle = <T>(fn: () => Promise<T>, workerId = w.workerId): Promise<T> => runAsActor({ workerId, agentId: w.agentId }, fn);
 
 beforeEach(async () => {
@@ -468,7 +468,7 @@ describe('#4855 two workers restarting each other at once (blind F1): the id-ord
     }, keyCtx(orca1));
     await grant(kit, {}, { holder: { kind: 'worker', id: w.workerId } });
     await grant(w.workerId, {}, { holder: { kind: 'worker', id: kit } });
-    const kitCtx = { db, userId: w.userId, roles: [], sessionId: kitSessionOwn.id } as Context;
+    const kitCtx = { workerCredential: null, db, userId: w.userId, roles: [], sessionId: kitSessionOwn.id } as Context;
     const outcome = (p: Promise<unknown>) => p.then(() => 'ok', (e: GraphQLError) => e.extensions?.code as string);
     const both = await Promise.race([
       Promise.all([outcome(restart(kit)), outcome(lifecycle(() => M.restartWorkerSession({}, { input: { appRef: w.appId, worker: w.workerId, reason: 'r' } }, kitCtx), kit))]),

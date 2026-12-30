@@ -58,7 +58,7 @@ let memId: string;
 let adminId: string;
 
 function adminAuth(): AuthContext {
-  return { userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
+  return { workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
 }
 
 interface SeedOpts {

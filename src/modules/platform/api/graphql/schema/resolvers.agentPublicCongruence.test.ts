@@ -15,7 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -163,8 +163,8 @@ describe('updateMemory un-PUBLIC-ing knowledge of a PUBLIC agent', () => {
  */
 describe('Agent.memoryItems — non-public linked memories are gated (#759)', () => {
   const A = resolvers.Agent as any;
-  const anon = (): Context => ({ db, roles: ['READER'] });
-  const outsider = (id: string): Context => ({ db, userId: id, roles: ['READER'] });
+  const anon = (): Context => ({ workerCredential: null, db, roles: ['READER'] });
+  const outsider = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
 
   let pubAgent: { id: string };
   let appMem: { id: string };

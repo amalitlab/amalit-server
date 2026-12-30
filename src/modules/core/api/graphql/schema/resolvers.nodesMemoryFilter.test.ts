@@ -12,7 +12,7 @@ let memB: { id: string };
 let userA: { id: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides };
+  return { db, workerCredential: null, ...overrides };
 }
 
 function userActx(): Context {

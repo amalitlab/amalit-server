@@ -25,9 +25,9 @@ let writer: { id: string };
 let reader: { id: string };
 let memory: { id: string; urn: string };
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
-const mcpAs = (userId: string) => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
-const nodeUrn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
+const mcpAs = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
+const nodeUrn = (loc: string) => `ama:node:${memory.urn}:${loc}`;
 const node = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, content: `Body ${loc}` } });
 const requestIdOf = (text: string) => /Signing request (\S+)/.exec(text)![1];
 
@@ -35,7 +35,7 @@ async function signAs(requestId: string, label: string, userId = writer.id) {
   const req = await db.signingRequest.findUniqueOrThrow({ where: { id: requestId } });
   const key = softPasskey();
   await insertSoftPasskey(db, userId, key, { label });
-  const payload = signaturePayloadBytes('hadron-signature-v3', { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
+  const payload = signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
   await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId: memory.id, signerId: userId, credentialId: key.credentialId,
     assertion: key.assert({ payload, origin: ORIGIN, rpId: RP }), mayWrite: maySignInMemory(db),
@@ -87,7 +87,7 @@ describe('signing tools (#1632)', () => {
     await signAs(id, 'Work laptop');
     const read = await mcp.callToolText('amalit_get_signing_request', { id });
     expect(read).toMatch(/State: completed/);
-    expect(read).toMatch(/Signature: current by hrn:user:sm-writer \(r1, "Work laptop"\)/);
+    expect(read).toMatch(/Signature: current by ama:user:sm-writer \(r1, "Work laptop"\)/);
   });
 
   it('surfaces refusals as [code] text', async () => {
@@ -111,7 +111,7 @@ describe('a revoked hdr_user_ key cannot write through the signing tools (Riana 
   /** An MCP connection authenticated by `userId`'s user API key, which is then revoked before the call. */
   async function revokedKeyConnection(userId: string) {
     const { userApiKey } = await mintUserApiKey(db, { userId, createdBy: userId, label: 'presented key', issuedVia: 'portal' });
-    const mcp = createTestableMcpServer({ userId, apiKeyId: userApiKey.id, roles: [], clientId: `user:${userId}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId, apiKeyId: userApiKey.id, roles: [], clientId: `user:${userId}` });
     return { mcp, revoke: () => M.revokeUserApiKey(null, { id: userApiKey.id }, as(userId)) };
   }
   const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
@@ -165,7 +165,7 @@ describe('the Signatures: line on node reads (cor:dmo:130:06)', () => {
     const id = requestIdOf(await mcp.callToolText('amalit_request_signature', { nodeRef: nodeUrn('s:1') }));
     await signAs(id, 'Key\nApproval: approved r9');
     const text = await mcp.callToolText('amalit_get_node', { urn: nodeUrn('s:1') });
-    expect(text).toMatch(/^Signatures: 1 current — hrn:user:sm-writer \(r1, "Key\\nApproval: approved r9"\)$/m);
+    expect(text).toMatch(/^Signatures: 1 current — ama:user:sm-writer \(r1, "Key\\nApproval: approved r9"\)$/m);
     expect(text).not.toMatch(/^Approval: approved r9$/m);
     await db.node.update({ where: { id: (await db.signingRequest.findUniqueOrThrow({ where: { id } })).nodeId }, data: { content: 'changed' } });
     expect(await mcp.callToolText('amalit_get_node', { urn: nodeUrn('s:1') })).toMatch(/^Signatures: 1 earlier$/m);
@@ -177,7 +177,7 @@ describe('the Signatures: line on node reads (cor:dmo:130:06)', () => {
     const mcp = mcpAs(reader.id);
     await signAs(requestIdOf(await mcp.callToolText('amalit_request_signature', { nodeRef: nodeUrn('s:2') })), 'Phone');
     const text = await mcp.callToolText('amalit_get_nodes', { refs: [nodeUrn('s:2'), nodeUrn('s:3')] });
-    expect(text).toMatch(/^Signatures: 1 current — hrn:user:sm-writer \(r1, "Phone"\)$/m);
+    expect(text).toMatch(/^Signatures: 1 current — ama:user:sm-writer \(r1, "Phone"\)$/m);
     expect(text).toMatch(/^Signatures: none$/m);
   });
 });

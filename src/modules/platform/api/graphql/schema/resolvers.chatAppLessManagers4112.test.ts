@@ -10,7 +10,7 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 
 const M = resolvers.Mutation as any;
 let managerId: string, consumerId: string, agentOrgId: string, agentId: string, systemId: string, appId: string;
-const context = (userId: string, client: typeof db = db): Context => ({ db: client, userId, roles: ['READER'] });
+const context = (userId: string, client: typeof db = db): Context => ({ workerCredential: null, db: client, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -50,7 +50,7 @@ async function start(userId: string): Promise<Home> {
 /** Model a pre-4095 retained home without changing its chat contents or caller's ownership. */
 async function legacy(reach: 'PUBLIC' | 'READER'): Promise<Home> {
   const home = await start(consumerId);
-  await db.memory.update({ where: { id: home.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: home.memoryId }, data: { appMemberHolding: false, appId: null } });
   if (reach === 'READER') {
     await db.agent.update({ where: { id: agentId }, data: { visibility: 'ORGANIZATION' } });
     await db.orgMember.create({ data: { organizationId: agentOrgId, userId: consumerId, role: 'READER' } });
@@ -69,7 +69,7 @@ async function retainedManagerHome(): Promise<Home> {
   expect(await errorOf(() => start(managerId)), 'no App participation: the unknown-Agent refusal').toMatchObject({ code: 'AGENT_NOT_FOUND' });
   await db.appMember.create({ data: { appId, userId: managerId, role: 'member' } });
   const home = await start(managerId);
-  await db.memory.update({ where: { id: home.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: home.memoryId }, data: { appMemberHolding: false, appId: null } });
   await db.appMember.delete({ where: { appId_userId: { appId, userId: managerId } } });
   expect((await db.memory.findUniqueOrThrow({ where: { id: home.memoryId } })).appId).toBeNull();
   return home;
@@ -153,7 +153,7 @@ describe('#4112 retained App-less turns require Agent management', () => {
 });
 
 describe('#4120 admission pins', () => {
-  const adminCtx = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] });
+  const adminCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 
   it('an Agent with no system memory: the response helper returns none and the send helper refuses as an unknown Agent, for a platform ADMIN as for anyone (as-built defensive behaviour, not a ruled refusal)', async () => {
     const admin = await db.user.create({ data: { handle: 'managers4120-admin', roles: ['ADMIN'] } });
@@ -199,7 +199,7 @@ describe('#4120 admission pins', () => {
     async function ownedHome(userId: string): Promise<Home> {
       await db.appMember.create({ data: { appId, userId, role: 'member' } });
       const home = await start(userId);
-      await db.memory.update({ where: { id: home.memoryId }, data: { appId: null, userMemoryOfAgentId: userAgentId } });
+      await db.memory.update({ where: { id: home.memoryId }, data: { appMemberHolding: false, appId: null, userMemoryOfAgentId: userAgentId } });
       return home;
     }
 

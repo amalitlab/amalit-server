@@ -5,8 +5,9 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, waitForLockWaitersOfType, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
@@ -18,7 +19,7 @@ let org: { id: string; urn: string };
 let memory: { id: string; urn: string };
 let node: { id: string; loc: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const transfer = (input: Record<string, unknown>, userId = owner.id) =>
   resolvers.Mutation.transferMemoryOwnership(null, input as never, ctx(userId));
 
@@ -205,11 +206,12 @@ describe('transferMemoryOwnership', () => {
     await transfer({ memoryRef: memory.id, orgRef: org.id, targetClass: 'knowledge' });
     let pending: ReturnType<typeof transfer> | undefined;
     await db.$transaction(async (tx) => {
+      const holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${receiver.id} FOR UPDATE`;
       pending = resolvers.Mutation.transferMemoryOwnership(null, {
         memoryRef: memory.id, userRef: receiver.id, targetClass: 'private',
       }, { db, userId: outsider.id, roles: ['ADMIN'] });
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await tx.user.update({ where: { id: receiver.id }, data: { handle: 'transfer-renamed' } });
     }, { timeout: 10_000 });
     const result = await pending!;
@@ -386,29 +388,33 @@ describe('transferMemoryOwnership', () => {
     let pendingTransfer: ReturnType<typeof transfer> | undefined;
     let pendingCreate: ReturnType<typeof resolvers.Mutation.createChannel> | undefined;
     await db.$transaction(async (tx) => {
+      const holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
       pendingTransfer = resolvers.Mutation.transferMemoryOwnership(null, {
         memoryRef: memory.id, orgRef: nextOrg.id,
       }, { db, userId: outsider.id, roles: ['ADMIN'] });
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       pendingCreate = resolvers.Mutation.createChannel(null, { input: {
         memoryRef: memory.id, loc: 'chats:pending', name: 'pending',
       } }, ctx(owner.id));
       void pendingCreate.catch(() => {});
-      await waitForLockWaiters(db, 2);
+      await waitForLockWaitersBlockedBy(db, holderPid, 2);
     }, { timeout: 10_000 });
     const [moved, created] = await Promise.allSettled([pendingTransfer!, pendingCreate!]);
     const current = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
-    if (moved.status === 'fulfilled') {
-      expect(moved.value).toMatchObject({ applied: true });
-      expect(created.status).toBe('rejected');
-      expect(await db.channel.count({ where: { memoryId: memory.id } })).toBe(0);
-      expect(current.organizationId).toBe(nextOrg.id);
+    // #8892: a transfer carries the memory's Channels, so it applies whichever comes first.
+    expect(moved.status).toBe('fulfilled');
+    expect(current.organizationId).toBe(nextOrg.id);
+    const channels = await db.channel.findMany({ where: { memoryId: memory.id } });
+    if (created.status === 'rejected') {
+      // The transfer went first: the former owner's create, judged again under the lock, is refused.
+      expect(channels).toHaveLength(0);
     } else {
-      expect(moved.reason).toMatchObject({ extensions: { code: 'MEMORY_TRANSFER_DEPENDENTS' } });
-      expect(created.status).toBe('fulfilled');
-      expect(await db.channel.count({ where: { memoryId: memory.id } })).toBe(1);
-      expect(current.organizationId).toBe(org.id);
+      // The create went first, while its caller still had the memory, and the transfer carried the Channel. (Which
+      // order ran is not asserted by clock: the two timestamps come from different clocks. That a create judged after
+      // the transfer is refused is the branch above.)
+      expect(channels).toHaveLength(1);
+      expect(channels[0]).toMatchObject({ memoryId: memory.id, deletedAt: null });
     }
   });
 
@@ -450,7 +456,7 @@ describe('transferMemoryOwnership', () => {
     const preview = await transfer({ ...input, dryRun: true });
     expect(preview).toMatchObject({ canApply: true, applied: false, oldUrn: memory.urn });
     await transfer({ ...input, expectedNewUrn: preview.newUrn });
-    await resolvers.Mutation.deleteUser(null, {}, ctx(owner.id));
+    await resolvers.Mutation.deleteUser(null, {}, { ...ctx(owner.id), ...portalPersonFields(owner.id) });
     expect(await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).toMatchObject({
       organizationId: org.id, ownerUserId: null,
       urn: preview.newUrn, legacyUrn: memory.urn,
@@ -534,12 +540,13 @@ describe('transferMemoryOwnership', () => {
     const nextOrg = await db.organization.create({ data: { id: generateId(), name: 'Waiting Group', urn: 'waiting-group-owner' } });
     let pending: ReturnType<typeof resolvers.Mutation.addMemoryMember> | undefined;
     await db.$transaction(async (tx) => {
+      const holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
       pending = resolvers.Mutation.addMemoryMember(null, {
         memoryRef: memory.id, userRef: outsider.id, role: 'reader',
       }, ctx(owner.id));
       void pending.catch(() => {});
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await tx.memoryMember.deleteMany({ where: { memoryId: memory.id } });
       await tx.memory.update({ where: { id: memory.id }, data: {
         organizationId: nextOrg.id, urn: `${nextOrg.urn}:specs`,

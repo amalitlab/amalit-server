@@ -1,6 +1,9 @@
+import { hiddenAmongWorkers } from '../../../platform/lib/workerLicenceVisibility.js';
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
+import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle, effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { lockTaskGraph } from './blockers.js';
+import { WEIGHT_SCALE, weighTask, weighingRuleOf, ruleReadsOpenChildren, type TaskWeighing, type TaskWeightFacts, type WeighingRule } from '../../../platform/lib/agentTasks/taskWeight.js';
 /**
  * #1707 — the matcher (cor:agt:060:05, :06; plan design:agent-tasks §5).
  *
@@ -84,6 +87,7 @@ import { loadAvailabilityByFamily, loadFamilyAvailability, type WorkerAvailabili
 import { modelOfFamily, recordIsEmpty, runFamilyOf, taskRunSettingsOf, workerRunRecordOf, type TaskRunSettings, type WorkerRunRecord } from '../../../platform/lib/agentTasks/runSettings.js';
 import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from '../../../platform/lib/agentTasks/events.js';
 import { launchForAssignment } from './taskWriteNeeds.js';
+import { effectiveEscalationWaitMinutes, loadEscalationWaitEnds } from './stall.js';
 import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { effectiveModelGroups, modelGroupsAllowed, normalizeModelGroupName, type EffectiveModelGroup } from './modelGroups.js';
 import { combinationsOf, decisionClock, recordMatchOutcome, type Combination, type DbInstant } from './matchOutcomes.js';
@@ -355,13 +359,20 @@ export type WorkerWorkState = {
   soloVeto?: boolean;
   /** #6113: the waiting-task weight in hundredths (`Agent.waitingTaskWeightHundredths`), the session Agent's like the limit. */
   waitingTaskWeightHundredths: number;
+  /** #6114: the weighing rule the load was summed by: the session Agent's, like the limit (its expression, else slice 1's rule). */
+  weighing: WeighingRule;
+  /** #6114: the Agent whose rule and limit those are (the open session's, else the worker's own); for the preview's manager check. */
+  weighingAgentId: string;
   /**
-   * How many of those the matcher lets it hold (`Agent.openTaskLimit`, from 1): its open session's Agent's when it has
-   * one, else its own Agent's. Unlike role and `usesTasks` (#2458), EVERY reader gets the session Agent's limit, not
-   * only the matcher: the roster, saturation, utilization and lead cadence must report the capacity the matcher uses
-   * (review F1, Andi).
+   * How much the matcher lets it hold (from 1): its open session's Agent's limit (`Agent.openTaskLimit`) when it has
+   * one, else its own Agent's; #6114: the LESSER of that and the worker's own lower limit (`Worker.openTaskLimit`) when
+   * set. Unlike role and `usesTasks` (#2458), EVERY reader gets this limit, not only the matcher: the roster,
+   * saturation, utilization and lead cadence must report the capacity the matcher uses (review F1, Andi).
    */
   openTaskLimit: number;
+  /** #6114: the Agent's limit and the worker's own, the two `openTaskLimit` is the lesser of. */
+  agentOpenTaskLimit: number;
+  workerOpenTaskLimit: number | null;
   /**
    * One of its open tasks ends its session when it finishes (`closeSessionWhenDone`). Such a task never shares a
    * worker through the matcher (review F2, Andi): the worker has no room while it holds one. See {@link soloIfSessionEnding}.
@@ -496,50 +507,75 @@ export function underOpenTaskLimit(w: { openTaskCount: number; openTaskLoadHundr
   return !w.holdsSessionEndingTask && !w.soloVeto && (w.openTaskLoadHundredths ?? w.openTaskCount * WEIGHT_SCALE) < (w.openTaskLimit ?? 1) * WEIGHT_SCALE;
 }
 
-/** #6113: one task's weight in the load is stored and compared in hundredths. */
-export const WEIGHT_SCALE = 100;
+export { WEIGHT_SCALE };
+
+/** #6114: the limit that applies: the Agent's, or the worker's own when that is lower (it can only lower it). Pure. */
+export const effectiveOpenTaskLimit = (agentLimit: number, workerLimit: number | null | undefined): number =>
+  workerLimit != null ? Math.min(agentLimit, workerLimit) : agentLimit;
 
 /**
  * #6113 (cor:agt:050:04): which of these tasks are WAITING and on how many open children. A task waits when it is started
  * and has at least one pending or started child; a backlog, finished or cancelled child does not count. One grouped read
  * for all of them, never one per task. Any failed read answers "nobody waits", so every task weighs 1 (the safe side:
- * it can only make a worker look fuller).
+ * it can only make a worker look fuller). #6702: that answer is an empty `counts` and, in `unread`, the ids whose count the
+ * read was asked for and did not get, so a reader can tell "the read failed" from "a real zero" (and from a task whose count
+ * was never asked for); the weights and every decision read `counts` as before.
  */
-export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[]): Promise<Map<string, number>> {
-  const started = tasks.filter((t) => t.status === 'started').map((t) => t.id);
-  if (started.length === 0) return new Map();
+export type OpenChildRead = { counts: ReadonlyMap<string, number>; unread: ReadonlySet<string> };
+const NOTHING_UNREAD: ReadonlySet<string> = new Set();
+export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[], opts?: { allOpen?: boolean }): Promise<OpenChildRead> {
+  // Slice 1's waiting rule asks only for a STARTED task's count ({@link weighOpenTasks}). #6114: a weight expression that
+  // reads `task.openChildren` needs every open task's count, a pending one's included (`allOpen`); without one the read stays
+  // as narrow as slice 1's, so a roster of pending tasks makes no read here (#7101's budget).
+  const counted = tasks.filter((t) => (opts?.allOpen ? OPEN_STATUSES.includes(t.status) : t.status === 'started')).map((t) => t.id);
+  if (counted.length === 0) return { counts: new Map(), unread: NOTHING_UNREAD };
   // A statement the database refuses aborts a whole transaction, so inside one the read sits behind a savepoint: without it
   // the fallback would only move the failure to the next query. A transaction client has no `$transaction` of its own.
   const tx = typeof (db as { $transaction?: unknown }).$transaction === 'function' ? null : (db as Prisma.TransactionClient);
   if (tx) await tx.$executeRaw`SAVEPOINT waiting_weight`;
   try {
     const rows = await db.agentTask.groupBy({
-      by: ['parentTaskId'], where: { parentTaskId: { in: started }, status: { in: OPEN_STATUSES } }, _count: { _all: true },
+      by: ['parentTaskId'], where: { parentTaskId: { in: counted }, status: { in: OPEN_STATUSES } }, _count: { _all: true },
     });
     if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
-    return new Map(rows.map((r) => [r.parentTaskId as string, r._count._all]));
+    return { counts: new Map(rows.map((r) => [r.parentTaskId as string, r._count._all])), unread: NOTHING_UNREAD };
   } catch (err) {
     console.warn(JSON.stringify({ event: 'matcher.waiting_weight_read_failed', error: err instanceof Error ? err.name : 'unknown' }));
     if (tx) await tx.$executeRaw`ROLLBACK TO SAVEPOINT waiting_weight`;
     if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
-    return new Map();
+    return { counts: new Map(), unread: new Set(counted) };
   }
 }
 
-/** #6113: the weight of one open task, in hundredths: the Agent's waiting-task weight when it waits, else 100. Pure. */
-export const taskWeightHundredths = (openChildren: number, waitingWeightHundredths: number): number =>
-  openChildren > 0 ? waitingWeightHundredths : WEIGHT_SCALE;
+/** #6114: the columns of an open task its weight is judged on; select them wherever a load is summed. Never `properties`. */
+export const TASK_WEIGHT_SELECT = { id: true, handle: true, status: true, source: true, references: true, requirements: true, weightHundredths: true } as const;
+type WeighedTaskRow = { id: string; handle?: string | null; status: string; source?: string | null; references?: Prisma.JsonValue; requirements?: Prisma.JsonValue | null; weightHundredths?: number };
 
-/** #6113: one open task as the load counts it. */
-export type OpenTaskWeight = { id: string; handle: string | null; status: string; openChildren: number; weightHundredths: number };
+/** #6114: the facts a weight is judged on, from a task row and its open-child count. Pure. */
+export function taskWeightFactsOf(t: WeighedTaskRow, openChildren: number): TaskWeightFacts {
+  const refs = Array.isArray(t.references) ? t.references : [];
+  return {
+    // Slice 1 (cor:agt:050:04): only a STARTED task waits; a pending task's children are an expression input only.
+    status: t.status, openChildren,
+    source: t.source ?? null,
+    references: refs.flatMap((r) => (r && typeof r === 'object' && !Array.isArray(r) && typeof r.kind === 'string' && typeof r.target === 'string' ? [{ kind: r.kind, target: r.target }] : [])),
+    requiredRole: parseRequirements(t.requirements ?? null).role ?? null,
+    weightHundredths: t.weightHundredths ?? WEIGHT_SCALE,
+  };
+}
 
-/** #6113: each open task's weight, from the tasks and the open-child counts of `loadOpenChildCounts`. Pure. */
-export function weighOpenTasks(
-  held: { id: string; handle?: string | null; status: string }[], childCounts: ReadonlyMap<string, number>, waitingWeightHundredths: number,
-): OpenTaskWeight[] {
+/** #6113: one open task as the load counts it; #6114: with the rule that gave its weight and what that rule read. */
+export type OpenTaskWeight = { id: string; handle: string | null; status: string; openChildren: number;
+  /** #6702: set only on a task whose count the read was asked for and failed to get, so `openChildren: 0` is a fallback, not a count. The weight is as for a zero. */
+  openChildrenUnavailable?: true;
+  weightHundredths: number; taskWeightHundredths: number; weighing: TaskWeighing };
+
+/** #6113 / #6114: each open task's weight under the rule, from the tasks and the open-child read of `loadOpenChildCounts`. Pure. */
+export function weighOpenTasks(held: WeighedTaskRow[], childRead: OpenChildRead, rule: WeighingRule): OpenTaskWeight[] {
   return held.map((t) => {
-    const openChildren = childCounts.get(t.id) ?? 0;
-    return { id: t.id, handle: t.handle ?? null, status: t.status, openChildren, weightHundredths: taskWeightHundredths(openChildren, waitingWeightHundredths) };
+    const openChildren = childRead.counts.get(t.id) ?? 0;
+    const weighing = weighTask(taskWeightFactsOf(t, openChildren), rule);
+    return { id: t.id, handle: t.handle ?? null, status: t.status, openChildren, ...(childRead.unread.has(t.id) ? { openChildrenUnavailable: true as const } : {}), weightHundredths: weighing.weightHundredths, taskWeightHundredths: t.weightHundredths ?? WEIGHT_SCALE, weighing };
   });
 }
 
@@ -600,14 +636,15 @@ async function loadLastAssignedAt(db: Db, appId: string, workerIds: string[]): P
 }
 
 /** The role, `usesTasks` and open-task limit of the agent each worker's newest open session was bound under (#2458). */
-async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<Map<string, { role: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number }>> {
-  const rows = await db.$queryRaw<{ id: string; role: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number }[]>`
-    SELECT w.id, os.role AS role, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit",
-           a.waiting_task_weight_hundredths AS "waitingTaskWeightHundredths" FROM workers w
+type SessionPlacement = { agentId: string; role: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number; weightExpression: string | null };
+async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<Map<string, SessionPlacement>> {
+  const rows = await db.$queryRaw<(SessionPlacement & { id: string })[]>`
+    SELECT w.id, a.id AS "agentId", os.role AS role, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit",
+           a.waiting_task_weight_hundredths AS "waitingTaskWeightHundredths", a.weight_expression AS "weightExpression" FROM workers w
     ${OPEN_SESSION_PLACEMENT_JOIN}
     JOIN agents a ON a.id = os.agent_id
     WHERE w.id = ANY(${workerIds}::text[]) AND os.agent_id IS NOT NULL`;
-  return new Map(rows.map((r) => [r.id, { role: r.role, usesTasks: r.usesTasks, openTaskLimit: r.openTaskLimit, waitingTaskWeightHundredths: r.waitingTaskWeightHundredths }]));
+  return new Map(rows.map(({ id, ...r }) => [id, r]));
 }
 
 /**
@@ -615,30 +652,37 @@ async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<M
  * One query per kind of input, never one per worker.
  */
 export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opts?: { bySession?: boolean; retiredOnly?: boolean }): Promise<WorkerWorkState[]> {
-  const workers = await db.worker.findMany({
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is no Worker of its team for any reader of the roster, the
+  // health, the composition or a load, nor for the matcher: this is their one enumeration (BLIND, #9144). Judged on the rows read here
+  // (no query of its own: the roster's db-ops budget, #7101), and a licence read only when one is a derived candidate.
+  const allWorkers = await db.worker.findMany({
     // #3816: `retiredOnly` loads the RETIRED workers instead, only so a failed match can name every reason they were skipped.
     where: { appId, retiredAt: opts?.retiredOnly ? { not: null } : null },
     select: {
       id: true, appId: true, name: true, slug: true, role: true, lastUsedFamily: true, lastUsedModel: true, lastUsedEffort: true,
-      lifecycleOverride: true,
-      agent: { select: { usesTasks: true, lifecycle: true, openTaskLimit: true, waitingTaskWeightHundredths: true } },
+      lifecycleOverride: true, agentId: true, openTaskLimit: true,
+      agent: { select: { usesTasks: true, lifecycle: true, openTaskLimit: true, waitingTaskWeightHundredths: true, weightExpression: true } },
+      viaImportOfAgentId: true, strandedAt: true, retiredAt: true,
     },
     orderBy: { id: 'asc' },
   });
+  const hidden = await hiddenAmongWorkers(db as never, appId, allWorkers);
+  const workers = hidden.size ? allWorkers.filter((w) => !hidden.has(w.id)) : allWorkers;
+  const appUrn = await appUrnIfNameless(db, appId, workers); // #8827: a nameless Worker shows its URN
   if (workers.length === 0) return [];
   const ids = workers.map((w) => w.id);
   // #2458: a worker with an open session is matched on that session's agent and role, not the live worker row.
   // Only the matcher asks (`bySession`): a manager-facing read, the roster, shows the live row (cor:dmo:050:11).
   // The open-task limit is the session Agent's for EVERY caller (review F1): only role and usesTasks stay matcher-only.
   const sessionPlaced = await loadOpenSessionPlacements(db, ids);
-  const placed = opts?.bySession ? sessionPlaced : new Map<string, { role: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number }>();
+  const placed = opts?.bySession ? sessionPlaced : new Map<string, SessionPlacement>();
   const { loadLaunchable } = await stoppedAndHeld();
   const [activity, launchableAll, open, sessionEnding, lastAssigned, ending] = await Promise.all([
     loadAppWorkerActivity({ db } as unknown as Context, appId, { now }),
     loadLaunchable(db, { appId }, now),
     db.agentTask.findMany({
       where: { appId, assigneeWorkerId: { in: ids }, status: { in: OPEN_STATUSES } },
-      select: { id: true, handle: true, status: true, assigneeWorkerId: true },
+      select: { ...TASK_WEIGHT_SELECT, assigneeWorkerId: true },
       orderBy: { id: 'asc' },
     }),
     db.agentTask.groupBy({
@@ -650,7 +694,9 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     loadEndingSession(db, ids),
   ]);
   // #6113: one grouped read of the open children of every started open task; the weight is derived here, never stored.
-  const childCounts = await loadOpenChildCounts(db, open);
+  const childCounts = await loadOpenChildCounts(db, open, {
+    allOpen: workers.some((w) => ruleReadsOpenChildren(weighingRuleOf(sessionPlaced.get(w.id) ?? w.agent))),
+  });
   const openBy = new Map<string, typeof open>();
   for (const o of open) {
     const mine = openBy.get(o.assigneeWorkerId as string);
@@ -668,10 +714,15 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     // #4291: unbound, the worker runs as its record says; the host's statement stands in for an empty record only.
     const lastUsed = workerRunRecordOf(w);
     const unbound = unboundRunView(lastUsed, launchableFamilies, launchableAll.models.get(w.id) ?? []);
+    // The limit and the weighing rule are the session Agent's when it has one, else its own Agent's (review F1); #6114:
+    // the worker's own lower limit applies over either.
+    const ruleAgent = sessionPlaced.get(w.id) ?? { agentId: w.agentId, ...w.agent };
+    const { openTaskLimit: workerOpenTaskLimit, ...worker } = w;
     return {
-      ...w, lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
-      openTaskLimit: sessionPlaced.get(w.id)?.openTaskLimit ?? w.agent.openTaskLimit,
-      waitingTaskWeightHundredths: sessionPlaced.get(w.id)?.waitingTaskWeightHundredths ?? w.agent.waitingTaskWeightHundredths, holdsSessionEndingTask: sessionEndingBy.has(w.id), bound, live, openSession, bindingFamily,
+      ...worker, name: workerDisplayName(worker, appUrn), lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
+      openTaskLimit: effectiveOpenTaskLimit(ruleAgent.openTaskLimit, workerOpenTaskLimit), agentOpenTaskLimit: ruleAgent.openTaskLimit, workerOpenTaskLimit,
+      weighing: weighingRuleOf(ruleAgent), weighingAgentId: ruleAgent.agentId,
+      waitingTaskWeightHundredths: ruleAgent.waitingTaskWeightHundredths, holdsSessionEndingTask: sessionEndingBy.has(w.id), bound, live, openSession, bindingFamily,
       bindingModel: bound ? a?.bindingModel ?? null : null,
       modelReportedAt: bound ? a?.modelReportedAt ?? null : null,
       launchableFamilies, assignedModels: bound ? [] : unbound.models, lastActiveAt: a?.lastActiveAt ?? null, endingSession: ending.has(w.id),
@@ -685,7 +736,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     const availability = avail.get(w.id) as WorkerAvailabilityView;
     const heldTasks = openBy.get(w.id) ?? [];
     const openTaskCount = heldTasks.length;
-    const openTasks = weighOpenTasks(heldTasks, childCounts, w.waitingTaskWeightHundredths);
+    const openTasks = weighOpenTasks(heldTasks, childCounts, w.weighing);
     const openTaskLoadHundredths = loadHundredthsOf(openTasks);
     const room = { openTaskCount, openTaskLoadHundredths, openTaskLimit: w.openTaskLimit, holdsSessionEndingTask: w.holdsSessionEndingTask };
     const freeFamilies = freeFamiliesOf({ retired: false, ...room, families: w.families, availability });
@@ -713,15 +764,16 @@ async function stillFreeAs(
   // Worker row. No session/worker lock upgrades and no inherited setting.
   // #2458: a worker with an open session is matched on that session's agent and role (it finishes under them); the
   // placement is stable here because a bind and changeWorkerAgent both take this assignment lock.
-  const [owner] = await tx.$queryRaw<{ id: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number; role: string | null; liveAgentId: string; lifecycle: string }[]>`
-    SELECT a.id, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit", a.waiting_task_weight_hundredths AS "waitingTaskWeightHundredths", COALESCE(os.role, w.role) AS role, w.agent_id AS "liveAgentId", ${effectiveLifecycleSql('w', 'a')} AS lifecycle FROM workers w
+  const [owner] = await tx.$queryRaw<{ id: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number; weightExpression: string | null; role: string | null; liveAgentId: string; lifecycle: string }[]>`
+    SELECT a.id, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit", a.waiting_task_weight_hundredths AS "waitingTaskWeightHundredths",
+           a.weight_expression AS "weightExpression", COALESCE(os.role, w.role) AS role, w.agent_id AS "liveAgentId", ${effectiveLifecycleSql('w', 'a')} AS lifecycle FROM workers w
     ${OPEN_SESSION_PLACEMENT_JOIN}
     JOIN agents a ON a.id = COALESCE(os.agent_id, w.agent_id)
     WHERE w.id = ${workerId} FOR SHARE OF a`;
   if (!owner?.usesTasks) return null;
   if (req.teamWorkerId && !(await matchingTeamPool(tx, appId, req.teamWorkerId)).has(workerId)) return null;
-  const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; agentId: string; lastUsedFamily: string | null; lastUsedModel: string | null; lastUsedEffort: string | null }[]>`
-    SELECT app_id AS "appId", retired_at AS "retiredAt", agent_id AS "agentId",
+  const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; agentId: string; openTaskLimit: number | null; lastUsedFamily: string | null; lastUsedModel: string | null; lastUsedEffort: string | null }[]>`
+    SELECT app_id AS "appId", retired_at AS "retiredAt", agent_id AS "agentId", open_task_limit AS "openTaskLimit",
            last_used_family AS "lastUsedFamily", last_used_model AS "lastUsedModel", last_used_effort::text AS "lastUsedEffort"
     FROM workers WHERE id = ${workerId} FOR SHARE`;
   if (!w || w.appId !== appId || w.retiredAt) return null;
@@ -731,18 +783,26 @@ async function stillFreeAs(
   // a new bind needs the held Worker row first.
   await tx.$queryRaw`SELECT id FROM sessions WHERE worker_id = ${workerId} AND ended_at IS NULL AND deleted_at IS NULL ORDER BY id FOR SHARE`;
   const held = await tx.agentTask.findMany({
-    where: { assigneeWorkerId: workerId, status: { in: OPEN_STATUSES } }, select: { id: true, status: true, closeSessionWhenDone: true },
+    where: { assigneeWorkerId: workerId, status: { in: OPEN_STATUSES } }, select: { ...TASK_WEIGHT_SELECT, closeSessionWhenDone: true },
   });
   const openTaskCount = held.length;
   // #6113 (FIT C): the weight is recomputed HERE, from the children this transaction reads, on the weight read from the Agent
   // row held above. A child created since the pass can only make room (its parent now
   // waits); a child that finished makes the parent count fully again, which takes nothing away.
-  const openTaskLoadHundredths = loadHundredthsOf(weighOpenTasks(held, await loadOpenChildCounts(tx, held), owner.waitingTaskWeightHundredths));
+  // #6114: each task's own weight is read here too, on the task rows this transaction reads; a weight write takes the
+  // assignee's worker lock (`setAgentTaskWeight`), so it is ordered with this decision. The expression is the Agent row's held above.
+  const ownerRule = weighingRuleOf(owner);
+  const ownerChildCounts = await loadOpenChildCounts(tx, held, { allOpen: ruleReadsOpenChildren(ownerRule) });
+  const openTaskLoadHundredths = loadHundredthsOf(weighOpenTasks(held, ownerChildCounts, ownerRule));
+  // #6114: the worker's own lower limit, read on the worker row held FOR SHARE above (its writer takes it FOR UPDATE).
+  const openTaskLimit = effectiveOpenTaskLimit(owner.openTaskLimit, w.openTaskLimit);
   // The hard bound, on the tasks read under the worker lock and the limit read on the Agent row held above: a pass's
-  // stale snapshot never puts a worker past its Agent's limit (1 by default: any open task refuses). Review F2: a
+  // stale snapshot never gives work to a worker whose load has reached its limit (1 by default: any open task refuses). The
+  // room test is the load before the new task (#6113): a worker at 0.9 of 1 may still take a task that weighs 3, and so
+  // ends past its limit; the issue's rule, not a race (blind review P3 on #8214). Review F2: a
   // session-ending task never shares a worker, whichever of the two was assigned first.
   const room = soloIfSessionEnding(
-    { openTaskCount, openTaskLoadHundredths, openTaskLimit: owner.openTaskLimit, holdsSessionEndingTask: held.some((t) => t.closeSessionWhenDone), freeFamilies: [], free: false, freeApartFromFamily: false },
+    { openTaskCount, openTaskLoadHundredths, openTaskLimit, holdsSessionEndingTask: held.some((t) => t.closeSessionWhenDone), freeFamilies: [], free: false, freeApartFromFamily: false },
     { closeSessionWhenDone: sessionEnding },
   );
   if (!underOpenTaskLimit(room)) return null;
@@ -802,14 +862,16 @@ async function tryAssign(
   claim?: Date,
   /** #3825: set to the database time of the re-read that found the worker not free, taken inside the transaction. */
   readAt?: { at?: DbInstant },
+  /** #9339: the worker whose create call this attempt answers (see `assignment.matched`'s `answeredWorkerId`); only a create path passes one. */
+  answeredWorkerId?: string | null,
 ): Promise<AttemptOutcome> {
-  return db.$transaction(tx => tryAssignInTx(tx, task, workerId, family, now, hooks, anchor, matchNow, claim, readAt));
+  return db.$transaction(tx => tryAssignInTx(tx, task, workerId, family, now, hooks, anchor, matchNow, claim, readAt, answeredWorkerId));
 }
 
 /** Shared deciding write. A batch caller already holds every candidate worker lock before its task rows. */
 async function tryAssignInTx(
   tx: Prisma.TransactionClient, task: QueuedTask, workerId: string, family: string, now: Date,
-  hooks: MatcherHooks, anchor: number, matchNow: boolean, claim?: Date, readAt?: { at?: DbInstant },
+  hooks: MatcherHooks, anchor: number, matchNow: boolean, claim?: Date, readAt?: { at?: DbInstant }, answeredWorkerId?: string | null,
 ): Promise<AttemptOutcome> {
   await lockAuthorityAnchors(tx, [{ kind: 'app', id: task.appId }], 'shared');
   const app = await tx.app.findUnique({ where: { id: task.appId }, select: { deletedAt: true, uninstalledAt: true } });
@@ -859,12 +921,40 @@ async function tryAssignInTx(
   if (readAt) readAt.at = await decisionClock(tx);
   await appendTaskEvent(tx, {
     appId: task.appId, taskId: task.id, actor: PLATFORM_ACTOR, createdAt: now,
-    event: { type: 'assignment.matched', assignee: { workerId }, family, closeSessionWhenDone: task.closeSessionWhenDone },
+    // #9339: a create path says whose call it answers; no other path (a sweep, the periodic pass, a re-match) names anyone.
+    event: { type: 'assignment.matched', assignee: { workerId }, family, closeSessionWhenDone: task.closeSessionWhenDone,
+      ...(answeredWorkerId ? { answeredWorkerId } : {}) },
   });
   return 'assigned';
 }
 
 export type MatchResult = { taskId: string; workerId: string; family: string };
+
+/**
+ * #9338 (cor:agt:060:06): the {@link tierPreference} of the cheapest worker that could take this task and is merely busy, or
+ * null when there is none (then the task goes up at once). Merely busy: matchable and no stop signal covers it, eligible for the
+ * task by every rule but room (role, family, name, team, tier, model group), and not free for it now (at its open-task limit,
+ * or already given a task in this pass: the pool is the pass's snapshot). It has to be available for work, its own mark and
+ * its family's: a worker that is unavailable, stalled or excluded does not count. Each worker as this task's launch would run it
+ * (`launchedAs`), judged as if it had room. Pure.
+ */
+function cheapestBusyTier(
+  pool: readonly WorkerWorkState[], req: Requirements, team: Set<string> | null, run: TaskRunSettings | null,
+  groups: EffectiveModelGroup[], familyAvailable: (family: string) => boolean,
+): number | null {
+  let best: number | null = null;
+  for (const w of pool) {
+    if (team && !team.has(w.id)) continue;
+    const v = launchedAs({ ...w, freeApartFromFamily: !w.availability.ownInEffect }, run, familyAvailable);
+    const withRoom = v.freeFamilies.length > 0
+      ? v
+      : { ...v, freeFamilies: freeFamiliesOf({ retired: false, openTaskCount: 0, families: v.families, availability: v.availability }) };
+    if (eligibleFor(req, withRoom, groups) === null) continue;
+    const pref = tierPreference(workerTier(withRoom));
+    if (best === null || pref < best) best = pref;
+  }
+  return best;
+}
 
 /**
  * Match one App's queued tasks, oldest first, each to the least recently
@@ -878,6 +968,9 @@ export type MatchResult = { taskId: string; workerId: string; family: string };
 async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: MatcherHooks, anchor: number): Promise<MatchResult[]> {
   const out: MatchResult[] = [];
   let candidates: WorkerWorkState[] | null = null;
+  // #9338: every matchable, uncovered worker as loaded (busy ones included), kept only while the App has an escalation wait.
+  let waitPool: WorkerWorkState[] = [];
+  let waitMinutes = 0;
   let groups: EffectiveModelGroup[] = [];
   let covering: StopCoverage | null = null;
   const { coveringSignals, timeStoppedWorkers } = await stoppedAndHeld();
@@ -914,7 +1007,7 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
           ? { OR: [{ priority: { gt: after.priority } }, { priority: after.priority, createdAt: { gt: after.createdAt } }, { priority: after.priority, createdAt: after.createdAt, id: { gt: after.id } }] }
           : {}),
       },
-      select: { id: true, appId: true, requirements: true, closeSessionWhenDone: true, priority: true, createdAt: true, createdByWorkerId: true, ...RUN_COLUMNS },
+      select: { id: true, appId: true, requirements: true, closeSessionWhenDone: true, priority: true, createdAt: true, releasedAt: true, createdByWorkerId: true, ...RUN_COLUMNS },
       orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       take: QUEUE_PAGE,
     });
@@ -929,10 +1022,16 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
       // #2252 D1: cheapest known tier first, unknown last, then least recently assigned (a snapshot, see `stillFreeAs`).
       // #4291: a worker a launch sets up stays a candidate while only its record's family keeps it from being free: a
       // task that names another family may still take it (`launchedAs`). For every other task it is not free.
-      candidates = (await loadWorkerWorkStates(db, appId, now, { bySession: true }))
+      const states = await loadWorkerWorkStates(db, appId, now, { bySession: true });
+      // #9338: the App's wait before a task goes up a tier, as the alarm window leaves room for it (a row read without a lock).
+      waitMinutes = effectiveEscalationWaitMinutes(await db.agentTaskStallSchedule.findUnique({ where: { appId }, select: { escalationWaitMinutes: true, assignmentMinutes: true } }));
+      if (waitMinutes > 0) waitPool = states.filter((w) => matchable(w) && !covering!.has(w.id));
+      candidates = states
         .filter((w) => (w.free || (w.launchSets && w.freeApartFromFamily)) && matchable(w) && !covering!.has(w.id))
         .sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b));
     }
+    // #9338: when each task's wait ends, on the couldn't-be-assigned alarm's clock; none when the App has no wait.
+    const waitEnds = waitMinutes > 0 ? await loadEscalationWaitEnds(db, appId, page, waitMinutes) : null;
     for (const task of page) {
       // R71: not matched while its creator is under a pause or halt (and so no decision, no outcome: George P2-1).
       if (task.createdByWorkerId && timeStoppedWorkers(covering!).has(task.createdByWorkerId)) continue;
@@ -954,10 +1053,17 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
       const viewed = run
         ? seen.map((w) => launchedAs(w, run, runFamilies.available)).sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b))
         : seen;
+      // #9338: inside its wait, a task holds out for the cheapest tier a merely busy worker could give it (below).
+      const waitingFor = waitEnds && now.getTime() < (waitEnds.get(task.id) as Date).getTime()
+        ? cheapestBusyTier(waitPool, req, team, run, groups, runFamilies.available)
+        : null;
+      let held = false;
       for (const w of viewed) {
         if (spent.has(w.id) || (team && !team.has(w.id))) continue;
         const family = eligibleFor(req, w, groups);
         if (!family) continue;
+        // #9338: a higher tier than a busy eligible worker's is skipped, not spent: a later task may still take it.
+        if (waitingFor !== null && tierPreference(workerTier(w)) > waitingFor) { held = true; continue; }
         const outcome = await tryAssign(db, task, w.id, family, now, hooks, anchor, false, undefined, lastRead);
         // The candidate's state changed at the in-transaction time its attempt reported, never at a clock read after it.
         if (outcome !== 'task-gone' && lastRead.at) spentAt.set(w.id, lastRead.at);
@@ -974,7 +1080,8 @@ async function matchApp(db: PrismaClient, appId: string, now: Date, hooks: Match
       }
       // #3825: every free candidate was tried or skipped and none took it: a decided no-worker outcome. A task that
       // left the queue under the attempt ('task-gone') is no decision.
-      if (!decided) await recordSweepFailure(task, req, team, lastRead.at);
+      // #9338: a task that is waiting records nothing: somebody is free, only the wait keeps it from them.
+      if (!decided && !held) await recordSweepFailure(task, req, team, lastRead.at);
     }
     if (page.length < QUEUE_PAGE) break;
   }
@@ -1149,12 +1256,20 @@ export function skipReasonsOf(
 }
 
 /**
+ * The optional inputs of {@link matchTaskNow} (#9420; they were adjacent optional positionals, so a caller wrote `undefined, id`).
+ * `claim`: #3246, the recovery sweep's claim, or none for the create-time attempt. `answeredWorkerId`: #9339, the worker whose
+ * create call this attempt answers (see `assignment.matched`'s `answeredWorkerId`); only a create path passes one.
+ */
+export type MatchTaskNowOptions = { claim?: Date; answeredWorkerId?: string | null };
+
+/**
  * One reserved task only. Reservation is inserted with create, before commit: automatic event/sweep runs cannot
  * take it between create and this attempt or between a failed attempt and recording the failure. Assignment uses
  * the same worker lock and final gates as the automatic matcher. A manual assignment/cancel racing the attempt
  * wins its guarded write; a failure is recorded only while the task is still reserved, pending and unassigned.
  */
-export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, claim?: Date): Promise<SkippedCandidate[] | null> {
+export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, options: MatchTaskNowOptions = {}): Promise<SkippedCandidate[] | null> {
+  const { claim, answeredWorkerId } = options;
   const anchor = anchorNow();
   const task = await db.agentTask.findUniqueOrThrow({ where: { id: taskId } });
   if (!task.matchPending || task.status !== 'pending' || task.assigneeWorkerId || task.assigneeUserId) return null;
@@ -1168,7 +1283,7 @@ export async function matchTaskNow(db: PrismaClient, taskId: string, now: Date, 
   let decidedAt = await decisionClock(db);
   const outcome = await chooseMatchNow(db, task, now, async (workerId, family) => {
     const readAt: { at?: DbInstant } = {};
-    const attempt = await tryAssign(db, task, workerId, family, now, {}, anchor, true, claim, readAt);
+    const attempt = await tryAssign(db, task, workerId, family, now, {}, anchor, true, claim, readAt, answeredWorkerId);
     if (readAt.at) decidedAt = readAt.at;
     return attempt;
   }, undefined, undefined, true);
@@ -1229,7 +1344,7 @@ export async function recoverInterruptedMatches(db: PrismaClient, now: Date, lim
       const claimed = await db.agentTask.updateMany({ where: { AND: [{ id }, stale] }, data: { matchClaimedAt: now } });
       if (claimed.count !== 1) continue; // another sweep took it
       attempts += 1;
-      await matchTaskNow(db, id, now, now);
+      await matchTaskNow(db, id, now, { claim: now });
     } catch (err) {
       console.error('[task-matcher] recovering an interrupted match failed:', err);
     }
@@ -1241,6 +1356,8 @@ export async function recoverInterruptedMatches(db: PrismaClient, now: Date, lim
 export type MatchSubject = {
   appId: string; requirements: Prisma.JsonValue | null; closeSessionWhenDone: boolean; blocked?: boolean; createdByWorkerId?: string | null;
   runFamily?: string | null; runModel?: string | null; runTier?: string | null; runEffort?: string | null;
+  /** #6114: the new task's source and references, which a worker's weight expression reads (the preview's own subject only). */
+  source?: string | null; references?: Prisma.JsonValue;
 };
 
 /** The App's side of a match-now: its workers' state, its model groups and who a stop signal covers. */
@@ -1350,10 +1467,11 @@ async function chooseMatchNow(
  * tryAssignInTx are same-transaction, same-mode. No commit, failure mark or launch
  * here; caller rolls back its entire batch on a reason. */
 export async function matchTaskNowInTx(
-  tx: Prisma.TransactionClient, taskId: string, now: Date, excluded: ReadonlySet<string>, poolIds: ReadonlySet<string>,
+  tx: Prisma.TransactionClient, taskId: string, now: Date, excluded: ReadonlySet<string>, poolIds: ReadonlySet<string>, options: Pick<MatchTaskNowOptions, 'answeredWorkerId'> = {},
 ): Promise<{workerId: string; family: string; live: boolean; needsHostStart: boolean} | {reason: MatchFailureReason}> {
+  const { answeredWorkerId } = options;
   const task = await tx.agentTask.findUniqueOrThrow({ where: { id: taskId } });
   const anchor = anchorNow();
   return chooseMatchNow(tx, task, now, (workerId, family) =>
-    tryAssignInTx(tx, task, workerId, family, now, {}, anchor, true), excluded, poolIds);
+    tryAssignInTx(tx, task, workerId, family, now, {}, anchor, true, undefined, undefined, answeredWorkerId), excluded, poolIds);
 }

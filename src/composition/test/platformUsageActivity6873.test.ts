@@ -41,7 +41,7 @@ describe("platform's slot usageActivity (hadron-server#6873)", () => {
     const query = vi.spyOn(usageQueries, 'usageActivity').mockResolvedValue(answer);
     try {
       providePlatformNeeds();
-      const caller: Context = { db, userId: 'the-caller', roles: ['READER'] };
+      const caller: Context = { workerCredential: null, db, userId: 'the-caller', roles: ['READER'] };
       const args = { from: '2026-12-10T00:00:00.000Z', to: '2026-12-17T00:00:00.000Z', bucket: 'DAY' as const, memoryRefs: ['m1'], timeZone: 'UTC' };
 
       const out = await platformNeeds.use('usageActivity')().query(args, caller);
@@ -73,7 +73,7 @@ describe("platform's slot usageActivity (hadron-server#6873)", () => {
 
 describe('the dashboard widget USAGE_ACTIVITY asks through the slot (hadron-server#6873)', () => {
   let user: { id: string };
-  const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
   const widget = (config: unknown) => ({ type: 'USAGE_ACTIVITY', span: 4, rowSpan: 1, config });
 
   beforeEach(async () => {

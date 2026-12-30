@@ -23,7 +23,7 @@
           "updatedBy": "null"
         }
       },
-      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:install-row:c0m (id: <id>)"
+      "text": "Node created in the App's install memory: ama:node:ita-holder.example:install-row:c0m (id: <id>)"
     }
   },
   "create: a manager, the first customisation creates the memory": {
@@ -70,7 +70,7 @@
           "updatedBy": "null"
         }
       },
-      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:ita-fresh-install:c1m (id: <id>)"
+      "text": "Node created in the App's install memory: ama:node:ita-holder.example:ita-fresh-install:c1m (id: <id>)"
     }
   },
   "create: a manager, the first customisation refused by the writer leaves no memory": {
@@ -108,7 +108,7 @@
           "updatedBy": "null"
         }
       },
-      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:install-derived:c3m (id: <id>)"
+      "text": "Node created in the App's install memory: ama:node:ita-holder.example:install-derived:c3m (id: <id>)"
     }
   },
   "create: a manager, the App and the Agent by URN": {
@@ -135,7 +135,7 @@
           "updatedBy": "null"
         }
       },
-      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:install-row:c4m (id: <id>)"
+      "text": "Node created in the App's install memory: ama:node:ita-holder.example:install-row:c4m (id: <id>)"
     }
   },
   "create: a live node at the loc": {
@@ -230,11 +230,11 @@
     "graphql": {
       "refused": {
         "code": "URN_NOT_QUALIFIED",
-        "message": "URN \"no such agent!\" is not fully qualified. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+        "message": "URN \"no such agent!\" is not fully qualified. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"ama:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
       }
     },
     "mcp": {
-      "refused": "Error: The ref is not a fully qualified agent URN. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+      "refused": "Error: The ref is not a fully qualified agent URN. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"ama:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
     }
   },
   "create: a caller who is not in the App, naming an unknown Agent": {
@@ -299,7 +299,7 @@
           "updatedBy": "null"
         }
       },
-      "text": "Node updated in the App's install memory: hrn:node:ita-holder.example:install-row:c18m (id: <id>)"
+      "text": "Node updated in the App's install memory: ama:node:ita-holder.example:install-row:c18m (id: <id>)"
     }
   },
   "update: a manager, an Agent held through a licensed import": {
@@ -326,7 +326,7 @@
           "updatedBy": "null"
         }
       },
-      "text": "Node updated in the App's install memory: hrn:node:ita-holder.example:install-derived:c19m (id: <id>)"
+      "text": "Node updated in the App's install memory: ama:node:ita-holder.example:install-derived:c19m (id: <id>)"
     }
   },
   "update: a manager, an App not yet customised": {

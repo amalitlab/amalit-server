@@ -13,7 +13,7 @@ let admin: { id: string };
 let orgId: string;
 let memory: { id: string };
 
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const mk = (loc: string) => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, abstract: `Abstract ${loc}`, content: 'v1' },
 });

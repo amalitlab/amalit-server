@@ -8,7 +8,7 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import * as helpers from './resolvers.helpers.js';
 import type { Context } from './resolvers.helpers.js';
 const M = resolvers.Mutation as any;
-const context = (userId: string, roles: Context['roles'] = []): Context => ({ db, userId, roles, clientId: `user:${userId}` });
+const context = (userId: string, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, userId, roles, clientId: `user:${userId}` });
 beforeEach(async () => { await cleanDb(db); });
 afterEach(() => vi.restoreAllMocks());
 

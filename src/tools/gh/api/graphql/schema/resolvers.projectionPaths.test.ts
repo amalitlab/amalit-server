@@ -22,7 +22,7 @@ vi.mock('../../../../../shared/config.js', async importOriginal => ({ ...await i
 afterAll(() => rmSync(projection.base, { recursive: true, force: true }));
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, plain: any;
-const ctx = (id: string): Context => ({ db, userId: id, roles: [] });
+const ctx = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: [] });
 beforeEach(async () => {
   await cleanDb(db);
   rmSync(projection.base, { recursive: true, force: true }); mkdirSync(projection.root, { recursive: true });

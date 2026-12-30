@@ -7,7 +7,7 @@
 import { ApolloServer } from '@apollo/server';
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,8 +16,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../test/grantFixtures3668.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../../lib/grants/terms.js';
 import { GRANT_SELECTION_CAP } from '../../../lib/signing/grantSelectionPayload.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
@@ -92,12 +92,12 @@ describe('R1: one selection, one item per grant, each pinned on its own', () => 
     const r = await asWorker(REQUEST, { g: [...ids].sort().reverse() });
     expect(r.errors).toBeUndefined();
     const sel = r.data.requestGrantSelectionSignature;
-    expect(sel).toMatchObject({ payloadVersion: 'hadron-grant-selection-signature-v1', state: 'OPEN', requestedBy: { userId: w.userId, workerId: w.workerId, sessionId } });
+    expect(sel).toMatchObject({ payloadVersion: 'amalit-grant-selection-signature-v1', state: 'OPEN', requestedBy: { userId: w.userId, workerId: w.workerId, sessionId } });
     expect(sel.ceremonyUrl.endsWith(`/grant-selection-signing/${sel.id}`)).toBe(true);
     expect(sel.items.map((i: any) => i.grantId)).toEqual([...ids].sort());
     for (const i of sel.items) {
       const grant = await db.grant.findUniqueOrThrow({ where: { id: i.grantId } });
-      expect(i).toMatchObject({ version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant)), payloadVersion: 'hadron-grant-selection-signature-v1', selectionId: sel.id, state: 'OPEN' });
+      expect(i).toMatchObject({ version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT), payloadVersion: 'amalit-grant-selection-signature-v1', selectionId: sel.id, state: 'OPEN' });
       // An item signs on its selection's page, never a one-grant page of its own.
       expect(i.ceremonyUrl).toBe(sel.ceremonyUrl);
     }
@@ -145,7 +145,7 @@ describe('P15: every ref is judged by the one-grant read gate', () => {
     const direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
     await direct.start();
     try {
-      const a = await direct.executeOperation({ query: REQUEST, variables: { g: [g] } }, { contextValue: { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
+      const a = await direct.executeOperation({ query: REQUEST, variables: { g: [g] } }, { contextValue: { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
       if (a.body.kind !== 'single') throw new Error('incremental');
       expect(a.body.singleResult.errors?.[0]?.extensions?.code).toBe('GRANT_NOT_FOUND');
     } finally { await direct.stop(); }
@@ -158,7 +158,7 @@ describe('P15: every ref is judged by the one-grant read gate', () => {
     const direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
     await direct.start();
     try {
-      const ctx = { db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
+      const ctx = { workerCredential: null, db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
       for (const [query, variables] of [[REQUEST, { g: [g] }], [WITHDRAW, { id: 'AAAAAAAAAAAAAAAAAAAAAA' }]] as const) {
         const a = await runAsActor({ workerId: w.workerId, agentId: w.agentId, userId: w.userId }, () => direct.executeOperation({ query, variables }, { contextValue: ctx }));
         if (a.body.kind !== 'single') throw new Error('incremental');
@@ -177,7 +177,7 @@ describe('P15 (race): the reach is judged again under the transaction\'s anchors
     await blocker.connect();
     try {
       await blocker.query('BEGIN');
-      const pid = (await blocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+      const pid = await backendPid(blocker);
       await blocker.query('SELECT id FROM apps WHERE id = $1 FOR UPDATE', [w.appId]);
       const call = asWorker(REQUEST, { g: [a, b] });
       await waitForLockWaitersBlockedBy(db, pid, 1);

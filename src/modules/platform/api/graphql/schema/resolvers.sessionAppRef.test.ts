@@ -32,12 +32,13 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -114,6 +115,8 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, teamAgent.id);
   await db.appMember.create({ data: { appId: app.id, userId: appMember.id, role: 'reader' } });
 
   // A second App in the SAME org, with no members — the mismatch counterparty.
@@ -245,7 +248,7 @@ describe('#943 — the App-membership gate, one case per principal shape', () =>
   });
 
   it('refuses an anonymous caller (no user, no App key) — concealed (#4836)', async () => {
-    await expectCode(startSession({ db }, { appRef: app.id }), 'APP_NOT_FOUND');
+    await expectCode(startSession({ workerCredential: null, db }, { appRef: app.id }), 'APP_NOT_FOUND');
   });
 
   it('admits the owner of a user-owned App, and only the owner', async () => {

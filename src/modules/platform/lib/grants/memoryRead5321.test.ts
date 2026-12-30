@@ -14,7 +14,7 @@ import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import { requireActionIssuer } from './issuers.js';
 import { renderGrantSummary, GrantSummaryError } from './summary.js';
-import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
@@ -142,7 +142,7 @@ describe('creation admits the two forms (cor:acl:140:02)', () => {
 
   it('MCP amalit_create_grant: a worker holder cannot ask for a memory.read grant (the App holder is pinned in server.createGrantAppHolder5595.test.ts, #5595)', async () => {
     await db.orgMember.updateMany({ where: { organizationId: w.orgId, userId: manager }, data: { role: 'ADMIN' } });
-    const auth = { userId: manager, roles: [], clientId: `user:${manager}`, appId: w.appId, organizationId: w.orgId } as AuthContext;
+    const auth = { workerCredential: null, userId: manager, roles: [], clientId: `user:${manager}`, appId: w.appId, organizationId: w.orgId } as AuthContext;
     const s = createTestableMcpServer(auth, { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
     const out = await s.callToolText('amalit_create_grant', { app: w.appId, action: 'memory.read', values: { memory: kb.id }, holderKind: 'WORKER', holderRef: w.workerId, reason: 'r' });
     expect(out.toLowerCase()).toContain('grant_holder_not_allowed');

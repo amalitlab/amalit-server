@@ -48,7 +48,7 @@ const ids: Record<string, string> = {};
 
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
 const mcp = (userId: string, tool: string, params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText(tool, params);
+  createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText(tool, params);
 const codeOf = async (p: Promise<unknown>): Promise<string> => {
   try { await p; return 'NO_ERROR'; } catch (e) {
     const err = e as { code?: string; extensions?: { code?: string }; message: string };

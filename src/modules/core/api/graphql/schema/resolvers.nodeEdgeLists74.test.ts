@@ -210,6 +210,8 @@ describe('#74 a capped read and an App scope', () => {
     const two = await agent('two');
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'el74 app', urn: 'el74:el74-app' } });
     for (const x of [one, two]) await db.appAgent.create({ data: { appId: app.id, agentId: x.id } });
+    // hadron-internal#129: the lens shows the Agents' definitions to App participants, so the reader is an App member.
+    await db.appMember.create({ data: { appId: app.id, userId: member, role: 'member' } });
     const n1 = (await createDbNode(db, { loc: 'n1', memoryId: one.mem })).id;
     const n2 = (await createDbNode(db, { loc: 'n2', memoryId: two.mem })).id;
     const nb = (await createDbNode(db, { loc: 'nb', memoryId: base.mem })).id;
@@ -235,6 +237,8 @@ describe('#74 a capped read and an App scope', () => {
     const childAgent = await db.agent.create({ data: { organizationId: orgId, name: 'child', urn: 'el74:child', visibility: 'ORGANIZATION', systemMemoryId: child, extendsAgentId: baseAgent.id } as never });
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'el74 app', urn: 'el74:el74-app' } });
     await db.appAgent.create({ data: { appId: app.id, agentId: childAgent.id } });
+    // hadron-internal#129: the lens shows the Agents' definitions to App participants, so both readers are App members.
+    for (const userId of [member, alice]) await db.appMember.create({ data: { appId: app.id, userId, role: 'member' } });
     const nb = (await createDbNode(db, { loc: 'nb', memoryId: base })).id;
     const mem = await memory('far-slug', { class: 'private', userId: alice, ownerUserId: alice });
     await edge('held-out', mem, nb, near);
@@ -300,7 +304,7 @@ describe('#5292 bounded edge discovery', () => {
     await edge('public-bound', shared, near, p);
     await edge('private-bound', shared, near, x);
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'bound-app', urn: 'el74:bound-app' } });
-    const ctx = { db, roles: [], appId: app.id } as Context;
+    const ctx = { workerCredential: null, db, roles: [], appId: app.id } as Context;
     const raw = await db.node.findUniqueOrThrow({ where: { id: near }, include: { outgoingEdges: { include: { target: true }, orderBy: [{loc: 'asc'}, {id: 'asc'}] } } });
     const expected = (await batchReadEdges(raw, ctx, 'out') as Array<{name: string}>).map(e => e.name);
     expect(expected).toEqual(['public-bound', 'same-out']);

@@ -17,29 +17,12 @@ import { fillerLevelOf } from './fillerLevel.js';
 
 const registers = [authNeeds, coreNeeds, dbClientNeeds];
 
-/** The required slots of `auth`, `core` and the database client that no `core`-level filler answers yet (slice 35, #6899). */
-const GAPS = [
-  'auth.checkWorkerSessionCredential',
-  'auth.deleteOwnerSecrets',
-  'auth.detachOwnerFromLedger',
-  'auth.endDepartedMemberGrants',
-  'auth.endPersonGrants',
-  'auth.erasePersonConnections',
-  'auth.erasePersonMemberships',
-  'auth.erasePersonOwnedData',
-  'auth.ownerLedgerSnapshotFresh',
-  'auth.personAccessReduced',
-  'auth.releasePersonHoldsAndSessions',
-  'auth.removeOrganizationChatTools',
-  'auth.workerSessionCredentialLiveInTx',
-  'core.agentListsTask',
-  'core.beforeMemoryReconfigured',
-  'core.beforeMemoryRemoved',
-  'core.clientErrorMappings',
-  'core.ownedNodeFamilies',
-  'core.toolRefusal',
-  'shared/db.refusalOfDatabaseError',
-];
+/**
+ * The required slots of `auth`, `core` and the database client that no `core`-level filler answers. Empty since #6899 (pull
+ * request 4, slice 35): the memory-only server answers each (`../memoryOnly/answers.ts`), and a new required slot with no
+ * answer there fails here.
+ */
+const GAPS: string[] = [];
 
 describe('#6897 the filler level of a test', () => {
   const restores: Array<() => void> = [];
@@ -83,7 +66,7 @@ describe('#6897 the filler level of a test', () => {
     expect(coreNeeds.providers().appRowActs).toEqual(['memory-only']);
   });
 
-  it('leaves the required slots with no memory-only answer empty, and says which', () => {
+  it('leaves no required slot empty (#6899: the memory-only server answers each)', () => {
     emptied();
     fillCoreForTests();
     fillMemoryOnlyForTests();

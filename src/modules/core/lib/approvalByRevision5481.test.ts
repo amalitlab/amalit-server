@@ -22,7 +22,7 @@ let admin: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const mk = (loc: string, content = 'A') => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, abstract: null, content },
 });
@@ -33,7 +33,7 @@ const stateOf = async (nodeId: string, revNo: number) => (await revisionApproval
 const newest = async (nodeId: string) => (await newestApprovedRevisionOf(db, nodeId)).found;
 const liveRev = async (nodeId: string) => (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).revSeq;
 const read = async (loc: string): Promise<string> => {
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId: memory.id } as never, as());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memory.id }, as());
   return (await (resolvers as never as { Node: { content: (...a: unknown[]) => Promise<string> } }).Node.content(n, {}, as(), {}));
 };
 
@@ -194,7 +194,7 @@ describe('#5481 a write that does not change the hashed content keeps the approv
     const n = await mk('m:4', 'A');
     await approve(n.id); // rev 1
     await resolvers.Mutation.updateNode(null, { input: { ref: n.id, role: 'note' } }, as()); // rev 2
-    await resolvers.Mutation.moveNode(null, { sourceRef: n.id, targetUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:moved:m4` }, as()); // rev 3
+    await resolvers.Mutation.moveNode(null, { sourceRef: n.id, targetUrn: `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:moved:m4` }, as()); // rev 3
     const live = await liveRev(n.id);
     expect(live).toBeGreaterThan(1);
     expect(await newest(n.id)).toMatchObject({ revNo: live, source: 'live', record: { revision: 1 } });
@@ -284,7 +284,7 @@ describe('#5481 a history row is judged by what it carries, and by nothing it ca
     await approve(n.id); // rev 1
     await tag(n.id, ['x']); // rev 2
     await edit(n.id, 'B'); // rev 3; row 2 carries revision 1's approval forward
-    const historyReader: Context = { db, userId: admin.id, roles: ['READER'] }; // the advice is for a history reader
+    const historyReader: Context = { workerCredential: null, db, userId: admin.id, roles: ['READER'] }; // the advice is for a history reader
     expect(await plainPinWarnings(historyReader, { memoryId: memory.id }, '{{> pinned rev=1}}')).toEqual([]);
     expect(await plainPinWarnings(historyReader, { memoryId: memory.id }, '{{> pinned rev=2}}')).toMatchObject([{ code: 'include.pin.unkept' }]);
     // control: a revision that carries nothing is warned the same way.

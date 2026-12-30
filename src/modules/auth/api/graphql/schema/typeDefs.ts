@@ -178,6 +178,13 @@ export const authTypeDefs = `#graphql
     maxReferrals: Int
   }
 
+  "#9341 (#2213 S5) - one page of the caller's own passkey records."
+  type PasskeyCredentialPage {
+    items: [PasskeyCredential!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   """#1631: a passkey record, as its owner sees it. Never a private key."""
   type PasskeyCredential {
     id: ID!
@@ -363,7 +370,7 @@ export const authTypeDefs = `#graphql
     The organization the session was started in, as that organization's own read answers for the caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02, Proposed).
     A caller who can no longer read it (the audit actor or the impersonated target after leaving it) gets a closed projection: id, urn, name,
     createdAt, updatedAt and listedOnMarketplace. The audit actor named this organization when starting the session, so the record keeps
-    saying which one it was. Every other field of Organization is empty or an error for that caller (the members list is an error), never the organization's own data.
+    saying which one it was. Every other field of Organization is empty, false or null for that caller (the members list is empty), never the organization's own data. A deleted organization answers with the same projection.
     """
     organization: Organization!
     reason: String
@@ -420,6 +427,7 @@ export const authTypeDefs = `#graphql
     githubInstallationId: Int
     githubAppId: String
     hasGithubAppPrivateKey: Boolean!
+    "The roster, read by a person (a member, or a platform admin). An empty list for an App key and for a caller with no user id."
     members: [OrgMember!]!
     createdAt: DateTime!
     updatedAt: DateTime!
@@ -574,6 +582,7 @@ export const authTypeDefs = `#graphql
     "The App, for a collision keyed on an App and another resource together: on kind app-memory-link, resourceId is the memory. Null on every other kind."
     appId: String
   }
+  "A refusal the merge would give if it ran now, e.g. MERGE_SOURCE_HAS_PASSKEYS, MERGE_USER_IN_OPEN_ALARMS, or MERGE_STRONG_SIGN_IN_REQUIRED (an approval no longer enough for its account; count 1, naming no side)."
   type MergePreviewBlocker { code: String!, count: Int! }
   "Counts of source sign-ins ended, keys revoked, and authorization/handoff codes deleted."
   type MergeCredentialEffects { signIns: Int!, apiKeys: Int!, authCodes: Int!, handoffCodes: Int! }
@@ -629,6 +638,33 @@ export const authTypeDefs = `#graphql
     ipLimit: Int!
     enforcementMode: RateLimitEnforcementMode
     changeReference: String!
+  }
+
+  "A social sign-in provider an account can hold one sign-in of."
+  enum SignInProvider {
+    APPLE
+    GOOGLE
+    GITHUB
+  }
+
+  "One provider sign-in connected to the caller's account."
+  type MySignIn {
+    provider: SignInProvider!
+    "When it was connected. Null: it was connected before dates were kept."
+    addedAt: DateTime
+    "Whether another way to sign in would remain without it."
+    canDisconnect: Boolean!
+    "Why it cannot be removed, in plain words; null when it can."
+    disconnectBlockedReason: String
+  }
+
+  type MySignIns {
+    "The providers connected to the account."
+    signIns: [MySignIn!]!
+    "Whether an email address on the account is a way to sign in. The address is not returned here."
+    hasEmail: Boolean!
+    "The providers this server can connect now."
+    connectable: [SignInProvider!]!
   }
 
   extend type Query {
@@ -734,11 +770,24 @@ export const authTypeDefs = `#graphql
     """
     invitation(slug: String!): PublicInvitation
     """
+    The caller's own provider sign-ins (amalit-server#9061, hrn:node:hadronmemory.com:specs:cor:aut:030:01). Only the
+    person signed in as themselves: an App key, a user API key, a worker session, a run and an impersonation are refused.
+    """
+    mySignIns: MySignIns!
+    """
     #1631 PR3: the caller's own passkey records, revoked ones included, newest first. Only the
     owner sees them: an App key or an impersonation session is refused. Registering and revoking are interactive
     ceremonies on the server-hosted pages, never GraphQL. Present only while passkey registration is enabled.
     """
     myPasskeys: [PasskeyCredential!]!
+    """
+    #9341 (#2213 S5) - \`myPasskeys\` as a page: the same refusals (UNAUTHENTICATED for an App key or no user, FORBIDDEN
+    for an impersonation session), judged before any passkey is read; the same rows in the same order (newest first, id
+    last), and the real total, revoked passkeys included (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    \`limit\` defaults to 20 (\`myPasskeys\` has no cut), 0 returns the count only, a negative limit is 0 and a limit over
+    200 is served as 200 (never refused). \`offset\` below 0 is 0. Present only while passkey registration is enabled.
+    """
+    myPasskeysPage(limit: Int, offset: Int): PasskeyCredentialPage!
     "One action grant by ID - visible to the grantee or an admin of its org; null otherwise (no existence oracle)."
     principalGrant(ref: ID!): PrincipalGrant
     "Action grants. Default: the caller's own (self-audit is never gated). An org admin passing orgRef sees that org's grants, optionally narrowed by userRef."
@@ -800,15 +849,21 @@ export const authTypeDefs = `#graphql
     revoked inside the merge, and none moves to the surviving account, so
     issue the surviving account a fresh key if it needs one
     (hrn:node:hadronmemory.com:specs:cor:api:010:02).
-    Requires platform administration, both accounts' consent proof, and an
-    unbound user JWT; API keys, Apps, impersonation and session-bound callers
-    cannot authorize a merge. The platform-role and missing-proof checks run
-    before the credential-shape check. The resulting merge is global;
-    organization administration does not authorize account consolidation. Both accounts must
-    approve the exact ordered pair after fresh login, within 15 minutes.
-    The proof is single-use, consumed atomically before transfers, and recorded
-    with the merge. Invalid or missing proof refuses MERGE_CONSENT_REQUIRED.
-    There is no administrator substitute or recovery path.
+    Only whoever started the merge (beginMergeUsersConsent) executes it, with
+    no platform role, once both accounts approved, and only while it still
+    may start it: an org-support starter who lost its org role, or whose org
+    one account has left, refuses FORBIDDEN. Only a person acting as
+    themselves, through an unbound user JWT: API keys, Apps, impersonation,
+    session-bound callers, worker credentials and run principals refuse
+    FORBIDDEN, before the proof is read. A caller who did not start this
+    proof, and the starter naming a pair that is not the proof's, refuse
+    MERGE_CONSENT_REQUIRED before any account is looked up, so no ref error
+    tells whether an account exists. Both accounts must approve the exact
+    ordered pair after fresh login, within 15 minutes; no administrator
+    approves for either. The proof is single-use, consumed atomically before
+    transfers, and recorded with the merge. Invalid or missing proof refuses
+    MERGE_CONSENT_REQUIRED. There is no administrator substitute or recovery
+    path.
 
     Records the merge (#1715). User ids stored inside decisions and decision
     logs are never rewritten, since they are authenticated; readers follow
@@ -820,16 +875,33 @@ export const authTypeDefs = `#graphql
     alarm, whose sealed chain cannot follow a merge yet. Acknowledge
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
+
+    Each approval is judged again, under the merge's locks, against its
+    account as it is now (#9068): an account that gained a strong sign-in
+    since it approved, or whose approving sign-in is gone or no longer strong,
+    refuses MERGE_STRONG_SIGN_IN_REQUIRED, nothing moves and the proof stays
+    unspent; that account approves again
+    (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
     """
     mergeUsers(input: MergeUsersInput!): User!
-    "A platform admin using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; API keys, Apps, impersonation and session-bound callers refuse FORBIDDEN. Returns its opaque proof once."
+    "Either account's holder, or as support a platform admin or an org ADMIN or OWNER of an organization where both accounts are live members, using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; no platform role is required (hrn:node:hadronmemory.com:specs:cor:api:010:02). Only a person acting as themselves may begin; any other principal (API keys, Apps, impersonation, session-bound callers) refuses FORBIDDEN. A revoked membership or a deleted organization never counts. Any other person (an org admin of an org only one account belongs to, an org member), and a ref that names no live account for a caller who is not a platform admin, refuse FORBIDDEN too. Every attempt that passes that person gate by a caller who is not a platform admin is charged to the CREDENTIALS rate class before any ref resolves, refused or not; while that class is ENFORCING, it answers RATE_LIMITED once the budget is spent (in LOG_ONLY mode the charge is only counted). Returns its opaque proof once, bound to the caller: only the caller executes it (mergeUsers), and org administration approves nothing."
     beginMergeUsersConsent(source: String!, target: String!): UserMergeConsentRequest!
-    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). API keys, Apps, impersonation and any session-bound caller cannot approve. Source and target name the exact ordered pair. No admin substitute."
+    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). Only a person acting as themselves may approve; any other principal refuses FORBIDDEN, before the proof is read (hrn:node:hadronmemory.com:specs:cor:api:010:02). A missing, stale or mismatched login or proof refuses MERGE_CONSENT_REQUIRED. An account that has a strong sign-in approves with a strong one, else the approval refuses MERGE_STRONG_SIGN_IN_REQUIRED with a fixed text naming no provider and no account, and nothing is recorded; an account with none approves by emailed link or any provider sign-in on it (#9068, hrn:node:hadronmemory.com:specs:cor:aut:030:01). Source and target name the exact ordered pair. No admin substitute."
     approveMergeUsersConsent(proof: String!, source: String!, target: String!): Boolean!
     """
     Delete a user account (self-serve account deletion, Apple 5.1.1(v) /
-    GDPR erasure posture). Requires a user credential (JWT or hdr_user key);
-    App-key callers are rejected.
+    GDPR erasure posture). A caller with no user (an App key) is refused
+    UNAUTHENTICATED.
+
+    Who may call it (hadron-internal#29, hrn:node:hadronmemory.com:specs:cor:aut:020:03): on the self path and the
+    admin-names-another path alike, only a person on a fresh portal sign-in: the portal's sign-in JWT on /graphql, whose
+    sign-in (an identity provider or an email link) is no more than ten minutes old by the server clock
+    (hrn:node:hadronmemory.com:specs:cor:aut:040:09's window). Every other caller is refused FRESH_SIGN_IN_REQUIRED and
+    nothing changes: an hdr_user key (OAuth-issued and key-minted keys included), a worker or other session-bound
+    credential, an App, a run, a sign-in JWT outside the portal or with no sign-in time, and a sign-in older than ten
+    minutes (sign in again and retry). An impersonated session is refused IMPERSONATION_READ_ONLY before this door runs,
+    as every mutation of one is. It is judged first, before the userRef, the target, the
+    reason and SOLE_ORG_OWNER. Where the passkey switches are off, the fresh sign-in alone suffices.
 
     Omitting userRef (or passing null) deletes the CALLER's own account
     (no role needed). A userRef that is supplied but empty after trimming
@@ -861,11 +933,9 @@ export const authTypeDefs = `#graphql
     are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
-    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
-    reached today. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
+    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
+    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     The sole-owner block is judged again when the page completes.
     """
@@ -875,7 +945,7 @@ export const authTypeDefs = `#graphql
     """
     Update an Organization.
 
-    Accepts the entity's ID or URN.
+    ref accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     updateOrganization(
       ref: ID!
@@ -887,31 +957,31 @@ export const authTypeDefs = `#graphql
     """
     Soft-delete an Organization.
 
-    Accepts the entity's ID or URN.
+    ref accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     deleteOrganization(ref: ID!): Boolean!
     """
     Link a GitHub App installation to an organization (org ADMIN or platform ADMIN).
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     linkGithubApp(orgRef: ID!, installationId: Int!): Organization!
     """
     Set GitHub App credentials for an organization (encrypted at rest).
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     updateOrgGithubApp(orgRef: ID!, appId: String!, privateKey: String!): Organization!
     """
     Remove all GitHub App config from an organization.
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     """
     unlinkGithubApp(orgRef: ID!): Organization!
     """
     User invitations (org ADMIN or platform ADMIN).
 
-    Accepts the entity's ID or URN.
+    orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
     null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT

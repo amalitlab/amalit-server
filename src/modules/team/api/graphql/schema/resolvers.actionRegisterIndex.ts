@@ -72,7 +72,7 @@ export async function askingAgentId(c: ContextBase, appId: string, agentRef: str
     }
     const row = await c.db.agent.findUnique({
       where: { id: own },
-      select: { urn: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
+      select: { id: true, urn: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
     });
     // A stale actor with no row has no URN to emit; never expose its internal id.
     const ref = row ? emitEntityUrnV2('agent', row.urn) : 'implicit asking Agent';
@@ -82,7 +82,7 @@ export async function askingAgentId(c: ContextBase, appId: string, agentRef: str
   }
   const { id } = await resolveAgentRef(c.db, agentRef);
   const row = await c.db.agent.findUnique({
-    where: { id }, select: { visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
+    where: { id }, select: { id: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
   });
   await requireReadableAgent(c, row, agentRef);
   await requireAskingAgentInApp(c, appId, id, agentRef);

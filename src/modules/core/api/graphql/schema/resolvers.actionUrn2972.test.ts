@@ -30,7 +30,7 @@ let teamAgent: { id: string; urn: string };
 let teamMemoryId: string;
 let teamMemoryUrn: string;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const field = () => (resolvers as any).Node?.actionUrn as
   (n: { loc: string; memoryId: string }, _: unknown, c: Context) => Promise<string | null>;
 

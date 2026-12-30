@@ -34,7 +34,7 @@ let owner: { id: string };
 let orgId: string;
 let restore: (() => void) | null = null;
 
-const as = (userId = owner.id): Context => ({ db, userId, roles: [] });
+const as = (userId = owner.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const SOURCE = 'https://github.com/x/y';
 const dataKey = Buffer.alloc(32, 7).toString('base64');
@@ -171,14 +171,14 @@ describe('where each door asks: its place among the checks in the transaction', 
         };
       },
     });
-    const e = await refusalOf(encryptWithSecret(null, { memoryRef: m.id, dataKey }, { db: racing, userId: owner.id, roles: [] } as Context));
+    const e = await refusalOf(encryptWithSecret(null, { memoryRef: m.id, dataKey }, { workerCredential: null, db: racing, userId: owner.id, roles: [] } as Context));
     expect(turnedOn).toBe(true);
     expect(e.extensions).toEqual({ memoryId: m.id, code: 'QUESTION_LOG_ENCRYPTED' });
     // Without the log, the same race meets the vector-index check inside the transaction.
     await db.memory.update({ where: { id: m.id }, data: { vectorIndexEnabled: false } });
     await db.node.deleteMany({ where: { memoryId: m.id, role: 'question.log' } });
     turnedOn = false;
-    const next = await refusalOf(encryptWithSecret(null, { memoryRef: m.id, dataKey }, { db: racing, userId: owner.id, roles: [] } as Context));
+    const next = await refusalOf(encryptWithSecret(null, { memoryRef: m.id, dataKey }, { workerCredential: null, db: racing, userId: owner.id, roles: [] } as Context));
     expect(turnedOn).toBe(true);
     expect(next.message).toBe('Disable the vector index (or acknowledge the inversion disclosure) before encrypting.');
   });

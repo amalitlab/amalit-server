@@ -26,8 +26,8 @@ const Q = resolvers.Query as any;
 const SENTINEL_NAME = 'ZZ-SENTINEL-NAME-x7q9';
 const SENTINEL_ID = 'c0dec0dec0dec0dec0dec0dec0de1234';
 
-const asUser = (userId: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
-const asAnon = (): Context => ({ db, roles: ['READER'] });
+const asUser = (userId: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
+const asAnon = (): Context => ({ workerCredential: null, db, roles: ['READER'] });
 
 type Page = { items: Array<{ id: string }>; hasMore: boolean; endCursor: string | null };
 const page = (parent: { id: string }, args: { first?: number; after?: string | null }, c: Context): Promise<Page> =>
@@ -43,7 +43,7 @@ async function code(p: Promise<unknown>): Promise<string | undefined> {
 /** A pure App key: the checked path, where an uninstalled private Agent is unreadable. */
 async function appCtx(): Promise<Context> {
   const { app } = await createDbAppWithKey(db, `eb-app-${Math.random()}`, orgA.id);
-  return { db, appId: app.id, roles: ['READER'] };
+  return { workerCredential: null, db, appId: app.id, roles: ['READER'] };
 }
 
 let orgA: { id: string; urn: string };
@@ -124,7 +124,7 @@ describe('Agent.extendedBy: visibility is the agent(ref:) gate', () => {
     // which the nested read gate (readableNestedAgent) applies and Query.agent does not.
     const { app } = await createDbAppWithKey(db, 'eb-app', orgA.id);
     await createDbAppAgent(db, app.id, kids['bbb-org-a']);
-    const { all } = await drain({ db, appId: app.id, roles: ['READER'] });
+    const { all } = await drain({ workerCredential: null, db, appId: app.id, roles: ['READER'] });
     expect([...all].sort()).toEqual([kids['aaa-public-b'], kids['bbb-org-a']].sort());
     expect(all).not.toContain(SENTINEL_ID);
   });

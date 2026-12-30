@@ -47,7 +47,7 @@ let memoryId: string;
 let adminId: string;
 
 function gqlCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
 }
 
 /**

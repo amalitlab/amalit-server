@@ -23,6 +23,7 @@ on:
       - 'src/modules/auth/api/graphql/**'
       - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
+      - 'src/composition/lib/startModuleJobs.ts'
       - 'prisma/schema.prisma'
   merge_group:
   push:
@@ -39,6 +40,7 @@ on:
       - 'src/modules/auth/api/graphql/**'
       - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
+      - 'src/composition/lib/startModuleJobs.ts'
       - 'prisma/schema.prisma'
 
 permissions:
@@ -50,6 +52,9 @@ concurrency:
 
 jobs:
   seed-row:
+    # hadron-internal#264: not on a private copy of this repository: it needs sudo (/etc/hosts, /fixtures), which its runner
+    # (team2-private, no Docker, no sudo) does not offer. It runs here as before.
+    if: ${{ !github.event.repository.private }}
     name: seed (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15

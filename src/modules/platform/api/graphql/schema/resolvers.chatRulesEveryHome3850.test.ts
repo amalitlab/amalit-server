@@ -19,7 +19,7 @@ import { dataViewFor, declaredMemoryWideFields } from '../../../../core/lib/memo
 
 const M = resolvers.Mutation as any;
 let orgId: string, adminId: string, aliceId: string, bobId: string, agentId: string, systemId: string, appId: string;
-const as = (userId: string): Context => ({ db, roles: ['READER'], userId });
+const as = (userId: string): Context => ({ workerCredential: null, db, roles: ['READER'], userId });
 
 beforeEach(async () => {
   await cleanDb(db);

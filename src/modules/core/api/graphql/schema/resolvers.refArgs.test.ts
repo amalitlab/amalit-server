@@ -20,7 +20,7 @@ import { resolveRefArg } from './resolvers.helpers.js';
 import { UserNotFoundError, AmbiguousUserRefError } from '../../../../../shared/lib/entityRef/errors.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 describe('resolveRefArg (unit)', () => {
   const ok = async (_db: unknown, ref: string) => ({ id: `id-for-${ref}` });
@@ -137,8 +137,8 @@ describe('#764 addOrgMember accepts refs end-to-end', () => {
 // FORBIDDEN whether the memory/user ref is unknown or names a real entity they
 // may not act on.
 describe('#816 member surfaces do not leak existence via refs', () => {
-  const adminCtx = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] });
-  const userCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const adminCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
+  const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
   let org: { id: string };
   let owner: { id: string };

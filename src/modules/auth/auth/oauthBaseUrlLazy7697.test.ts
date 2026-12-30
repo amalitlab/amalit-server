@@ -11,10 +11,23 @@ import { describe, expect, it } from 'vitest';
 
 const NO_URL_ENV = { NODE_ENV: 'production', JWT_SECRET: 'Fx32-' + 'q'.repeat(27) };
 
+/** A child that does not exit in this time is killed, so the test fails with the child's own error, not with vitest's timeout. */
+const CHILD_TIMEOUT_MS = 45_000;
+/** The boot child's own limit, well inside the test's 150 s. */
+const BOOT_CHILD_TIMEOUT_MS = 90_000;
+
+/** The child's error by its code (ETIMEDOUT, ENOENT...), so a failed spawn is not reported as a timeout. */
+function describeSpawnError(error: Error, limitMs: number): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ETIMEDOUT' ? `the child did not exit within its ${limitMs} ms timeout` : `the child failed to run (${code ?? 'no code'}): ${error.message}`;
+}
+
 function inChild(script: string, env: Record<string, string>) {
-  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-    cwd: process.cwd(), env: { ...process.env, ...NO_URL_ENV, ...env }, encoding: 'utf8',
+  const r = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(), env: { ...process.env, ...NO_URL_ENV, ...env }, encoding: 'utf8', timeout: CHILD_TIMEOUT_MS,
   });
+  if (r.error) throw new Error(describeSpawnError(r.error, CHILD_TIMEOUT_MS));
+  return r;
 }
 
 describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
@@ -42,7 +55,7 @@ describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
       );
       expect(r.stdout, baseUrl).toContain('MOUNTED');
     }
-  }, 60_000);
+  }, 3 * CHILD_TIMEOUT_MS + 15_000);
 
   it('the server still refuses to start on a malformed BASE_URL', () => {
     // A cached Cloudflare list, so the start gets past that init (it refuses before the routes without one).
@@ -54,20 +67,20 @@ describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
     }
-  }, 120_000);
+  }, 150_000);
 });
 
 function expectRefusal(cachePath: string): void {
   // The start reads the database before it mounts routes, so the child uses the worker's own test database (process.env.DATABASE_URL).
   const r = spawnSync(`${process.cwd()}/node_modules/.bin/tsx`, ['src/composition/index.ts'], {
-    cwd: process.cwd(), encoding: 'utf8', timeout: 90_000,
+    cwd: process.cwd(), encoding: 'utf8', timeout: BOOT_CHILD_TIMEOUT_MS,
     env: {
       ...process.env, ...NO_URL_ENV, BASE_URL: 'https://x.test/path', PORT: '0',
       FRONTEND_URL: 'http://127.0.0.1:5173',
       RESEND_API_KEY: '', CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects', CLOUDFLARE_IPS_CACHE_PATH: cachePath,
     },
   });
-  if (r.error) throw new Error(`the boot child did not exit within its 90000 ms timeout: ${r.error.message}`);
+  if (r.error) throw new Error(describeSpawnError(r.error, BOOT_CHILD_TIMEOUT_MS));
   expect(r.status).not.toBe(0);
   expect(r.stderr).toMatch(/BASE_URL must be of the form/);
   expect(r.stdout).not.toMatch(/hadron-server listening/);

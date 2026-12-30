@@ -35,13 +35,13 @@ let topLevel: { id: string; loc: string };
 let nested: { id: string; loc: string };
 
 function gqlCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 function adminAuth(): AuthContext {
   // ADMIN role bypasses the per-memory access map in canRead/canWrite,
   // so any memory in the fixture is reachable by this caller.
-  return { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
+  return { workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
 }
 
 async function waitForChannelMemoryLockWaiter(memoryId: string, timeoutMs = 10_000): Promise<void> {
@@ -133,8 +133,8 @@ describe('addEdge — happy path', () => {
     });
 
     if ('error' in result) throw new Error(result.error);
-    expect(result.sourceUrn).toMatch(/^hrn:node:addedge-org:addedge-mem:review:db-type-agnostic$/);
-    expect(result.targetUrn).toMatch(/^hrn:node:addedge-org:addedge-mem:models$/);
+    expect(result.sourceUrn).toMatch(/^ama:node:addedge-org:addedge-mem:review:db-type-agnostic$/);
+    expect(result.targetUrn).toMatch(/^ama:node:addedge-org:addedge-mem:models$/);
   });
 
   it('rechecks endpoint liveness after waiting on the Channel reuse lock (#1226)', async () => {
@@ -192,7 +192,7 @@ describe('addEdge — happy path', () => {
     const to = await db.node.create({ data: {
       id: generateId(), memoryId: owned.id, loc: 'to', name: 'To',
     } });
-    const auth: AuthContext = { userId: owner.id, roles: ['READER'], clientId: `user:${owner.id}` };
+    const auth: AuthContext = { workerCredential: null, userId: owner.id, roles: ['READER'], clientId: `user:${owner.id}` };
     expect(await canWriteToMemory(db, auth, owned.id)).toBe(true);
 
     let release!: () => void;

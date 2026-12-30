@@ -87,7 +87,7 @@ describe('#5019 MCP content doors', () => {
     const dataKey = Buffer.alloc(32, 9).toString('base64');
     mem = (await db.memory.create({ data: { id: generateId(), name: 'p', urn: 'mcp5019-u:private', class: 'private', userId: u, ownerUserId: u, vectorIndexEnabled: false } })).id;
     await encryptWithSecret(null, { memoryRef: mem, dataKey }, { db, userId: u, roles: ['READER'] } as Context);
-    sessionKeyCache.set('mcp5019', mem, parseDataKey(dataKey));
+    sessionKeyCache.set('mcp5019', mem, parseDataKey(dataKey), { memoryClass: 'private' });
     const p = (loc: string) => `hrn:node:mcp5019-u:private:${loc}`;
     ok(await call('amalit_create_node', { urn: p('n'), name: 'n', content: a(1000) }));
     expect(await call('amalit_create_node', { urn: p('n2'), name: 'n2', content: a(1001) })).toEqual(REFUSED);
@@ -110,7 +110,7 @@ describe('#5019 MCP content doors', () => {
       const dataKey = Buffer.alloc(32, 9).toString('base64');
       mem = (await db.memory.create({ data: { id: generateId(), name: 'p', urn: 'mcp5019-u:private', class: 'private', userId: u, ownerUserId: u, vectorIndexEnabled: false } })).id;
       await encryptWithSecret(null, { memoryRef: mem, dataKey }, { db, userId: u, roles: ['READER'] } as Context);
-      sessionKeyCache.set('mcp5019', mem, parseDataKey(dataKey));
+      sessionKeyCache.set('mcp5019', mem, parseDataKey(dataKey), { memoryClass: 'private' });
     });
 
     it('amalit_create_parent_node is measured in plaintext, new and re-saved (the description counts twice)', async () => {

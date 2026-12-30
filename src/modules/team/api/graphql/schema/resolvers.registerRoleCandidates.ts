@@ -1,4 +1,6 @@
 /** #2608 experimental register role picking; a read only, never assignment or routing. */
+import { unlicensedDerivedWorkerIds } from '../../../../platform/lib/workerLicenceVisibility.js';
+import { workerDisplayName } from '../../../../platform/lib/workerDisplayName.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type Agent } from '../../../../../generated/prisma/index.js';
 import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -79,8 +81,10 @@ function batchedRoleTasks(
  * candidates read keeps the live row (cor:dmo:050:11).
  */
 async function loadRoster(tx: Prisma.TransactionClient, appId: string, bySession?: boolean) {
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is not on the roster an ordinary reader sees.
+  const hidden = [...(await unlicensedDerivedWorkerIds(tx, appId))];
   const rows = await tx.worker.findMany({
-    where: { appId, retiredAt: null }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    where: { appId, retiredAt: null, ...(hidden.length ? { id: { notIn: hidden } } : {}) }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
     select: { id: true, name: true, slug: true, role: true, agentId: true },
   });
   const placed = bySession && rows.length
@@ -169,7 +173,7 @@ export async function loadRoleCandidates(tx: Prisma.TransactionClient, c: Contex
       const match = await roleTask(w.agentId, agentRows, chainOf);
       if (!match) continue;
       candidates.push({
-        worker: { kind: 'WORKER', id: w.id, name: w.name, urn: composeWorkerUrn(app.urn, w.slug) },
+        worker: { kind: 'WORKER', id: w.id, name: workerDisplayName(w, app.urn), urn: composeWorkerUrn(app.urn, w.slug) },
         role: w.role, ...match
       });
     }

@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
-import { PARALLEL_DBS, workerDbName } from '../../../../shared/test/dbWorkers.js';
+import { PARALLEL_DBS, psqlEnvFromUrl, workerDbName } from '../../../../shared/test/dbWorkers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { assertEmbeddingObligationsReconciled } from '../../jobs/embedNodes.js';
 
@@ -61,8 +61,7 @@ it.skipIf(!PARALLEL_DBS)('internal#4 deploy, post-push and replay preserve legac
     const first = await run('pnpm', ['-s', 'prisma', 'migrate', 'deploy'], { env, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
     expect(first.stdout).toContain(migration);
     const psqlEnv = {
-      ...env, PGHOST: url.hostname, PGPORT: url.port || '5432', PGDATABASE: expected,
-      PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password),
+      ...env, ...psqlEnvFromUrl(url.toString()), PGDATABASE: expected,
     };
     await run('psql', ['--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-f', resolve('prisma/post-push.sql')], { env: psqlEnv, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
 

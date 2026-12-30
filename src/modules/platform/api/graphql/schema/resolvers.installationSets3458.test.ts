@@ -12,7 +12,7 @@ const M = resolvers.Mutation as any;
 let orgId: string, userId: string, appId: string, otherAppId: string;
 let physical: any, derived: any, foreign: any;
 let shared: string, firstOnly: string, secondOnly: string, own: string, alien: string, unreadable: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const members = (ids: string[]) => {
   expect(ids.length).toBe(new Set(ids).size); // don't hide duplicate returns behind set equality
   return new Set(ids);

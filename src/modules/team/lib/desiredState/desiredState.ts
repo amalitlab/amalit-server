@@ -31,6 +31,7 @@
  * Pure reads. Nothing here starts, stops or changes anything.
  */
 
+import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
 import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum } from '../../../../generated/prisma/index.js';
 import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
@@ -156,10 +157,10 @@ export type HostDesiredState = {
  *
  * `selector` (#4260), when a non-empty string, narrows the rows RETURNED to the workers of this host it names —
  * a worker id or an exact name — matched ONLY against the rows this host itself runs, never a worker lookup. The
- * ID FORM is the exactly-one path (ids are unique); the name form answers at most one row too, because a worker's
- * name is unique per App, case-insensitively (`workers_app_name_uniq` — a functional unique on
- * (app_id, lower(name)) that Prisma's schema cannot express; prisma/post-push.sql and migration 20260814130000),
- * and the name match itself is exact-case, so a differently-cased selector selects nothing. An exact id match
+ * ID FORM is the exactly-one path (ids are unique); the name form answers at most one LIVE row, because a worker's
+ * name is unique per App among live workers, case-insensitively (`workers_app_name_uniq`, partial on
+ * `retired_at IS NULL` since #8884: a retired worker the host still lists may share its name with a live one, and
+ * both rows come back), and the name match itself is exact-case, so a differently-cased selector selects nothing. An exact id match
  * wins over a name match, so a worker whose name equals another listed worker's id yields the id's row alone.
  * Names are stored trimmed (a cast and a rename both trim a name before storing it), and a
  * non-empty selector is trimmed the same way, so an exact name comparison always reaches a stored name. A worker
@@ -182,7 +183,7 @@ export async function loadHostDesiredState(
 ): Promise<HostDesiredState | null> {
   const listed = await hostWorkers(db, appId, hostId);
   if (listed === null) return null;
-  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true } });
+  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true, urn: true } });
   if (!app) return null;
   const { hostAlarmWindowSeconds } = await loadDeliverySettings(db, appId);
   const ids = listed.map((w) => w.workerId);
@@ -230,7 +231,7 @@ export async function loadHostDesiredState(
     const lifecycle = effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle);
     return {
       workerId: w.id,
-      name: w.name,
+      name: workerDisplayName(w, app?.urn ?? null),
       lifecycle,
       ...decideDesiredState({
         sweepMode: app.sweepMode,

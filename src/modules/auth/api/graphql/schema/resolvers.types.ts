@@ -6,16 +6,35 @@
  * A field of one of these types that points to a module above auth (Organization.memories, User.appMemberships)
  * is not here: the composition adds it to the whole schema, and auth's own endpoint does not have it.
  */
+import type { GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
+import { log } from '../../../../../shared/lib/log/index.js';
 import { safeCanonicalUrn } from '../../../../../shared/lib/urnEmit.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { canSeeOrgMemberRole, canSeeUserPersonalFields } from '../../../lib/auth/userVisibility.js';
 import { userUrn } from '../../../lib/userHandle.js';
 import { agentRowToRef, memoryRowToRef, publicOrgAgentScope, publicOrgMemoryScope } from './publicRefs.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
+import { isClosedOrganization } from '../../../lib/auth/closedOrganization.js';
 import { loadUserOrganizationMemberships } from '../../../lib/auth/userOrganizationMemberships.js';
-import { areOrganizationMembershipsWithheld } from '../../../lib/auth/userOrganizationMembershipsGate.js';
+import { areOrganizationMembershipsWithheld, isKeyOrUserlessCaller } from '../../../lib/auth/userOrganizationMembershipsGate.js';
+
+/**
+ * #8815: where a field sits in the response, as the server's own names: the parent type of each field on the way down, then the
+ * field itself (`Query > App > Organization.members`). The last frame is this field's own, so its type is the field's parent
+ * type, and the field's name follows it after a dot. A response key is an alias the client chose, of any length, so none is
+ * logged; list indices are left out, so one door logs one path however many rows it returns. A field frame graphql-js left
+ * without a type name logs `?` in its place, so a gap shows rather than shortening the path.
+ */
+function doorPath(info: GraphQLResolveInfo): string {
+  const parentTypes: string[] = [];
+  for (let frame: GraphQLResolveInfo['path'] | undefined = info.path; frame; frame = frame.prev) {
+    if (typeof frame.key === 'number') continue;
+    parentTypes.unshift(frame.typename ?? '?');
+  }
+  return `${parentTypes.join(' > ')}.${info.fieldName}`;
+}
 
 export const authTypeResolvers = {
   // #562: the current request's principal. `principalType`/`appId`/`agentId`
@@ -112,6 +131,26 @@ export const authTypeResolvers = {
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.githubId ?? null) : null,
   },
   Organization: {
+    // cor:api:120:03: the organization row is read by the caller the list scopes in; its roster is read by a person. An App key, or
+    // a caller with no user id, gets an empty list. The test of the caller kind is shared with `User.organizationMemberships`.
+    // The rows are the parent's: preloaded (`ORG_OWN_INCLUDE`), or a function attached after the door's gate passed (the #6779
+    // batcher's, `attachOrganizationMembers` on the nested doors, #8588), which GraphQL's default field resolver would have called
+    // with these arguments. An organization closed to this caller (cor:acl:110:02 S3) lists nothing. This field never reads a
+    // roster of its own: a row that arrives with neither is a door that skipped its gate, and fails loudly rather than reading a
+    // roster nobody checked. #8619: the server log names the organization and the field path, so the door can be found; the
+    // client's error does not, and neither carries member data. #8815: the path is server type names (`doorPath`), never the
+    // response keys, which are aliases the client chose.
+    members: (o: { id?: string; members?: unknown }, args: unknown, ctx: AuthRequest, info: GraphQLResolveInfo) => {
+      if (isKeyOrUserlessCaller(ctx)) return [];
+      if (isClosedOrganization(o)) return [];
+      if (typeof o.members === 'function') return o.members(args, ctx, info);
+      if (Array.isArray(o.members)) return o.members;
+      log.error(
+        { event: 'organization.members_without_roster', organizationId: o.id ?? null, path: doorPath(info) },
+        'a door returned an organization without its roster',
+      );
+      throw new Error('Organization.members: this door returned an organization without its roster (#8588).');
+    },
     hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.

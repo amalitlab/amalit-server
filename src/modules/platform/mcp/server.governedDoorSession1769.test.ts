@@ -45,7 +45,7 @@ beforeEach(async () => {
     data: { id: sessionId, appId: app.id, userId: user.id, workerId: worker.id, agentId: agent.id, type: 'DEVELOPER', startedAt: new Date() },
   });
   userId = user.id;
-  mcp = createTestableMcpServer({ userId: user.id, roles: ['ADMIN'] });
+  mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['ADMIN'] });
 });
 
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
@@ -123,7 +123,7 @@ describe('#1769 forged columns through the UPDATE doors (writeNodeCore update pa
 
 describe('#1769 the caller-session gate itself (probe tool, not a governed door)', () => {
   const probe = async (shape: Record<string, z.ZodTypeAny>, args: Record<string, unknown>) => {
-    const instance = createMcpServerInstance({ userId, roles: ['ADMIN'] }, () => undefined, null, {});
+    const instance = createMcpServerInstance({ workerCredential: null, userId, roles: ['ADMIN'] }, () => undefined, null, {});
     let seen: Record<string, unknown> | undefined;
     (instance as unknown as { tool: (...a: unknown[]) => unknown }).tool('hadron_probe_1769', 'Probe for the caller-session gate.', shape, async (input: Record<string, unknown>) => {
       seen = input;

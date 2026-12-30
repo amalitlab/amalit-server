@@ -15,7 +15,7 @@ import { recordChatServedIfChanged, serveChatPrompt } from './resolvers.mutation
 
 const M = resolvers.Mutation as any;
 let org: any, user: any, agent: any, app: any, systemMemoryId: string;
-const ctx = (): Context => ({ db, roles: ['READER'], userId: user.id });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: user.id });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 
 const provenance = (): CompiledProvenance => ({
@@ -126,7 +126,7 @@ describe('#2047 chat', () => {
     const recs = await db.servedPrompt.findMany({ where: { chatId: chatNode.id } });
     expect(recs).toHaveLength(1);
     expect(recs[0]!.appId).toBeNull();
-    const asAdmin = (roles: string[], extra: Partial<Context> = {}): Context => ({ db, roles: roles as never, userId: user.id, ...extra });
+    const asAdmin = (roles: string[], extra: Partial<Context> = {}): Context => ({ db, roles: roles as never, userId: user.id, workerCredential: null, ...extra });
     expect((await (resolvers as any).Chat.servedPrompts({ id: chatNode.id }, {}, asAdmin(['ADMIN']))).total).toBe(1);
     expect(await (resolvers as any).Chat.servedPrompts({ id: chatNode.id }, {}, asAdmin(['READER']))).toEqual({ items: [], total: 0 });
     expect(await (resolvers as any).Chat.servedPrompts({ id: chatNode.id }, {}, asAdmin(['ADMIN'], { impersonation: {} as never }))).toEqual({ items: [], total: 0 });
@@ -137,9 +137,9 @@ describe('#2047 chat', () => {
     const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chatNode = await chatNodeByLocOrThrow(db, start.chatId);
     await recompileApproved(node, 'v2 {{agent.name}}');
-    const s2 = await serveChatPrompt(db, agent, app.id, null, {db,userId:user.id,roles:['ADMIN']});
+    const s2 = await serveChatPrompt(db, agent, app.id, null, { workerCredential: null,db,userId:user.id,roles:['ADMIN']});
     await recompileApproved(node, 'v3 {{agent.name}}');
-    const s3 = await serveChatPrompt(db, agent, app.id, null, {db,userId:user.id,roles:['ADMIN']});
+    const s3 = await serveChatPrompt(db, agent, app.id, null, { workerCredential: null,db,userId:user.id,roles:['ADMIN']});
     await Promise.all([recordChatServedIfChanged(db, chatNode.id, agent.id, app.id, s2), recordChatServedIfChanged(db, chatNode.id, agent.id, app.id, s3)]);
     const recs = await db.servedPrompt.findMany({ where: { chatId: chatNode.id }, orderBy: { ordinal: 'asc' } });
     expect(recs.map((r) => r.servedRevSeq).sort()).toEqual([1, 2, 3]);

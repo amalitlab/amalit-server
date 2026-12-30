@@ -133,6 +133,8 @@ async function makeWorld(kind: 'organization' | 'user'): Promise<World> {
   const agentId = (await db.agent.create({ data: { id: generateId(), ...tenant, name: 'A', urn: `${root}:a` } as never })).id;
   const appId = (await db.app.create({ data: { id: generateId(), ...tenant, name: 'X', urn: `${root}:x` } as never })).id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  if (kind === 'organization') await db.orgMember.create({ data: { organizationId: org.id, userId: mia, role: 'READER' } });
   await db.appMember.create({ data: { appId, userId: mia, role: 'owner' } });
   await createDbAgentSubscription(db, mia, agentId);
   const bearer = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
@@ -321,6 +323,7 @@ const READ_DOORS: Door[] = [
   g('memoryMembers', 'query($r: ID!) { memoryMembers(memoryRef: $r) { total items { role } } }', (t) => ({ r: mem(t) }),
     { reach: (out) => out.includes('"memoryMembers":{') }),
   g('memoryUsageSummary', 'query($r: ID!) { memoryUsageSummary(memoryRef: $r) { nodeLoc type count } }', (t) => ({ r: t.id })),
+  g('memoryUsageSummaryPage', 'query($r: ID!) { memoryUsageSummaryPage(memoryRef: $r) { total items { nodeLoc type count } } }', (t) => ({ r: t.id })),
   g('usageEvents(memoryRef)', 'query($r: ID!) { usageEvents(memoryRef: $r) { id type memoryId } }', (t) => ({ r: mem(t) })),
   g('usageEventsPage', 'query($r: ID!) { usageEventsPage(memoryRef: $r) { total items { id type memoryId } } }', (t) => ({ r: mem(t) })),
   g('usageActivity', 'query($r: [ID!]) { usageActivity(memoryRefs: $r) { date reads writes } }', (t) => ({ r: [t.id] }),
@@ -332,14 +335,19 @@ const READ_DOORS: Door[] = [
   g('nodeAuthoringCheck', 'query($r: String) { nodeAuthoringCheck(input: { ref: $r }) { state code } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.includes('"nodeAuthoringCheck":{"state"') }),
   g('nodeEdgeRemovals', 'query($r: ID!) { nodeEdgeRemovals(nodeRef: $r) { id edgeName targetId } }', (t) => ({ r: node(t) })),
+  g('nodeEdgeRemovalsPage', 'query($r: ID!) { nodeEdgeRemovalsPage(nodeRef: $r) { items { id edgeName targetId } } }', (t) => ({ r: node(t) })),
   g('specBacklinksPage', 'query($r: ID!) { specBacklinksPage(memoryRef: $r, loc: "diary:one") { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   g('specUnresolvedReferencesPage', 'query($r: ID!) { specUnresolvedReferencesPage(memoryRef: $r) { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   // The node has no compiled prompt, so the owner's answer is an empty one, where the key's is a refusal.
   g('compiledPromptProvenance', 'query($r: ID!) { compiledPromptProvenance(nodeRef: $r, revNo: 1) { total } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.trim() === '{"data":{"compiledPromptProvenance":null}}' }),
+  // The list leaves out what the caller cannot read, so a key that reaches nothing is answered an empty list, not a refusal.
+  g('compiledPromptPartChanges', 'query($r: ID!) { compiledPromptPartChanges(nodeRefs: [$r]) { nodeId change } }', (t) => ({ r: node(t) }),
+    { reach: (out) => out.trim() === '{"data":{"compiledPromptPartChanges":[]}}' }),
   g('assetDownloadUrl', 'query($r: ID!) { assetDownloadUrl(assetId: $r) { url filename } }', (t) => ({ r: t.assetId })),
   // #5404 / #5446: `automationReadGrants` left this table (retired, then removed with the other unsigned-grant doors).
   g('questionLogs', 'query($r: ID) { questionLogs(memoryRef: $r) { id name } }', (t) => ({ r: t.id })),
+  g('questionLogsPage', 'query($r: ID) { questionLogsPage(memoryRef: $r) { total items { id name } } }', (t) => ({ r: t.id })),
   // #5286: the question doors keyed by a bare ref, which the schema guard now sees.
   g('questionLog', 'query($r: ID!) { questionLog(ref: $r) { id name } }', (t) => ({ r: node(t, 'questions') })),
   g('question', 'query($r: ID) { question(ref: $r) { id title } }', (t) => ({ r: t.questionId })),
@@ -351,9 +359,14 @@ const READ_DOORS: Door[] = [
   // #5614: the doors that name a log, channel or chat by an argument named for it (not memory, node or a bare ref).
   g('questions(logRef)', 'query($r: ID) { questions(logRef: $r) { total items { id title } } }', (t) => ({ r: node(t, 'questions') })),
   g('channelMessages', 'query($r: ID!) { channelMessages(channelRef: $r) { total items { seq body } } }', (t) => ({ r: t.channelId })),
+  // #8888: the caller's own member row; the owner reaches her Channel (her row, or null), a stranger gets the no-match answer.
+  // The field is nullable, so a refusal also carries `"myChannelMembership":null`: reaching is that answer with no error.
+  g('myChannelMembership', 'query($r: ID!) { myChannelMembership(channelRef: $r) { id } }', (t) => ({ r: t.channelId }),
+    { reach: (out) => !out.includes('"errors"') && /"myChannelMembership":(null|\{"id")/.test(out) }),
   g('channelMessageSearch', 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', (t) => ({ r: t.channelId }),
     { reach: (out) => out.includes('"nodeId"') }),
   g('chatHistory', 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', (t) => ({ r: t.chatId })),
+  g('chatHistoryPage', 'query($r: String!) { chatHistoryPage(chatId: $r) { total items { role content seq } } }', (t) => ({ r: t.chatId })),
   g('chatServedPrompts', 'query($r: ID!) { chatServedPrompts(chatId: $r) { total items { id variables } } }', (t) => ({ r: t.chatNodeId })),
   g('chatEffectiveToolChoice', 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', (t) => ({ r: t.chatId }),
     { reach: (out) => out.includes('"chatEffectiveToolChoice":') && !out.includes('"errors"') }),
@@ -509,7 +522,7 @@ interface TeamDoor {
   vars: (ids: { channelId: string; logId: string; chatId: string; chatNodeId: string }) => Record<string, unknown>;
   /** The person reads the team-space target through the same call. */
   person: (out: string, team: TeamIds) => boolean;
-  /** The session key reads its OWN session memory's target through the same call; absent where the door refuses every App key at sign-in (chatHistory and chatEffectiveToolChoice answer an App key UNAUTHENTICATED; chatServedPrompts an empty page). */
+  /** The session key reads its OWN session memory's target through the same call; absent where the door refuses every App key at sign-in (chatHistory, chatHistoryPage and chatEffectiveToolChoice answer an App key UNAUTHENTICATED; chatServedPrompts an empty page). */
   positive?: (out: string, t: Target) => boolean;
   /** A refusal code the key must get for the team-space target (a missing target gets the same text). */
   code?: string;
@@ -525,6 +538,8 @@ const TEAM_DOORS: TeamDoor[] = [
     // No positive control: the door answers an App key an empty page by design (only whoever MANAGES the App reads a chat's records, cor:agt:040:03).
     person: (out, team) => out.includes(`${team.mark}P`) },
   { name: 'chatHistory', query: 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', vars: (i) => ({ r: i.chatId }),
+    person: (out, team) => out.includes(`${team.mark}X`) },
+  { name: 'chatHistoryPage', query: 'query($r: String!) { chatHistoryPage(chatId: $r) { total items { role content seq } } }', vars: (i) => ({ r: i.chatId }),
     person: (out, team) => out.includes(`${team.mark}X`) },
   { name: 'chatEffectiveToolChoice', query: 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', vars: (i) => ({ r: i.chatId }),
     // The App has a default AI config (seeded in the team-space setup), so the person's answer carries a VALUE: a null or an error is the chat not reached.
@@ -761,10 +776,12 @@ const NOT_READ_DOORS: Record<string, string> = {
   calendarEvents: EXTERNAL_CONNECTION('calendar events'),
   calendarSchedule: EXTERNAL_CONNECTION('a calendar schedule'),
   calendars: EXTERNAL_CONNECTION('calendars'),
+  calendarsPage: EXTERNAL_CONNECTION('calendars'),
   driveFile: EXTERNAL_CONNECTION('a Drive file'),
   driveFileExport: EXTERNAL_CONNECTION('a Drive file export'),
   driveFiles: EXTERNAL_CONNECTION('Drive files'),
   exchangeFolders: EXTERNAL_CONNECTION('mail folders'),
+  exchangeFoldersPage: EXTERNAL_CONNECTION('mail folders'),
   exchangeMessages: EXTERNAL_CONNECTION('mail messages'),
   connectionGrants: NOT_CONTENT('a connection (its grants; the caller\'s own, narrowed by connectionRef)'),
   // #5614: a cursor on a registered Channel and the register's own rows: neither returns a message or a node.
@@ -775,9 +792,11 @@ const NOT_READ_DOORS: Record<string, string> = {
   action: NOT_CONTENT('a registered grant action of the App'),
   agent: NOT_CONTENT('an Agent'),
   agentProcessList: NOT_CONTENT('an Agent (its process list)'),
+  agentProcessListPage: NOT_CONTENT('an Agent (its process list, paged)'),
   agentTask: NOT_CONTENT('an agent task'),
   agentTaskLint: NOT_CONTENT(`an Agent (the lint of its task list); the set and the gate are agentTaskList's own (openAgentTaskLintSet); ${cites('src/modules/proj/api/graphql/schema/resolvers.agentTaskLint5170.test.ts', '9: a link into an unreadable memory is byte-identical to a link to a missing node')}`),
   agentTaskList: NOT_CONTENT('an Agent (its task list)'),
+  agentTaskListPage: NOT_CONTENT('an Agent (its task list, paged)'),
   aiModelPrice: NOT_CONTENT('a model price'),
   aiServiceConfig: NOT_CONTENT('an AI service configuration'),
   app: NOT_CONTENT('an App'),
@@ -789,6 +808,7 @@ const NOT_READ_DOORS: Record<string, string> = {
   impersonationSession: NOT_CONTENT('an impersonation session'),
   mcpServer: NOT_CONTENT('a registered MCP server'),
   mcpServerTools: NOT_CONTENT('a registered MCP server (its tools)'),
+  mcpServerToolsPage: NOT_CONTENT('a registered MCP server (its tools)'),
   memoryConfigTemplate: NOT_CONTENT('a memory configuration template'),
   organization: NOT_CONTENT('an organization'),
   principalGrant: NOT_CONTENT('a principal grant'),

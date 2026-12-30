@@ -29,8 +29,8 @@ const edge = (name: string, memoryId: string, sourceId: string, targetId: string
 const publicKnowledge = (slug: string, extra: Record<string, unknown> = {}) =>
   memory(slug, { organizationId: foreignOrgId, class: 'knowledge', visibility: 'PUBLIC', ...extra });
 
-const userCtx = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
-const appKeyCtx = (): Context => ({ db, roles: [], appId }) as Context;
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] }) as Context;
+const appKeyCtx = (): Context => ({ workerCredential: null, db, roles: [], appId }) as Context;
 const names = (rows: unknown) => (rows as Array<{ name: string }>).map((e) => e.name).sort();
 
 /** The batch path: the parent is marked, so its edges come from the one SQL read. */
@@ -172,10 +172,10 @@ describe('#6678 pin 3: the arm is for a principal with an App and no user', () =
   const ALL = ['far-in-foreign-public', 'held-in-foreign-public', 'same-out'];
   const principals: Array<[string, () => Context, { plain: string[]; admitted: string[] }]> = [
     ['a user with no App', () => userCtx(member), { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
-    ['a user whose context carries an App', () => ({ db, userId: member, roles: [], appId }) as Context, { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
+    ['a user whose context carries an App', () => ({ workerCredential: null, db, userId: member, roles: [], appId }) as Context, { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
     ['an outsider', () => userCtx(outsider), { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
     // The one principal for whom the arm is observable: its own gate stops at its org, so a foreign-org PUBLIC memory is not its reach.
-    ['an impersonated user', () => ({ db, userId: member, roles: [], appId, impersonation: impersonation() }) as Context, { plain: ['same-out'], admitted: ['same-out', 'to-admitted'] }],
+    ['an impersonated user', () => ({ workerCredential: null, db, userId: member, roles: [], appId, impersonation: impersonation() }) as Context, { plain: ['same-out'], admitted: ['same-out', 'to-admitted'] }],
     ['a platform admin', () => ({ db, userId: admin, roles: ['ADMIN'] }) as Context, { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
   ];
 

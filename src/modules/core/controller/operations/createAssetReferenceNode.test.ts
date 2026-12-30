@@ -34,7 +34,7 @@ function ctxFor(userId: string) {
 }
 
 function callerFor(userId: string) {
-  return { userId, roles: ['READER'] as never, organizationId: org.id };
+  return { workerCredential: null, userId, roles: ['READER'] as never, organizationId: org.id };
 }
 
 async function seedAsset(over: Partial<{ memoryId: string; deletedAt: Date }> = {}) {

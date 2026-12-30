@@ -14,9 +14,9 @@ function counted(userId: string): { ctx: Context; count: () => number } {
   let n = 0;
   const bump = async ({ args, query }: any) => { n++; return query(args); };
   const spy = db.$extends({ query: { $allOperations: bump, $queryRaw: bump, $queryRawUnsafe: bump } as any });
-  return { ctx: { db: spy as any, userId, roles: ['READER'] }, count: () => n };
+  return { ctx: { workerCredential: null, db: spy as any, userId, roles: ['READER'] }, count: () => n };
 }
-const plain = (userId = ownerId): Context => ({ db, userId, roles: ['READER'] });
+const plain = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const create = (title = 'Synthetic task') => M.createAgentTask(null, { input: { appRef: appId, title } }, plain());
 const link = (taskId: string, blockerTaskId: string) => db.agentTaskBlocker.create({ data: { taskId, blockerTaskId } });
 const blockedBy = (t: { id: string }, c: Context, args = {}) => F.AgentTask.blockedBy(t, args, c);
@@ -156,7 +156,7 @@ describe('#2764 App key reads', () => {
     const foreign = await db.agentTask.create({ data: { appId: foreignApp.id, title: 'Foreign', ownerUserId: outsiderId } });
     const foreignBlocker = await db.agentTask.create({ data: { appId: foreignApp.id, title: 'FB', ownerUserId: outsiderId } });
     await link(foreign.id, foreignBlocker.id);
-    const ctx: Context = { db, appId, appKeyId: key.id, roles: [] };
+    const ctx: Context = { workerCredential: null, db, appId, appKeyId: key.id, roles: [] };
     const [mine, theirs, mineDown] = await Promise.all([blockedBy(t, ctx), blockedBy(foreign, ctx), blocks(t, ctx)]);
     expect(mine.total).toBe(1);
     expect(mineDown.total).toBe(1);

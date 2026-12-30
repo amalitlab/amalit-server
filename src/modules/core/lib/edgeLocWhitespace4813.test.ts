@@ -27,13 +27,13 @@ const TOO_LONG_LOC =
 
 let user: { id: string };
 let mem: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] });
 const node = (loc: string) => db.node.create({
   data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: `body of ${loc}` },
 });
 const urn = (loc: string) => `hrn:node:${mem.urn}:${loc}`;
 const M = resolvers.Mutation as any;
-const mcpServer = () => createTestableMcpServer({ userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
+const mcpServer = () => createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 
 /** A GraphQL refusal: the door's own loc error, with its #4461 extensions (value never echoed). */
 const gqlRefusal = async (op: 'createNode' | 'updateNode', input: Record<string, unknown>) => {

@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 let admin: Context;
 let outsider: Context;
 let agentId: string;

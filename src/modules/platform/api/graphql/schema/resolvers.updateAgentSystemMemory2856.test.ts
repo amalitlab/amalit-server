@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 
 function ctx(userId: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {

@@ -24,7 +24,7 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 let admin: { id: string };
 let memory: { id: string };
 let W: string;
-const as = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: [], ...extra });
+const as = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: [], workerCredential: null, ...extra });
 const outcome = (p: Promise<unknown>) =>
   p.then(() => 'ok', (e) => `ERR:${(e as { code?: string })?.code ?? ''}:${String((e as Error)?.message).slice(0, 160)}`);
 

@@ -28,7 +28,7 @@ const ref = { id: 'n1', loc: 'a', memoryId: 'm1' };
 
 /** What an announcement does while this file is collected, before the setup has loaded the recorder. */
 const atCollection = ((): unknown => {
-  try { nodesUsed({} as never, 'read', ref, {}); return null; } catch (e) { return e; }
+  try { nodesUsed({} as never, 'read', ref, { workerCredential: null }); return null; } catch (e) { return e; }
 })();
 
 const movedAtCollection = ((): unknown => {
@@ -41,7 +41,7 @@ describe("the test setup fills core's effect slots", () => {
     const createMany = vi.fn(async () => ({ count: 1 }));
     const db = { usageEvent: { createMany } } as never;
 
-    nodesUsed(db, 'read', ref, { userId: 'u1', clientId: 'c1' });
+    nodesUsed(db, 'read', ref, { workerCredential: null, userId: 'u1', clientId: 'c1' });
 
     const { drainNodeUsage } = await import('../../modules/analytics/lib/usageRecorder.js');
     await drainNodeUsage(db);

@@ -7,6 +7,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { planGeneratedTickers } from '../../../lib/tickers/agentTickerTemplates.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../../platform/test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 
@@ -18,7 +19,7 @@ let orgId: string;
 let appId: string;
 let agentId: string;
 
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -38,6 +39,8 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Apply team', urn: `${org.urn}:team` } });
   appId = app.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, appId, agentId);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -219,7 +222,7 @@ describe('#2096 who may run it', () => {
     const before = await snapshot();
     expect(await refusal(apply(worker.id, member))).toBe('FORBIDDEN');
     expect(await refusal(apply(worker.id, outsider))).toBe('WORKER_NOT_FOUND');
-    expect(await refusal(apply(worker.id, { db, roles: [] } as Context))).toBe('WORKER_NOT_FOUND');
+    expect(await refusal(apply(worker.id, { workerCredential: null, db, roles: [] } as Context))).toBe('WORKER_NOT_FOUND');
     expect(await snapshot()).toEqual(before);
   });
 

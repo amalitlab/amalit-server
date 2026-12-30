@@ -108,7 +108,7 @@ describe('#1774 concealment holds: a caller who cannot read learns nothing new',
 
 describe('#1774 the MCP door appends the cause to the established sentence', () => {
   const create = (who: string, key: string) =>
-    createTestableMcpServer({ userId: users[who], roles: ['READER'] })
+    createTestableMcpServer({ workerCredential: null, userId: users[who], roles: ['READER'] })
       .callToolText('amalit_create_node', { urn: `hrn:node:${mem[key].urn}:probe:x`, name: 'probe' });
 
   it('a READER on org knowledge: bare sentence first, then the cause', async () => {
@@ -170,7 +170,7 @@ describe('#1774 every refusal site appends the cause', () => {
     });
   });
 
-  const as = (who: string) => createTestableMcpServer({ userId: users[who], roles: ['READER'] });
+  const as = (who: string) => createTestableMcpServer({ workerCredential: null, userId: users[who], roles: ['READER'] });
   const node = (key: string, loc: string) => `hrn:node:${mem[key].urn}:${loc}`;
   const seed = async (key: string, loc: string) =>
     db.node.create({ data: { id: generateId(), memoryId: mem[key].id, loc, name: loc } });

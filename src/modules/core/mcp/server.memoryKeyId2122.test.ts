@@ -19,7 +19,7 @@ let ownerId: string;
 let strangerId: string;
 let memoryId: string;
 let orgId: string;
-const auth = (userId: string): AuthContext => ({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const mcp = (userId = ownerId, sessionId = 'key2122-a') => createTestableMcpServer(auth(userId), { sessionId });
 const read = (server: ReturnType<typeof mcp>) => server.callToolText('amalit_get_node', { urn: 'hrn:node:key2122.example:vault:secret' });
 
@@ -95,7 +95,7 @@ describe('#2122 lock/unlock documented memory IDs', () => {
   });
 
   it.each(['amalit_unlock_memory', 'amalit_lock_memory'])('%s still requires user authentication for both reference forms', async (tool) => {
-    const server = createTestableMcpServer({ roles: [], clientId: 'app:synthetic-key2122' } as AuthContext, { sessionId: 'key2122-app' });
+    const server = createTestableMcpServer({ workerCredential: null, roles: [], clientId: 'app:synthetic-key2122' } as AuthContext, { sessionId: 'key2122-app' });
     for (const input of [memoryId, FULL_URN]) {
       expect(await server.callToolText(tool, { memoryUrn: input, ...(tool === 'amalit_unlock_memory' ? { passphrase: PASS } : {}) })).toBe(`${tool} requires a user-authenticated MCP connection.`);
     }

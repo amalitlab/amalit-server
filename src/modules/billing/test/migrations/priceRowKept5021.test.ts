@@ -8,6 +8,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const MIGRATION = read('migrations/20261126080400_ai_model_prices_kept/migration.sql');
@@ -141,7 +144,8 @@ describe('#5213 past-dated price rows', () => {
     });
   });
 
-  it('B4: a role that does not own the table cannot opt out, setting or not; it can insert a future row', async () => {
+  // #8028: creates a role (CREATEROLE or a superuser); skips, visibly, under the merge train's role, and runs in hosted CI.
+  it.skipIf(!caps.createRole)('B4: a role that does not own the table cannot opt out, setting or not; it can insert a future row', async () => {
     await inTx(async () => {
       // Needs CREATEROLE (the owner/superuser of local dev and CI); the role dies with the rolled-back transaction.
       await pg.query('CREATE ROLE hadron_b4_serve NOLOGIN');

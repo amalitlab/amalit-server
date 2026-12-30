@@ -17,7 +17,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, oldAgent: any, newAgent: any, admin: any, staff: any, member: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const change = (agentRef: string = newAgent.id, c = ctx()) => M.changeWorkerAgent({}, { workerRef: worker.id, agentRef }, c);
 const row = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } }) as Promise<any>;
 const events = () => db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'worker.casting' } });
@@ -82,7 +82,7 @@ describe('#2458 changeWorkerAgent: the change', () => {
   it('moves agent and role, keeps name/slug/URN, and the old URN still resolves', async () => {
     const before = await row();
     const urn = await W.urn(worker, {}, ctx());
-    expect(urn).toMatch(/^hrn:worker:/);
+    expect(urn).toMatch(/^ama:worker:/);
     await change();
     const after = await row();
     expect(after).toMatchObject({ agentId: newAgent.id, role: 'specs-engineer', name: before.name, slug: before.slug, appId: before.appId });
@@ -128,7 +128,7 @@ describe('#2458 changeWorkerAgent: refusals change nothing', () => {
   it.each(['staff', 'member', 'outsider', 'key', 'impersonation', 'run', 'session'])('refuses %s', async kind => {
     const before = await snapshot();
     const c = kind === 'staff' ? ctx(staff) : kind === 'member' ? ctx(member) : kind === 'outsider' ? ctx(outsider)
-      : kind === 'key' ? { db, appId: app.id, roles: [] } as Context
+      : kind === 'key' ? { workerCredential: null, db, appId: app.id, roles: [] } as Context
       : kind === 'impersonation' ? ctx(admin, { roles: [], impersonation: { sessionId: generateId(), actorUserId: outsider.id, orgId: org.id, expiresAt: new Date(Date.now() + 60000) } })
       : ctx();
     const call = () => change(newAgent.id, c);
@@ -282,7 +282,7 @@ describe('#2458 cast uses the same checks (R222: no role override)', () => {
   });
 
   it('a user-owned App: the owner\'s own agent or an active subscription licenses it, nothing else does', async () => {
-    const mine = await db.app.create({ data: { ownerUserId: admin.id, name: 'Mine', urn: `hrn:app:test:mine-${generateId()}` } });
+    const mine = await db.app.create({ data: { ownerUserId: admin.id, name: 'Mine', urn: `ama:app:test:mine-${generateId()}` } });
     const own = await M.createAgent({}, { name: 'Own', personaRole: 'own-role' }, ctx());
     const vendor = await db.organization.create({ data: { name: 'Vendor3', urn: `vendor3-${generateId().toLowerCase()}.example` } });
     await db.orgMember.create({ data: { organizationId: vendor.id, userId: outsider.id, role: 'ADMIN' } });

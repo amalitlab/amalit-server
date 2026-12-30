@@ -27,7 +27,7 @@ async function setup(): Promise<Fixture> {
   await db.orgMember.create({
     data: { id: generateId(), organizationId: org.id, userId: owner.id, role: 'OWNER' },
   });
-  return { orgId: org.id, ownerUserId: owner.id, ctx: { db, userId: owner.id, roles: ['ADMIN'] } };
+  return { orgId: org.id, ownerUserId: owner.id, ctx: { workerCredential: null, db, userId: owner.id, roles: ['ADMIN'] } };
 }
 
 async function create(fx: Fixture, name: string, memoryClass: 'knowledge' | 'group', visibility?: string) {

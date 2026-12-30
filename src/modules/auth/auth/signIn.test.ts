@@ -59,7 +59,7 @@ describe('sid-bearing JWTs consult the database', () => {
     await revoke(passkeyId);
     await db.$transaction((tx) => endSignInsCompletedBy(tx, passkeyId));
     await expect(verifyAuthenticatedJwt(token, db)).rejects.toThrow();
-    expect(await credentialContextOf(bearer(token), db)).toEqual({});
+    expect(await credentialContextOf(bearer(token), db)).toEqual({ workerCredential: null });
   });
   it('a crypto-valid sid naming no row is invalid, never legacy', async () => {
     await expect(verifyAuthenticatedJwt(await jwtFor(userId, generateId()), db)).rejects.toThrow();
@@ -92,7 +92,7 @@ describe('endSignInsCompletedBy', () => {
     expect(by(direct.userApiKey.id).revokedAt).toBeNull();
     expect((await db.signIn.findUnique({ where: { id: mine.id } }))!.endedAt).not.toBeNull();
     expect((await db.signIn.findUnique({ where: { id: theirs.id } }))!.endedAt).toBeNull();
-    expect((await credentialContextOf(bearer(rootKey.rawKey), db))).toEqual({});
+    expect((await credentialContextOf(bearer(rootKey.rawKey), db))).toEqual({ workerCredential: null });
     expect((await credentialContextOf(bearer(direct.rawKey), db)).userId).toBe(userId);
   });
   it('is idempotent and keeps the first revocation time', async () => {

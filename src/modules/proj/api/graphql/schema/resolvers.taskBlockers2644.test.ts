@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 const F = resolvers as any;
 let appId: string, ownerId: string, memberId: string;
-const ctx = (userId = ownerId): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const create = (input = {}, c = ctx()) => M.createAgentTask(null, { input: { appRef: appId, title: 'Synthetic task', ...input } }, c);
 const add = (taskId: string, blockerTaskId: string, c = ctx()) => M.addAgentTaskBlocker(null, { taskRef: taskId, blockerTaskRef: blockerTaskId }, c);
 const remove = (taskId: string, blockerTaskId: string) => M.removeAgentTaskBlocker(null, { taskRef: taskId, blockerTaskRef: blockerTaskId }, ctx());

@@ -12,7 +12,7 @@ import { parseHTML } from 'linkedom';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
@@ -261,8 +261,9 @@ describe('#5125 entry', () => {
     try {
       await blocker.query('BEGIN');
       await blocker.query('SELECT id FROM auth_codes FOR UPDATE');
+      const holderPid = await backendPid(blocker);
       const r = redeem(p);
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await blocker.query("UPDATE auth_codes SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second'");
       await blocker.query('COMMIT');
       await refused(r);
@@ -334,10 +335,11 @@ describe('#5125 five wrong entries', () => {
     try {
       await blocker.query('BEGIN');
       await blocker.query('SELECT id FROM auth_codes FOR UPDATE');
+      const holderPid = await backendPid(blocker);
       const fifth = redeem(wrong(p));
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       const right = redeem(p);
-      await waitForLockWaiters(db, 2);
+      await waitForLockWaitersBlockedBy(db, holderPid, 2);
       await blocker.query('COMMIT');
       await refused(fifth);
       await refused(right);

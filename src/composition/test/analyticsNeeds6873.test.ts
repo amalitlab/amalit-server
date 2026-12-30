@@ -64,7 +64,7 @@ describe("analytics' register (hadron-server#6873)", () => {
       analyticsNeeds.provide('requestCountsAsActivity', 'platform', asked);
       const createMany = vi.fn(async (_: { data: Array<{ countsAsActivity: boolean; createdAt: Date; sessionId: string | null }> }) => ({ count: 2 }));
       const db = { usageEvent: { createMany } } as never;
-      const principal = { userId: 'u1', appId: 'a1', sessionId: 's1' };
+      const principal = { workerCredential: null, userId: 'u1', appId: 'a1', sessionId: 's1' };
 
       recordNodeUsage(db, 'read', [{ id: 'n1', loc: 'a', memoryId: 'm1' }, { id: 'n2', loc: 'b', memoryId: 'm1' }], principal);
       await drainNodeUsage(db);

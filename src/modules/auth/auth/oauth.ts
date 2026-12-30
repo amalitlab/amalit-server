@@ -46,7 +46,9 @@ import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './sig
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
-import { CODE_PAGE_TEMPLATE } from './code-page.template.js';
+import { withBrandHeader } from './hadron-header.template.js';
+import { brandName } from '../../../shared/lib/brandName.js';
+import { CODE_PAGE_TEMPLATE, CODE_PAGE_WORDS_ADDRESS, CODE_PAGE_WORDS_CODE } from './code-page.template.js';
 import {
   EMAIL_ENTRY_TEMPLATE,
   EMAIL_SENT_TEMPLATE,
@@ -59,6 +61,7 @@ import {
   sendMagicLink,
   TOKEN_EXPIRY_MINUTES,
 } from './email.js';
+import { buildReviewCodeRateLimit, isReviewDemoEmail, reviewDemoUserFor } from './reviewDemo.js';
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
@@ -79,7 +82,6 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
-import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
@@ -205,6 +207,9 @@ function resolveBaseUrlOverride(): string | null {
  * Precedence:
  *   1. `BASE_URL` env var (production-recommended).
  *   2. `${req.protocol}://${req.get('host')}` (dev fallback).
+ *
+ * Throws, naming `BASE_URL`, when the env var is malformed, at the first call as at the mount (#8249): a caller never
+ * gets a header-derived origin in place of a value the server refuses to start with.
  *
  * Returns `null` only when the env var is unset AND the request lacks
  * a Host header (RFC 7230 §5.4 says that can't happen on a well-formed
@@ -592,6 +597,19 @@ function switchOptionalFields(params: ConsentParams): string {
   ].join('\n      ');
 }
 
+/**
+ * #8250 — the person's own choice on the consent page: "I'm on another computer". A checkbox outside the grant (the
+ * grant proof covers what the application asked for, not where the person is), posted as `another_computer=1`. Shown
+ * only when the request did not already ask for the code page; never decided from the redirect address or anything
+ * else about the client's host (hrn:node:hadronmemory.com:specs:cor:aut:030:01, option 2 of the #8250 FIT).
+ */
+const ANOTHER_COMPUTER_PLACEHOLDER = '{{anotherComputerOption}}';
+if (!CONSENT_TEMPLATE.includes(ANOTHER_COMPUTER_PLACEHOLDER)) throw new Error('consent template: the "another computer" choice lost its place');
+const ANOTHER_COMPUTER_OPTION = `<div class="another-computer">
+      <label for="another-computer"><input type="checkbox" id="another-computer" name="another_computer" value="1" form="consent-decision" aria-describedby="another-computer-help">I’m on another computer</label>
+      <p class="helper" id="another-computer-help">Check this if the application is not running on the computer you are using now. The next page shows an address to copy into the application.</p>
+    </div>`;
+
 /** The viewer's own handle and email (cor:acl:070:01: a person always sees their own record). */
 export interface ConsentAccount {
   handle: string;
@@ -647,11 +665,13 @@ const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
  * `resource`, form-supplied `email`), so escaping here is load-bearing
  * for the XSS posture.
  */
-function renderTemplate(template: string, params: Record<string, string>): string {
+export function renderTemplate(template: string, params: Record<string, string>): string {
   // One pass over the template (#1716): a value that holds `{{other}}` is never substituted again, whatever the key
   // order, so no value can pull another value into its own place. A placeholder with no value stays as written.
-  return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
-    Object.prototype.hasOwnProperty.call(params, key) ? escapeHtml(params[key] ?? '') : whole);
+  // amalit-server#8950: the brand header and name come from the deployment's setting (`brandName.ts`), escaped like every value.
+  const values: Record<string, string> = { brandName: brandName(), ...params };
+  return withBrandHeader(template).replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? escapeHtml(values[key] ?? '') : whole);
 }
 
 /** Render the consent HTML (spec 025 Phase 2C). */
@@ -662,7 +682,8 @@ export function renderConsent(params: ConsentParams): string {
     ? CODE_PAGE_CONSENT_TEMPLATE
     : isLoopbackRedirect(params.redirectUri) ? LOOPBACK_CONSENT_TEMPLATE : CONSENT_TEMPLATE;
   // A function replacement (#7201): nothing in the fragment is read as a replacement pattern.
-  return renderTemplate(template.replace(SWITCH_FIELDS_PLACEHOLDER, () => switchOptionalFields(params)), {
+  const withChoice = template.replace(ANOTHER_COMPUTER_PLACEHOLDER, () => (params.codeDelivery === 'page' ? '' : ANOTHER_COMPUTER_OPTION));
+  return renderTemplate(withChoice.replace(SWITCH_FIELDS_PLACEHOLDER, () => switchOptionalFields(params)), {
     loginProvider: params.loginProvider ?? '',
     account: accountLabel(params.account),
     clientName: params.clientName,
@@ -678,13 +699,13 @@ export function renderConsent(params: ConsentParams): string {
     grantProof: params.grantProof,
     grantHeading: accountGrant
       ? 'This token has the same account access you do.'
-      : 'This token is limited to Amalit\'s MCP interface.',
+      : `This token is limited to ${brandName()}'s MCP interface.`,
     grantBody: accountGrant
-      ? 'It can read and change everything in your Amalit account through every interface, and it can create further API keys of its own.'
-      : 'Amalit will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
+      ? `It can read and change everything in your ${brandName()} account through every interface, and it can create further API keys of its own.`
+      : `${brandName()} will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.`,
     grantSub: accountGrant
       ? 'Approve only applications you trust with your whole account. Revoking this token also revokes keys created with it and their descendants. Historical keys with no recorded parent are not included.'
-      : 'Approve only if you want this application to use Amalit\'s MCP tools on your behalf.',
+      : `Approve only if you want this application to use ${brandName()}'s MCP tools on your behalf.`,
   });
 }
 
@@ -1414,11 +1435,15 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
     redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
     return;
   }
-  const codeDelivery = parseCodeDelivery(body.code_delivery);
-  if (codeDelivery === null) {
+  const askedDelivery = parseCodeDelivery(body.code_delivery);
+  if (askedDelivery === null) {
     redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
     return;
   }
+  // #8250: the person's own choice on the consent page. The grant proof below covers what the request asked for
+  // (`askedDelivery`); the choice only adds the page, so a request that asked for the redirect still verifies.
+  const chosePage = body.another_computer === '1';
+  const codeDelivery: CodeDelivery = chosePage ? 'page' : askedDelivery;
   const csrfToken = typeof body._csrf === 'string' ? body._csrf : '';
   if (
     !hasValidConsentGrantProof(
@@ -1431,7 +1456,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
         codeChallengeMethod,
         oauthScopes: parsedScopes.scopes,
         state,
-        codeDelivery,
+        codeDelivery: askedDelivery,
       },
       body.grant_proof,
     )
@@ -1500,7 +1525,9 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
 
   // 7. #5125: the request asked for the code page. Nothing is sent to the redirect URI.
   if (codeDelivery === 'page') {
-    sendCodePage(res, rawCode, clientName);
+    // #8250: a person who chose "another computer" is shown the whole callback address (what the client's prompt takes);
+    // a request that asked for the page itself keeps the bare code, as before.
+    sendCodePage(res, chosePage && askedDelivery === 'redirect' ? { kind: 'address', value: buildRedirectWithParams(redirectUri, { code: rawCode, state }) } : { kind: 'code', value: rawCode }, clientName);
     return;
   }
 
@@ -1645,7 +1672,7 @@ function buildStaleFormRefusal(csrf: DoubleCsrfUtilities) {
 }
 
 /** The code page (#5125). Its policy admits only the one copy script; the code is never stored, framed or referred. */
-function sendCodePage(res: Response, code: string, clientName: string): void {
+function sendCodePage(res: Response, shown: { kind: 'code' | 'address'; value: string }, clientName: string): void {
   const nonce = randomBytes(16).toString('base64');
   res.status(200).set({
     'Cache-Control': 'no-store',
@@ -1655,7 +1682,8 @@ function sendCodePage(res: Response, code: string, clientName: string): void {
     'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   });
   // clientName goes last: it is client-controlled, so a `{{code}}` inside it is never substituted.
-  res.type('html').send(renderTemplate(CODE_PAGE_TEMPLATE, { code, nonce, clientName }));
+  const words = shown.kind === 'address' ? CODE_PAGE_WORDS_ADDRESS : CODE_PAGE_WORDS_CODE;
+  res.type('html').send(renderTemplate(CODE_PAGE_TEMPLATE, { ...words, code: shown.value, nonce, clientName }));
 }
 
 // ── /oauth/authorize/email (#804 — magic-link sign-in leg) ───────────
@@ -1665,64 +1693,6 @@ function sendCodePage(res: Response, code: string, clientName: string): void {
  * octets (64 local + '@' + 255 domain); anything longer is garbage and
  * would only bloat the EmailVerificationToken row / the Resend call.
  */
-
-/**
- * App Review demo bypass (approved by Holger 2026-07-27: a curated,
- * trackable reviewer account for a password-less platform — Apple's
- * reviewers cannot read a demo inbox, so the magic link alone can't
- * give them access). ACTIVE ONLY when BOTH env vars are set:
- *
- *   - `REVIEW_DEMO_EMAIL` — the one address the bypass applies to.
- *   - `REVIEW_DEMO_CODE`  — the fixed code from the App Review notes.
- *
- * When the email-entry form receives exactly that address, no mail is
- * sent; a code-entry page renders instead, and the correct code signs
- * into the EXISTING user with that email (never auto-creates). Scope
- * is deliberately minimal: one account, static secret in the
- * deployment env, normal session semantics, failures indistinguishable
- * from a wrong code. Unset either var and the path does not exist.
- */
-function reviewDemoConfig(): { email: string; code: string } | null {
-  const email = process.env.REVIEW_DEMO_EMAIL?.trim();
-  const code = process.env.REVIEW_DEMO_CODE?.trim();
-  if (!email || !code) return null;
-  return { email, code };
-}
-
-/** Case-insensitive match against the configured demo address. */
-function isReviewDemoEmail(email: string): boolean {
-  const config = reviewDemoConfig();
-  return config !== null && email.toLowerCase() === config.email.toLowerCase();
-}
-
-/**
- * Constant-time code comparison. Both sides are hashed first so length
- * differences neither throw (timingSafeEqual requires equal lengths)
- * nor leak.
- */
-function reviewCodeMatches(submitted: string): boolean {
-  const config = reviewDemoConfig();
-  if (!config) return false;
-  const a = createHash('sha256').update(submitted).digest();
-  const b = createHash('sha256').update(config.code).digest();
-  return timingSafeEqual(a, b);
-}
-
-/**
- * Per-IP limiter for demo-code attempts. Unlike the send limiter this
- * COUNTS failures (`skipFailedRequests: false` default) — it exists to
- * brake code guessing, so failed guesses are exactly what must burn
- * the budget.
- */
-export function buildAuthorizeEmailCodeRateLimit() {
-  return rateLimit({
-    windowMs: 15 * 60_000,
-    limit: 10,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: RATE_LIMITED_BODY,
-  });
-}
 
 /**
  * `POST /oauth/authorize/email` — the email-entry form target (#804).
@@ -1788,7 +1758,7 @@ function buildValidateAuthorizeEmailSend(csrf: DoubleCsrfUtilities) {
     }
 
     // App Review demo bypass: the configured demo address gets a
-    // code-entry page instead of an emailed link (see reviewDemoConfig).
+    // code-entry page instead of an emailed link (see reviewDemo.ts).
     // It sends NO mail, so it must terminate here rather than downstream of
     // the recipient limiter — otherwise it spends a budget it never uses.
     if (isReviewDemoEmail(email)) {
@@ -1864,18 +1834,11 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   }
 
   const fail = () => res.status(400).json({ error: 'Sign-in failed' });
-  if (!isReviewDemoEmail(email) || code.length === 0 || !reviewCodeMatches(code)) {
-    fail();
-    return;
-  }
 
   // Express 4 does not catch async rejections — a transient DB/pool
   // failure here must become a 500, not an unhandled rejection.
   try {
-    const config = reviewDemoConfig()!;
-    const user = await db.user.findFirst({
-      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
-    });
+    const user = await reviewDemoUserFor(email, code);
     if (!user) {
       fail();
       return;
@@ -2276,6 +2239,8 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
 export interface OAuthRouteOptions {
   emailSendPerIpRateLimit?: RequestHandler;
   emailRecipientRateLimit?: RequestHandler;
+  /** Shared with the portal's code form (`../api/emailSignInRoutes.ts`), so two doors are not two guess budgets. */
+  reviewCodeRateLimit?: RequestHandler;
 }
 
 export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
@@ -2354,7 +2319,7 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   // count admitted mail attempts, including provider failures and aborts.
   router.post(
     '/oauth/authorize/email/code',
-    buildAuthorizeEmailCodeRateLimit(),
+    opts.reviewCodeRateLimit ?? buildReviewCodeRateLimit(),
     express.urlencoded({ extended: false }),
     csrf.doubleCsrfProtection,
     handleAuthorizeEmailCodePost,

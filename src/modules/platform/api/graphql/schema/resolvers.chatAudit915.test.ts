@@ -14,9 +14,9 @@ const M = resolvers.Mutation;
 let orgId: string, appId: string;
 let alice: { id: string }, bob: { id: string }, outsider: { id: string };
 let actors: { workerId: string; agentId: string }[];
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 // Existing internal no-user branch: privileged App/system context, not a new public App-key entitlement.
-const systemCtx = (): Context => ({ db, appId, roles: ['ADMIN'] });
+const systemCtx = (): Context => ({ workerCredential: null, db, appId, roles: ['ADMIN'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -44,7 +44,7 @@ async function host(encrypted = false) {
     organizationId: orgId, appId, class: 'app', name: 'Audit host', urn: `audit915:host-${generateId()}`,
     createdBy: alice.id, isEncrypted: encrypted, vectorIndexEnabled: false,
   } });
-  if (encrypted) sessionKeyCache.set(`fixture-${memory.id}`, memory.id, generateDataKey());
+  if (encrypted) sessionKeyCache.set(`fixture-${memory.id}`, memory.id, generateDataKey(), { memoryClass: 'private' });
   const chatId = `chats:audit-${generateId()}`;
   const enc = encryptNodeFields({ content: null, data: { scope: 'shared', userId: alice.id, messageCount: 0, stageName: 'scope', conversationName: 'audit' } }, memory);
   await db.node.create({ data: { memoryId: memory.id, loc: 'chats', name: 'Chats', nodeType: 'info' } });

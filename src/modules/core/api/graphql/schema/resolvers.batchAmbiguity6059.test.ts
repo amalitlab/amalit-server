@@ -71,7 +71,7 @@ beforeEach(async () => {
   caller = await mkUser('c6059');
   const other = await mkUser('o6059');
   const personal = async (ownerId: string, name: string) =>
-    M.createMemory(null, { name, memoryClass: 'personal' }, { db, userId: ownerId, roles: ['READER'] }) as Promise<{ id: string; urn: string }>;
+    M.createMemory(null, { name, memoryClass: 'personal' }, { workerCredential: null, db, userId: ownerId, roles: ['READER'] }) as Promise<{ id: string; urn: string }>;
   // Ids are time-ordered UUIDv7s whose tail is random within a millisecond: pause between creations so the order the
   // fixture states (a readable claimant after the unreadable ones) holds, and check it below.
   const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 2));

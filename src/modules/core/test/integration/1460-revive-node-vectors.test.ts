@@ -56,14 +56,14 @@ async function expectOldVectorsGone() {
 
 describe('revival clears prior vectors without an embedding endpoint', () => {
   it('GraphQL create mode', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
     const revived = await writeNodeCore({ memoryId: memory.id, loc: 'reused', name: 'New', content: 'replacement only' }, ctx, 'create', { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: attestedAuthoring(null) });
     expect(revived.id).toBe(nodeId);
     await expectOldVectorsGone();
   });
 
   it('MCP amalit_create_node', async () => {
-    const server = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
     const text = await server.callToolText('amalit_create_node', {
       urn: `hrn:node:${memory.urn}:reused`, name: 'New', content: 'replacement only',
     });
@@ -73,7 +73,7 @@ describe('revival clears prior vectors without an embedding endpoint', () => {
 
   it('does not queue embedding when GraphQL revives in an unindexed memory', async () => {
     await db.memory.update({ where: { id: memory.id }, data: { vectorIndexEnabled: false } });
-    const ctx: Context = { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
     await writeNodeCore({ memoryId: memory.id, loc: 'reused', name: 'New', content: 'replacement only' }, ctx, 'create', { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: attestedAuthoring(null) });
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).embeddingPendingAt).toBeNull();
     await expectOldVectorsGone();
@@ -81,7 +81,7 @@ describe('revival clears prior vectors without an embedding endpoint', () => {
 
   it('does not queue embedding when MCP revives in an unindexed memory', async () => {
     await db.memory.update({ where: { id: memory.id }, data: { vectorIndexEnabled: false } });
-    const server = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
     const text = await server.callToolText('amalit_create_node', {
       urn: `hrn:node:${memory.urn}:reused`, name: 'New', content: 'replacement only',
     });
@@ -91,7 +91,7 @@ describe('revival clears prior vectors without an embedding endpoint', () => {
   });
 
   it('invalidates an in-flight old embed before post-commit scheduling', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
     const effects: Array<() => void> = [];
     await db.$transaction((tx) => writeNodeCore(
       { memoryId: memory.id, loc: 'reused', name: 'New', content: 'replacement only' },
@@ -156,7 +156,7 @@ describe('revival clears prior vectors without an embedding endpoint', () => {
 
   it('a refused create over a live node leaves its vectors intact', async () => {
     await db.node.update({ where: { id: nodeId }, data: { deletedAt: null, deletedBy: null } });
-    const ctx: Context = { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
     await expect(writeNodeCore({ memoryId: memory.id, loc: 'reused', name: 'New' }, ctx, 'create', { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: attestedAuthoring(null) }))
       .rejects.toMatchObject({ extensions: { code: 'NodeLocConflictError' } });
     expect(await db.nodeEmbedding.count({ where: { nodeId } })).toBe(2);

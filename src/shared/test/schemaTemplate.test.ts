@@ -5,13 +5,14 @@
  * left the newer branch's trigger functions behind. The second half is why
  * these pins plant a stale FUNCTION and TRIGGER, not just a column.
  */
-import { describe, it, expect, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeEach } from 'vitest';
 import { Client } from 'pg';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, appendFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { maintenanceUrl, withDbName, quoteDbIdent, parseWorkerDbName } from './dbWorkers.js';
+import { maintenanceUrl, withDbName, quoteDbIdent, parseWorkerDbName, scratchDbName } from './dbWorkers.js';
+import { suiteRoleCapabilities } from './roleCapabilities.js';
 import {
   schemaFingerprint,
   schemaTemplateDbName,
@@ -27,7 +28,9 @@ import {
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 // Unique per run so concurrent suites never share these databases.
-const BASE = `hadron_t1922_${process.pid}`;
+// A scratch base under the base test database (#8028: the merge train's role reaches only databases named under it).
+const BASE = scratchDbName('t1922');
+const caps = await suiteRoleCapabilities();
 const created: string[] = [];
 const tmpDirs: string[] = [];
 
@@ -260,6 +263,10 @@ describe('ensureSchemaTemplate (#1922)', BUILD_TIMEOUT, () => {
 
 describe('serial mode base (#1922)', BUILD_TIMEOUT, () => {
   const serial = `${BASE}_serialtest`;
+  // #8028: the serial rebuild empties `public`, which drops pgvector with it, and its push must create the extension
+  // again: only a superuser may. Under the merge train's role (which never runs serial mode) these skip, visibly; they run
+  // locally and in hosted CI, whose role is a superuser.
+  beforeEach((ctx) => { if (!caps.superuser) ctx.skip(); });
 
   it('refuses an unstamped base, rebuilds it from empty, then accepts it', async () => {
     await admin((c) => c.query(`CREATE DATABASE ${quoteDbIdent(serial)}`));

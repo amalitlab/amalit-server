@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createPriceRowForTest, truncateRowsSql } from '../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 const SCRATCH = ['zz_trunc_g', 'zz_trunc_c', 'zz_trunc_p', 'zz_trunc_b', 'zz_trunc_a', 'zz_trunc_s', 'zz_trunc_x', 'zz_trunc_y'];
 
@@ -133,7 +133,7 @@ describe('truncateRowsSql', () => {
       await writer.query('INSERT INTO public.zz_trunc_a VALUES (7)');
       let done = false;
       const cleaning = cleaner.query(truncateRowsSql(['zz_trunc_a'])).then(() => { done = true; });
-      await waitForLockWaiters(db, 1, 5_000);
+      await waitForLockWaitersBlockedBy(db, await backendPid(writer), 1, 5_000);
       expect(done).toBe(false);
       await writer.query('COMMIT');
       await cleaning;

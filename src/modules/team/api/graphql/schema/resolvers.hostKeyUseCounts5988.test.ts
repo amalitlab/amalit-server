@@ -23,7 +23,7 @@ import { recordedKeyRead } from '../../../../core/api/graphql/schema/resolvers.h
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-// No read below waits on the instance-wide xmin horizon (#5165), which another session's open transaction on a shared
+// No read below waits on the event horizon (#5165; instance-wide then, this database's since #8569), which another session's open transaction on a shared
 // cluster can hold past any budget (the merge train's 1-in-20 failure, team chat #172263). The forward feeds serve only
 // rows whose tx_id is below the snapshot xmin, so the change-feed fixture stamps its own rows tx_id 0 (the historic
 // sealed value the feed already orders, #4098), and the events page is read newest first, which has no horizon gate.
@@ -40,7 +40,7 @@ async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (): Context => ({ db, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
 const managerCtx = (): Context => ({ db, userId: manager.id, roles: ['READER'] }) as Context;
 const recorded = async () =>
   (await db.hostKeyUse.findMany({ where: { appKeyId: hostKey.id }, orderBy: { usedAt: 'asc' } })).map((r) => [r.action, r.count, r.refusedCode]);

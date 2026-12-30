@@ -107,7 +107,7 @@ describe('collectAssetKeysForMemories', () => {
 
   it('decrypts keys for an encrypted memory when the session key is cached', async () => {
     const key = parseDataKey(generateDataKey().raw.toString('base64'));
-    sessionKeyCache.set(generateId(), encryptedMemory.id, key);
+    sessionKeyCache.set(generateId(), encryptedMemory.id, key, { memoryClass: 'private' });
     const plain = 'org/enc/secret.pdf';
     await seedAsset(
       encryptedMemory.id,

@@ -24,7 +24,7 @@ let admin: { id: string };
 let member: { id: string };
 let memory: { id: string; urn: string };
 
-const as = (userId = member.id): Context => ({ db, userId, roles: [] });
+const as = (userId = member.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const mcpFor = (userId: string, roles: string[] = []) =>
   createTestableMcpServer({ userId, roles, clientId: `user:${userId}` } as never, { sessionId: `seq-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
 const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
@@ -77,7 +77,7 @@ describe('GraphQL doors refuse a generic seq write on a legacy message (V13)', (
 
   it('applies to a platform admin too, and to converting an ordinary node into a message with a seq', async () => {
     const row = await db.node.findFirstOrThrow({ where: { loc: 'chats:legacy:messages:002', memoryId: memory.id } });
-    expect((await errorOf(M.updateNode(null, { input: { ref: row.id, seq: 5 } }, { db, userId: admin.id, roles: ['ADMIN'] }))).extensions.code).toBe('SEQ_PROTECTED');
+    expect((await errorOf(M.updateNode(null, { input: { ref: row.id, seq: 5 } }, { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] }))).extensions.code).toBe('SEQ_PROTECTED');
     const plain = await mk('notes:plain', 'info', 4);
     expect((await errorOf(M.updateNode(null, { input: { ref: plain.id, nodeType: 'chat-message', seq: 9 } }, as()))).extensions.code).toBe('SEQ_PROTECTED');
     expect((await db.node.findUniqueOrThrow({ where: { id: plain.id } })).nodeType).toBe('info');

@@ -10,7 +10,7 @@ import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());
 afterAll(() => server.stop());
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 let person: { id: string }, stranger: { id: string }, admin: { id: string };
 let first: { id: string; urn: string }, second: { id: string; urn: string };
 const user = () => db.user.create({ data: { githubUsername: `u-${generateId()}` } });

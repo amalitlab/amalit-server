@@ -38,6 +38,8 @@ import { managedApps } from '../../modules/platform/lib/secrets/access.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
 import { chatServedPromptsById } from '../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
+import { canReadAppRun, mayReadAppRunWithoutOrgRole } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
+import { credentialReachesAuditedResource, type ResolvedResource } from '../../modules/platform/lib/auth/effectiveAccess.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -169,7 +171,7 @@ const KEYS_AND_GRANTS: Field[] = [
   f('revokeAppKeyScope', 'mutation($id:ID!,$i:ActInstructionInput){revokeAppKeyScope(id:$id,scope:"grant:read",instruction:$i){id}}', (t) => ({ id: t.keyId })),
   f('revokeAppKey', 'mutation($id:ID!,$i:ActInstructionInput){revokeAppKey(id:$id,instruction:$i)}', (t) => ({ id: t.keyId })),
   f('revokeGrant', 'mutation($id:ID!,$i:ActInstructionInput){revokeGrant(ref:$id,instruction:$i){id}}', (t) => ({ id: t.grantId })),
-  f('revokeAppGrant', 'mutation($a:String!,$w:String!,$i:ActInstructionInput){revokeAppGrant(appRef:$a,workerRef:$w,name:WORKERS_STAFF,instruction:$i){name}}', async (t) => ({ a: t.appId, w: await t.worker() })),
+  f('revokeAppGrant', 'mutation($a:String!,$w:String!,$i:ActInstructionInput){revokeAppGrant(appRef:$a,workerRef:$w,name:TICKER_SUBSCRIBE_WORKERS,instruction:$i){name}}', async (t) => ({ a: t.appId, w: await t.worker() })),
   f('revokeAutomationTeamSnapshotGrant', 'mutation($id:ID!,$i:ActInstructionInput){revokeAutomationTeamSnapshotGrant(id:$id,instruction:$i){id}}', (t) => ({ id: t.snapshotId })),
 ];
 const SETTINGS: Field[] = [
@@ -197,6 +199,7 @@ const HOST_AND_TEAM: Field[] = [
   f('setModelFamilyAvailability', 'mutation($a:ID!,$i:ActInstructionInput){setModelFamilyAvailability(input:{appRef:$a,family:"claude",state:AVAILABLE},instruction:$i){__typename}}', (t) => ({ a: t.appId })),
   f('setWorkerLeaveAlone', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLeaveAlone(input:{worker:$w,leaveAlone:true},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setWorkerLifecycle', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLifecycle(input:{worker:$w,lifecycle:SHORT_LIVED},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
+  f('setWorkerOpenTaskLimit', 'mutation($w:String!,$i:ActInstructionInput){setWorkerOpenTaskLimit(input:{worker:$w,openTaskLimit:1},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setWorkerWakeSettings', 'mutation($w:String!,$i:ActInstructionInput){setWorkerWakeSettings(workerRef:$w,input:{mentions:OFF},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
 ];
 const TEAM_SETTINGS: Field[] = [
@@ -404,7 +407,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const ctx = { db, userId: holder, roles: ['READER'], workerCredential: { id: credential.id, sessionId, workerId: credential.workerId } } as unknown as Context;
     const ids = (apps: Array<{ id: string }>) => apps.map((a) => a.id).sort();
     expect(ids(await managedApps(ctx, [team.appId, away.appId]))).toEqual([team.appId]);
-    expect(ids(await managedApps({ ...ctx, workerCredential: undefined } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
+    expect(ids(await managedApps({ ...ctx, workerCredential: null } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
   }, 60_000);
 
   it('admitAppManagement asks the bound itself: a credential with no worker session behind it is refused on another owner\'s App', async () => {
@@ -416,7 +419,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const refuse = () => new Error('refused');
     await expect(admitAppManagement(ctx, await app(away.appId), refuse)).rejects.toThrow('refused');
     expect((await admitAppManagement(ctx, await app(team.appId), refuse)).kind).toBe('person');
-    expect((await admitAppManagement({ ...ctx, workerCredential: undefined } as Context, await app(away.appId), refuse)).kind).toBe('person');
+    expect((await admitAppManagement({ ...ctx, workerCredential: null } as Context, await app(away.appId), refuse)).kind).toBe('person');
   }, 60_000);
 
   it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
@@ -431,7 +434,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       __typename
       setReviewSchedule freezePullRequestHead assignReviewSeat recordReviewVerdict withdrawReviewVerdict recordReadyCall linkDefectToPullRequest
       createAgentTask createAgentTasks setAgentTaskPriority addAgentTaskBlocker removeAgentTaskBlocker updateAgentTask assignAgentTask
-      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
+      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWeight setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
       cancelAgentTask releaseAgentTaskExternalId handBackAgentTask rejectAgentTask parkAgentTask cloneAgentTask makeAgentTaskReady
       acknowledgeAlarm reportExternalTasks recordAppAction acknowledgeWakes acknowledgeDeliveryBatches recordGrantUse setAssetPublicLink
       createNode createSpecNode reserveSpecCitation allocateSpecNode retireSpec renumberSpec updateSpecNode createReviewNode updateReviewNode
@@ -468,7 +471,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // Judged by participation, the memory and task gates, an organization role or the caller's own session; where a
     // memory gate reaches the manager right, it is through an install memory's audience, which asks managesApp.
     const notManagement = words(`
-      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess node findNodes object findObjects
+      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess effectiveAccesses node findNodes object findObjects
       globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport nodeUsage nodeRevisions nodeRevisionsPage nodeRevision
       nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode validateMemory checkNodeSchema specBacklinksPage specDocument
       specUnresolvedReferencesPage teamSpecSchema memory memories memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig
@@ -578,31 +581,106 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     expect([...(await managesAppBatch(gone, apps, 'manage')).values()]).toEqual(apps.map(() => false));
   }, 60_000);
 
-  it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person', () => {
-    // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
-    // names `workerCredential`; one that does neither judges someone other than the caller, and is listed here with why.
-    const judgesAnother: Record<string, string> = {
-      'src/modules/platform/lib/auth/instructedAct.ts': 'the grant issuer\'s standing; the caller\'s own right is allowsHolder on ctx',
+  /** The literals a manager-predicate call builds in place, in `text`, with the comment block directly above each call. */
+  const MANAGER_CALL = /\b(?:managesApp|managesAppBatch|managesOnlyByPlatformRole|appsManagedOnlyByPlatformRole)\(\s*\{/g;
+  function callLiterals(text: string): Array<{ literal: string; above: string }> {
+    const lines = text.split('\n');
+    return [...text.matchAll(MANAGER_CALL)].map((m) => {
+      let depth = 0, end = m.index! + m[0].length - 1;
+      for (; end < text.length; end++) {
+        if (text[end] === '{') depth++;
+        else if (text[end] === '}' && --depth === 0) break;
+      }
+      const line = text.slice(0, m.index!).split('\n').length; // 1-based line of the call
+      // The comment block directly above the call's line: the lines up to the first one that is not a comment.
+      let top = line - 1;
+      while (top > 0 && /^\s*(\/\/|\/\*|\*)/.test(lines[top - 1])) top--;
+      return { literal: text.slice(m.index! + m[0].length - 1, end + 1), above: lines.slice(top, line - 1).join('\n') };
+    });
+  }
+  /** Literals that name neither the caller's credential, a spread of the caller's context, nor a stated `null`. */
+  const dropsTheCredential = (text: string) => callLiterals(text).filter(({ literal }) => !literal.includes('...') && !/\bworkerCredential\b/.test(literal)).map((c) => c.literal);
+  /**
+   * Literals that state `workerCredential: null` with no reason: no comment inside the literal and no comment block directly above the call.
+   *
+   * The scan proves that a reason is PRESENT, not what it says: any comment inside the literal or directly above the
+   * call satisfies it, one that does not name the credential (`// eslint-disable-next-line`) and a `//` inside a string
+   * in the literal included. A reviewer reads the reason. A call nested on a line of its own in an argument list
+   * (`expect(\n  await managesApp({ workerCredential: null ...`) has no comment block directly above it, so a reason
+   * written above the enclosing statement is refused, not accepted: the scan fails closed there, and that is kept
+   * (reading the enclosing statement would accept an unrelated comment); put the reason inside the literal.
+   */
+  const unexplainedNull = (text: string) =>
+    callLiterals(text)
+      .filter(({ literal, above }) => /\bworkerCredential:\s*null\b/.test(literal) && !/\/\/|\/\*/.test(literal) && above === '')
+      .map((c) => c.literal);
+  /**
+   * The `judgesAnother` entries whose file no longer has an unexplained null: an allowance nothing needs (it would excuse a new one
+   * unseen). A file that was deleted or renamed (ENOENT) has none, so it is listed too (#8811); any other read fault is rethrown.
+   */
+  const staleAllowances = (judgesAnother: Record<string, string>, read: (file: string) => string) =>
+    Object.keys(judgesAnother).filter((file) => {
+      let text: string;
+      try {
+        text = read(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+        throw error;
+      }
+      return unexplainedNull(text).length === 0;
+    });
+
+  it('the scan\'s own rules: a null with no reason is refused, a stated reason or a spread is accepted, a dropped field is found', () => {
+    const bare = 'await managesApp({ workerCredential: null, db, userId, roles }, app);';
+    expect(unexplainedNull(bare)).toHaveLength(1);
+    expect(unexplainedNull(`// The issuer is judged here, not the caller.\n${bare}`)).toEqual([]);
+    expect(unexplainedNull('await managesApp({ workerCredential: null, // the issuer, not the caller\n db }, app);')).toEqual([]);
+    expect(unexplainedNull('await managesApp({ workerCredential: ctx.workerCredential, db }, app);')).toEqual([]);
+    expect(unexplainedNull(`// unrelated\nconst x = 1;\n${bare}`)).toHaveLength(1); // a comment that is not directly above does not count
+    expect(dropsTheCredential('await managesApp({ db, userId }, app);')).toHaveLength(1);
+    expect(dropsTheCredential('await managesApp({ ...ctx, userId }, app);')).toEqual([]);
+    // Fail closed on a nested call: a reason above the enclosing statement is not directly above the call, so it is refused.
+    expect(unexplainedNull(`// The issuer is judged here.\nexpect(\n  await managesApp({ workerCredential: null, db }, app),\n).toBe(true);`)).toHaveLength(1);
+    expect(unexplainedNull('expect(\n  await managesApp({ workerCredential: null, // the issuer\n db }, app),\n).toBe(true);')).toEqual([]);
+    // An allowance for a file that no longer has an unexplained null is found; one that still needs it is not.
+    const files: Record<string, string> = { 'a.ts': 'await managesApp({ workerCredential: ctx.workerCredential, db }, app);', 'b.ts': bare };
+    expect(staleAllowances({ 'a.ts': 'the caller is not judged here', 'b.ts': 'the issuer is judged here' }, (f) => files[f])).toEqual(['a.ts']);
+    // #8811: a file deleted or renamed (ENOENT) is listed as stale, not thrown on; any other read fault is not swallowed.
+    const read = (f: string): string => {
+      if (f === 'gone.ts') throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      if (f === 'denied.ts') throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return files[f];
     };
+    expect(staleAllowances({ 'a.ts': 'the caller is not judged here', 'gone.ts': 'the file was deleted', 'b.ts': 'the issuer is judged here' }, read)).toEqual(['a.ts', 'gone.ts']);
+    expect(() => staleAllowances({ 'denied.ts': 'unreadable' }, read)).toThrow(/EACCES/);
+  });
+
+  it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person and says so', () => {
+    // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
+    // names `workerCredential` (#8140: the field is required, so a context that judges someone other than the caller says
+    // `workerCredential: null`, as the grant issuer's standing does in instructedAct.ts: the caller's own right is
+    // allowsHolder on ctx). A `null` carries its reason in a comment inside the literal or in the comment block directly above the
+    // call (#8224), or an entry in `judgesAnother` (file -> reason, for a site where a comment cannot sit). None is left
+    // that does neither.
+    const judgesAnother: Record<string, string> = {};
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const path = `${dir}/${e.name}`;
       if (e.isDirectory()) return e.name === 'generated' ? [] : files(path);
       return e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [path] : [];
     });
     const found: Record<string, string[]> = {};
+    const unexplained: Record<string, string[]> = {};
     for (const file of files('src')) {
       const text = readFileSync(file, 'utf8');
-      for (const m of text.matchAll(/\b(?:managesApp|managesAppBatch|managesOnlyByPlatformRole|appsManagedOnlyByPlatformRole)\(\s*\{/g)) {
-        let depth = 0, end = m.index! + m[0].length - 1;
-        for (; end < text.length; end++) {
-          if (text[end] === '{') depth++;
-          else if (text[end] === '}' && --depth === 0) break;
-        }
-        const literal = text.slice(m.index! + m[0].length - 1, end + 1);
-        if (!literal.includes('...') && !/\bworkerCredential\b/.test(literal)) (found[file] ??= []).push(literal);
-      }
+      const dropped = dropsTheCredential(text);
+      if (dropped.length) found[file] = dropped;
+      const bare = unexplainedNull(text);
+      if (bare.length && !judgesAnother[file]) unexplained[file] = bare;
     }
-    expect(Object.keys(found).sort()).toEqual(Object.keys(judgesAnother).sort());
+    expect(Object.keys(found).sort()).toEqual([]);
+    expect(unexplained).toEqual({});
+    for (const [file, reason] of Object.entries(judgesAnother)) expect(reason.trim().length, file).toBeGreaterThan(10);
+    expect(staleAllowances(judgesAnother, (file) => readFileSync(file, 'utf8')), 'a judgesAnother entry whose file has no unexplained null any more: remove it').toEqual([]);
   });
 
   it('cancelAppRun as the credential on another owner\'s person App answers as for an unknown run; the holder cancels it', async () => {
@@ -624,5 +702,212 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
       expect((await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe('RUNNING');
       expect(await attempt(holderCtx(), run.id), `holder on ${appId}`).toBe('OK');
     }
+  }, 60_000);
+});
+
+/**
+ * hadron-internal#191 (cor:dmo:050:12): the reads that rest on the holder's read right are bounded by the
+ * credential's reach too. Leo is ADMIN of "away"; his worker Ann's credential is for "home". Every read below answers for
+ * an App, run or organization of "away" exactly as it answers for one that does not exist (or as a caller with no right
+ * to it), while Leo's own key reads it, and the credential still reads its own App's.
+ */
+describe('hadron-internal#191: the run, properties and audit reads ask the credential\'s owner bound', () => {
+  const graphql = async (token: string, query: string, variables: Record<string, unknown>) => {
+    const r = await http('/graphql', token, { query, variables });
+    return r?.errors?.length ? answer(r) : `OK ${JSON.stringify(r?.data)}`;
+  };
+  const mcpGetRun = async (token: string, ref: string) => {
+    const init = await fetch(baseUrl + '/mcp', {
+      method: 'POST',
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
+    });
+    await init.text();
+    const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+    return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
+  };
+  const orgOf = async (appId: string) => (await db.app.findUniqueOrThrow({ where: { id: appId }, select: { organizationId: true } })).organizationId!;
+  /** A run of an organization's App: on Leo's behalf (`userId`), so the own-run arm would admit him too, or of nobody. */
+  const orgRun = async (t: Target, userId: string | null) => db.appRun.create({
+    data: {
+      id: generateId(), organizationId: await orgOf(t.appId), appId: t.appId, agentId: t.agentId, userId, triggerKind: 'MANUAL',
+      entryNodeUrn: 'hrn:node:x:y:z', status: 'COMPLETED', data: { held: `run-of-${t.appId}-${userId ?? 'none'}` },
+    },
+  });
+  const RUN = 'query($r:ID!){appRun(ref:$r){id data}}';
+  const LATEST = 'query($a:String!){latestAppRun(appRef:$a){id data}}';
+  const RUNS_OF_APP = 'query($a:ID!){appRuns(appRef:$a){total items{id data}}}';
+  const RUNS_OF_ORG = 'query($o:ID!){appRuns(orgRef:$o){total items{id data}}}';
+  const PROPERTIES = 'query($a:ID!){app(ref:$a){id properties propertiesRevision}}';
+  const AUDIT = 'query($u:ID!,$r:ID!){effectiveAccess(user:$u,resource:$r){resourceKind canRead}}';
+
+  it('appRun, latestAppRun and MCP amalit_get_run on an organization\'s run: as for an unknown run or App; Leo\'s key reads it', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    for (const userId of [null, holder]) {
+      const run = await orgRun(away, userId);
+      const none = generateId();
+      // `userId: holder` is a run on his behalf, so the own-run arm (`mayReadAppRunWithoutOrgRole`) would admit it.
+      expect(await graphql(cred, RUN, { r: run.id }), `appRun, userId ${userId}`).toBe(await graphql(cred, RUN, { r: none }));
+      expect(await mcpGetRun(cred, run.id), `amalit_get_run, userId ${userId}`).toBe(await mcpGetRun(cred, none));
+      expect(await graphql(key, RUN, { r: run.id })).toContain(`run-of-${away.appId}`);
+      expect(await mcpGetRun(key, run.id)).toContain(`run-of-${away.appId}`);
+    }
+    expect(await graphql(cred, LATEST, { a: away.appId })).toBe(await graphql(cred, LATEST, { a: generateId() }));
+    expect(await graphql(key, LATEST, { a: away.appId })).toContain(`run-of-${away.appId}`);
+    // Its own App's runs, as before.
+    const own = await orgRun(team, holder);
+    expect(await graphql(cred, RUN, { r: own.id })).toContain(`run-of-${team.appId}`);
+    expect(await graphql(cred, LATEST, { a: team.appId })).toContain(`run-of-${team.appId}`);
+    expect(await mcpGetRun(cred, own.id)).toContain(`run-of-${team.appId}`);
+  }, 60_000);
+
+  it('appRuns of an organization\'s App or of the organization: as for an unknown App; Leo\'s key lists them', async () => {
+    await orgRun(away, null);
+    await orgRun(team, null);
+    expect(await graphql(cred, RUNS_OF_APP, { a: away.appId })).toBe(await graphql(cred, RUNS_OF_APP, { a: generateId() }));
+    expect(await graphql(cred, RUNS_OF_ORG, { o: await orgOf(away.appId) })).toBe(await graphql(cred, RUNS_OF_APP, { a: generateId() }));
+    expect(await graphql(key, RUNS_OF_APP, { a: away.appId })).toContain(`run-of-${away.appId}`);
+    expect(await graphql(key, RUNS_OF_ORG, { o: await orgOf(away.appId) })).toContain(`run-of-${away.appId}`);
+    expect(await graphql(cred, RUNS_OF_APP, { a: team.appId })).toContain(`run-of-${team.appId}`);
+    expect(await graphql(cred, RUNS_OF_ORG, { o: await orgOf(team.appId) })).toContain(`run-of-${team.appId}`);
+  }, 60_000);
+
+  it('App.properties of an organization\'s App: the credential is refused as an outsider is, never served them; Leo\'s key reads them', async () => {
+    for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
+    // The App read itself is bounded for the credential (hadron-internal#202): the answer an outsider gets on that App (a missing App, null, hadron-internal#110).
+    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('OK {"app":null}');
+    expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
+    expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
+  }, 60_000);
+
+  it('effectiveAccess on an App or organization of "away": as for an unknown resource (self) or a caller who may not audit (another user); Leo\'s key audits', async () => {
+    const awayApp = (await db.app.findUniqueOrThrow({ where: { id: away.appId }, select: { urn: true } })).urn;
+    const awayOrg = (await db.organization.findUniqueOrThrow({ where: { id: await orgOf(away.appId) }, select: { urn: true } })).urn;
+    const teamApp = (await db.app.findUniqueOrThrow({ where: { id: team.appId }, select: { urn: true } })).urn;
+    const absent = `hrn:app:m7970-${s}.test:absent`;
+    // Self-audit: as for an absent resource.
+    expect(await graphql(cred, AUDIT, { u: holder, r: `hrn:app:${awayApp}` })).toBe(await graphql(cred, AUDIT, { u: holder, r: absent }));
+    // Auditing another user: as for a caller who may not audit (no ADMIN of the owning organization).
+    const forbidden = await graphql(cred, AUDIT, { u: zoe, r: `hrn:app:${awayApp}` });
+    expect(forbidden).toBe('FORBIDDEN: Forbidden');
+    expect(await graphql(cred, AUDIT, { u: zoe, r: `hrn:org:${awayOrg}` })).toBe('FORBIDDEN: Forbidden');
+    expect(await graphql(key, AUDIT, { u: zoe, r: `hrn:app:${awayApp}` })).toMatch(/^OK /);
+    expect(await graphql(key, AUDIT, { u: zoe, r: `hrn:org:${awayOrg}` })).toMatch(/^OK /);
+    expect(await graphql(key, AUDIT, { u: holder, r: `hrn:app:${awayApp}` })).toMatch(/^OK /);
+    // Its own App's owner, as before.
+    expect(await graphql(cred, AUDIT, { u: zoe, r: `hrn:app:${teamApp}` })).toMatch(/^OK /);
+    expect(await graphql(cred, AUDIT, { u: holder, r: `hrn:app:${teamApp}` })).toMatch(/^OK /);
+  }, 60_000);
+
+  /** The credential of `session`, as the resolvers see it. */
+  const credentialOf = async (session: string) => {
+    const c = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session }, select: { id: true, workerId: true } });
+    return { db, userId: holder, roles: [] as string[], workerCredential: { id: c.id, sessionId: session, workerId: c.workerId } } as unknown as Context;
+  };
+  const holderOnly = () => ({ db, userId: holder, roles: ['READER'] }) as unknown as Context;
+
+  it('mayReadAppRunWithoutOrgRole asks the bound itself: Leo\'s own run on an App of another owner is not the credential\'s', async () => {
+    const pia = await personalApp(db, `pia191-${s}`);
+    await db.appMember.create({ data: { appId: pia.app.id, userId: holder, role: 'owner' } });
+    const personRun = await db.appRun.create({
+      data: { id: generateId(), ownerUserId: pia.user.id, appId: pia.app.id, agentId: pia.agent.id, userId: holder, triggerKind: 'MANUAL', entryNodeUrn: pia.entryUrn, status: 'COMPLETED' },
+    });
+    const credential = await credentialOf(sessionId);
+    for (const run of [await orgRun(away, holder), personRun]) {
+      expect(await mayReadAppRunWithoutOrgRole(credential, run), `credential, run of ${run.appId}`).toBe(false);
+      expect(await canReadAppRun(credential, run), `credential, run of ${run.appId}`).toBe(false);
+      expect(await mayReadAppRunWithoutOrgRole(holderOnly(), run), `holder, run of ${run.appId}`).toBe(true);
+    }
+    const own = await orgRun(team, holder);
+    expect(await mayReadAppRunWithoutOrgRole(credential, own)).toBe(true);
+  }, 60_000);
+
+  it('a credential for a person\'s App still reads that person\'s runs (F6), and no run of another owner', async () => {
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo191-${s}:app`, ownerUserId: holder } });
+    const worker = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: leos.id, agentId: team.agentId, name: 'Pat', slug: 'pat', role: 'engineer', heldByUserId: holder },
+    });
+    const session = await db.session.create({ data: { id: generateId(), appId: leos.id, agentId: team.agentId, workerId: worker.id, type: 'DEVELOPER' } as never });
+    const id = (await db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId: worker.id, appId: leos.id, holderUserId: holder, keyHash: createHash('sha256').update(generateId()).digest('hex'), keyPreview: 'x191',
+        issuedVia: 'bind', lineageKind: 'token',
+      } as never,
+    })).id;
+    const personCredential = { db, userId: holder, roles: [] as string[], workerCredential: { id, sessionId: session.id, workerId: worker.id } } as unknown as Context;
+    const leosRun = await db.appRun.create({
+      data: { id: generateId(), ownerUserId: holder, appId: leos.id, agentId: team.agentId, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:x:y:z', status: 'COMPLETED', data: { held: 'leos' } },
+    });
+    expect(await canReadAppRun(personCredential, leosRun)).toBe(true);
+    expect(await (resolvers.Query as any).appRun({}, { ref: leosRun.id }, personCredential)).toMatchObject({ id: leosRun.id, data: { held: 'leos' } });
+    // An organization's run, of either organization Leo is ADMIN of: not this credential's App's owner.
+    for (const t of [team, away]) expect(await canReadAppRun(personCredential, await orgRun(t, null)), `run of ${t.appId}`).toBe(false);
+  }, 60_000);
+
+  it('appRuns on a person\'s App answers the credential as it answers Leo\'s key (it lists no person\'s App), and no run', async () => {
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo191r-${s}:app`, ownerUserId: holder } });
+    await db.appRun.create({
+      data: { id: generateId(), ownerUserId: holder, appId: leos.id, agentId: team.agentId, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:x:y:z', status: 'COMPLETED', data: { held: 'leos-run' } },
+    });
+    const asCredential = await graphql(cred, RUNS_OF_APP, { a: leos.id });
+    expect(asCredential).toBe(await graphql(key, RUNS_OF_APP, { a: leos.id }));
+    expect(asCredential).not.toContain('leos-run');
+  }, 60_000);
+
+  /** The credential's own row id, as `effectiveAccess` passes it. */
+  const credentialId = async () => (await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId }, select: { id: true } })).id;
+  const knowledgeOf = (t: string) => db.memory.findFirstOrThrow({ where: { urn: `m7970-${s}.test:${t}-k` }, select: { id: true } });
+  const ownerOf = async (t: Target) => db.app.findUniqueOrThrow({ where: { id: t.appId }, select: { id: true, urn: true, organizationId: true, ownerUserId: true } });
+  const agentOf = (t: Target) => db.agent.findUniqueOrThrow({ where: { id: t.agentId }, select: { id: true, urn: true, organizationId: true, ownerUserId: true } });
+  const config = (data: { organizationId?: string; appId?: string; agentId?: string; hadronServerId?: string }) =>
+    db.aiServiceConfig.create({ data: { name: 'c', provider: 'openai', model: 'm', ...data }, select: { id: true, hadronServerId: true, organizationId: true, appId: true, agentId: true } });
+
+  it('credentialReachesAuditedResource: every kind answers for its owner, "home" admitted and "away" refused', async () => {
+    const id = await credentialId();
+    const reaches = (r: unknown) => credentialReachesAuditedResource(db, id, r as ResolvedResource);
+    const home = (await ownerOf(team)).organizationId!, awayOrg = (await ownerOf(away)).organizationId!;
+    for (const [t, expected] of [[team, true], [away, false]] as const) {
+      const memory = await knowledgeOf(t === team ? 'team' : 'away');
+      const label = t === team ? 'home' : 'away';
+      expect(await reaches({ kind: 'app', app: await ownerOf(t) }), `app of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'agent', agent: await agentOf(t) }), `agent of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'memory', memory }), `memory of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'node', node: { id: generateId(), loc: 'n' }, memory }), `node of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'organization', org: { id: t === team ? home : awayOrg, urn: 'x' } }), `organization ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'aiServiceConfig', config: await config({ organizationId: t === team ? home : awayOrg }) }), `organization config of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'aiServiceConfig', config: await config({ appId: t.appId }) }), `App config of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'aiServiceConfig', config: await config({ agentId: t.agentId }) }), `Agent config of ${label}`).toBe(expected);
+    }
+    // A platform-level configuration belongs to no App's owner; a user is the person, left to the gates that follow.
+    expect(await reaches({ kind: 'aiServiceConfig', config: { id: generateId(), hadronServerId: generateId(), organizationId: null, appId: null, agentId: null } })).toBe(false);
+    expect(await reaches({ kind: 'user', user: { id: zoe, handle: `zoe-${s}` } })).toBe(true);
+  }, 60_000);
+
+  it('effectiveAccess on an Agent, a memory and an AI service configuration of "away": refused for the credential (self and another user), answered for Leo\'s key', async () => {
+    const awayOrg = (await ownerOf(away)).organizationId!, home = (await ownerOf(team)).organizationId!;
+    // One Agent per organization with a URN `effectiveAccess` resolves (`<organization urn>:<slug>`; the fixture's are not).
+    const agentUrn = async (t: Target) => {
+      const org = await db.organization.findUniqueOrThrow({ where: { id: (await ownerOf(t)).organizationId! }, select: { id: true, urn: true } });
+      const urn = `${org.urn}:aud191`;
+      await db.agent.upsert({ where: { urn }, update: {}, create: { id: generateId(), organizationId: org.id, urn, name: 'aud191' } });
+      return `hrn:agent:${urn}`;
+    };
+    const memoryUrn = (t: string) => `hrn:mem:m7970-${s}.test:${t}-k`;
+    const awayConfig = (await config({ organizationId: awayOrg })).id, homeConfig = (await config({ organizationId: home })).id;
+    const absentAgent = `hrn:agent:m7970-${s}:absent`, absentMemory = `hrn:mem:m7970-${s}.test:absent`;
+    for (const u of [holder, zoe]) {
+      // An Agent and a memory are concealed: refused as an absent one, whoever is audited.
+      expect(await graphql(cred, AUDIT, { u, r: await agentUrn(away) }), `agent, user ${u}`).toBe(await graphql(cred, AUDIT, { u, r: absentAgent }));
+      expect(await graphql(cred, AUDIT, { u, r: memoryUrn('away') }), `memory, user ${u}`).toBe(await graphql(cred, AUDIT, { u, r: absentMemory }));
+      expect(await graphql(key, AUDIT, { u, r: await agentUrn(away) })).toMatch(/^OK /);
+      expect(await graphql(key, AUDIT, { u, r: memoryUrn('away') })).toMatch(/^OK /);
+      expect(await graphql(cred, AUDIT, { u, r: await agentUrn(team) })).toMatch(/^OK /);
+      expect(await graphql(cred, AUDIT, { u, r: memoryUrn('team') })).toMatch(/^OK /);
+      expect(await graphql(key, AUDIT, { u, r: awayConfig })).toMatch(/^OK /);
+      expect(await graphql(cred, AUDIT, { u, r: homeConfig })).toMatch(/^OK /);
+    }
+    // A configuration: as an absent resource on a self-audit, FORBIDDEN on an audit of another user.
+    expect(await graphql(cred, AUDIT, { u: holder, r: awayConfig })).toBe(await graphql(cred, AUDIT, { u: holder, r: generateId() }));
+    expect(await graphql(cred, AUDIT, { u: zoe, r: awayConfig })).toBe('FORBIDDEN: Forbidden');
   }, 60_000);
 });

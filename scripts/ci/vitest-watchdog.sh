@@ -7,7 +7,7 @@
 # Hosted runners have been lost mid-shard ("lost communication with the server") 48 to 53 minutes into the vitest step,
 # and GitHub keeps NO log for a lost job, so the step's sampler output dies with the VM. This runs the command and,
 # if it is still running WATCHDOG_MINUTES after the step started, ends it ourselves while the VM is alive:
-#   1. prints a [watchdog] process list and one final [sampler] block (date, free, df, largest processes) to stdout,
+#   1. prints a [watchdog] process list and one final [sampler] block (date, free, df, largest processes, load, vmstat) to stdout,
 #      each diagnostic bounded (#4647 BLIND P2), so a stalled ps or df cannot hold the kill past the step's deadline;
 #   2. signals the command's process group, and only that group: TERM, a short grace, then KILL;
 #   3. checks whether any member of that group is still running (a zombie is not), and prints one line saying what it
@@ -39,7 +39,7 @@
 # A clock that cannot be read at start refuses; one lost after launch ends the command the same way as the budget, so
 # the watchdog never stops watching silently.
 #
-# Worst case after the budget, well inside the five-minute margin: four diagnostics at up to 12 s each, a grace of
+# Worst case after the budget, well inside the five-minute margin: six diagnostics at up to 12 s each, a grace of
 # 5 s after TERM, and verification polls for at most 15 s more, each poll bounded. Under two minutes.
 #
 # AND THE VM: this fires only if the VM is still scheduling processes at the budget. If the next loss is the VM
@@ -128,6 +128,8 @@ while kill -0 "$cmd" 2>/dev/null; do
     bounded ps -eo pid,ppid,pgid,rss,etime,comm
     echo "[sampler] $(date -u +%FT%TZ) (final, from the watchdog)"
     bounded free -m; bounded df -h /; bounded ps -eo rss,comm --sort=-rss | head -5
+    # #9175: load and CPU steal (vmstat's `st`), as the step's sampler loops print them, so a slow runner is measured.
+    bounded cat /proc/loadavg; bounded vmstat 1 2 | tail -n 3
     end_group
     # No wait on the command: a process stuck in the kernel would hold it. A zombie counts as ended.
     if await_empty 15; then

@@ -161,7 +161,7 @@ describe.skipIf(readRenamedEnv('3638_RUN') !== '1')('opt-in licence query diagno
             }
             await serveAgentBootPrompt(db, agents[0].id, 'Synthetic measured prompt.');
             const userId = state === 'userless' ? undefined : state === 'outsider' ? viewer.id : owner.id;
-            const ctx: Context = { db: logged, userId, roles: userId ? ['READER'] : [], ...(state === 'userless' ? { appId: app.id } : {}) };
+            const ctx: Context = { db: logged, userId, roles: userId ? ['READER'] : [], ...(state === 'userless' ? { appId: app.id } : {}), workerCredential: null };
             const licence = state !== 'owner-revoked';
             const text = licence && state !== 'outsider' && state !== 'userless';
             const admitted = state === 'org-app' || state === 'public' || text;

@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
-  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
   await ensureTestAction(action);
   await insertGrantUnguarded({ appId, userId } as never, {
     user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
@@ -24,7 +24,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:preview3599' };
 let f: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const preview = (c = ctx(), workerRef = f.target.id, claim?: unknown) => Q.deleteWorkerPreview({}, { workerRef, instruction: claim }, c);
 const remove = (workerRef = f.target.id) => M.deleteWorker({}, { workerRef, confirmNoExternalAttribution: true }, ctx());
@@ -155,7 +155,7 @@ describe('#3599 deleteWorkerPreview contract', () => {
  });
  for (const principal of ['app-key','impersonation','run','headless','launched','unknown-session'] as const) it(`${principal} is refused like real delete without writes`,async()=>{
   let c:Context;
-  if(principal==='app-key') c={db,appId:f.app.id,appKeyId:generateId(),roles:[]} as Context;
+  if(principal==='app-key') c={ workerCredential: null,db,appId:f.app.id,appKeyId:generateId(),roles:[]} as Context;
   else if(principal==='impersonation') c=ctx({impersonation:{sessionId:generateId(),actorUserId:f.outsider.id,orgId:f.org.id,expiresAt:new Date('2099-01-01')}} as any);
   else if(principal==='run') c=ctx({clientId:'run:preview3599',appId:f.app.id});
   else {

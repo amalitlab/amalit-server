@@ -25,7 +25,7 @@ let reader: { id: string };
 let outsider: { id: string };
 let memory: { id: string };
 
-const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra });
+const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const N = (resolvers as unknown as { Node: Record<string, (n: any, a: unknown, c: Context) => Promise<any>> }).Node;
@@ -42,10 +42,10 @@ const node = (loc: string, content = `Body ${loc}`) => db.node.create({
 const request = (nodeRef: string, userId = reader.id, args: Record<string, unknown> = {}, extra: Partial<Context> = {}) =>
   M.requestNodeSignature(null, { nodeRef, ...args }, as(userId, extra));
 
-async function signAs(req: { id: string; nodeId: string; approvalHash: string }, userId = writer.id) {
+async function signAs(req: { id: string; nodeId: string; approvalHash: string; payloadVersion: string }, userId = writer.id) {
   const key = softPasskey();
   await insertSoftPasskey(db, userId, key, { label: 'Laptop' });
-  const payload = signaturePayloadBytes('hadron-signature-v3', { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
+  const payload = signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
   return db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId: memory.id, signerId: userId, credentialId: key.credentialId,
     assertion: key.assert({ payload, origin: ORIGIN, rpId: RP }), mayWrite: maySignInMemory(db),
@@ -81,7 +81,7 @@ describe('requestNodeSignature (cor:dmo:130:03)', () => {
     const req = await request(n.id, reader.id, {}, { sessionId: 'sess-1' });
     expect(req).toMatchObject({ nodeId: n.id, revision: 1, state: 'open', requesterUserId: reader.id, requesterSessionId: 'sess-1' });
     expect(R.state(req, {}, as(reader.id))).toBe('OPEN');
-    expect(R.requestedBy(req, {}, as(reader.id))).toEqual({ userId: reader.id, appId: null, workerId: null, sessionId: 'sess-1' });
+    expect(await R.requestedBy(req, {}, as(reader.id))).toEqual({ userId: reader.id, appId: null, workerId: null, sessionId: 'sess-1' });
   });
 
   it('a non-reader gets NODE_NOT_FOUND, the same as an unknown ref', async () => {

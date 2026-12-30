@@ -47,7 +47,7 @@ let orca1: { id: string };
 let session: { id: string };
 
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 const MIN = 60_000;
 
 async function bind(w: { id: string }, userId: string, startedAt = new Date()) {

@@ -47,7 +47,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mapDeadlockToWriteConflict } from '../../../../core/lib/memoryLockConflict.js';
 import { attachIncludePinWarnings } from '../../../../core/lib/includes/plainPinWarnings.js';
-import { assertIncludesWritable, syncDerivedIncludesEdges } from '../../../../core/lib/includes/writeIncludes.js';
+import { assertIncludesWritable, syncDerivedIncludesEdges, writtenRowOptions } from '../../../../core/lib/includes/writeIncludes.js';
 
 export interface SpecSearchReplaceInput {
   /** #1328 — one claim for every changed spec. */
@@ -455,7 +455,7 @@ export async function searchReplaceInSpecNodes(
       if (node.contentChanged) {
         const text = node.plaintext.content;
         readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-        const stored = { storedPlaintext: node.storedContent };
+        const stored = writtenRowOptions(node.storedContent); // #9105: judged on the row as written
         const tags = await assertIncludesWritable(tx, node.raw, text, readableForIncludes, undefined, stored);
         await syncDerivedIncludesEdges(tx, node.raw, tags, readableForIncludes, stored);
       }

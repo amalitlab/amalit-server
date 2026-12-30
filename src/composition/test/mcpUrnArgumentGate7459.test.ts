@@ -16,7 +16,7 @@ import { isUrnArgumentName, malformedUrnArgument } from '../../modules/core/mcp/
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean; structuredContent?: { error?: { code?: string; message?: string } } };
 
 let userId: string;
-const mcp = () => createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const call = (tool: string, args: Record<string, unknown>) => mcp().callTool(tool, args) as Promise<ToolResult>;
 
 beforeEach(async () => {

@@ -169,7 +169,7 @@ describe('#2755 exceptions: no alarm, no time counted', () => {
     await liamOverdue();
     await db.worker.update({ where: { id: w.Liam.id }, data: { retiredAt: at(1) } });
     expect(await evaluateDarkWorkers(db, NOW)).toEqual([]);
-    await db.worker.update({ where: { id: w.Liam.id }, data: { retiredAt: null } });
+    await db.worker.update({ where: { id: w.Liam.id }, data: { retiredAt: null, retiredReason: null } });
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: at(1) } });
     expect(await evaluateDarkWorkers(db, NOW)).toEqual([]);
   });
@@ -378,7 +378,7 @@ describe('#2755 a task-less alarm through the real acknowledge and merge paths',
     expect(alarm.episodeStart).toBeNull();
     expect(alarm.chain).toEqual([{ workerId: w.Ada.id }]);
     expect((alarm.chain as any[]).some((p) => p.userId === user.id)).toBe(false);
-    const ctx: Context = { db, userId: user.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
     const acked = await (resolvers.Mutation as any).acknowledgeAlarm({}, { eventId: alarm.id }, ctx);
     expect(acked).toMatchObject({ acknowledgedByUserId: user.id });
   });

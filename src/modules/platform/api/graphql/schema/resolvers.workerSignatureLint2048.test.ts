@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, member: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const update = (args: object, c = ctx()) => M.updateWorker({}, { workerRef: worker.id, ...args }, c);
 const row = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } }) as Promise<any>;
 const lint = async (c = ctx(), args: object = {}) => W.signatureLint(await row(), args, c);

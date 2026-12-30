@@ -8,13 +8,14 @@ import { describe, expect, it } from 'vitest';
 import { buildSchema, parse } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
 import { typeDefs } from './schema/typeDefs.js';
-import { amalitListEstimator, FIXED_LIST_SIZE } from './admissionComplexity.js';
+import { amalitListEstimator } from './admissionComplexity.js';
 import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_CALL_COST } from '../../../modules/specs/lib/specDocument/limits.js';
+import { FIXED_LIST_SIZE, FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 const schema = buildSchema(typeDefs);
 const cost = (selection: string, listFactor = 10) => getComplexity({
   schema, query: parse(`{ specDocument(memoryRef: "m", loc: "l") { ${selection} } }`), variables: {},
-  estimators: [amalitListEstimator({ maxCost: 10_000_000, listFactor }), simpleEstimator({ defaultComplexity: 1 })],
+  estimators: [amalitListEstimator({ maxCost: 10_000_000, listFactor }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })],
 });
 
 describe('specDocument admission', () => {
@@ -31,7 +32,7 @@ describe('specDocument admission', () => {
     const aliased = (n: number) => getComplexity({
       schema, variables: {},
       query: parse(`{ ${Array.from({ length: n }, (_, i) => `a${i}: specDocument(memoryRef: "m", loc: "l") { markdown }`).join(' ')} }`),
-      estimators: [amalitListEstimator({ maxCost: 200_000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })],
+      estimators: [amalitListEstimator({ maxCost: 200_000, listFactor: 10 }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })],
     });
     expect(aliased(245)).toBeGreaterThan(200_000);
     expect(aliased(9)).toBeLessThanOrEqual(200_000);

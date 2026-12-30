@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const mutation = resolvers.Mutation as any;
 const REVOKED = new Date('2026-01-02T00:00:00Z');
 let leeId: string, agentId: string, appId: string;
-const ctx = (): Context => ({ db, userId: leeId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: leeId, roles: ['READER'] });
 beforeEach(async () => {
   await cleanDb(db);
   leeId = (await db.user.create({ data: { id: generateId(), handle: 'lee848', roles: ['READER'] } })).id;

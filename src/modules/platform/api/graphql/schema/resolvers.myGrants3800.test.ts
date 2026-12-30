@@ -15,7 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { composeGrantUrnV2 } from '../../../../../shared/lib/urn.js';
-import { APP_SLUG, DB_NOW, dbNowPlus, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { APP_SLUG, DB_NOW, dbNowPlus, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { isGrantLive } from '../../../lib/grants/live.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -81,11 +81,11 @@ describe('which rows a person lists', () => {
     const own = [a, b, c, pending, revoked, expired].sort();
     // Absent: another person's rows, rows the caller issued or requested for someone else, rows held by an agent, a worker or an App.
     await insertGrant(w, { user_id: w.user2Id });
-    await insertGrant(w, { user_id: w.user2Id, issuer_user_id: w.userId });
+    await insertGrantUnguarded(w, { user_id: w.user2Id, issuer_user_id: w.userId });
     await insertGrant(w, { user_id: w.user2Id, requested_by_user_id: w.userId });
-    await insertGrant(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.userId, requested_by_user_id: w.userId });
+    await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.userId, requested_by_user_id: w.userId });
     await insertGrant(w, { user_id: null, worker_id: w.workerId, requested_by_user_id: w.userId });
-    await insertGrant(w, { user_id: null, grantee_app_id: w.app2Id, issuer_user_id: w.userId });
+    await insertGrantUnguarded(w, { user_id: null, grantee_app_id: w.app2Id, issuer_user_id: w.userId });
     const r = await asMe();
     expect(r.errors).toBeUndefined();
     expect(ids(r)).toEqual(own);
@@ -160,9 +160,9 @@ describe('every other caller gets an empty page', () => {
     await mine();
     const empty = { myGrants: { total: 0, items: [] } };
     const ctxs: Context[] = [
-      { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context,
-      { db, userId: w.userId, appId: w.appId, clientId: `run:${generateId()}`, roles: [] } as Context,
-      { db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context,
+      { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context,
+      { workerCredential: null, db, userId: w.userId, appId: w.appId, clientId: `run:${generateId()}`, roles: [] } as Context,
+      { workerCredential: null, db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context,
     ];
     for (const contextValue of ctxs) {
       const a = await runAsActor({ workerId: null, agentId: null, userId: w.userId }, () => direct.executeOperation({ query: LIST, variables: {} }, { contextValue }));
@@ -177,9 +177,9 @@ describe('every other caller gets an empty page', () => {
     await mine();
     const empty = { myGrants: { total: 0, items: [] } };
     const row = await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.userId, workerId: w.workerId, agentId: w.agentId } });
-    const base = { db, userId: w.userId, roles: [] };
+    const base = { workerCredential: null, db, userId: w.userId, roles: [] };
     const shapes: Array<[string, Context, { workerId: null; agentId: null; userId: string; ambiguousSessionIds?: string[] }]> = [
-      ['worker-bound session row', { ...base, sessionId: row.id } as Context, { workerId: null, agentId: null, userId: w.userId }],
+      ['worker-bound session row', { ...base, sessionId: row.id, workerCredential: null } as Context, { workerId: null, agentId: null, userId: w.userId }],
       ['ambiguous actor', base as Context, { workerId: null, agentId: null, userId: w.userId, ambiguousSessionIds: [generateId(), generateId()] }],
       ['refused binding', { ...base, sessionBindingRefused: true } as unknown as Context, { workerId: null, agentId: null, userId: w.userId }],
     ];

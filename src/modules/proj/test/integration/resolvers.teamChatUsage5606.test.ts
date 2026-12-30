@@ -92,6 +92,17 @@ async function teamChannel(): Promise<{ id: string }> {
 
 /** The fire-and-forget recorder is drained before every count (#1189). */
 const drain = () => drainNodeUsage(db);
+/**
+ * The start of a `usageActivity` window that must hold only what happens AFTER it (#8993). An event is stamped with the instant
+ * its recording started and the window's start is inclusive, so a `new Date()` taken as soon as the drain returns can be the
+ * event's own millisecond. This drains, then waits until the clock is past the newest event, so the start is strictly later.
+ */
+const windowStart = async (): Promise<Date> => {
+  await drain();
+  const newest = (await db.usageEvent.aggregate({ _max: { createdAt: true } }))._max.createdAt;
+  while (newest && Date.now() <= newest.getTime()) await new Promise((r) => setTimeout(r, 1));
+  return new Date();
+};
 const readEvents = () => db.usageEvent.findMany({ where: { type: 'read' } });
 const writeEvents = () => db.usageEvent.findMany({ where: { type: 'write' } });
 
@@ -242,8 +253,7 @@ describe('#5606 delivery records no read event (RED on main)', () => {
 
   it('usageActivity — own scope — stays empty over a window holding only chat reads', async () => {
     await post(ctx(member.id), { body: 'before the window' });
-    await drain(); // the post's write event predates the window below
-    const from = new Date();
+    const from = await windowStart(); // the post's write event predates the window below (#8993: strictly)
 
     const page = await readTeam(ctx(member.id));
     expect(page.items).toHaveLength(1);
@@ -255,8 +265,7 @@ describe('#5606 delivery records no read event (RED on main)', () => {
 
   it('usageActivity — memoryRefs scope — stays empty for the chat memory', async () => {
     await post(ctx(member.id), { body: 'before the window' });
-    await drain();
-    const from = new Date();
+    const from = await windowStart();
 
     const page = await readTeam(ctx(member.id));
     expect(page.items).toHaveLength(1);
@@ -293,6 +302,45 @@ describe('#5606 delivery records no read event (RED on main)', () => {
     await drain();
     expect(await readEvents()).toEqual([]);
   });
+});
+
+/**
+ * #8993: the two `usageActivity` cases below took the window's start as `new Date()` right after `drain()`. A usage event is
+ * stamped with the instant its recording STARTED (`usageRecorder`'s `at`, taken before the activity check and the insert),
+ * and the window's start is INCLUSIVE; the recording and the drain can finish inside one millisecond, so `from` could be
+ * the event's own millisecond and the post's write counted in the window ("writes: 1", in about one run in eight; never
+ * a read, never a later instant). Nothing records a write on a read; the test's two clocks were never one instant apart.
+ */
+describe('#8993 a window that starts after a recorded event does not hold it', () => {
+  it('windowStart() returns an instant strictly after the newest event, whose stamp is the very millisecond or just ahead of the clock', async () => {
+    await post(ctx(member.id), { body: 'the first post' });
+    await drain();
+    const { id: _id, createdAt: _at, actionArgs: _args, ...template } = await db.usageEvent.findFirstOrThrow({ where: { type: 'write' } });
+    let tied = 0;
+    for (let i = 0; i < 20; i++) {
+      const stamp = new Date(Date.now() + 3); // ahead of the clock: only the wait puts the start past it, and only `<=` puts it past the stamp's own millisecond
+      await db.usageEvent.create({ data: { ...template, createdAt: stamp } });
+      if ((await windowStart()).getTime() <= stamp.getTime()) tied += 1;
+    }
+    expect(tied, 'window starts that were not strictly after the newest event').toBe(0);
+  });
+
+  it('150 recordings, each followed by a window start: the window is empty', async () => {
+    await post(ctx(member.id), { body: 'the first post' });
+    await drain();
+    const memoryId = await chatMemoryId();
+    // A copy of the post's own event, inserted the way the recorder does: stamped `new Date()` BEFORE the insert, so the stamp
+    // and the window start that follows can share a millisecond (a real post stamps many ms before, and could not).
+    const { id: _id, createdAt: _at, actionArgs: _args, ...template } = await db.usageEvent.findFirstOrThrow({ where: { memoryId, type: 'write' } });
+    let held = 0;
+    for (let i = 0; i < 150; i++) {
+      await db.usageEvent.create({ data: { ...template, createdAt: new Date() } });
+      const from = await windowStart();
+      const buckets = await Q.usageActivity({}, { from: from.toISOString(), to: new Date(from.getTime() + 60_000).toISOString(), memoryRefs: [memoryId] }, ctx(member.id)); // an explicit `to`: a default one can be the start's own millisecond
+      if (buckets.length) held += 1;
+    }
+    expect(held, 'windows that held an event recorded before their start').toBe(0);
+  }, 60_000);
 });
 
 describe('#5606 what must NOT move (guards; green on main except the RED-marked heartbeat pins)', () => {
@@ -370,7 +418,7 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     const msg = await post(ctx(member.id), { body: 'sealed' });
     const memoryId = await chatMemoryId();
     const key = generateDataKey();
-    sessionKeyCache.set('tcu-5606', memoryId, key);
+    sessionKeyCache.set('tcu-5606', memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
     const row = await db.node.findUniqueOrThrow({ where: { id: msg.nodeId } });
     const sealed = encryptNodeFieldsWithKey({ content: row.content, data: row.data }, key);

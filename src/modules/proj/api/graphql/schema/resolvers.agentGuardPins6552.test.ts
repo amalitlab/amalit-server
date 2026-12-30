@@ -21,7 +21,7 @@ const M = resolvers.Mutation as any;
 const REFUSED_SETTER = 'AGENT_MANAGEMENT_WORKER_SESSION_REFUSED';
 let org: any, app: any, admin: any, owner: any, holder: any, agent: any, worker: any, ownerWorker: any, task: any;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asWorker = <T>(w: any, fn: () => Promise<T>) => runAsActor({ workerId: w.id, agentId: w.agentId }, fn);
 const codeOf = async (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e: any) => e?.extensions?.code ?? String(e));
 const flagOf = async () => (await db.agent.findUniqueOrThrow({ where: { id: agent.id } }) as any).mayEditAnyTask as boolean;

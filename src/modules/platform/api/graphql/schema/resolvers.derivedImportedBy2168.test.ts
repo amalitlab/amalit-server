@@ -10,7 +10,7 @@ import {typeDefs} from '../../../../../composition/api/graphql/schema/typeDefs.j
 const server=new ApolloServer<Context>({typeDefs,resolvers});
 let appId:string,holderOrgId:string,vendorOrgId:string,installedId:string,privateId:string,publicId:string;
 const createdAt=new Date('2026-01-07T00:00:00Z');
-const context=():Context=>({db,appId,organizationId:holderOrgId,roles:[]});
+const context=():Context=>({ workerCredential: null,db,appId,organizationId:holderOrgId,roles:[]});
 beforeEach(async()=>{
  await cleanDb(db);
  const holder=await db.organization.create({data:{name:'Holder',urn:`holder-${generateId().toLowerCase()}.example`}});holderOrgId=holder.id;
@@ -65,12 +65,12 @@ it('an outside App cannot borrow another App import witness',async()=>{
 });
 it('a public parent remains readable independently of App installation',async()=>{
  await db.agent.update({where:{id:privateId},data:{visibility:'PUBLIC'}});
- const result=await rows({db,roles:[]});
+ const result=await rows({ workerCredential: null,db,roles:[]});
  expect(result).toHaveLength(1);
  expect(result[0]).toMatchObject({parentAgentId:privateId,parentAgent:{id:privateId,name:'Private'}});
 });
 it('the parent-owning org member retains the independent org audience',async()=>{
  const user=await db.user.create({data:{handle:`vendor-${generateId()}`,roles:['READER']}});
  await db.orgMember.create({data:{organizationId:vendorOrgId,userId:user.id,role:'READER'}});
- expect(await rows({db,userId:user.id,roles:['READER']})).toHaveLength(1);
+ expect(await rows({ workerCredential: null,db,userId:user.id,roles:['READER']})).toHaveLength(1);
 });

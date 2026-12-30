@@ -16,7 +16,7 @@ afterAll(async () => { await server.stop(); });
 
 let readerId: string, strangerId: string, memoryId: string;
 const execute = async (query: string, variables: Record<string, unknown>, userId: string) => {
-  const r = await server.executeOperation({ query, variables }, { contextValue: { db, userId, roles: [] } as Context });
+  const r = await server.executeOperation({ query, variables }, { contextValue: { workerCredential: null, db, userId, roles: [] } as Context });
   if (r.body.kind !== 'single') throw new Error('single result expected');
   return r.body.singleResult;
 };

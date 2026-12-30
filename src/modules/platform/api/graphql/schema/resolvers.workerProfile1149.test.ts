@@ -44,7 +44,7 @@ let teamDan: { id: string };
 let teamPia: { id: string };
 let umaScout: { id: string };
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 async function user(n: number) {
   return db.user.create({
@@ -113,8 +113,8 @@ async function refusalOf(ref: string, c: Context) {
   return { data: r.data, errors: r.errors?.map((e) => ({ message: e.message, code: e.extensions?.code, workerRef: e.extensions?.workerRef })) };
 }
 
-const scoutUrn = () => `hrn:worker:${uma.handle}:notes:scout`;
-const danUrn = () => `hrn:worker:${orgA.urn}:team:dan`;
+const scoutUrn = () => `ama:worker:${uma.handle}:notes:scout`;
+const danUrn = () => `ama:worker:${orgA.urn}:team:dan`;
 
 describe('#1149 Profile tier: a signed-in stranger who names a worker reads its profile', () => {
   it("a personal App's worker: the profile scalars, by id and by URN", async () => {
@@ -123,7 +123,7 @@ describe('#1149 Profile tier: a signed-in stranger who names a worker reads its 
       expect(r.errors).toBeUndefined();
       expect(r.data?.worker).toMatchObject({
         id: umaScout.id, appId: notes.id, agentId: personalAgent.id, name: 'Scout', slug: 'scout',
-        urn: scoutUrn(), role: 'server-engineer', appUrn: `hrn:app:${uma.handle}:notes`,
+        urn: scoutUrn(), role: 'server-engineer', appUrn: `ama:app:${uma.handle}:notes`,
         appName: 'Notes', ownerName: uma.handle, retiredAt: null,
       });
     }
@@ -224,17 +224,17 @@ describe('#1149 Working state: participants read exactly what they read before',
   });
 
   it("an App's own key reads its own staff", async () => {
-    const r = await readWorker(teamDan.id, { db, roles: [], appId: appA.id } as Context, 'name appName signature');
+    const r = await readWorker(teamDan.id, { workerCredential: null, db, roles: [], appId: appA.id } as Context, 'name appName signature');
     expect(r.errors).toBeUndefined();
     expect(r.data?.worker).toEqual({ name: 'Dan', appName: 'Team', signature: 'secret signature' });
   });
 });
 
 describe('#1149 the profile entry gate refuses like an unknown worker', () => {
-  const unknownRef = () => `hrn:worker:${orgA.urn}:team:nobody`;
+  const unknownRef = () => `ama:worker:${orgA.urn}:team:nobody`;
   const REFUSED: Array<[string, () => Context]> = [
-    ['an anonymous caller', () => ({ db, roles: [] } as Context)],
-    ["another App's key", () => ({ db, roles: [], appId: appB.id } as Context)],
+    ['an anonymous caller', () => ({ workerCredential: null, db, roles: [] } as Context)],
+    ["another App's key", () => ({ workerCredential: null, db, roles: [], appId: appB.id } as Context)],
     ["another App's run principal, acting for a signed-in user", () => ({
       db, ...runAuthContext({ id: generateId(), appId: appB.id, userId: stranger.id, organizationId: orgB.id }),
     } as Context)],
@@ -269,7 +269,7 @@ describe('#1149 the profile entry gate refuses like an unknown worker', () => {
   });
 
   it('resolveUrn answers null for a refused caller', async () => {
-    const r = await run('query($u: String!) { resolveUrn(urn: $u) { kind id } }', { u: danUrn() }, { db, roles: [], appId: appB.id } as Context);
+    const r = await run('query($u: String!) { resolveUrn(urn: $u) { kind id } }', { u: danUrn() }, { workerCredential: null, db, roles: [], appId: appB.id } as Context);
     expect(r.data?.resolveUrn).toBeNull();
   });
 });
@@ -308,7 +308,7 @@ describe('#1149 the profile fields judge the App, not the path that reached the 
 
   it('appUrn, appName and ownerName mask to null for a principal the profile gate refuses', async () => {
     const w = await row();
-    for (const c of [{ db, roles: [] } as Context, { db, roles: [], appId: appB.id } as Context]) {
+    for (const c of [{ workerCredential: null, db, roles: [] } as Context, { workerCredential: null, db, roles: [], appId: appB.id } as Context]) {
       expect(await W.appUrn(w, {}, c)).toBeNull();
       expect(await W.appName(w, {}, c)).toBeNull();
       expect(await W.ownerName(w, {}, c)).toBeNull();
@@ -317,7 +317,7 @@ describe('#1149 the profile fields judge the App, not the path that reached the 
 
   it('and answer for a signed-in stranger', async () => {
     const w = await row();
-    expect(await W.appUrn(w, {}, ctx(stranger.id))).toBe(`hrn:app:${orgA.urn}:team`);
+    expect(await W.appUrn(w, {}, ctx(stranger.id))).toBe(`ama:app:${orgA.urn}:team`);
     expect(await W.appName(w, {}, ctx(stranger.id))).toBe('Team');
     expect(await W.ownerName(w, {}, ctx(stranger.id))).toBe(orgA.urn);
   });

@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], ...over });
+const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], workerCredential: null, ...over });
 
 let server: Server;
 let baseUrl: string;

@@ -27,7 +27,7 @@ let nodeA: { id: string; loc: string };
 let nodeB: { id: string; loc: string };
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -143,7 +143,7 @@ describe('Edge.source / Edge.target cross-memory gate (#781)', () => {
 describe('createNode/updateNode inline edge targets — cross-memory gate (#755)', () => {
   let contributor: { id: string }; // CONTRIBUTOR in orgA: can write memA, cannot read memB
 
-  const asContributor = (): Context => ({ db, userId: contributor.id, roles: ['CONTRIBUTOR'] });
+  const asContributor = (): Context => ({ workerCredential: null, db, userId: contributor.id, roles: ['CONTRIBUTOR'] });
 
   beforeEach(async () => {
     contributor = await db.user.create({

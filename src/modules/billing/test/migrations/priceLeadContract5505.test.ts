@@ -12,6 +12,9 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateId } from '../../../../shared/lib/id.js';
 import { PRICE_CACHE_TTL_MS, PRICE_ROW_LEAD_REFUSAL_PREFIX } from '../../lib/metering/priceCache.js';
+import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 const PRISMA = new URL('../../../../../prisma/', import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, PRISMA), 'utf8');
@@ -67,7 +70,8 @@ describe('#5505 contract: the database enforces the lead', () => {
     }
   });
 
-  it('pin 4: a non-owner is refused at 30 s and past, with the setting on; it inserts 2 minutes ahead', async () => {
+  // #8028: creates a role (CREATEROLE or a superuser); skips, visibly, under the merge train's role, and runs in hosted CI.
+  it.skipIf(!caps.createRole)('pin 4: a non-owner is refused at 30 s and past, with the setting on; it inserts 2 minutes ahead', async () => {
     await inTx(async () => {
       await pg.query('CREATE ROLE hadron_5505_serve NOLOGIN');
       await pg.query('GRANT USAGE ON SCHEMA public TO hadron_5505_serve');

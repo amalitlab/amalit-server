@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   no-station-refs:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: git grep — Station / stationId / station_id in src/

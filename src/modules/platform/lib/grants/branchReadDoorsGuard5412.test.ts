@@ -25,7 +25,7 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from './actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../test/grantFixtures3668.js';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
@@ -41,7 +41,7 @@ const ADMITTED_TOOLS = ['amalit_find_nodes', 'amalit_get_node', 'amalit_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -49,29 +49,30 @@ const CLOSED_QUERY = `
   appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appPiiAccessList appRoleLists appRun
   appRuns appSecurityReviewers appTickerSettings appWorkerGrants apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
   automationApproval automationApprovals automationTeamSnapshotGrant automationTeamSnapshotGrants calendarEvent
-  calendarEvents calendarSchedule calendars castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
-  chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatServedPrompts chatToolChoiceFor chatTurnLimitMaximums comment commentThreads
-  compiledPromptProvenance connectionFlow connectionGrant connectionGrants contextReset creditBalance creditLedgerEntries
+  calendarEvents calendarSchedule calendars calendarsPage castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
+  chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatHistoryPage chatServedPrompts chatToolChoiceFor chatTurnLimitMaximums comment commentThreads
+  compiledPromptPartChanges compiledPromptProvenance connectionFlow connectionGrant connectionGrants contextReset creditBalance creditLedgerEntries
   dashboardWidgetData dashboardWidgetPresets dashboardWidgetPresetsPage dashboardWidgets dashboardWidgetsPage deletedAppsWithPiiAccessRecord deleteWorkerPreview
-  deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveActionPolicy effectiveModelGroups
-  exchangeConnections exchangeConnectionsPage exchangeFolders exchangeMessages externalTasksReport findObjects globalSearch grant
+  deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveAccesses effectiveActionPolicy effectiveModelGroups
+  exchangeConnections exchangeConnectionsPage exchangeFolders exchangeFoldersPage exchangeMessages externalTasksReport findObjects globalSearch grant
   grantActions grantSigningRequest grantSigningSelection grants heldWorkers homeAssistantInstance homeAssistantInstanceOps
   homeAssistantInstances hostDesiredState hostOperations hostRegistrations hostRegistrationsPage hostSetup hostSweepRuns hostWorkerView
   impersonationSession impersonationSessions installMemory invitation latestAppRun marketplaceAgents marketplaceMemories
-  marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
+  marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServerToolsPage mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
   memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
-  myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
-  nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
+  myApp myChannelMembership myChannels myChats myChatsPage myGrants myHostLaunchConsents myPasskeys mySecretReadClients mySignIns myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
+  nodeEdgeRemovals nodeEdgeRemovalsPage nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
   orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
   principalGrants publicAgents publicOrganization pullRequestReadiness question questionLog questionLogs questions quotaCounters
   rateLimitPolicies recoveryEdges recoveryNode recoveryNodes registerEntries registerEntry registerRoleCandidates registerRolePick
-  renderRunNode resendSender resendSenders resolveAIConfig resolveAiServiceConfigs resolveUrn reviewQualityReport
+  renderRunNode resendSender resendSenders resolveAIConfig resolveAiServiceConfigs resolveAiServiceConfigsPage resolveUrn reviewQualityReport
   saturationAlarmWakeRoles scope scopeExplain scopes secret secretChangeRequest secretChangeRequests secretEvents secrets selectedSkillFilePlan serverInfo
   session sessionBootPrompt sessions sessionsPage signingRequest skillPlan slackConnection slackConnections specBacklinksPage
   specDocument specUnresolvedReferencesPage teamAvailability teamChatMessages teamChatSearch
   teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems teamWorkerLoad
   telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
   validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerHistoryCounts workerWakeSettings workers
+  agentTeamHostsPage dashboardWidgetDataPage agentProcessListPage agentTaskListPage attendeeRegisterPage chatAiConfigChoicesPage agentTickerSubscriptionsPage agentModelGroupsPage effectiveModelGroupsPage myPasskeysPage memoryUsageSummaryPage agentTaskTreePage secretChangeRequestsPage hostSweepRunsPage myHostLaunchConsentsPage mySecretReadClientsPage questionLogsPage
 `.split(/\s+/).filter(Boolean);
 
 /** Every other MCP tool: CLOSED, for the same reason (the MCP principal access never holds a branch-only memory). */
@@ -135,12 +136,12 @@ const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: s
   'src/modules/core/needs.ts': { calls: { reachDetail: 1 }, because: 'declares the register member readGrantReach.reachDetail (#6153 S5)' },
   'src/modules/platform/lib/auth/memoryAccessRules.ts': { calls: { grantReadReachDetailFor: 1 }, because: 'fills readGrantReach.reachDetail with the detail judge (#6153 S5)' },
   'src/modules/core/api/graphql/schema/resolvers.query.node.ts': { calls: { branchAdmitsLoc: 3, branchAwareScopeWhere: 1, branchNodeWhereArms: 2, branchRestrictionWhere: 1, branchSqlRows: 1, nodeBranchScopes: 8 }, because: 'ADMITTED: node(ref), findNodes and (#7037) nodeBatch: the rows a branch admits by id and by prefix, the branch-only memory of a prefix, and the locked re-check; #6509: its address judgement asks the map to count a branch-only memory as a read claimant' },
-  'src/modules/core/api/graphql/schema/resolvers.nodeRefAccess.ts': { calls: { nodeBranchScopes: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: whether a moved-node claimant is read through a branch grant containing it, so an ambiguous address refuses instead of concealing. Admits no node and returns no row' },
+  'src/modules/core/api/graphql/schema/resolvers.nodeRefAccess.ts': { calls: { nodeBranchScopes: 2, branchAdmitsLoc: 2 }, because: '#6509: whether a moved-node claimant is read through a branch grant containing it, so an ambiguous address refuses instead of concealing; #48: the same predicate NARROWS a resolved ref (an unreadable node answers as a missing one). Admits no node and returns no row: it only ever turns a resolution into a refusal' },
   'src/modules/core/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
   'src/modules/core/mcp/urnResolution.ts': { calls: { mcpBranchPrefixesFor: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: the MCP twin of resolvers.nodeRefAccess.ts (a branch grant containing a moved-node claimant counts as read for the ambiguity refusal). Admits no node and returns no row' },
   'src/modules/core/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, reachDetail: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map (#6153 S5: moved down from platform/mcp/branchRead.ts; the detail asked through the register)' },
   // #7499 PR 2: the four read tools moved, unchanged, from src/composition/mcp/server.ts to core; the calls split, same total.
-  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 6, mcpBranchPrefixesFor: 5, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address), amalit_get_nodes, amalit_list_nodes' },
+  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address, its candidates judged in `movedNodeCandidate`, which the whole-read path shares), amalit_get_nodes, amalit_list_nodes' },
   'src/modules/core/mcp/nodeFindTools.ts': { calls: { mcpNodeBranchScopes: 1 }, because: 'ADMITTED: amalit_find_nodes' },
   'src/modules/core/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };
@@ -204,7 +205,7 @@ let alice: string;
 let app: { id: string; urn: string };
 let keyId: string;
 
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 async function gql(query: string, variables: Record<string, unknown>) {
   const res = await server.executeOperation({ query, variables }, { contextValue: { db, ...keyAuth() } as unknown as Context });
   if (res.body.kind !== 'single') throw new Error('incremental');

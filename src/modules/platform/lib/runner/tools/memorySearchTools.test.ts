@@ -32,7 +32,7 @@ describe('#632 run memory search registry and model surface', () => {
 });
 
 const stub = () => ({ db: {} as never, run: { id: 'r', appId: 'a', organizationId: 'o', userId: null } as never,
-  principal: { db: {} as never, clientId: 'run:r', appId: 'a', organizationId: 'o' }, log: () => {} });
+  principal: { workerCredential: null, db: {} as never, clientId: 'run:r', appId: 'a', organizationId: 'o' }, log: () => {} });
 describe('#632 defensive argument/principal validation', () => {
   it.each([{}, { query: '' }, { query: '  ' }, { query: 1 }, { query: 'x', limit: NaN },
     { query: 'x', limit: 1.5 }, { query: 'x', limit: '2' }, { query: 'x', memoryUrn: '' },

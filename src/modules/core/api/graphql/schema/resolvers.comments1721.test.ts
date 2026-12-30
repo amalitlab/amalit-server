@@ -20,7 +20,7 @@ let outsider: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const C = (resolvers as unknown as { Comment: Record<string, (c: any, a: unknown, ctx: Context) => unknown> }).Comment;
@@ -193,7 +193,7 @@ describe('#1721 change 4 — who manages a memory for deleting others\' comments
     const c = await comment(target.id);
     await M.replyToComment(null, { commentRef: c.id, body: 'r1' }, as(admin.id));
     const platformAdmin = await db.user.create({ data: { githubId: 172101, githubUsername: 'cm-platform', roles: ['ADMIN'] } });
-    await expect(M.deleteCommentThread(null, { commentRef: c.id, reason: 'spam' }, { db, userId: platformAdmin.id, roles: ['ADMIN'] }))
+    await expect(M.deleteCommentThread(null, { commentRef: c.id, reason: 'spam' }, { workerCredential: null, db, userId: platformAdmin.id, roles: ['ADMIN'] }))
       .resolves.toBe(true);
     expect((await threadsOf(target.id)).total).toBe(0);
   });

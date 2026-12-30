@@ -20,7 +20,7 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
-import { recordGrantRefusalObservation, observationFailureClass } from '../lib/signing/grantRefusalObservation.js';
+import { recordGrantRefusalObservation, driverErrorClass } from '../lib/signing/grantRefusalObservation.js';
 import { openGrantProofCeremony, proveForGrantSigning } from '../lib/signing/grantCeremony.js';
 import { CeremonyRefused } from '../../auth/lib/signing/signingCeremony.js';
 
@@ -254,17 +254,17 @@ describe('#4546 anonymous refused-proof observation', () => {
 
   it('classes an observer failure by SQLSTATE, then Prisma code, else other, never by message', () => {
     const known = (code: string, meta?: unknown) => Object.assign(new Error(`secret ${generateId()} SELECT 1`), { code, meta });
-    expect(observationFailureClass(known('P2010', { code: '55P03', message: 'ERROR: canceling statement due to lock timeout' }))).toBe('sqlstate:55P03');
-    expect(observationFailureClass(known('P2010', { code: '57014' }))).toBe('sqlstate:57014');
-    expect(observationFailureClass(known('P2028'))).toBe('prisma:P2028');
-    expect(observationFailureClass(known('P2010', { code: 'drop table; --' }))).toBe('prisma:P2010');
-    expect(observationFailureClass(known('not-a-code', { code: 'x'.repeat(40) }))).toBe('other');
+    expect(driverErrorClass(known('P2010', { code: '55P03', message: 'ERROR: canceling statement due to lock timeout' }))).toBe('sqlstate:55P03');
+    expect(driverErrorClass(known('P2010', { code: '57014' }))).toBe('sqlstate:57014');
+    expect(driverErrorClass(known('P2028'))).toBe('prisma:P2028');
+    expect(driverErrorClass(known('P2010', { code: 'drop table; --' }))).toBe('prisma:P2010');
+    expect(driverErrorClass(known('not-a-code', { code: 'x'.repeat(40) }))).toBe('other');
     // Both shapes are anchored at both ends: a code with anything before or after it is not a code.
-    for (const state of ['55P03 secret', '55P03\n', 'x55P03', 'a ABCDE b']) expect(observationFailureClass(known('none', { code: state }))).toBe('other');
-    for (const code of ['P2028 extra', 'P2028\n', 'xP2028']) expect(observationFailureClass(known(code))).toBe('other');
-    expect(observationFailureClass(new Error('grant 0123456789abcdef'))).toBe('other');
-    expect(observationFailureClass('a string')).toBe('other');
-    expect(observationFailureClass(null)).toBe('other');
+    for (const state of ['55P03 secret', '55P03\n', 'x55P03', 'a ABCDE b']) expect(driverErrorClass(known('none', { code: state }))).toBe('other');
+    for (const code of ['P2028 extra', 'P2028\n', 'xP2028']) expect(driverErrorClass(known(code))).toBe('other');
+    expect(driverErrorClass(new Error('grant 0123456789abcdef'))).toBe('other');
+    expect(driverErrorClass('a string')).toBe('other');
+    expect(driverErrorClass(null)).toBe('other');
   });
 
   it('a real grant-lock timeout loses only the optional observation and preserves the proof spend', async () => {

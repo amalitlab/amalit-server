@@ -48,6 +48,7 @@ import { gitMirrorSweepTick } from '../../jobs/sweepGitMirrorObligations.js';
 import { memoryLocalPath } from './gitMirrorCheckout.js';
 import { writeNodeToGit } from './writeNodeToGit.js';
 import { settleMirrorObligations, takeAttemptSeq } from './mirrorObligations.js';
+import { psqlEnvFromUrl } from '../../../../shared/test/dbWorkers.js';
 
 const IDENT = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 const git = (cwd: string, ...args: string[]) =>
@@ -507,9 +508,8 @@ describe('#5469 the change is additive (functions and triggers only)', () => {
       trg: await db.$queryRawUnsafe<unknown[]>("SELECT tgname FROM pg_trigger WHERE tgrelid = 'nodes'::regclass AND tgname LIKE 'git_mirror_node_%' ORDER BY tgname"),
     });
     const before = await shape();
-    const pg = new URL(process.env.DATABASE_URL!);
     await promisify(execFileCb)('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-f', fileURLToPath(new URL('migration.sql', dir))], {
-      env: { ...process.env, PGHOST: pg.hostname, PGPORT: pg.port, PGUSER: decodeURIComponent(pg.username), PGPASSWORD: decodeURIComponent(pg.password), PGDATABASE: decodeURIComponent(pg.pathname.slice(1)) },
+      env: { ...process.env, ...psqlEnvFromUrl(process.env.DATABASE_URL!) },
     });
     expect(await shape()).toEqual(before);
     expect((before.trg as Array<{ tgname: string }>).map(t => t.tgname)).toEqual(expect.arrayContaining(['git_mirror_node_write_insert', 'git_mirror_node_write_update']));

@@ -11,7 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 
 async function refusal(p: Promise<unknown>): Promise<{ code: unknown; message: string }> {
   try {

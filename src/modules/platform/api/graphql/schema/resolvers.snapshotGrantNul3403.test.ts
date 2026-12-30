@@ -24,6 +24,7 @@ async function fixture() {
   const stranger = await db.user.create({ data: { handle: 'nul3403-stranger', roles: ['READER'] } });
   const org = await db.organization.create({ data: { name: 'Nul3403', urn: 'nul3403.test' } });
   const app = await db.app.create({ data: { name: 'A', urn: 'nul3403.test:a', organizationId: org.id } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: holder.id, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
   await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'owner' } });
   const agent = await db.agent.create({ data: { name: 'Caller', urn: 'nul3403.test:caller', organizationId: org.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
@@ -46,7 +47,7 @@ const snapshot = async () => ({
 });
 async function invoke(surface: 'graphql' | 'mcp', worker: boolean, filter: Record<string, unknown>, userId = f.holder.id) {
   const claim = worker ? { instruction } : {};
-  const context: Context = { db, userId, roles: ['READER'], ...(worker ? { sessionId: f.session.id } : {}) };
+  const context: Context = { db, userId, roles: ['READER'], ...(worker ? { sessionId: f.session.id } : {}), workerCredential: null };
   if (surface === 'graphql') {
     const result = await server.executeOperation({
       query: 'query($app:ID!,$kind:String,$id:ID,$instruction:ActInstructionInput,$revoked:Boolean,$limit:Int,$offset:Int){automationTeamSnapshotGrants(appRef:$app,triggerKind:$kind,triggerId:$id,instruction:$instruction,includeRevoked:$revoked,limit:$limit,offset:$offset){items{id} total hasMore}}',

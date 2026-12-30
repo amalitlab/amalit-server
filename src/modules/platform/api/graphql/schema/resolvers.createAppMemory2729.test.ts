@@ -30,7 +30,7 @@ import type { Prisma } from '../../../../../generated/prisma/index.js';
 const M = resolvers.Mutation as any;
 let orgA: any, orgB: any, foreign: any, app: any, agent: any;
 let admin: any, owner: any, outsider: any;
-const ctx = (u: string): Context => ({ db, userId: u, roles: [] });
+const ctx = (u: string): Context => ({ workerCredential: null, db, userId: u, roles: [] });
 const create = (userId = admin.id, args: any = {}) =>
   M.createAppMemory({}, { appRef: app.id, name: 'Race Notes', ...args }, ctx(userId));
 const outcome = (p: Promise<unknown>) => p.then((row: unknown) => ({ row }), (error: unknown) => ({ error }));

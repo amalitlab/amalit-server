@@ -36,6 +36,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../modules/core/api/graphql/formatError.js';
 import { typeDefs } from './typeDefs.js';
 import { resolvers, type Context } from './resolvers.js';
+import { portalPersonFields } from '../../../../modules/auth/test/portalPerson.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -193,7 +194,9 @@ async function probeAll(): Promise<Probe[]> {
         for (const [variant, value] of VARIANTS) {
           const res = await server.executeOperation(
             { query: `${kind} { ${f.name}(${t.build(value)}) ${selection(f.type)} }` },
-            { contextValue: { db, userId: admin, roles: ['ADMIN'] } as Context },
+            // hadron-internal#29: deleteUser's caller is a person on a fresh portal sign-in; the probe presents one there so it
+            // still reaches the ref check this test pins.
+            { contextValue: { db, userId: admin, roles: ['ADMIN'], ...(f.name === 'deleteUser' ? portalPersonFields(admin) : {}) } as Context },
           );
           const body = res.body.kind === 'single' ? res.body.singleResult : null;
           const errors = body?.errors ?? [];

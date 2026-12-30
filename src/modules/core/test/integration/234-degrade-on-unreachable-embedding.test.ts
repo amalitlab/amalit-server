@@ -60,10 +60,10 @@ let memId: string;
 let adminId: string;
 
 function adminAuth(): AuthContext {
-  return { userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
+  return { workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
 }
 function adminCtx(): GqlContext {
-  return { db, roles: ['ADMIN'], userId: adminId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId };
 }
 
 async function seedNode(opts: { loc: string; name?: string; description?: string }): Promise<string> {

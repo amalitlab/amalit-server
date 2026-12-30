@@ -78,7 +78,7 @@ describe('everyone else is refused exactly as today', () => {
     expect(await code(choices(c))).toBe('APP_NOT_FOUND');
   });
   it('the App\'s own key', async () => {
-    const c = { db, appId: mine.id, roles: [] } as Context;
+    const c = { workerCredential: null, db, appId: mine.id, roles: [] } as Context;
     expect(await code(picker(c))).toBe('FORBIDDEN');
     expect(await code(choices(c))).toBe('APP_NOT_FOUND');
   });

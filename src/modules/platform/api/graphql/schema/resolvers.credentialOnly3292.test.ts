@@ -73,7 +73,7 @@ describe('#3292 direct authority API defaults', () => {
     expect(access.get(fixture.publicMemory.id)).toBe('READ_WRITE');
   });
   it.each(['key', 'run'] as const)('CONTROL: existing %s principal keeps PUBLIC point reads and refuses item-only knowledge/write', async shape => {
-    const principal = shape === 'key' ? { appId: fixture.app.id, roles: [] } : fixture.run;
+    const principal = shape === 'key' ? { workerCredential: null, appId: fixture.app.id, roles: [] } : fixture.run;
     expect((await getPrincipalAppMemoryAccess(db, principal)).has(fixture.knowledge.id)).toBe(false);
     expect(await canReadMemory(db, principal, fixture.knowledge.id)).toBe(false);
     expect(await canReadMemory(db, principal, fixture.unlinkedPublic.id)).toBe(true);

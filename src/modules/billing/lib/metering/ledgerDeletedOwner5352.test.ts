@@ -21,7 +21,7 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.js';
-import { lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { lockWaitersBehind, waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -143,7 +143,7 @@ function holdOpen(body: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0
   let ready!: (pid: number) => void;
   const pid = new Promise<number>((r) => { ready = r; });
   const done = db.$transaction(async (tx) => {
-    const [{ pid: me }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    const me = await backendPid(tx);
     await body(tx);
     ready(me);
     await gate;
@@ -171,7 +171,7 @@ describe('B: an append that waits for an open deletion sees it and is refused', 
     await db.orgMember.create({ data: { id: generateId(), organizationId: org, userId: p, role: 'READER' } });
     await db.orgMember.create({ data: { id: generateId(), organizationId: org, userId: q, role: 'OWNER' } });
     await pg.query('BEGIN');
-    const { rows: [{ pid: holder }] } = await pg.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    const holder = await backendPid(pg);
     await pg.query('SELECT id FROM org_members WHERE user_id = $1 FOR UPDATE', [p]);
     const del = settled(deleteUserAccount(db, { targetUserId: p, actorUserId: p }));
     await waitForLockWaitersBlockedBy(db, holder, 1, 5_000);
@@ -214,7 +214,7 @@ describe('B: an append that waits for an open deletion sees it and is refused', 
  */
 async function appendHeldOpen(owner: { organizationId: string } | { userId: string }) {
   await pg.query('BEGIN');
-  const { rows: [{ pid }] } = await pg.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+  const pid = await backendPid(pg);
   if ('organizationId' in owner) {
     await pg.query('SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE', [owner.organizationId]);
   } else {
@@ -348,7 +348,7 @@ describe('D: the paths the blind review named (#5400 at a1457934)', () => {
     let ready!: (pid: number) => void;
     const appendPid = new Promise<number>((r) => { ready = r; });
     const append = settled(appendForLiveOwner(db, { organizationId: org }, async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      const pid = await backendPid(tx);
       ready(pid);
       await gate;
       return tx.creditLedgerEntry.create({ data: { id: generateId(), organizationId: org, kind: 'grant', amountMicroCents: 1n, sourceType: 't5352', sourceId: generateId() } });

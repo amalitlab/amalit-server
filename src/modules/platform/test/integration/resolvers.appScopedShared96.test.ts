@@ -324,3 +324,82 @@ describe('hadron-internal#96 the write gate is never wider than the read gate on
     expect(admitted).toBeGreaterThanOrEqual(4 + Object.keys(rows).length);
   }, 120_000);
 });
+
+/**
+ * hadron-internal#104 (follow-up to #96/#98): the tenant comparison `isAppScopedRowOf` is pinned by the consumers for an
+ * organization App and a row of ANOTHER organization. These pins drive the two shapes that left no pin through the same three
+ * consumers: the Agent item (`appIdFold`), the shared chat (`chat-scope`) and the session key (`sessionScopedMemoryIds`).
+ *   1. A user-owned App (no organization) and a row of a foreign organization that carries its id: refused. Its own
+ *      organization-less row is the control and is admitted (#98: the user-owned arm is strict, as the organization's is).
+ *   2. An organization App and an organization-less row that carries its id: refused. The same-organization row is the control.
+ * What each site tells apart: shape 1 is discriminated at all three (dropping the tenant comparison at any one turns a pin
+ * red). Shape 2 is discriminated at the shared chat; at the Agent item and the session key the row is also refused by the owner
+ * bound (a memory has an organization XOR an owner user, so an organization-less row is a user's, and a userless key never
+ * reads one), so those two assertions hold the refusal but do not isolate the comparison for it.
+ */
+describe('hadron-internal#104 the App-scoped consumers compare the tenant for a user-owned App and for an organization-less row', () => {
+  /**
+   * An App-scoped PUBLIC knowledge row of `forApp`, with one node. A memory has an organization XOR an owner user
+   * (`chk_memory_owner_xor`), so an organization-less row is a user's: pass `ownerUserId` and a null `organizationId`.
+   */
+  async function scopedKnowledge(forApp: string, name: string, organizationId: string | null, ownerUserId: string | null = null): Promise<Mem> {
+    const mem = await db.memory.create({
+      data: { id: generateId(), name, urn: `${generateId().slice(-8)}:${name}`, class: 'knowledge', appId: forApp, organizationId, ownerUserId, visibility: 'PUBLIC' } as never,
+    });
+    await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'doc', name: `doc ${name}`, content: `body ${name}` } });
+    return mem as Mem;
+  }
+  const appKey = (appId: string): AuthContext => ({ appId, roles: [], clientId: `app:${appId}` } as unknown as AuthContext);
+  const sessionKeyOf = async (appId: string, agentId: string, memoryId: string): Promise<AuthContext> => {
+    const session = await db.session.create({ data: { id: generateId(), appId, agentId, memoryId } });
+    return { appId, sessionId: session.id, roles: [], clientId: `app:${appId}` } as unknown as AuthContext;
+  };
+
+  /**
+   * Through the three consumers: the `refused` row is read at no site, and the control row is read wherever the principal can
+   * read such a row at all. An App key and a session key are userless, so they never read a user-owned (organization-less)
+   * row (`keysReadControl: false`): there the control is the shared chat, which the App's owner grounds on it, and the owner's
+   * own read.
+   */
+  async function through(
+    site: { appId: string; agentId: string; callerUserId: string },
+    admitted: Mem,
+    refused: Mem,
+    keysReadControl: boolean,
+  ) {
+    for (const m of [admitted, refused]) await db.agentMemoryItem.create({ data: { agentId: site.agentId, memoryId: m.id, role: 'read' } });
+    const key = appKey(site.appId);
+    // The Agent item: the App key's read and its accessible list.
+    if (keysReadControl) expect(await canReadMemory(db as never, key, admitted.id), 'Agent item: control read').toBe(true);
+    expect(await canReadMemory(db as never, key, refused.id), 'Agent item: refused read').toBe(false);
+    const listed = await getAccessibleMemoryIds(db as never, key);
+    if (keysReadControl) expect(listed, 'Agent item: listed control').toContain(admitted.id);
+    expect(listed, 'Agent item: listed refused').not.toContain(refused.id);
+    // The shared chat: the control grounds it, the refused row does not.
+    const chat = await sharedChatKnowledgeMemoryIds(db as never, site.agentId, site.appId, site.callerUserId);
+    expect(chat, 'shared chat: control').toContain(admitted.id);
+    expect(chat, 'shared chat: refused').not.toContain(refused.id);
+    // The session key: a session bound to the row reads it only when it is the App's own row.
+    const sessionOwn = await sessionKeyOf(site.appId, site.agentId, admitted.id);
+    const sessionRefused = await sessionKeyOf(site.appId, site.agentId, refused.id);
+    if (keysReadControl) expect(await canReadMemory(db as never, sessionOwn, admitted.id), 'session key: control').toBe(true);
+    expect(await canReadMemory(db as never, sessionRefused, refused.id), 'session key: refused').toBe(false);
+  }
+
+  it('a user-owned App: a foreign-organization row carrying its id is refused at each site; its own organization-less row is read', async () => {
+    const ownerId = await user(10);
+    const userApp = await db.app.create({ data: { id: generateId(), ownerUserId: ownerId, name: 'UserApp', urn: `as104-${generateId().slice(-6)}:app` } as never });
+    const userAgent = await db.agent.create({ data: { id: generateId(), ownerUserId: ownerId, name: 'as104 agent', urn: `as104-${generateId().slice(-6)}:agent` } as never });
+    await db.appAgent.create({ data: { appId: userApp.id, agentId: userAgent.id } });
+    const own = await scopedKnowledge(userApp.id, 'own-orgless', null, ownerId);
+    const foreign = await scopedKnowledge(userApp.id, 'foreign-org', elsewhere.id);
+    expect(await canReadMemory(db as never, userAuth(ownerId), own.id), 'the owner reads its own row').toBe(true);
+    await through({ appId: userApp.id, agentId: userAgent.id, callerUserId: ownerId }, own, foreign, false);
+  }, 60_000);
+
+  it('an organization App: an organization-less row carrying its id is refused at each site; its own-organization row is read', async () => {
+    const own = await scopedKnowledge(app.id, 'own-org', org.id);
+    const orgless = await scopedKnowledge(app.id, 'orgless', null, member);
+    await through({ appId: app.id, agentId: agent, callerUserId: member }, own, orgless, true);
+  }, 60_000);
+});

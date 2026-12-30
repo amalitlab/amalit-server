@@ -41,7 +41,7 @@ const helpers = [
 const table: any[] = [];
 let userId: string, fullUserId: string, orgId: string, vendorId: string, orgUrn: string;
 let apps: string[] = [], agents: any[] = [];
-const context = (full = false, appId?: string): Context => ({ db: measured as any, userId: full ? fullUserId : userId, roles: full ? ['ADMIN'] : ['READER'], ...(appId ? { appId, organizationId: orgId } : {}) });
+const context = (full = false, appId?: string): Context => ({ db: measured as any, userId: full ? fullUserId : userId, roles: full ? ['ADMIN'] : ['READER'], ...(appId ? { appId, organizationId: orgId } : {}), workerCredential: null });
 const audit = 'agent{id} createdAt createdBy updatedAt updatedBy';
 const appQuery = (ids: string[], fields: string) => `query{${ids.map((id, i) => `a${i}:app(ref:"${id}"){${fields}}`).join(' ')}}`;
 const toData = (response: any) => {

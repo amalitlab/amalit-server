@@ -19,8 +19,8 @@ let outsider: { id: string };
 let agentA: { id: string; systemMemoryId: string | null };
 let agentB: { id: string; systemMemoryId: string | null };
 
-const asManager = (): Context => ({ db, roles: ['READER'], userId: manager.id });
-const asOutsider = (): Context => ({ db, roles: ['READER'], userId: outsider.id });
+const asManager = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: manager.id });
+const asOutsider = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: outsider.id });
 const save = (a = agentA, ctx = asManager()) => resolvers.Mutation.createRevision({}, { agentRef: a.id }, ctx);
 const list = (a = agentA, ctx = asManager()) => resolvers.Query.agentRevisions({}, { agentRef: a.id }, ctx);
 const del = (loc: string, a = agentA, ctx = asManager()) =>
@@ -97,7 +97,7 @@ describe('agentRevisions (list)', () => {
   });
 
   it('answers another tenant\'s Agent as absent, and a reader without manage rights is refused', async () => {
-    await save(agentB, { db, roles: ['READER'], userId: (await db.orgMember.findFirstOrThrow({ where: { role: 'ADMIN', organization: { urn: 'rev4488-b' } } })).userId });
+    await save(agentB, { workerCredential: null, db, roles: ['READER'], userId: (await db.orgMember.findFirstOrThrow({ where: { role: 'ADMIN', organization: { urn: 'rev4488-b' } } })).userId });
     await expect(list(agentB, asManager())).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
     await expect(list(agentA, asOutsider())).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
   });
@@ -161,7 +161,7 @@ describe('deleteAgentRevision', () => {
   // runs, so a delete that lost its memory scope (an unscoped loc lookup) would find THAT row first and delete it.
   // One creation order per direction: each tenant takes a turn as the earlier, "victim" owner.
   const ownerOf = async (urn: string) => (await db.orgMember.findFirstOrThrow({ where: { organization: { urn } } })).userId;
-  const asUser = (userId: string): Context => ({ db, roles: ['READER'], userId });
+  const asUser = (userId: string): Context => ({ workerCredential: null, db, roles: ['READER'], userId });
 
   it('tenant isolation: A deleting its rev-1 leaves B\'s earlier, still-live rev-1 alone', async () => {
     const bOwner = await ownerOf('rev4488-b');
@@ -199,7 +199,7 @@ describe('deleteAgentRevision', () => {
     const reader = await db.user.create({ data: { githubId: 8804, githubUsername: 'rev4488-reader', roles: ['READER'] } });
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'rev4488-a' } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' } });
-    const asReader: Context = { db, roles: ['READER'], userId: reader.id };
+    const asReader: Context = { workerCredential: null, db, roles: ['READER'], userId: reader.id };
     await expect(del('revisions:rev-1', agentA, asReader)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     await expect(list(agentA, asReader)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await live(agentA, 'revisions:rev-1')).not.toBeNull();

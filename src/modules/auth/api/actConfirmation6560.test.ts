@@ -12,6 +12,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../test/softPasskey.js';
+import { portalPersonFields } from '../test/portalPerson.js';
 import { createUserApiKeyDoor } from './graphql/schema/createUserApiKey.js';
 import { orgMutations } from './graphql/schema/resolvers.mutation.org.js';
 import { mintUserApiKey } from '../middleware/auth.js';
@@ -27,6 +28,8 @@ const refusal = async (p: Promise<unknown>) => p.then(() => { throw new Error('e
 let holger: string, ben: string, orgId: string;
 let holgerKey: SoftPasskey, benKey: SoftPasskey;
 const me = (userId = holger, extra: Partial<AuthRequest> = {}): AuthRequest => ({ db, userId, roles: [], ...extra } as AuthRequest);
+/** hadron-internal#29: deleteUser's caller is a person on a fresh portal sign-in; the confirmation is judged after that gate. */
+const person = (userId = holger, extra: Partial<AuthRequest> = {}): AuthRequest => me(userId, { ...portalPersonFields(userId), ...extra });
 
 // The page's two steps, as the routes drive them (actConfirmationRoutes.ts); imported lazily so the door pins above can be
 // red on main, where the ceremony module does not exist.
@@ -105,7 +108,7 @@ describe('#6560 (1) minting an API key', () => {
 describe('#6560 (2) account deletion and OWNER grants go through the same page', () => {
   it('deleteUser for oneself: nothing is deleted until the page completes', async () => {
     await db.orgMember.deleteMany({ where: { organizationId: orgId } });
-    const id = await staged(orgMutations.deleteUser(undefined, {}, me()));
+    const id = await staged(orgMutations.deleteUser(undefined, {}, person()));
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
     const p = await proved(id);
     expect(p.summary.change).toMatch(/^Delete your own account \(@holger-/);
@@ -116,7 +119,7 @@ describe('#6560 (2) account deletion and OWNER grants go through the same page',
 
   it('deleteUser by a platform admin, with a reason: the admin\'s own passkey confirms, the target\'s is never asked', async () => {
     await db.user.update({ where: { id: holger }, data: { roles: ['ADMIN'] } });
-    const id = await staged(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, me(holger, { roles: ['ADMIN'] })));
+    const id = await staged(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(holger, { roles: ['ADMIN'] })));
     expect((await db.user.findUnique({ where: { id: ben } }))?.deletedAt).toBeNull();
     const p = await proved(id);
     expect(p.summary.details).toEqual([['Reason', 'spam account']]);
@@ -215,15 +218,13 @@ describe('#6560 (4b) the completion is bound to the requester, the browser and t
     expect(await db.userApiKey.count()).toBe(0);
   });
 
-  it('a deletion staged with an hdr_user_ key is refused once that key is revoked', async () => {
+  it('a deletion is never staged with an hdr_user_ key (hadron-internal#29: refused before staging)', async () => {
     await db.orgMember.deleteMany({ where: { organizationId: orgId } });
     const parent = await mintUserApiKey(db, { userId: holger, label: 'cli', createdBy: holger, issuedVia: 'oauth:cli' });
-    const id = await staged(orgMutations.deleteUser(undefined, {}, me(holger, { apiKeyId: parent.userApiKey.id })));
-    const p = await proved(id);
-    await db.userApiKey.update({ where: { id: parent.userApiKey.id }, data: { revokedAt: new Date() } });
-    await expect(complete(id, p)).rejects.toThrow();
+    const e = await refusal(orgMutations.deleteUser(undefined, {}, me(holger, { apiKeyId: parent.userApiKey.id })));
+    expect(e.extensions).toMatchObject({ code: 'FRESH_SIGN_IN_REQUIRED' });
+    expect(await requests()).toEqual([]);
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
-    expect(await requests()).toEqual([{ id, state: 'open' }]);
   });
 });
 
@@ -256,7 +257,7 @@ describe('#6560 (5) a first passkey in its cooling-off window', () => {
 describe('#7225 BLIND P2-3: deleteUser judges the sole-owner block before staging', () => {
   it('the only OWNER of an organization with other members is refused SOLE_ORG_OWNER, before any passkey, with nothing staged', async () => {
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'READER' } });
-    const e = await refusal(orgMutations.deleteUser(undefined, {}, me()));
+    const e = await refusal(orgMutations.deleteUser(undefined, {}, person()));
     expect(e.extensions).toMatchObject({ code: 'SOLE_ORG_OWNER', organizations: [{ id: orgId, name: 'Q6560 Org' }] });
     expect(await requests()).toEqual([]);
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
@@ -283,7 +284,7 @@ describe('#6560 (6) completion re-judges', () => {
 
   it('a deletion whose sole-owner block appeared after staging is refused SOLE_ORG_OWNER at completion', async () => {
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: ben, role: 'OWNER' } });
-    const id = await staged(orgMutations.deleteUser(undefined, {}, me()));
+    const id = await staged(orgMutations.deleteUser(undefined, {}, person()));
     const p = await proved(id);
     await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: ben } }, data: { role: 'READER' } });
     expect((await refusal(complete(id, p))).extensions).toMatchObject({ code: 'SOLE_ORG_OWNER' });
@@ -333,7 +334,7 @@ describe('#6560 (7) with either passkey switch off the acts behave as on main', 
 describe('#6560 (8) QLG = C: a person with no registered passkey is refused, nothing staged', () => {
   it.each([
     ['createUserApiKey', () => createUserApiKeyDoor(me(), 'x')],
-    ['deleteUser', () => orgMutations.deleteUser(undefined, {}, me())],
+    ['deleteUser', () => orgMutations.deleteUser(undefined, {}, person())],
     ['addOrgMember(OWNER)', () => orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me())],
     ['createUserInvitation(OWNER)', () => orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER' }, me())],
   ])('%s', async (_, door) => {
@@ -513,7 +514,7 @@ describe('#7240 (BLIND F13) the three missing cases', () => {
   });
 
   it('deleteUser of someone else by a non-admin is refused FORBIDDEN, before any staging', async () => {
-    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'not mine to delete' }, me()));
+    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'not mine to delete' }, person()));
     expect(e.extensions).toMatchObject({ code: 'FORBIDDEN' });
     expect(e.extensions.requestId).toBeUndefined();
     expect(await requests()).toEqual([]);
@@ -533,7 +534,7 @@ describe('#7240 (UX AT0.14313.1.12 F7, F8) what the page is told before the appr
 
   it('deleting one\'s own account says the person is signed out everywhere and their keys stop working; it never says the data is erased', async () => {
     await db.orgMember.deleteMany({ where: { organizationId: orgId } });
-    const id = await staged(orgMutations.deleteUser(undefined, {}, me()));
+    const id = await staged(orgMutations.deleteUser(undefined, {}, person()));
     const p = await proved(id);
     expect(p.summary).toMatchObject({ note: 'You will be signed out everywhere, and your API keys will stop working.' });
     expect(p.summary.done).toMatch(/^Your account \(@holger-.*\) was deleted\. You are signed out everywhere\.$/);

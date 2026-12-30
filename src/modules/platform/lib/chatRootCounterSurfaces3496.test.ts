@@ -45,7 +45,7 @@ it('myChats and myChatsPage keep order and counter values after alternating post
 it.each([false, true])('encrypted chat without a key reads 0/null and does not fail its page, seeded=%s', async (seeded) => {
     const r = await root('chats:encrypted', 40);
     const key = generateDataKey();
-    sessionKeyCache.set('s', memoryId, key);
+    sessionKeyCache.set('s', memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
     await db.node.update({ where: { id: r.id }, data: encryptNodeFields({ data: { messageCount: 40, lastMessageAt: '2026-01-01T00:00:00Z' } }, { id: memoryId, isEncrypted: true }) });
     if (seeded)
@@ -111,6 +111,10 @@ it('restoring an actual legacy revision cannot roll back the counter; real conte
     const revision = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: r.id }, orderBy: { revNo: 'asc' } });
     expect(revision.data).toMatchObject({ messageCount: 40 });
     expect((await post(r)).seq).toBe(41);
+    // #8890: the post adopted the chat, and its Channel holds its root against a generic restore.
+    await expect(nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx)).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
+    // A chat no turn has adopted yet has no Channel: there the restore runs, and still cannot roll the counter back.
+    await db.channel.deleteMany({ where: { chatRootNodeId: r.id } });
     await nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx);
     expect((await readChatCounters(db, [await db.node.findUniqueOrThrow({ where: { id: r.id } })])).get(r.id)?.messageCount).toBe(41);
     expect((await post(r)).seq).toBe(42);

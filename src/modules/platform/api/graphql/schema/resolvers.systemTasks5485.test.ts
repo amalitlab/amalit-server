@@ -24,7 +24,7 @@ let admin: string;
 let agentId: string;
 let memId: string;
 let ids: Record<string, string>;
-const ctx = (): Context => ({ db, userId: admin, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin, roles: ['READER'] });
 const mcp = () => createTestableMcpServer({ userId: admin, roles: ['READER'], clientId: `user:${admin}` } as never);
 
 async function node(key: string, loc: string, extra: Record<string, unknown> = {}) {

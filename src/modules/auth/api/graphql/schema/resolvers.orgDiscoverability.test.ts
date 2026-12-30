@@ -17,7 +17,7 @@ const Q = resolvers.Query as any;
 const PubOrg = (resolvers as any).PublicOrganization;
 
 let stranger: { id: string }; // member of NO org
-const ctx = (): Context => ({ db, userId: stranger.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: stranger.id, roles: [] });
 
 async function mkOrg(opts: { name?: string; listed?: boolean } = {}) {
   const slug = `disco-${generateId()}`;

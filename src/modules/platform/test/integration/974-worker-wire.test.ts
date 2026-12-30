@@ -109,7 +109,7 @@ beforeAll(async () => {
   });
   jwt = await signJwt({ sub: admin.id, roles: ['READER'] });
 
-  const ctx: Context = { db, userId: admin.id, roles: ['READER'] };
+  const ctx: Context = { workerCredential: null, db, userId: admin.id, roles: ['READER'] };
   // Team Agent: carries the cast-list register only. A one-name register so
   // exhaustion is reachable in one extra cast.
   const team = await M.createAgent({}, { orgRef: org.id, name: 'Wire Team Agent' }, ctx);

@@ -17,7 +17,7 @@ const AT = new Date('2026-02-01T00:00:00.000Z');
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
 async function ask(query: string, variables: Record<string, unknown>) {
-  const response = await server.executeOperation({ query, variables }, { contextValue: { db, userId: 'u6666-a', roles: [] } });
+  const response = await server.executeOperation({ query, variables }, { contextValue: { workerCredential: null, db, userId: 'u6666-a', roles: [] } });
   if (response.body.kind !== 'single') throw new Error('incremental response');
   expect(response.body.singleResult.errors).toBeUndefined();
   return response.body.singleResult.data as Record<string, any>;

@@ -36,8 +36,8 @@ export { SageMakerEmbeddingClient } from './client-sagemaker.js';
 export const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text';
 export const DEFAULT_EMBEDDING_DIM = 768;
 export const DEFAULT_EMBEDDING_PROVIDER = 'local';
-// #882 — the served endpoint's batch ceiling. The production TEI container
-// runs max_client_batch_size=32; a request carrying more inputs 413s
+// #882 — the served endpoint's batch ceiling. A TEI container runs
+// max_client_batch_size=32 by default; a request carrying more inputs 413s
 // deterministically, so the factory wraps every client in withMaxBatch.
 // Override via EMBEDDING_MAX_BATCH when the served endpoint differs.
 export const DEFAULT_EMBEDDING_MAX_BATCH = 32;
@@ -113,7 +113,7 @@ export function getEmbeddingClient(): EmbeddingClient {
       throw new Error(
         'EMBEDDING_SAGEMAKER_ENDPOINT_NAME is not set — required when ' +
           'EMBEDDING_BACKEND=sagemaker. Set it to the SageMaker endpoint ' +
-          'name (e.g. "hadron-embed-nomic-v1") that hosts nomic via the ' +
+          'name (e.g. "my-embedding-endpoint") that hosts nomic via the ' +
           'HuggingFace TEI container.',
       );
     }
@@ -199,7 +199,7 @@ export function getEmbeddingClient(): EmbeddingClient {
 /**
  * Read EMBEDDING_MAX_BATCH (#882) — the largest number of inputs any single
  * upstream embed request may carry, a property of the SERVED endpoint (TEI's
- * max_client_batch_size; 32 on the production SageMaker endpoint). The
+ * max_client_batch_size; 32 on a SageMaker endpoint running TEI). The
  * factory wraps every client in {@link withMaxBatch} with this value, so an
  * over-long node sub-batches instead of 413ing forever.
  */

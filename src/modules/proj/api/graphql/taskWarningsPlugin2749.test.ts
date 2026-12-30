@@ -25,11 +25,13 @@ import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { encryptNodeFields, decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { finishableParents, finishField } from '../../../../shared/test/finishWarningCarrier.js';
+import { remedyOf } from '../../../core/lib/nodeAdviceRemedy.js';
 
 const M = resolvers.Mutation as any;
 const WARNING = {
   code: 'include.pin.unkept',
   text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.',
+  remedy: remedyOf('include.pin.unkept'),
 };
 
 let userId: string;
@@ -38,7 +40,7 @@ let memoryId: string;
 let memoryUrn: string;
 let encryptedId: string;
 let appId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const pin = (loc = 'target') => `{{> ${loc} rev=1}}`;
 const urnPin = () => `{{> hrn:node:${memoryUrn}:target rev=1}}`;
 
@@ -172,7 +174,7 @@ describe('encrypted merge and restore, and a section save', () => {
     db.node.create({ data: { id: generateId(), memoryId: encryptedId, loc, name: loc, content: encrypted(content) } });
 
   it('mergeNodes into an encrypted target advises on the merged plaintext and saves it encrypted', async () => {
-    sessionKeyCache.set('s2749', encryptedId, generateDataKey());
+    sessionKeyCache.set('s2749', encryptedId, generateDataKey(), { memoryClass: 'private' });
     const source = await sealedNode('src', urnPin());
     const target = await sealedNode('tgt', 'base text');
     const r = await run(
@@ -189,7 +191,7 @@ describe('encrypted merge and restore, and a section save', () => {
   });
 
   it('a merge that adds no pin to the encrypted target advises nothing', async () => {
-    sessionKeyCache.set('s2749', encryptedId, generateDataKey());
+    sessionKeyCache.set('s2749', encryptedId, generateDataKey(), { memoryClass: 'private' });
     const source = await sealedNode('src', 'more plain text');
     const target = await sealedNode('tgt', 'base text');
     const r = await run('mutation($i:MergeNodesInput!){mergeNodes(input:$i){id}}', { i: { source: source.id, target: target.id, include: ['CONTENT'] } });
@@ -198,7 +200,7 @@ describe('encrypted merge and restore, and a section save', () => {
   });
 
   it('restoreNodeRevision of an encrypted pinned revision advises; restoring an unpinned revision does not', async () => {
-    sessionKeyCache.set('s2749', encryptedId, generateDataKey());
+    sessionKeyCache.set('s2749', encryptedId, generateDataKey(), { memoryClass: 'private' });
     const node = await sealedNode('doc', 'v1 plain');
     const update = (content: string) => M.updateNode(null, { input: { ref: node.id, content } }, ctx());
     await update(urnPin()); // revision 2 carries the pin once the next write snapshots it
@@ -226,7 +228,7 @@ describe('encrypted merge and restore, and a section save', () => {
   });
 
   it('a section save that introduces a pin advises through the MCP carrier; re-saving the same pin does not', async () => {
-    const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+    const client = createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
     const urn = `hrn:node:${memoryUrn}:section`;
     expect(await client.callToolText('amalit_create_parent_node', { urn, name: 'Section', description: 'no pins' })).not.toContain('include.pin.unkept');
     const saved = await client.callToolText('amalit_create_parent_node', { urn, name: 'Section', description: pin() });

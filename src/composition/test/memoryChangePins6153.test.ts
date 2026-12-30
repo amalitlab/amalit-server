@@ -187,7 +187,7 @@ async function privateMemory(opts: { blocked?: boolean } = {}): Promise<void> {
   }
 }
 
-const ownerCtx = (client: PrismaClient = db): Context => ({ db: client, userId: IDS.OWNER, roles: [], portalHumanUserId: IDS.OWNER } as Context);
+const ownerCtx = (client: PrismaClient = db): Context => ({ workerCredential: null, db: client, userId: IDS.OWNER, roles: [], portalHumanUserId: IDS.OWNER } as Context);
 const encrypt = (client: PrismaClient = db) => encryptWithSecret(null, { memoryRef: IDS.MEMORY, dataKey: DATA_KEY }, ownerCtx(client));
 
 /** An App's anonymous memory, with a chat root and its stored answers, a plain node, a tombstoned root, and optionally a root whose state cannot be converted. The App's user exists already, so no random handle is minted. */
@@ -208,7 +208,7 @@ async function anonymousMemory(opts: { blocked?: boolean } = {}): Promise<void> 
   }
 }
 
-const appCtx = (client: PrismaClient = db): Context => ({ db: client, appId: IDS.APP, roles: [] } as Context);
+const appCtx = (client: PrismaClient = db): Context => ({ workerCredential: null, db: client, appId: IDS.APP, roles: [] } as Context);
 const promote = (client: PrismaClient = db) =>
   withTestOperationKey(DATA_KEY, IDS.APP, () => M.linkMemoryToUser(null, { memoryRef: IDS.MEMORY, externalUserId: 'pins-6153' }, appCtx(client)));
 

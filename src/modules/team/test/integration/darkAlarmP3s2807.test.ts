@@ -80,7 +80,7 @@ const bind = (name: string, _liveUntil: Date) => {
   return db.session.create({ data: { id: generateId(), appId: app.id, userId: user.id, workerId: w[name].id, agentId: agent.id, type: 'DEVELOPER', startedAt, updatedAt: startedAt } });
 };
 const exemptEndedAt = async (name: string) => (await db.workerWakeSettings.findUniqueOrThrow({ where: { workerId: w[name].id } })).exemptEndedAt?.getTime();
-const holderCtx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const holderCtx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 const M = resolvers.Mutation as any;
 const atClock = async <T>(at: Date, fn: () => Promise<T>): Promise<T> => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -152,7 +152,16 @@ describe('#2807 item 2: a cross-App reports_to row never reaches the chain or th
 
 describe('#2807 item 4: the migration and prisma/dark-alarm-invariants.sql stay byte-identical', () => {
   it('the invariants file is exactly the migration after its two column statements', () => {
-    const invariants = readFileSync(new URL('../../../../../prisma/dark-alarm-invariants.sql', import.meta.url), 'utf8');
+    const current = readFileSync(new URL('../../../../../prisma/dark-alarm-invariants.sql', import.meta.url), 'utf8');
+    // #9208: the episode reason CHECK widened (terminal-locked), carried by 20261228140000; the #2755 migration is compared
+    // with the file as it was before.
+    const locked = readFileSync(new URL('../../../../../prisma/migrations/20261228140000_worker_terminal_locked/migration.sql', import.meta.url), 'utf8');
+    const check = current.slice(current.indexOf('ALTER TABLE dark_worker_episodes DROP CONSTRAINT'), current.indexOf('CREATE UNIQUE INDEX'));
+    expect(check).toContain("'terminal-locked'");
+    expect(locked).toContain(check);
+    const invariants = current
+      .replace('across its reasons; a reason is one of three (#9208 added terminal-locked).', 'across both reasons; a reason is one of two.')
+      .replace(", 'terminal-locked') AND", ') AND');
     const migration = readFileSync(new URL('../../../../../prisma/migrations/20261029120000_dark_alarm_window/migration.sql', import.meta.url), 'utf8');
     expect(migration.endsWith(invariants)).toBe(true);
     // What the migration adds beyond the file is only the two Prisma-modelled column adds.

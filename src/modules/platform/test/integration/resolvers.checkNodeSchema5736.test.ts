@@ -174,7 +174,7 @@ describe('#5736 5. the read gate is reused', () => {
   });
 
   it('a branch-only grantee (a pure App key reading one branch) is refused as validateMemory refuses them the memory', async () => {
-    const { insertGrantUnguarded, DB_NOW, raw } = await import('../../lib/grants/grantFixtures3668.js');
+    const { insertGrantUnguarded, DB_NOW, raw } = await import('../grantFixtures3668.js');
     const { upsertPlatformActions } = await import('../../lib/grants/actions.js');
     await upsertPlatformActions(db);
     const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'o3', urn: `o3-${generateId().slice(-8)}` } });

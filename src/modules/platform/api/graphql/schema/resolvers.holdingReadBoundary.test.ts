@@ -9,7 +9,7 @@ import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
-const user = (id: string): Context => ({ db, userId: id, roles: [], clientId: `github:${id}` });
+const user = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: [], clientId: `github:${id}` });
 let a: { id: string }, b: { id: string }, org: { id: string };
 let app: { id: string }, agent: { id: string };
 
@@ -97,7 +97,7 @@ describe('creator holdings preserve the current read boundary', () => {
     const installed = await db.agent.create({ data: { name: 'Session agent', urn: 'holding-boundary:session-agent', organizationId: org.id } });
     const { app: sessionApp, appKey } = await createDbAppWithKey(db, 'session-app', org.id);
     await createDbAppAgent(db, sessionApp.id, installed.id);
-    const key: Context = { db, appId: sessionApp.id, appKeyId: appKey.id, roles: [] };
+    const key: Context = { workerCredential: null, db, appId: sessionApp.id, appKeyId: appKey.id, roles: [] };
     const session = await resolvers.Mutation.startAgentSession(null, { agentRef: installed.id }, key);
     const bound = (): Context => ({ ...key, sessionId: session.id });
     const memory = await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! } });
@@ -115,7 +115,7 @@ describe('creator holdings preserve the current read boundary', () => {
   it('admits a personal App key for its owner while denying runs and a platform administrator another owner’s strict row', async () => {
     const { memory, node } = await transferred('personal');
     const keyRow = await db.appKey.create({ data: { appId: app.id, keyHash: 'a'.repeat(64), keyPreview: 'test' } });
-    const key: Context = { db, appId: app.id, appKeyId: keyRow.id, roles: [] };
+    const key: Context = { workerCredential: null, db, appId: app.id, appKeyId: keyRow.id, roles: [] };
     const run = (userId: string | null): Context => ({ db, ...runAuthContext({ id: generateId(), appId: app.id, userId, organizationId: org.id }) });
     const administrator = await db.user.create({ data: { githubId: 508303, githubUsername: 'holding-admin', handle: 'holding-admin', roles: ['ADMIN'] } });
     expect(await point(node.id, key)).toMatchObject({ id: node.id });

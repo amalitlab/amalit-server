@@ -34,7 +34,7 @@ const WRITERS: Record<string, Entry> = {
   [`${ORG}#acceptInvitation`]: { exempt: 'carries a gated invitation\'s role; older OWNER invitations grandfathered per QQV = A', writes: 2 },
   [`${ORG}#createOrganization`]: { exempt: 'not a grant to another person: the creator owns their own new organization', writes: 1 },
   // QQW = A (hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QQW).
-  'src/modules/auth/controller/operations/mergeUsers.ts#runMergeTxn': { exempt: 'out of scope per QQW = A: OWNER carried between one person\'s two accounts (platform admin plus both accounts\' fresh-login consent); its user_invitations write only retargets sender and new user', writes: 3 },
+  'src/modules/auth/controller/operations/mergeUsers.ts#runMergeTxn': { exempt: 'out of scope per QQW = A: OWNER carried between one person\'s two accounts (the merge\'s starter plus both accounts\' fresh-login consent, #8145); its user_invitations write only retargets sender and new user', writes: 3 },
   [`${ORG}#inviteUser`]: { exempt: `${CANNOT}an invitation to no organization, as READER`, writes: 1 },
   [`${ORG}#removeOrgMember`]: { exempt: `${CANNOT}sets deletedAt only`, writes: 1 },
   'src/modules/auth/controller/operations/deleteUser.ts#runDeletionTxn': { exempt: `${CANNOT}soft-deletes the deleted person's memberships`, writes: 1 },
@@ -43,8 +43,6 @@ const WRITERS: Record<string, Entry> = {
   'src/modules/platform/controller/operations/ensureAppMember.ts#requireOwnerIsOrgMember': { exempt: `${CANNOT}SET id = id, a row lock`, writes: 1 },
   'scripts/e2e/seed.ts#seed': { exempt: 'not a runtime path: the disposable E2E stack\'s seed', writes: 1 },
   'prisma/seed.ts#main': { exempt: 'not a runtime path: the dev database seed', writes: 1 },
-  'src/modules/platform/lib/grants/branchReadFixtures5982.ts#alicesMemory': { exempt: 'not a runtime path: a test fixture', writes: 1 },
-  'src/modules/platform/lib/grants/triggerGrantFixtures3483.ts#seedTriggerWorld': { exempt: 'not a runtime path: a test fixture', writes: 1 },
 };
 
 const REPO_ROOT = process.cwd();

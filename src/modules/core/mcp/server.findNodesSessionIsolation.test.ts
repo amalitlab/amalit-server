@@ -36,7 +36,7 @@ let fx: Fixture;
 
 function appSessionAuth(): AuthContext {
   // App-Key + active session — no userId, no roles.
-  return { appId: fx.appId, sessionId: fx.sessionId, organizationId: undefined };
+  return { workerCredential: null, appId: fx.appId, sessionId: fx.sessionId, organizationId: undefined };
 }
 
 beforeEach(async () => {

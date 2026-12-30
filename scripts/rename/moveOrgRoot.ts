@@ -60,6 +60,8 @@ const URN_COLUMNS: ReadonlyArray<{ table: string; column: string; identity: bool
   { table: 'agent_schedules', column: 'entry_node_urn', identity: false },
   { table: 'agent_webhooks', column: 'entry_node_urn', identity: false },
   { table: 'webfetch_poll_bindings', column: 'entry_node_urn', identity: false },
+  // A detached trigger's record (hadron-internal#267, on main since 2026-12-28): a re-attach reads its entry node URN back.
+  { table: 'trigger_detachments', column: 'entry_node_urn', identity: false },
   { table: 'app_runs', column: 'entry_node_urn', identity: false },
   { table: 'app_runs', column: 'cur_node_urn', identity: false },
   { table: 'agents', column: 'boot_prompt_urn', identity: false },

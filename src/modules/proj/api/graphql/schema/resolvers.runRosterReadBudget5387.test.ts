@@ -45,7 +45,7 @@ const REFUSED_BY = BUDGET_MS * 1.5; // 7.5 s
 const HOLDER_TX_TIMEOUT_MS = BUDGET_MS * 4;
 
 let orgId: string, appId: string, manager: string, triggerId: string;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

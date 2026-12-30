@@ -16,7 +16,7 @@ let adminId: string;
 let agentId: string;
 let otherAgentId: string;
 let orgId: string;
-const context = (userId: string, roles: NonNullable<Context['roles']> = ['READER']): Context => ({ db, userId, roles });
+const context = (userId: string, roles: NonNullable<Context['roles']> = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 
 beforeEach(async () => {
   vi.restoreAllMocks();

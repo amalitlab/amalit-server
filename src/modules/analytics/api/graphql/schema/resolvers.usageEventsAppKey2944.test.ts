@@ -135,10 +135,10 @@ describe('#2944 item 1: an App-key request records its key; nothing else does', 
   });
 
   it('only a pure App-key principal is attributed: a key id beside a user or under impersonation records none', () => {
-    expect(usageAppKeyOf({ appId: 'a', appKeyId: 'k' })).toBe('k');
-    expect(usageAppKeyOf({ appId: 'a', appKeyId: 'k', userId: 'u' })).toBeNull();
-    expect(usageAppKeyOf({ appId: 'a', appKeyId: 'k', impersonation: { orgId: 'o' } })).toBeNull();
-    expect(usageAppKeyOf({ appId: 'a', userId: 'u' })).toBeNull();
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', appKeyId: 'k' })).toBe('k');
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', appKeyId: 'k', userId: 'u' })).toBeNull();
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', appKeyId: 'k', impersonation: { orgId: 'o' } })).toBeNull();
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', userId: 'u' })).toBeNull();
   });
 
   it('a keyless event in the same App and memory is never returned by a key filter', async () => {
@@ -241,12 +241,20 @@ describe('#2944 blind P3 (#3714): nodeId and loc follow the same key rules as me
     const missing = generateId();
     const outcome = async (args: Record<string, unknown>, ref: string) => {
       try { return { rows: ids(await list(args, asUser(mgr))) }; }
-      catch (e) { return { error: (e as Error).message.replace(ref, '<ref>') }; }
+      catch (e) {
+        const err = e as { message: string; code?: unknown; extensions?: Record<string, unknown> };
+        return { error: err.message.replaceAll(ref, '<ref>'), code: err.code ?? err.extensions?.code };
+      }
     };
     for (const ref of [nodeB.id, missing]) {
       expect(await outcome({ appKey: keyK, nodeRef: ref }, ref)).toEqual(await outcome({ nodeRef: ref }, ref));
     }
-    expect(await outcome({ appKey: keyK, nodeRef: nodeB.id }, nodeB.id)).toEqual({ rows: [] });
+    // An unreadable node answers as a missing one (cor:api:140:03): an error, never a row.
+    const hiddenAnswer = await outcome({ appKey: keyK, nodeRef: nodeB.id }, nodeB.id);
+    const missingAnswer = await outcome({ appKey: keyK, nodeRef: missing }, missing);
+    expect(missingAnswer).toMatchObject({ code: 'NODE_NOT_FOUND' });
+    expect(hiddenAnswer).toEqual(missingAnswer);
+    expect(hiddenAnswer).toHaveProperty('error');
   });
 
   // #3732 (Garth's optional P3 on #3714): K filtering by ITSELF while naming a resource it cannot read, or one that

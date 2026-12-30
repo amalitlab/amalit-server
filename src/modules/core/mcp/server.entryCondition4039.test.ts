@@ -16,7 +16,7 @@ const CHAT_VAR = { '==': [{ var: 'chat.message_count' }, 0] };
 let owner: string;
 let memory: { id: string; urn: string };
 const urnOf = (loc: string) => emitNodeUrnV2(memory.urn, loc);
-const client = () => createTestableMcpServer({ userId: owner, roles: ['READER'], clientId: `user:${owner}` });
+const client = () => createTestableMcpServer({ workerCredential: null, userId: owner, roles: ['READER'], clientId: `user:${owner}` });
 
 beforeEach(async () => {
   await cleanDb(db);

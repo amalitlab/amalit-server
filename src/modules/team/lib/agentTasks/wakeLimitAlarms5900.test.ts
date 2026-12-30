@@ -41,9 +41,9 @@ let manager: { id: string };
 let holder: { id: string };
 let app: { id: string; organizationId: string | null; ownerUserId: string | null };
 let agent: { id: string };
-let boss: { id: string; name: string };
-let liam: { id: string; name: string };
-let rook: { id: string; name: string };
+let boss: { id: string; name: string | null };
+let liam: { id: string; name: string | null };
+let rook: { id: string; name: string | null };
 let floorMs: number;
 let ceilingMs: number;
 /** A fixed origin comfortably in the future of every fixture row. */

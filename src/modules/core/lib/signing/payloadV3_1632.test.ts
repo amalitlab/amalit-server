@@ -2,7 +2,7 @@
  * #1632 S2b-2 (cor:dmo:130:01, R80, R81 / cor:dmo:130:03 S19) — the v3 signature payload, v3-only verification,
  * and the deploy-time end of requests still open with a v1 pin.
  *
- * The expected bytes come from the DRAFT conformance fixture (draft PR #2104, `signaturePayload.v3.fixture.draft.json`),
+ * The expected bytes come from the conformance fixture (first drafted in PR #2104, `signaturePayload.v3.fixture.json`),
  * generated with Python hashlib. Every expectation below is also recomputed here without the builder under test
  * (a literal string template and Node's SHA-256), so a wrong builder cannot agree with itself.
  */
@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
-import { CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, SIGNATURE_PAYLOAD_V3_AMALIT, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
 import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 import { signatureRecordVerifies } from './recordVerify.js';
@@ -22,7 +22,7 @@ interface V3Case {
   name: string; nodeId: string; approvalHash: string; requestId: string;
   payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string;
 }
-const fixture = JSON.parse(readFileSync(new URL('../../../../../src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', import.meta.url), 'utf8')) as { cases: V3Case[] };
+const fixture = JSON.parse(readFileSync(new URL('../../../../../src/modules/platform/lib/signaturePayload.v3.fixture.json', import.meta.url), 'utf8')) as { cases: V3Case[] };
 
 describe('v3 payload bytes match the draft conformance fixture byte for byte (R80)', () => {
   for (const c of fixture.cases) {
@@ -45,7 +45,7 @@ describe('v3 payload bytes match the draft conformance fixture byte for byte (R8
   });
 
   it('is the current version, and the only one a server builds', () => {
-    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe(SIGNATURE_PAYLOAD_V3);
+    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe(SIGNATURE_PAYLOAD_V3_AMALIT); // #8431: the same v3, signed under the amalit-* prefix
     const ok = { nodeId: 'n', approvalHash: 'a'.repeat(64), requestId: 'AAAAAAAAAAAAAAAAAAAAAA' };
     // R80: v1 is no longer produced anywhere, v2 stays retired.
     expect(() => signaturePayloadBytes('hadron-signature-v1', ok)).toThrow(UnsupportedSignaturePayloadError);
@@ -102,11 +102,11 @@ describe('the verifier accepts v3 only, and new requests pin v3 (R80, R81)', () 
     delete process.env.PASSKEY_RP_ID;
   });
 
-  it('a new request pins hadron-signature-v3', async () => {
+  it('a new request pins amalit-signature-v3 (#8431)', async () => {
     const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, nodeId, {
       memoryId, requester: { userId: signerId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
     }));
-    expect(req.payloadVersion).toBe('hadron-signature-v3');
+    expect(req.payloadVersion).toBe('amalit-signature-v3');
   });
 
   it('re-verification: a v3 record verifies, and a v1 record over its own v1 bytes does NOT (no v1 fallback)', async () => {

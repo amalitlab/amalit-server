@@ -14,7 +14,7 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../src/modu
 import { clearSignatureVerifyCache } from '../../src/modules/auth/lib/signing/verify.js';
 import { computeApprovalHash } from '../../src/modules/core/lib/approvalHash.js';
 import { approvalStateOf, checkNodeIntegrity } from '../../src/modules/core/lib/nodeApproval.js';
-import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../../src/modules/core/lib/signing/payload.js';
+import { signaturePayloadBytes } from '../../src/modules/core/lib/signing/payload.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from '../../src/modules/core/lib/signing/requests.js';
 import { loadSignatureStatuses } from '../../src/modules/core/lib/signing/status.js';
 import { resolveNodeRef } from '../../src/modules/core/lib/entityRef/nodeRef.js';
@@ -45,7 +45,7 @@ async function sign(nodeId: string) {
   const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, nodeId, {
     memoryId, requester: { userId: signerId, appId: null, workerId: null, sessionId: null }, mayWrite: writer,
   }));
-  const payload = signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id });
+  const payload = signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id });
   await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId, signerId, credentialId: key.credentialId, assertion: key.assert({ payload, origin: ORIGIN, rpId: RP }), mayWrite: writer,
   }));
@@ -358,6 +358,18 @@ describe('#8229 move-org-root', { timeout: 60_000 }, () => {
     expect(done).toMatchObject({ edgesWritten: 0, edgesSkipped: 0, nodesSkipped: 0 });
     expect(await db.$queryRaw`SELECT data::text AS t FROM edges WHERE id = ${ids.edge}
       UNION ALL SELECT properties::text || content FROM nodes WHERE id = ${ids.plain}`).toEqual(before);
+  });
+
+  // The main carry for #8274: a detached trigger's record keeps its entry node URN, which a re-attach reads back.
+  it('a detached trigger record\'s entry node URN is rewritten', async () => {
+    const urn = `hrn:node:${OLD}:${ids.slug}:boot:prompt`;
+    await db.$executeRaw`INSERT INTO trigger_detachments (id, kind, trigger_id, organization_id, app_id, memory_id, entry_node_urn, prior_state, transferred_at, detached_at, detached_by)
+      VALUES (${generateId()}, 'schedule', ${generateId()}, ${orgId}, ${generateId()}, ${memoryId}, ${urn}, '{}'::jsonb, now(), now(), ${signerId})`;
+    const plan = await planMove(db);
+    expect(plan.columns.find((c) => c.table === 'trigger_detachments')?.changes).toEqual([{ from: urn, to: `hrn:node:${NEW}:${ids.slug}:boot:prompt`, rows: 1 }]);
+    await run('apply');
+    const [row] = await db.$queryRaw<{ entry_node_urn: string }[]>`SELECT entry_node_urn FROM trigger_detachments`;
+    expect(row!.entry_node_urn).toBe(`hrn:node:${NEW}:${ids.slug}:boot:prompt`);
   });
 
   // #8290 item 13: every other text or JSON column that still holds the former root is listed.

@@ -20,7 +20,7 @@ import {
 let memoryId: string;
 let foreignMemoryId: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
 const snapshot = (nodeId: string, revNo: number, content: string, extra: Record<string, unknown> = {}) =>
@@ -30,7 +30,7 @@ const snapshot = (nodeId: string, revNo: number, content: string, extra: Record<
 async function readUnder(loc: string, limits: Partial<ResolutionLimits> = {}) {
   setResolutionLimits({ limits });
   try {
-    const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+    const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
     const content = (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
     return { content, limit: null as string | null };
   } catch (e) {

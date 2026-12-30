@@ -19,7 +19,7 @@ vi.mock('../lib/events/nodeWritten.js', async (orig) => ({
 
 let userId: string, memoryId: string, memoryUrn: string;
 let source: { id: string; loc: string }, a: { id: string; loc: string }, b: { id: string; loc: string };
-const auth = (): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(auth()).callToolText(tool, args);
 const urnOf = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const markOf = async (id: string): Promise<number | null> =>

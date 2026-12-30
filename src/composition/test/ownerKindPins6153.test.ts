@@ -156,7 +156,7 @@ beforeAll(async () => {
   for (const a of [w.agentA, w.agentPub]) await db.appAgent.create({ data: { appId: w.appAmb.id, agentId: a.id } });
   w.memA = await db.memory.create({ data: { id: generateId(), organizationId: w.orgA.id, urn: `${w.orgA.urn}:okmem`, name: 'okmem', class: 'knowledge', visibility: 'ORGANIZATION' } });
   w.task = await db.node.create({ data: { id: generateId(), memoryId: w.memA.id, loc: 'tasks:author', name: 'Author', isRunnable: true } });
-  w.taskUrn = `hrn:node:${w.memA.urn}:tasks:author`;
+  w.taskUrn = `ama:node:${w.memA.urn}:tasks:author`;
   const scope = async (lbl: string, owner: { organizationId?: string; appId?: string; agentId?: string }) => {
     const row = await db.scope.create({ data: { name: 'shared', ...owner, createdBy: w.adminA } });
     await db.scopeMemory.create({ data: { scopeId: row.id, memoryId: w.memA.id, position: 0 } });
@@ -775,7 +775,7 @@ describe('A1: createScope with an App or an Agent owner', () => {
           "code": "URN_NOT_QUALIFIED",
           "expectedType": "app",
         },
-        "message": "The ref is not a fully qualified app URN. Expected a app URN with at least 2 hierarchy segments (org:app-slug, e.g., "hrn:app:acme.com:dev-app"). The v1 double-colon form is still accepted on input.",
+        "message": "The ref is not a fully qualified app URN. Expected a app URN with at least 2 hierarchy segments (org:app-slug, e.g., "ama:app:acme.com:dev-app"). The v1 double-colon form is still accepted on input.",
       }
     `);
   });

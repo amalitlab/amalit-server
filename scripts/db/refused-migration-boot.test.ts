@@ -8,22 +8,21 @@
  * 2026-11-08 outage, #3236); a mocked `migrate deploy` could not show that.
  */
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
+import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { endsImplicitTransaction } from './migrationTransaction.js';
 import { REFUSAL_SQLSTATE, failedMigrationNames, refusedMigrationNames } from './resolve-refused-migrations.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ENTRYPOINT = join(ROOT, 'scripts/docker-start.sh');
 const PRISMA = join(ROOT, 'node_modules/.bin/prisma');
-const suffix = randomBytes(4).toString('hex');
-const DB = `refuse_boot_${suffix}`;
+// Named under the base test database (#8028: the merge train's role reaches only databases named under it).
+const DB = scratchDbName('refuseboot');
 const dir = mkdtempSync(join(tmpdir(), 'refused-boot-'));
 const prismaDir = join(dir, 'prisma');
 const serverLog = join(dir, 'server-started');

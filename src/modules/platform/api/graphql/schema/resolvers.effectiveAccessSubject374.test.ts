@@ -38,8 +38,8 @@ let member: { id: string };
 let stranger: { id: string };
 let admin: { id: string };
 
-const asStranger = (): Context => ({ db, userId: stranger.id, roles: ['READER'] });
-const asAdmin = (): Context => ({ db, userId: admin.id, roles: ['OWNER'] });
+const asStranger = (): Context => ({ workerCredential: null, db, userId: stranger.id, roles: ['READER'] });
+const asAdmin = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['OWNER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

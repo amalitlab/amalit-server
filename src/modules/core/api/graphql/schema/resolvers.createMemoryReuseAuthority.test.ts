@@ -3,6 +3,9 @@
  * (hadron-server-private#47, the class rule of hadron-internal#78): reusing an org-owned memory's URN takes
  * memory.create in that org, the authority createMemory's org-shared arm already takes. A caller's own
  * personal tombstone stays reusable by them alone (hadron-internal#70).
+ *
+ * hadron-internal#254 (QAEO = A): a caller without memory.create is refused with MEMORY_NAME_UNAVAILABLE, the refusal every
+ * held address gets (hadron-internal#71), no longer FORBIDDEN. The authority itself is unchanged.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -54,12 +57,12 @@ beforeEach(async () => {
   }
 });
 
-describe('createMemory personal/private arm: reusing an org-owned URN takes memory.create (hadron-server-private#47)', () => {
+describe('createMemory personal/private arm: reusing an org-owned URN takes memory.create (hadron-server-private#47; refusal code hadron-internal#254)', () => {
   for (const who of ['reader', 'contributor'] as const) {
     for (const cls of ['personal', 'private'] as const) {
       it(`a ${who} creating a ${cls} memory is refused and the soft-deleted org memory survives`, async () => {
         const id = await tombstone({ class: 'knowledge' });
-        expect((await refusal(create(who, cls))).code).toBe('FORBIDDEN');
+        expect((await refusal(create(who, cls))).code).toBe('MEMORY_NAME_UNAVAILABLE');
         expect(await survives(id)).toEqual({ memory: 1, nodes: 1 });
         expect(await liveAtTarget()).toBe(0);
       });

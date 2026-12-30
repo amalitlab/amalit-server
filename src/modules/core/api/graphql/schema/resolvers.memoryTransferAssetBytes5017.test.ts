@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const KB = 1024;
 const CAP = 1_048_576;
 const limits = (value: unknown) => reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify(value) });
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let owner: { id: string };
 let org: { id: string };

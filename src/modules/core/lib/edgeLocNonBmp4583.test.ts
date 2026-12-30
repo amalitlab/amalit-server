@@ -304,9 +304,18 @@ describe('derivedEdgeLocForUpsert — the lookup seam (#4583)', () => {
     expect(await derivedEdgeLocForUpsert(db, args('a😀b'))).toBe('root:a--b:leaf');
   });
 
-  it('a soft-deleted migrated edge is still found (the (loc, memory) unique is unfiltered, so the upsert must reach it)', async () => {
+  it('a soft-deleted migrated edge is not found: the runtime loc is returned, and the caller moves a deleted occupant aside (#6749)', async () => {
     const { args, edge } = await fixture();
-    await edge('root:a-b:leaf', 'a😀b', undefined, new Date());
+    const deleted = await edge('root:a-b:leaf', 'a😀b', undefined, new Date());
+    expect(await derivedEdgeLocForUpsert(db, args('a😀b'))).toBe('root:a--b:leaf');
+    // The lookup only reads: the deleted migrated row keeps its loc and its deletion (#8994).
+    expect(await db.edge.findUniqueOrThrow({ where: { id: deleted.id } })).toEqual(deleted);
+  });
+
+  it('a soft-deleted edge at the runtime loc does not hide a live one at the migrated loc (#6749)', async () => {
+    const { args, edge } = await fixture();
+    await edge('root:a--b:leaf', 'a😀b', undefined, new Date());
+    await edge('root:a-b:leaf', 'a😀b');
     expect(await derivedEdgeLocForUpsert(db, args('a😀b'))).toBe('root:a-b:leaf');
   });
 });

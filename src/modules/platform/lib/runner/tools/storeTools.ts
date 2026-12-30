@@ -33,9 +33,11 @@ import { assetLimitCaller, checkAssetBytesHeadroom, lockMemoryOwner, requireAsse
 import { GraphQLError } from 'graphql';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { runAuthoring } from '../runAuthoring.js';
+import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { logAssetEvent } from '../../../../core/lib/asset/audit.js';
 import { assertMemoryAcceptsUploads } from '../../../../core/lib/asset/gate.js';
+import { sentenceFilename } from '../../../../core/lib/asset/sentenceFilename.js';
 import { getEffectiveLimits } from '../../../../core/lib/asset/limits.js';
 import { buildStorageKey, extractExtension } from '../../../../core/lib/asset/storageKey.js';
 import { putObject, deleteObject } from '../../../../core/integrations/objectstore/index.js';
@@ -63,6 +65,7 @@ const ALLOWED_TEXT_MIMES = new Set(Object.values(TEXT_MIME_BY_EXTENSION));
 
 function principalAuth(ctx: RunToolContext): AuthContext {
   return {
+    workerCredential: null,
     clientId: ctx.principal.clientId,
     userId: ctx.principal.userId,
     appId: ctx.principal.appId,
@@ -234,11 +237,14 @@ export const amalitStoreFile: RunToolDef = {
           nodeType: 'reference',
           description: nodeDescription,
           content:
-            `Stored file **${filename}** (${mimeType}, ${body.byteLength} bytes).\n\n` +
+            `Stored file **${sentenceFilename(filename)}** (${mimeType}, ${body.byteLength} bytes).\n\n` +
             `Asset URN: \`${assetUrn}\``,
           data: {
             asset: { id: assetId, urn: assetUrn, filename, mimeType, sizeBytes: body.byteLength },
             runId: ctx.run.id,
+            // #9033 (cor:dmo:150:03): a node a run creates is literal, so a filename shaped like an include tag or a data
+            // variable is only text.
+            [RUN_WRITTEN_DATA_KEY]: ctx.run.id,
           },
           reason: `run tool amalit_store_file (run ${ctx.run.id})`,
         } as never,

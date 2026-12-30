@@ -40,7 +40,7 @@ const hasParam = (server: ReturnType<typeof createTestableMcpServer>, tool: stri
 };
 
 describe('#1701 caller-session gate: manifest coverage', () => {
-  const server = createTestableMcpServer({ userId: 'gate-coverage', roles: [] });
+  const server = createTestableMcpServer({ workerCredential: null, userId: 'gate-coverage', roles: [] });
 
   it('every tool that can write offers a way to name the caller\'s session', () => {
     const missing = server

@@ -256,7 +256,7 @@ describe('#4039 refusals judged before any write', () => {
     const key = generateDataKey();
     // The cache is keyed by MEMORY id: the first argument only names which session holds the key (its lifetime), so a start by any
     // user reads it by memory (sessionKeyCache.getByMemoryId). That is the contract this pin relies on, not a cross-session leak.
-    sessionKeyCache.set(generateId(), memory.id, key);
+    sessionKeyCache.set(generateId(), memory.id, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
     const facts = { users: { [alice.id]: { name: 'Ann-4087-secret' } } };
     const ciphertext = encryptNodeFields({ data: facts }, info).data as never;
@@ -320,9 +320,11 @@ describe('#4039 refusals judged before any write', () => {
 
   it('4e (B2): a live home memory the starter cannot read refuses MEMORY_UNREADABLE; nothing is read or written', async () => {
     await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
+    // A home the pick can reach and its starter cannot read: a session row (class app, no owner) that the starter created.
+    // A personal row owned by someone else is not picked at all (resolvers.chatHomeOwner.test.ts).
     const memory = await db.memory.create({ data: {
-      id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'alice home', class: 'personal',
-      userId: bob.id, userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
+      id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'alice home', class: 'app',
+      userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
     } });
     const before = await footprint();
     const err = await M.startChat({}, { agentRef: agentId, appRef: appId }, ctxFor(alice.id)).then(() => null, (e: any) => e);
@@ -357,5 +359,16 @@ describe('#4039 Q19: the fallback re-route walks the same order', () => {
     };
     expect(await reroute('I need a mentor')).toBe('alpha');
     expect(await reroute('tell me something about everything')).toBe('alpha');
+  });
+  it('an unsplit legacy home is refused with the split-required code and leaves nothing behind (internal#5)', async () => {
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
+    await db.memory.create({ data: {
+      id: generateId(), organizationId: org.id, urn: `org-4039:legacy-${generateId()}`, name: 'legacy home', class: 'personal',
+      userId: alice.id, userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
+    } });
+    const before = await footprint();
+    const err = await M.startChat({}, { agentRef: agentId, appRef: appId }, ctxFor(alice.id)).then(() => null, (e: any) => e);
+    expect(err?.extensions).toMatchObject({ code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' });
+    expect(await footprint()).toEqual(before);
   });
 });

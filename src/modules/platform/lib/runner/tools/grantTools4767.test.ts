@@ -20,7 +20,7 @@ import { runContext } from '../../../jobs/appRunDeps.js';
 import { upsertPlatformActions } from '../../grants/actions.js';
 import { isGrantLive } from '../../grants/live.js';
 import { admitAndExecuteTool, ToolDeniedError } from '../toolAdmission.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { amalitCreateGrant, amalitListGrants, amalitWithdrawGrant, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
@@ -57,7 +57,7 @@ async function answered(p: Promise<unknown>): Promise<string> {
   throw new Error('expected a refusal');
 }
 const newAgent = (name: string) => db.agent.create({ data: { organizationId: w.orgId, name, urn: `${w.orgUrn}:${name}-${generateId().slice(0, 6)}` } });
-const live = (row: any) => isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at, appDeletedAt: null, actionMaxUses: null, actionLifetimeSeconds: null } as never, new Date());
+const live = (row: any) => isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at, secretDeletedAt: row.secret_deleted_at, appDeletedAt: null, actionMaxUses: null, actionLifetimeSeconds: null } as never, new Date());
 
 describe('amalit_withdraw_grant (#4767)', () => {
   it('R1: a LATER run of the same agent withdraws a pending run-made grant: stamped, not live, no person on the row, one WITHDRAW event naming the withdrawing run', async () => {

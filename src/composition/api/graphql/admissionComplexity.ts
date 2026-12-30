@@ -11,12 +11,12 @@
  *   2. cost   `graphql-query-complexity` 2.0.0 over a document holding ONLY the selected operation and the fragments,
  *             with this module's estimator first and `simpleEstimator` (1 per field) behind it.
  *
- * ## Where the modules' entries come from (#7519)
+ * ## Where the modules' entries come from (#7519, #6899)
  *
- * Each module states its entries in its manifest's `admission` part, and this file reads them from the list of modules
- * (`composition/modules.ts`), so it loads every manifest and, with them, every module's resolvers. That is accepted:
- * the tables are built when this file loads, the server that loads it loads the whole list anyway, and handing it the
- * parts alone would need a second list of modules' `admission` files for the composition to keep in step.
+ * Each module states its entries in its manifest's `admission` part. The server that mounts the plugin builds the tables
+ * from the manifests it has ({@link admissionTables}) and hands them in, so this file loads no manifest: a server of `auth`
+ * and `core` alone (hadron-server#6899, pull request 4) costs every field both servers have exactly as the full server does,
+ * and loads nothing of a module above `core`. The full server's tables are `fullAdmissionTables.ts`.
  *
  * ## The cost model, and what it does not bound
  *
@@ -65,7 +65,6 @@ import type { GraphqlAdmissionConfig } from './admission.js';
 import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { listPageTake } from '../../../shared/lib/listPage.js';
 import type { ModuleAdmission } from '../../../shared/lib/moduleManifest.js';
-import { modules } from '../../modules.js';
 
 import { QueryTooComplexError } from './queryTooComplexError.js';
 
@@ -87,11 +86,14 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   // #3210: these resolvers use the same pageArgs/pageTake cap.
   'Query.sessionsPage',
   'Query.nodeRevisionsPage',
+  'Query.nodeEdgeRemovalsPage', // #8609: pageArgs, default 20, cap 200.
   'Query.usageEventsPage',
   // #3232: both gained a cursor argument `after`; it is not a size argument (`PAGE_ARG` above), and the resolvers still size
   // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
   // resolvers.keyListCursor3232.test.ts (a cursor costs what the same page without one does).
   'Query.appKeysPage',
+  // #8375 (#2213 S4): the same pageArgs cap (pinned in resolvers.aiServiceConfigsPage8375.test.ts and admissionComplexity.test.ts).
+  'Query.resolveAiServiceConfigsPage',
   'Query.myUserApiKeysPage',
   'Query.myAgentSubscriptionsPage',
   'Query.agentSubscriptionsPage',
@@ -100,6 +102,10 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.tickersPage',
   // #2213 S3: the same pageArgs cap (pinned in resolvers.hostAndDashboardPages2213.test.ts).
   'Query.hostRegistrationsPage',
+  // #8378 (#2213 S5): the same pageArgs cap on the three provider-tool siblings (pinned in resolvers.pagedSiblings2213S5.test.ts).
+  'Query.exchangeFoldersPage',
+  'Query.calendarsPage',
+  'Query.mcpServerToolsPage',
   // #6367: pageArgs on the host-by-worker view (pinned in resolvers.hostWorkerView6367.test.ts).
   'Query.hostWorkerView',
   'Query.dashboardWidgetsPage',
@@ -108,6 +114,10 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'PublicOrganization.publicAgentsPage',
   // #5061 (#2212 A4b): pageArgs on the AppKey host-use page (pinned in resolvers.hostUsesPage5061.test.ts).
   'AppKey.hostUsesPage',
+  // #9342 (#2213 S6): pageArgs on a node's edge pages and a comment thread's reply page (listed in the inventory pin of admissionComplexity.test.ts).
+  'Node.outgoingEdgesPage',
+  'Node.incomingEdgesPage',
+  'CommentThread.repliesPage',
   // Helper-backed fields use pageArgs too, despite not ending in Page.
   'Query.actionRegisterIndex',
   'Query.compiledPromptProvenance',
@@ -116,6 +126,9 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'AgentTask.clones',
   // #3223 (#2212 A3): pinned in admissionMyChatsPage2212A3.test.ts.
   'Query.myChatsPage',
+  // #8376 (#2212 A4): chatHistoryPage takes pageTake (its limit + 1 read is the probe for hasMore, one row); pinned in
+  // resolvers.chatHistoryPage8376.test.ts and admissionChatHistoryPage8376.test.ts.
+  'Query.chatHistoryPage',
   // #2212 A3 remainder: agentTasksPage sizes only through pageArgs (no externalIds widening). The rows it reads are pinned in
   // resolvers.agentTasksPage2212.test.ts, and the charged cost by its admission drift guard.
   'Query.agentTasksPage',
@@ -126,6 +139,24 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.usageEvents',
   // #6784: pageArgs on the group-memory member list; pinned in resolvers.memoryMembers6784.test.ts (limit 0, offset walk).
   'Query.memoryMembers',
+  // #9341 (#2213 S5): the same pageArgs cap on the remaining top-level list pages (pinned in the S5 pages test files).
+  'Query.agentTeamHostsPage',
+  'Query.dashboardWidgetDataPage',
+  'Query.agentProcessListPage',
+  'Query.agentTaskListPage',
+  'Query.attendeeRegisterPage',
+  'Query.chatAiConfigChoicesPage',
+  'Query.agentTickerSubscriptionsPage',
+  'Query.agentModelGroupsPage',
+  'Query.effectiveModelGroupsPage',
+  'Query.myPasskeysPage',
+  'Query.memoryUsageSummaryPage',
+  'Query.agentTaskTreePage',
+  'Query.secretChangeRequestsPage',
+  'Query.hostSweepRunsPage',
+  'Query.myHostLaunchConsentsPage',
+  'Query.mySecretReadClientsPage',
+  'Query.questionLogsPage',
 ]);
 
 /**
@@ -147,7 +178,7 @@ export const LIST_PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
 export function withModuleEntries(
   table: keyof ModuleAdmission,
   own: Readonly<Record<string, number>>,
-  manifests: ReadonlyArray<{ readonly name: string; readonly admission?: ModuleAdmission }> = modules,
+  manifests: ReadonlyArray<{ readonly name: string; readonly admission?: ModuleAdmission }>,
 ): Readonly<Record<string, number>> {
   const out: Record<string, number> = { ...own };
   for (const m of manifests) {
@@ -158,12 +189,6 @@ export function withModuleEntries(
   }
   return out;
 }
-
-/**
- * Lists with no page argument whose length is bounded by a refusal instead: costed at that bound, not at
- * `GRAPHQL_LIST_FACTOR`. Today only modules state them: #1302, specs' `SpecDocument.entries` (its manifest).
- */
-export const FIXED_LIST_SIZE: Readonly<Record<string, number>> = withModuleEntries('fixedListSize', {});
 
 /**
  * Fields whose resolver does heavy work whatever is selected: a fixed cost added to the children's.
@@ -201,13 +226,39 @@ export const APP_SELF_JOIN_COST = 8;
  */
 export const APP_VIEWER_USER_MEMORY_CLASSES_COST = 22;
 
-// #1302: specs' `Query.specDocument` comes from its manifest (#6896).
-export const FIXED_FIELD_COST: Readonly<Record<string, number>> = withModuleEntries('fixedFieldCost', {
+/** The fixed field costs this file states itself; the modules' manifests add theirs ({@link admissionTables}). */
+const OWN_FIXED_FIELD_COST: Readonly<Record<string, number>> = {
   // #4758: `App.selfJoin` pays the shared read gate and joinApp's own decision (two reads) for each App it reaches, on top of the
   // batched App and membership reads; selected per row on a list, the parent's list factor multiplies this.
   'App.selfJoin': APP_SELF_JOIN_COST,
   'App.viewerAppUserMemoryClasses': APP_VIEWER_USER_MEMORY_CLASSES_COST,
-});
+};
+
+/** The two cost tables a server's modules state, keyed `Type.field`. */
+export interface AdmissionTables {
+  /**
+   * Lists with no page argument whose length is bounded by a refusal instead: costed at that bound, not at
+   * `GRAPHQL_LIST_FACTOR`. Today only modules state them: #1302, specs' `SpecDocument.entries` (its manifest).
+   */
+  readonly fixedListSize: Readonly<Record<string, number>>;
+  /**
+   * Fields whose resolver does heavy work whatever is selected: a fixed cost added to the children's.
+   * #1302: `specDocument` reads and renders the whole document for `{ markdown }` as much as for `entries`; specs'
+   * `Query.specDocument` comes from its manifest (#6896).
+   */
+  readonly fixedFieldCost: Readonly<Record<string, number>>;
+}
+
+/**
+ * #6899: the cost tables of a server made of `manifests` (in module order): this file's own entries and each manifest's.
+ * A `Type.field` stated twice throws (`withModuleEntries`).
+ */
+export function admissionTables(manifests: ReadonlyArray<{ readonly name: string; readonly admission?: ModuleAdmission }>): AdmissionTables {
+  return Object.freeze({
+    fixedListSize: Object.freeze(withModuleEntries('fixedListSize', {}, manifests)),
+    fixedFieldCost: Object.freeze(withModuleEntries('fixedFieldCost', OWN_FIXED_FIELD_COST, manifests)),
+  });
+}
 
 export const DEFAULT_OMITTED_PAGE_SIZE = 100;
 /** Explicit resolver defaults that differ from the common fallback (reviewed against the resolvers). */
@@ -239,11 +290,11 @@ function pageSizeOf(
 }
 
 /** The first estimator: returns undefined for a field it has no opinion on, so `simpleEstimator` scores it as 1. */
-export function amalitListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCost' | 'listFactor'>): ComplexityEstimator {
+export function amalitListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCost' | 'listFactor'>, tables: AdmissionTables): ComplexityEstimator {
   const ceiling = limits.maxCost + 1;
   return ({ type, field, args, childComplexity }) => {
     if (field.name === '__schema' || field.name === '__type' || field.name === '__typename') return 0;
-    const fixed = FIXED_FIELD_COST[`${type.name}.${field.name}`];
+    const fixed = tables.fixedFieldCost[`${type.name}.${field.name}`];
     if (fixed !== undefined) return Math.min(fixed + childComplexity, ceiling);
     const isList = isListType(getNullableType(field.type));
     // #2421, #5284: agentTaskList's limit is conditional on phrase. Its legacy
@@ -251,7 +302,7 @@ export function amalitListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCos
     const unfilteredTaskList = type.name === 'Query' && field.name === 'agentTaskList' && args.phrase == null;
     const declared = unfilteredTaskList ? undefined : field.args.find((a) => PAGE_ARG.test(a.name))?.name;
     if (!isList && declared === undefined) return undefined;
-    const size = FIXED_LIST_SIZE[`${type.name}.${field.name}`] ?? pageSizeOf(`${type.name}.${field.name}`, declared, args) ?? limits.listFactor;
+    const size = tables.fixedListSize[`${type.name}.${field.name}`] ?? pageSizeOf(`${type.name}.${field.name}`, declared, args) ?? limits.listFactor;
     // A list multiplies its children by its size; a wrapper around a list corrects the factor its list child was
     // costed at (the list inside it carries no argument of its own).
     const factor = isList ? size : Math.max(1, size / limits.listFactor);
@@ -324,11 +375,12 @@ const OPERATION_NAME = /^[_A-Za-z][_0-9A-Za-z]{0,99}$/;
 
 export function complexityAdmissionPlugin(
   config: Pick<GraphqlAdmissionConfig, 'maxDepth' | 'maxCost' | 'listFactor' | 'complexityMode'>,
+  tables: AdmissionTables,
   deps: Deps = {},
 ): ApolloServerPlugin<{ userId?: string; appId?: string; apiKeyId?: string }> {
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.now ?? Date.now;
-  const estimators = deps.estimators ?? [amalitListEstimator(config), simpleEstimator({ defaultComplexity: 1 })];
+  const estimators = deps.estimators ?? [amalitListEstimator(config, tables), simpleEstimator({ defaultComplexity: 1 })];
 
   // At most one line per (outcome, query hash) per window, and at most LOG_GLOBAL_BUDGET lines per window overall, so a
   // caller cannot flood the log by repeating a query or by varying it. Suppressed requests only increment bounded

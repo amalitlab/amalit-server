@@ -140,7 +140,7 @@ it('enriches the new warning through the caller Agent without recording a task e
   const w = await f.worker('Alpha');
   const c: Context = f.context(f.member.id);
   await runAsActor({ workerId: w.id, agentId: f.roleA.id }, () => f.ticker('Unknown', {}, c));
-  expect(c.taskWarnings?.[0].warning).toMatchObject({ code: 'ticker.code.unmapped', register: { state: 'mapped', taskLoc: tickTaskLoc2733, taskUrn: 'hrn:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 } });
+  expect(c.taskWarnings?.[0].warning).toMatchObject({ code: 'ticker.code.unmapped', register: { state: 'mapped', taskLoc: tickTaskLoc2733, taskUrn: 'ama:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 } });
   expect(c.taskWarningHistory ?? []).toEqual([]);
 });
 
@@ -156,7 +156,7 @@ it('App-key routers see only readable guidance through the real schema', async (
   await db.tickerSubscription.create({ data: { tickerId: t.id, workerId: teamWorker.id } });
   const key = await db.appKey.create({ data: { appId: f.app.id, label: 'Router', keyHash: 'synthetic2733', keyPreview: 'test' } });
   await db.appKeyScope.create({ data: { id: generateId(), appKeyId: key.id, scope: 'attention:deliver', grantedByUserId: f.admin.id } });
-  const c = { db, roles: [], appId: f.app.id, appKeyId: key.id } as Context;
+  const c = { workerCredential: null, db, roles: [], appId: f.app.id, appKeyId: key.id } as Context;
   const query = 'query($app: String!) { dueWakes(appRef: $app) { wakes { worker { id } tickText reasons { kind action { code state taskLoc taskUrn } ticker { tickCode } } } } }';
   const readable = await wire(query, { app: f.app.id }, c);
   expect(readable.errors).toBeUndefined();

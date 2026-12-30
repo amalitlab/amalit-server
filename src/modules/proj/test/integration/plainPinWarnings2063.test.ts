@@ -14,9 +14,10 @@ import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import * as warnings from '../../../core/lib/includes/plainPinWarnings.js';
+import { remedyOf } from '../../../core/lib/nodeAdviceRemedy.js';
 let userId: string;
 let memoryId: string;
-const ctx = (id = userId): Context => ({ db, userId: id, roles: ['READER'] });
+const ctx = (id = userId): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
 const check = (text: string, c = ctx()) => warnings.plainPinWarnings(c, { memoryId }, text);
 beforeEach(async () => {
   await cleanDb(db);
@@ -28,7 +29,7 @@ beforeEach(async () => {
 });
 it('warns for a readable plain revision with fixed text and no target details', async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Secret title', content: 'Secret text' } });
-  expect(await check('{{> target rev=1}}')).toEqual([{ code: 'include.pin.unkept', text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.' }]);
+  expect(await check('{{> target rev=1}}')).toEqual([{ code: 'include.pin.unkept', text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.', remedy: remedyOf('include.pin.unkept') }]);
 });
 it('omits warnings for missing or unreadable history uniformly', async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Target', content: 'text' } });
@@ -100,7 +101,7 @@ it('MCP create/update/parent and governed doors carry the same warning and suppr
   const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
   const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Target', content: 'text' } });
-  const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+  const client = createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
   expect(await client.callToolText('amalit_create_node', { urn: urn('mcp'), name: 'MCP', content: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
   expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), content: '{{> target rev=1}}' })).not.toContain('include.pin.unkept');
   expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), description: 'metadata' })).not.toContain('include.pin.unkept');
@@ -151,7 +152,7 @@ it('a recorded signature suppresses advice, while a covered non-carrier still wa
     const req = await resolvers.Mutation.requestNodeSignature(null, { nodeRef: n.id }, ctx());
     const key = softPasskey();
     await insertSoftPasskey(db, userId, key, { label: 'Synthetic test key', rpId: 'sign2063.example' });
-    const payload = signaturePayloadBytes('hadron-signature-v3', { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
+    const payload = signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
     await db.$transaction(tx => completeSigningRequestInTransaction(tx, req.id, {
       memoryId, signerId: userId, credentialId: key.credentialId,
       assertion: key.assert({ payload, origin: 'https://sign2063.example', rpId: 'sign2063.example' }),

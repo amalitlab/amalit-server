@@ -1,5 +1,5 @@
 /**
- * MCP-side pins for hadron-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
+ * MCP-side pins for hadron-server#2610 — the `ama:eventcode:<root>:<agent-slug>:<code>`
  * URN on the READ surface (cor:urn:010:01, Proposed). The GraphQL arm and
  * Node.actionUrn are pinned in resolvers.resolveUrnAction2610.test.ts; this file
  * pins their MCP twins so the two surfaces cannot drift apart:
@@ -63,9 +63,9 @@ let teamMemoryId: string;
 let teamMemoryUrn: string;
 let childAgent: { id: string; urn: string };
 
-const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
-const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
+const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
+const actionUrn = (agentUrn: string, code: string) => `ama:eventcode:${agentUrn}:${code}`;
 const getNode = (ref: string, params: Record<string, unknown> = {}) =>
   createTestableMcpServer(auth(admin.id)).callToolText('amalit_get_node', { urn: ref, ...params });
 
@@ -110,7 +110,7 @@ describe('#2610 — amalit_get_node action branch', () => {
   it('serves the register entry under its action address, with both addresses in one projection', async () => {
     const entry = await registerEntry(teamMemoryId, CODE);
     const text = await getNode(actionUrn(teamAgent.urn, CODE));
-    expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:${CODE}`);
+    expect(text).toContain(`ama:node:${teamMemoryUrn}:register:${CODE}`);
     expect(text).toContain(`Event code URN: ${actionUrn(teamAgent.urn, CODE)}`);
     expect(text).toContain(`ID: ${entry.id}`);
     expect(text).toContain('# x');
@@ -199,7 +199,7 @@ describe('#2610 — amalit_get_node action branch', () => {
     // The projection reports where the entry lives NOW — cor:urn:030:01. (The
     // node NAME and Data envelope still carry the old code as content; only
     // the ADDRESS lines speak the current address.)
-    expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:${renamed}`);
+    expect(text).toContain(`ama:node:${teamMemoryUrn}:register:${renamed}`);
     expect(text).toContain(`Event code URN: ${actionUrn(teamAgent.urn, renamed)}`);
     expect(text).not.toMatch(new RegExp(`^hrn:(node|action):.*register:${CODE.replace('.', '\\.')}$`, 'm'));
   });
@@ -227,7 +227,7 @@ describe('#2610 — amalit_get_node action branch', () => {
     // The admin still resolves it — to where the entry lives NOW (the healed
     // memory's address, not the system memory the ref started from).
     const adminText = await getNode(actionUrn(teamAgent.urn, CODE));
-    expect(adminText).toContain(`hrn:node:${movedMem.urn}:register:${CODE}`);
+    expect(adminText).toContain(`ama:node:${movedMem.urn}:register:${CODE}`);
   });
 
   it('still validates contentScope on the action path', async () => {
@@ -295,7 +295,7 @@ describe('#2610 — Action URN projection line', () => {
       // because a row that predates loc validation is exactly one whose
       // address no strict emitter will compose.
       await node(teamMemoryId, 'register:bad code!');
-      const text = await getNode(`hrn:node:${teamMemoryUrn}:register:bad code!`);
+      const text = await getNode(`ama:node:${teamMemoryUrn}:register:bad code!`);
       expect(text).not.toMatch(/^Event code URN: /m);
       // One repair prompt for the ACTION line specifically (the read's corrupt
       // loc also trips the pre-existing [safeUrnEmit] fallback warn — not ours).
@@ -343,14 +343,14 @@ describe('#2711 delta review — D-1 impersonation, D-2 pins', () => {
     const byAction = await createTestableMcpServer(impersonated)
       .callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(byAction).toBe('Node not found.');
-    // The same impersonated caller still reads the entry by NODE address —
-    // the memory gate's org fold is the pre-existing, separately-routed
-    // surface (Rico D-1: "exposes nothing new"). This boundary is what makes
-    // D-1 a gate-parity fix rather than a leak fix; pin it so a future
-    // tightening of the memory fold turns this assertion red deliberately.
+    // hadron-internal#249 (cor:acl:100:03): the node address is refused as a node in a memory that does not exist is.
+    // The memory gate's organization fold holds the session to its one shared organization, by either address.
     const byNode = await createTestableMcpServer(impersonated)
       .callToolText('amalit_get_node', { urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`) });
-    expect(byNode).toContain(`hrn:node:${teamMemoryUrn}:register:${CODE}`);
+    const nowhere = await createTestableMcpServer(impersonated)
+      .callToolText('amalit_get_node', { urn: emitNodeUrnV2(`${org.urn}:no-such-memory`, `register:${CODE}`) });
+    expect(byNode).not.toContain(`ama:node:${teamMemoryUrn}:register:${CODE}`);
+    expect(byNode).toBe(nowhere);
   });
 
   it('D-2: a soft-deleted Agent\'s action address refuses (mutant-kill masked — see comments)', async () => {

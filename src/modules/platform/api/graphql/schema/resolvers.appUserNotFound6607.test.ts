@@ -41,8 +41,8 @@ beforeEach(async () => {
   const agent = await db.agent.create({ data: { id: generateId(), name: 'a', urn: `${org.urn}:a`, organizationId: org.id, visibility: 'PUBLIC' } });
   agentId = agent.id;
   await createDbAppAgent(db, app.id, agent.id);
-  key = { db, appId: app.id, appKeyId: appKey.id, roles: [] };
-  otherAppKey = { db, appId: other.id, appKeyId: otherKey.id, roles: [] };
+  key = { workerCredential: null, db, appId: app.id, appKeyId: appKey.id, roles: [] };
+  otherAppKey = { workerCredential: null, db, appId: other.id, appKeyId: otherKey.id, roles: [] };
 });
 
 const counts = async () => ({

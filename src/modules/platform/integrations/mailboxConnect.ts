@@ -30,7 +30,8 @@ import { getCurrentUserRoles } from '../../auth/middleware/auth.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
+import { createToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
+import { dispatchChatToolTeardown, mailboxToolKind, recordMailboxTeardown, reportUnservedProviderTeardown, teardownRefusedCreate } from '../lib/chatToolTeardown.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { faultRequestId, logInternalFault, respondInternalFault } from '../../../shared/lib/internalFault.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
@@ -223,7 +224,7 @@ export async function issueConnectStart(
     accountHint?: unknown;
   },
 ): Promise<ConnectStart> {
-  await requireOrgRole({ db, userId: args.userId, roles: args.roles }, args.orgId, 'ADMIN');
+  await requireOrgRole({ workerCredential: null, db, userId: args.userId, roles: args.roles }, args.orgId, 'ADMIN');
   if (!cfg.isConfigured()) throw new ConnectProviderNotConfiguredError(cfg.routeName);
   // #2948: role first, configuration second, the hint third — a caller who may not connect in
   // this org learns nothing about the hint rules, and a refused hint writes no row of any kind.
@@ -433,7 +434,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     // is NOT that answer (the account's state is unknown): it is a 500 that mints nothing.
     let current: Role[] | null;
     try {
-      current = await getCurrentUserRoles(db, { userId });
+      current = await getCurrentUserRoles(db, { workerCredential: null, userId });
     } catch {
       console.error('mailbox_connect.liveness_read_failed');
       res.status(500).json({ error: 'Could not verify the account' });
@@ -521,7 +522,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     if (!initiator || !org) return null;
     try {
       await requireOrgRole(
-        { db, userId: started.userId, roles: initiator.roles },
+        { workerCredential: null, db, userId: started.userId, roles: initiator.roles },
         started.orgId,
         'ADMIN',
       );
@@ -719,10 +720,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // persisted (the FIT's binding guidance). The membership arm of
       // requireOrgRole is not the liveness check: a deleted initiator may
       // still hold a live membership row.
-      const roles = await getCurrentUserRoles(db, { userId: pending.userId });
+      const roles = await getCurrentUserRoles(db, { workerCredential: null, userId: pending.userId });
       if (roles === null) throw authorizationDenied();
       await requireOrgRole(
         {
+          workerCredential: null,
           db,
           userId: pending.userId,
           roles,
@@ -780,7 +782,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       });
 
       const minted = identity;
-      const { connection, superseded } = await db.$transaction(async (tx) => {
+      const { connection, teardown } = await db.$transaction(async (tx) => {
         // #5580 SEC10 (Rook P2-1 on #5590): the re-check above is a once-only judgement, and the tool exchange
         // between it and this write is an external call — an account deletion can commit while it is in flight,
         // its own connection sweep already run. Re-judge INSIDE the write's transaction, under the same org+user
@@ -794,19 +796,23 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           { kind: 'user', id: pending.userId },
           ...(existing ? [{ kind: 'connection' as const, id: existing.id }] : []),
         ], 'shared');
-        // The shared gates declare `db: PrismaClient`; a Prisma transaction client is the same runtime
-        // object minus the denied admin methods ($disconnect and kin), none of which the gates touch —
-        // so one documented cast here, at the boundary (Gaia P3 on the #5590 delta). The alternative,
-        // narrowing the gates' own signatures to `Pick<Prisma.TransactionClient, …>` workerName-style,
-        // is a production change in the gates' files, outside this delta.
-        const txDb = tx;
-        const freshRoles = await getCurrentUserRoles(txDb, { userId: pending.userId });
+        const freshRoles = await getCurrentUserRoles(tx, { workerCredential: null, userId: pending.userId });
         if (freshRoles === null) throw authorizationDenied();
         await requireOrgRole(
-          { db: txDb, userId: pending.userId, roles: freshRoles },
+          { workerCredential: null, db: tx, userId: pending.userId, roles: freshRoles },
           pending.orgId,
           'ADMIN',
         );
+        // #6917: two FIRST connects of one mailbox at once. With no row yet the FOR UPDATE below locks nothing, so both
+        // would upsert and the second would replace the first's tool connection with nothing left to tear it down.
+        // Serialize them on the row's own key, after the anchors and before the row lock (the order every connect takes):
+        // the second then finds the first's row, and the tool connection it supersedes is recorded below.
+        // The key is the unique key's three parts in its order (organization, provider, mailbox), joined with '/'. `hashtext` is
+        // 32 bits, so two different mailboxes can collide; that only makes them wait for each other, never skip the lock. The wait
+        // is inside this transaction, so it is bounded by CONNECT_TX_TIMEOUT_MS: a connect that waits that long fails like any other
+        // write failure of the callback (the catch below records the tool connection it minted for teardown, no row is written).
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('mailbox-connect'),
+          hashtext(${pending.orgId} || '/' || ${cfg.provider} || '/' || ${minted.mailboxEmail}))`;
         // Lock the connection after the complete ordered anchor set. The query
         // includes tombstones: reconnect can revive a row deleted while it waited.
         await tx.$queryRaw`SELECT id FROM exchange_connections
@@ -818,7 +824,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           } },
           select: { provider: true, toolConnectionId: true },
         });
-        const superseded = locked?.toolConnectionId && locked.toolConnectionId !== minted.id
+        const supersededTool = locked?.toolConnectionId && locked.toolConnectionId !== minted.id
           ? { provider: locked.provider, id: locked.toolConnectionId } : null;
         const row = await tx.exchangeConnection.upsert({
           where: {
@@ -861,12 +867,18 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
             updatedBy: pending.userId,
           },
         });
+        // #6917 (cor:int:030:03 clause 2): the tool connection this upsert replaced is recorded for teardown with the
+        // write that let go of it. Never the one the row now holds: the record refuses an id a live row holds.
+        const torn = supersededTool
+          ? await recordMailboxTeardown(tx, { connectionId: row.id, provider: supersededTool.provider, toolConnectionId: supersededTool.id })
+          : null;
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
-        return { connection: row, superseded };
+        return { connection: row, teardown: torn };
       }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
-      if (superseded) void deleteToolConnection(superseded.provider, superseded.id);
+      // The first attempt after the commit; the sweep retries an unconfirmed one.
+      if (teardown) dispatchChatToolTeardown([teardown]);
 
       // Subscribe the inbox to provider change notifications (the event
       // plane). Best-effort: until the tool's public ingress route is
@@ -921,8 +933,13 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // refresh token + auto-renewing subscriptions with no core record. This
       // is also the FIT's "discard the exchanged token" arm for an initiator
       // deleted during the exchange (#5580).
-      if (identity) {
-        void deleteToolConnection(identity.provider, identity.id);
+      // #6917: recorded and retried, not one request. No row was written (or, if one was, a live row holds the id and
+      // nothing is recorded: teardownRefusedCreate judges that atomically with the record).
+      const mintedKind = identity ? mailboxToolKind(identity.provider) : null;
+      if (identity && mintedKind) {
+        await teardownRefusedCreate(db, { kind: mintedKind, provider: identity.provider, toolConnectionId: identity.id });
+      } else if (identity) {
+        reportUnservedProviderTeardown(identity.provider, identity.id);
       }
       if (pending.origin === 'graphql') {
         // The existing generic authority failure code, not a new one.

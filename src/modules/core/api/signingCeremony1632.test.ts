@@ -833,9 +833,9 @@ describe('passkey-proven read access and the named-signer match come BEFORE any 
   it('the signing challenge is SHA-256 of the v3 payload bytes, bound to this request', async () => {
     const req = await openRequest();
     const p = await prove(req.id, signer);
-    const bytes = Buffer.from(`hadron-signature-v3\nnode ${nodeId}\napproval-hash ${req.approvalHash}\nrequest ${req.id}\n`, 'utf8');
+    const bytes = Buffer.from(`${req.payloadVersion}\nnode ${nodeId}\napproval-hash ${req.approvalHash}\nrequest ${req.id}\n`, 'utf8');
     expect(p.json.signing.challenge).toBe(sha256(bytes).toString('base64url'));
-    expect(p.json.signing.challenge).toBe(signatureChallenge(signaturePayloadBytes('hadron-signature-v3', { nodeId, approvalHash: req.approvalHash, requestId: req.id })).toString('base64url'));
+    expect(p.json.signing.challenge).toBe(signatureChallenge(signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id })).toString('base64url'));
     expect(p.json.signing.rpId).toBe(RP);
     expect(p.json.signing.allowCredentials).toEqual([signer.key.credentialId.toString('base64url')]);
   });
@@ -847,7 +847,7 @@ describe('passkey-proven read access and the named-signer match come BEFORE any 
     expect(p.json.view.node.title).toBe(TITLE);
     expect(p.json.canSign).toBe(false);
     expect(p.json.signing).toBeNull();
-    const r = await post(req.id, 'complete', { ...signingBody({ ...p, json: { signing: { ceremonyId: p.ceremonyId, challenge: signatureChallenge(signaturePayloadBytes('hadron-signature-v3', { nodeId, approvalHash: req.approvalHash, requestId: req.id })).toString('base64url') } } }, reader.key) }, p.cookie);
+    const r = await post(req.id, 'complete', { ...signingBody({ ...p, json: { signing: { ceremonyId: p.ceremonyId, challenge: signatureChallenge(signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id })).toString('base64url') } } }, reader.key) }, p.cookie);
     expect(r.status).toBe(403);
     expect(await db.nodeSignature.count()).toBe(0);
   });
@@ -1156,7 +1156,7 @@ describe('completing: one transaction, every refusal rolls back all of it', () =
     expect(row.state).toBe('completed');
     const sigs = await db.nodeSignature.findMany();
     expect(sigs).toHaveLength(1);
-    expect(sigs[0]).toEqual(expect.objectContaining({ signerId: signer.id, signingRequestId: req.id, payloadVersion: 'hadron-signature-v3', rpId: RP }));
+    expect(sigs[0]).toEqual(expect.objectContaining({ signerId: signer.id, signingRequestId: req.id, payloadVersion: req.payloadVersion, rpId: RP }));
     expect((await db.passkeyCredential.findFirstOrThrow({ where: { ownerId: signer.id } })).counter).toBe(2n);
     const status = (await loadSignatureStatuses(db, [nodeId])).get(nodeId)!;
     expect(status.state).toBe('CURRENT');
@@ -1186,7 +1186,7 @@ describe('completing: one transaction, every refusal rolls back all of it', () =
     const b = await openRequest();
     const p = await prove(a.id, signer);
     const foreign = signer.key.assert({
-      payload: signaturePayloadBytes('hadron-signature-v3', { nodeId, approvalHash: b.approvalHash, requestId: b.id }),
+      payload: signaturePayloadBytes(b.payloadVersion, { nodeId, approvalHash: b.approvalHash, requestId: b.id }),
       origin: ORIGIN, rpId: RP, counter: 2,
     });
     const r = await post(a.id, 'complete', assertionBody(p.json.signing.ceremonyId, signer.key, foreign), p.cookie);

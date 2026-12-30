@@ -12,7 +12,7 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 const H = 60 * 60 * 1000;
 let user: { id: string };
-const auth = (): AuthContext => ({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
 
 async function session(at: { startedAt: Date; updatedAt?: Date; endedAt?: Date }) {
   const row = await db.session.create({

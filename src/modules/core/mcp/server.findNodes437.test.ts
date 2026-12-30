@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 
 let admin: { id: string };
 let memory: { id: string; urn: string };
-const as = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 const N = 205; // one past the cap
 
 beforeEach(async () => {
@@ -32,7 +32,7 @@ beforeEach(async () => {
   });
 });
 
-const mcp = () => createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
 const urn = () => (memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`);
 // Every default-view hit renders one `- **<urn>** …` header line.
 const hitCount = (out: string) => (out.match(/^- \*\*/gm) ?? []).length;

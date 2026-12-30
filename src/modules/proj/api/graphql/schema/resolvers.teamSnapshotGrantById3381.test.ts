@@ -30,6 +30,8 @@ async function fixture() {
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   const app = await db.app.create({ data: { name: 'Team', urn: 'read3381.test:team', organizationId: org.id } });
   const otherApp = await db.app.create({ data: { name: 'Foreign', urn: 'read3381.test:foreign', ownerUserId: outsider.id } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'CONTRIBUTOR' } });
   await db.appMember.createMany({ data: [{ appId: app.id, userId: owner.id, role: 'owner' }, { appId: app.id, userId: member.id, role: 'member' }] });
   const personalApp = await db.app.create({ data: { name: 'Personal', urn: 'read3381.test:personal', ownerUserId: personalOwner.id } });
   const agent = await db.agent.create({ data: { name: 'Agent', urn: 'read3381.test:agent', organizationId: org.id } });
@@ -47,7 +49,7 @@ async function fixture() {
 }
 let f: Awaited<ReturnType<typeof fixture>>;
 beforeEach(async () => { await cleanDb(db); f = await fixture(); });
-const ctx = (userId = f.admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId = f.admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 async function graphql(id: string, c: Context) {
   const result = await server.executeOperation({ query: QUERY, variables: { id } }, { contextValue: c });
   if (result.body.kind !== 'single') throw Error('incremental');

@@ -25,7 +25,7 @@ let outsiderId: string;
 let otherOrgId: string;
 let foreignAppId: string;
 
-const userCtx = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` });
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 /** The answer is named per caller, so two identical but wrong answers cannot pass. */
 const notFound = { name: 'MemoryNotFoundError', ref: '<ref>' };
@@ -33,8 +33,8 @@ const notFound = { name: 'MemoryNotFoundError', ref: '<ref>' };
 const callers: ReadonlyArray<readonly [string, () => Context, Record<string, unknown>]> = [
   ['a user in no organization', () => userCtx(outsiderId), notFound],
   ["another organization's admin", () => userCtx(otherOrgId), notFound],
-  ["another organization's App key", () => ({ db, appId: foreignAppId, roles: [], clientId: `app:${foreignAppId}` }), notFound],
-  ['a signed-out caller', () => ({ db, roles: [], clientId: 'anonymous' }), { extensions: { code: 'UNAUTHENTICATED' } }],
+  ["another organization's App key", () => ({ workerCredential: null, db, appId: foreignAppId, roles: [], clientId: `app:${foreignAppId}` }), notFound],
+  ['a signed-out caller', () => ({ workerCredential: null, db, roles: [], clientId: 'anonymous' }), { extensions: { code: 'UNAUTHENTICATED' } }],
 ];
 
 const body = { content: '# x', contentType: 'text/markdown', name: 'x' };
@@ -158,7 +158,7 @@ describe.each(['personal', 'private'] as const)('importNode target refusals, an 
   const classCallers: ReadonlyArray<readonly [string, () => Context, Record<string, unknown>]> = [
     ['another member of the same App', () => userCtx(memberId), notFound],
     ['an outsider', () => userCtx(outsiderId), notFound],
-    ['a signed-out caller', () => ({ db, roles: [], clientId: 'anonymous' }), { extensions: { code: 'UNAUTHENTICATED' } }],
+    ['a signed-out caller', () => ({ workerCredential: null, db, roles: [], clientId: 'anonymous' }), { extensions: { code: 'UNAUTHENTICATED' } }],
   ];
 
   const spellings: ReadonlyArray<readonly [string, (handle: string) => [Record<string, string>, string]]> = [

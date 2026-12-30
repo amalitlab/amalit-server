@@ -23,7 +23,7 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 let memoryId: string, adminId: string, orgUrn: string;
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 
 async function mkMemory(name: string, ordered: boolean) {
   const memory = await resolvers.Mutation.createMemory(null, { orgRef: (await db.organization.findFirstOrThrow()).id, name }, ctx());

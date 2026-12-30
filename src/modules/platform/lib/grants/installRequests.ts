@@ -14,9 +14,11 @@
  * ONLY A NEW INSTALLATION WRITES. Each door passes only the agents its act newly installs (judged before its write): an agent that was
  * installed already (by row or by derivation) writes nothing, so an active grant never gets a pending twin from a re-install.
  *
- * DUPLICATES (Q4). On the install path (the one this module writes; Belinda P3-4: the person, worker and run doors don't apply it yet),
- * at most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
+ * DUPLICATES (Q4). On the install path (the one this module writes), at most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
  * as already pending. An active, ended or withdrawn grant is not a duplicate, so a reinstall writes new pending grants and revives none.
+ * `createGrant` (a worker's ask and a manager's), MCP `amalit_create_grant` and the run tool apply the same rule since amalit-server#8430: they
+ * return the existing pending grant instead of reporting it. `issueSecretReadClient` does not: it always writes a grant of its own, because each
+ * such grant has exactly one read client. So this is a rule of these doors, not a table-wide invariant.
  *
  * NO VALID ACTION (Q5). A free-text request (no action), an action no longer registered, values the action does not accept, or a
  * missing reason gets NO grant and is REPORTED in the result; the node stays as it was. A request with blank values is, today, a
@@ -32,6 +34,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { resolveAppInstallation } from '../appInstallations.js';
 import { DESCRIBED_ACT_ACTION } from './actText.js';
+import { registeredDefinition } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
@@ -156,13 +159,17 @@ export async function writeInstallGrantRequests(
     for (const c of chain) {
       for (const n of nodes) if (n.memoryId === c.systemMemoryId && !nearest.has(n.loc)) nearest.set(n.loc, { ...n, requester: c.id });
     }
+    // amalit-server#9392: `registeredDefinition` is one query per call, and this loop asks once per request node, so a name
+    // many requests share is asked once for the install (one transaction: the row cannot change under it).
+    const registered = new Map<string, boolean>();
     for (const n of nearest.values()) {
       const skip = (reason: SkippedReason) => report.skipped.push({ appId: args.appId, requestNodeId: n.id, reason });
       if (encrypted.has(n.memoryId)) { skip('REQUEST_UNREADABLE'); continue; }
       const p = n.properties && typeof n.properties === 'object' && !Array.isArray(n.properties) ? (n.properties as Record<string, unknown>) : {};
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
-      const registered = await tx.$queryRaw<Array<{ name: string }>>`SELECT name FROM actions WHERE name = ${p.action}`;
-      if (registered.length === 0) { skip('ACTION_NOT_REGISTERED'); continue; }
+      // #9262 (cor:acl:140:02): registered as grant creation reads it, the code list's definition while its stored row matches.
+      if (!registered.has(p.action)) registered.set(p.action, (await registeredDefinition(tx, p.action)) !== null);
+      if (!registered.get(p.action)) { skip('ACTION_NOT_REGISTERED'); continue; }
       if (p.action === DESCRIBED_ACT_ACTION) { skip('DESCRIBED_ACT'); continue; }
       const startsAt = asDate(p.startsAt); const expiresAt = asDate(p.expiresAt);
       const maxUses = p.maxUses === undefined || p.maxUses === null ? null : p.maxUses;
@@ -175,7 +182,7 @@ export async function writeInstallGrantRequests(
       const pending = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM grants WHERE app_id = ${args.appId} AND agent_id = ${agentId} AND action = ${p.action}
           AND action_values = ${JSON.stringify(p.values)}::jsonb
-          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
           -- a pending grant past its expiry reads EXPIRED (cor:acl:140:03), so it is not the standing twin
           AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
           ORDER BY id LIMIT 1`;

@@ -19,7 +19,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   const app = await db.app.create({ data: { name: 'S5', urn: `s5-${generateId()}.test:app`, organizationId: org.id } }); appId = app.id;
   const agent = await db.agent.create({ data: { name: 'S5', urn: `s5-${generateId()}.test:agent`, organizationId: org.id } });
-  const ctx: Context = { db, userId: user.id, roles: [] };
+  const ctx: Context = { workerCredential: null, db, userId: user.id, roles: [] };
   const secret = await resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: app.id, name: 'token', kind: 'webfetch-auth',
     metadata: { urlPrefix: 'https://api.example.test/v1' }, value: { type: 'bearer', token: 'synthetic-canary' } }, ctx);
   grantId = generateId(); clientId = generateId();
@@ -32,7 +32,7 @@ beforeEach(async () => {
     await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
   });
   const run = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', status: 'RUNNING', budgetActions: 3, entryNodeUrn: 'hrn:node:example.test:flows:start' } });
-  runCtx = { db, run, principal: { db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}`, roles: [] }, log: () => {} };
+  runCtx = { db, run, principal: { workerCredential: null, db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}`, roles: [] }, log: () => {} };
 });
 const prepare = (ctx = runCtx) => prepareSecretUse(ctx, clientId, 'https://api.example.test/v1/orders', {});
 describe('transactional secret.use (#4000)', () => {
@@ -164,7 +164,7 @@ describe('transactional secret.use (#4000)', () => {
       await tx.$executeRaw`UPDATE grants SET grantee_app_id = NULL, user_id = ${holder.id} WHERE id = ${grantId}`;
       await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
     });
-    await expect(revealForPersonHolder({ db, userId: holder.id, roles: [] }, clientId))
+    await expect(revealForPersonHolder({ workerCredential: null, db, userId: holder.id, roles: [] }, clientId))
       .rejects.toMatchObject({ extensions: { code: 'SECRET_READ_CLIENT_NOT_FOUND' } });
     expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(0);
   });

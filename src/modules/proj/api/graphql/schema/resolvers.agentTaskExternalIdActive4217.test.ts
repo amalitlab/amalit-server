@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let app: any, other: any, owner: any, member: any;
-const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string = owner.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const X = 'https://github.com/amalitlab/hadron-server/issues/4217';
 const Y = 'https://github.com/amalitlab/hadron-server/issues/4218';
 

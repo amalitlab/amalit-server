@@ -14,7 +14,8 @@ import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { amalitListEstimator, FIXED_FIELD_COST, APP_VIEWER_USER_MEMORY_CLASSES_COST } from '../../../../../composition/api/graphql/admissionComplexity.js';
+import { amalitListEstimator, APP_VIEWER_USER_MEMORY_CLASSES_COST } from '../../../../../composition/api/graphql/admissionComplexity.js';
+import { FIXED_FIELD_COST, FULL_ADMISSION_TABLES } from '../../../../../composition/api/graphql/fullAdmissionTables.js';
 
 const server = new ApolloServer({ typeDefs, resolvers });
 const PER_SHAPE = 10;
@@ -175,7 +176,7 @@ describe('#5267 admission sees the field', () => {
   const schema = buildSchema(typeDefs);
   const cost = (selection: string, maxCost = 10_000_000) => getComplexity({
     schema, variables: {}, query: parse(`{ apps(limit: 30) { items { id ${selection} } } }`),
-    estimators: [amalitListEstimator({ maxCost, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })],
+    estimators: [amalitListEstimator({ maxCost, listFactor: 10 }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })],
   });
 
   it('carries an entry for the field, equal to the constant', () => {
@@ -190,12 +191,12 @@ describe('#5267 admission sees the field', () => {
     const { GRAPHQL_ADMISSION_DEFAULTS } = await import('../../../../../composition/api/graphql/admission.js');
     const ceiling = GRAPHQL_ADMISSION_DEFAULTS.maxCost;
     const one = getComplexity({ schema, variables: {}, query: parse('{ app(ref: "x") { id viewerAppUserMemoryClasses } }'),
-      estimators: [amalitListEstimator({ maxCost: ceiling, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+      estimators: [amalitListEstimator({ maxCost: ceiling, listFactor: 10 }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })] });
     // The portal's create form asks for one App (hadron-portal#2634): the weight is all it adds.
     expect(one).toBeLessThan(APP_VIEWER_USER_MEMORY_CLASSES_COST + 20);
     // A full default page of Apps with the field is admitted, with a wide margin.
     const page = getComplexity({ schema, variables: {}, query: parse('{ apps(limit: 100) { items { id viewerAppUserMemoryClasses } } }'),
-      estimators: [amalitListEstimator({ maxCost: ceiling, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+      estimators: [amalitListEstimator({ maxCost: ceiling, listFactor: 10 }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })] });
     expect(page).toBeLessThan(ceiling / 10);
   });
 

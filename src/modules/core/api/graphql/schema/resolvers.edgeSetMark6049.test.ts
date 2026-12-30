@@ -12,7 +12,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { concealedInstallNode } from './installConcealment.js';
 
@@ -22,8 +22,8 @@ const M = resolvers.Mutation as any;
 const R = resolvers as any;
 let userId: string, otherId: string, orgId: string, memoryId: string, otherMemoryId: string, siblingMemoryId: string;
 let source: any, a: any, b: any, foreign: any;
-const ctx = (): Context => ({ db, userId, roles: [] });
-const otherCtx = (): Context => ({ db, userId: otherId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
+const otherCtx = (): Context => ({ workerCredential: null, db, userId: otherId, roles: [] });
 
 /** The marker as a reader of the node sees it, through the node read's own field resolver. */
 async function mark(node: { id: string }, as: () => Context = ctx): Promise<number | null> {
@@ -276,8 +276,10 @@ describe('#6049 concurrency', () => {
     let held!: () => void, release!: () => void;
     const holding = new Promise<void>((r) => { held = r; });
     const released = new Promise<void>((r) => { release = r; });
+    let holderPid!: number;
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${source.id} FOR UPDATE`;
+      holderPid = await backendPid(tx);
       held();
       await released;
     }, { timeout: 30_000 });
@@ -286,7 +288,7 @@ describe('#6049 concurrency', () => {
     // Settled at once, so a failure of the wait below is not masked by a rejection nobody is awaiting yet.
     const settled = Promise.allSettled(saves);
     try {
-      await waitForLockWaiters(db, 2);
+      await waitForLockWaitersBlockedBy(db, holderPid, 2);
     } finally {
       release();
     }
@@ -307,7 +309,7 @@ describe('#6049 concurrency', () => {
     const rowFirst = db.$transaction(async (tx) => {
       await rowLock(tx);
       locked();
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, await backendPid(tx));
       await edge(tx, a.id, 'row-first');
     }, { timeout: 30_000 });
     await holds;
@@ -355,7 +357,7 @@ describe('#6049 a node read never returns a marker newer than the edges it retur
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const result = await server.executeOperation({ query, variables: { ref: source.id } }, { contextValue: { db: racing, userId, roles: [] } as Context });
+    const result = await server.executeOperation({ query, variables: { ref: source.id } }, { contextValue: { workerCredential: null, db: racing, userId, roles: [] } as Context });
     expect(result.body.kind).toBe('single');
     const single = (result.body as { singleResult: { data?: any; errors?: unknown } }).singleResult;
     expect(single.errors).toBeUndefined();

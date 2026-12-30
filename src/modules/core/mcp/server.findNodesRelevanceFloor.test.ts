@@ -26,7 +26,7 @@ let memUrn: string;
 let memId: string;
 
 function adminAuth(): AuthContext {
-  return { userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
+  return { workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
 }
 
 async function seed(loc: string, name: string, content?: string) {

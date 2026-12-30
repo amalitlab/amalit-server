@@ -46,7 +46,7 @@ const HOLDER_TX_TIMEOUT_MS = BUDGET_MS * 4;
 const WINDOW = { since: '2026-10-20T00:00:00Z', until: '2026-10-21T00:00:00Z' };
 
 let orgId: string, appId: string, manager: string, triggerId: string;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

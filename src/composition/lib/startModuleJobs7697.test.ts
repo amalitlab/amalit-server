@@ -39,4 +39,14 @@ describe('#7697: startModuleJobs', () => {
     expect(((cause as Error).cause as Error).message).toBe('bad retention');
     expect(later).not.toHaveBeenCalled();
   });
+
+  it('a job whose disabledReason throws is named too, and the jobs before it stay started (#8249)', async () => {
+    const first = vi.fn();
+    const broken: ModuleJob = { name: 'flaky', disabledReason: () => { throw new Error('bad switch'); }, start: vi.fn() };
+    const error = await startModuleJobs('auth', [job('first', null, first), broken, job('after', null, vi.fn())], () => {}).catch((e: Error) => e) as Error;
+    expect(error.message).toBe('auth job flaky failed to start: bad switch');
+    expect((error.cause as Error).message).toBe('bad switch');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(broken.start).not.toHaveBeenCalled();
+  });
 });

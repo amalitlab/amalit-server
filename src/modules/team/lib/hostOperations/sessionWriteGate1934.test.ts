@@ -53,8 +53,8 @@ async function mkKey(label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
-const keyAuth = (k: { id: string }): AuthContext => ({ appId: app.id, appKeyId: k.id, clientId: `app:${app.id}` });
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyAuth = (k: { id: string }): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: k.id, clientId: `app:${app.id}` });
 
 /** Kit's session, started by the manager through orca1 and bound with the holder's token: a host-launched session. */
 async function launchedSession(): Promise<{ id: string; opId: string }> {

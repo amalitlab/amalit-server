@@ -32,7 +32,7 @@ let admin: { id: string };
 let memory: { id: string };
 let org: { id: string };
 let dbOverride: Context['db'] | null = null;
-const as = (extra: Partial<Context> = {}): Context => ({ db: dbOverride ?? db, userId: admin.id, roles: [], ...extra });
+const as = (extra: Partial<Context> = {}): Context => ({ db: dbOverride ?? db, userId: admin.id, roles: [], workerCredential: null, ...extra });
 
 /** A client that counts the transactions it starts; set `dbOverride` to it just for the synchronous start of a door call. */
 function transactionCounter() {

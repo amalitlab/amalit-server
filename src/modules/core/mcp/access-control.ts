@@ -43,11 +43,14 @@ import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../lib/auth/credentialReach.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
+import { callerSessionAppId } from '../../../shared/lib/callSessionApp.js';
+import { refusedBySessionApp } from '../lib/auth/sessionAppRefusal.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
 import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
+import { memberAppSpaceWhere } from '../lib/auth/memberAppSpaceCandidates.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
-import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
+import { memoizedMemoryAccess, memoizedMemoryRead } from '../lib/auth/memoryAccessMemo.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The normalized callers, one per credential context and binding, so the per-call access memo (keyed by caller) still hits. */
@@ -79,7 +82,7 @@ export function gateCaller(auth: AuthContext): AuthContext {
 
 const NORMALIZED_FIELDS = new Set(['sessionId', 'sessionBindingRefused', 'requestSession']);
 function sameOtherFields(auth: AuthContext, copy: AuthContext): boolean {
-  const a = auth as Record<string, unknown>, c = copy as Record<string, unknown>;
+  const a = auth as unknown as Record<string, unknown>, c = copy as unknown as Record<string, unknown>;
   const keys = new Set([...Object.keys(a), ...Object.keys(c)]);
   for (const key of keys) if (!NORMALIZED_FIELDS.has(key) && a[key] !== c[key]) return false;
   return true;
@@ -167,7 +170,9 @@ export async function getMemoryAccess(
   // in this set; their strict-owner path in canReadMemory / canWriteToMemory
   // is the sole gate and runs before this map is consulted.
   if (auth.userId) {
-    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId)) {
+    // hadron-internal#249 (cor:acl:100:03): a scoped session reads inside its one shared organization, as GraphQL's
+    // access list does: the organization, group and managed-definition arms are held to it; PUBLIC stays public.
+    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId, { restrictToOrgId: auth.impersonation?.orgId })) {
       // Don't downgrade a READ_WRITE already granted via the App path.
       if (!access.has(memoryId)) access.set(memoryId, 'READ_ONLY');
     }
@@ -206,6 +211,13 @@ export async function getMemoryAccess(
 
     // ── #2044: install memories — read for participants, write for managers ──
     for (const id of await memoryAccessRules().installedRow.readable({ db, caller: auth })) access.set(id, 'READ_ONLY');
+  }
+
+  // hadron-internal#23 (cor:acl:100:03): ownership is the person's own, as `isOwnerOrOrgMember` judges it. Several arms
+  // above can carry a row the person owns, so the one test is here, after all of them. One more read, for that view alone.
+  if (auth.impersonation && auth.userId && access.size > 0) {
+    const theirs = await db.memory.findMany({ where: { id: { in: [...access.keys()] }, ownerUserId: auth.userId }, select: { id: true } });
+    for (const { id } of theirs) access.delete(id);
   }
 
   // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
@@ -292,7 +304,18 @@ async function strictOwnerCallAppId(
   ) {
     return memory.appId;
   }
-  return auth.appId;
+  return gateAppId(auth);
+}
+
+/**
+ * amalit-server#9074 (QGV = A; cor:aut:020:02): the App an own personal or private memory's per-App isolation judges this call by.
+ * The selected App, except that a user's call in a session of ANOTHER App is judged as that session's App (the session decides).
+ * Narrowing only: with no App selected it returns nothing (see {@link refusedBySessionApp}, the one refusal), and the field is
+ * set over MCP only, so a GraphQL call reads `auth.appId` as it always has.
+ */
+export function gateAppId(auth: AuthContext): string | undefined {
+  const sessionAppId = callerSessionAppId(auth);
+  return sessionAppId && auth.appId && sessionAppId !== auth.appId ? sessionAppId : auth.appId;
 }
 
 /** No session is bound to the call and no binding was refused: the same reading directMemoryOwner takes. */
@@ -433,7 +456,7 @@ export async function canWriteToMemory(
 
 /** The columns the write gate judges a row by: {@link canWriteToMemory} loads one row, {@link filterWritableMemoryIds} a batch. */
 const MEMORY_WRITE_ROW_SELECT = {
-  id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+  id: true, appMemberHolding: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
   ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
   createdBy: true,
   // #6778: the tombstone, judged before any arm of the gate.
@@ -529,6 +552,8 @@ async function canWriteToMemoryRowAsHolder(
     // #6352: a `writer` MemoryShare grantee acting as themselves (shareAdmits decides who may ask; granteeShareAccess answers).
     if (await shareAdmits(db, auth, { ...memory, id: memoryId }, opts, true)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
+    // #9074: another App's own personal or private memory is not written from a session of this one.
+    if (refusedBySessionApp(auth, memory)) return false;
     // #1719 R5a: private is categorically unavailable to every AppRun,
     // including detached/free-standing holdings. No input or grant overrides it.
     if (memory.class === 'private' && isRunPrincipal(auth)) return false;
@@ -548,6 +573,10 @@ async function canWriteToMemoryRowAsHolder(
     // is evaluated as that App (see strictOwnerCallAppId).
     const callAppId = await strictOwnerCallAppId(db, auth, memory, opts);
     if (callAppId) {
+      if (memory.appMemberHolding) {
+        if (memory.appId !== callAppId) return false;
+        return !!memory.appId && !!memory.userId && memoryAccessRules().memberHolding.licensed({ db, appId: memory.appId, userId: memory.userId });
+      }
       // Per-App isolation: a session through App A cannot write the personal
       // memory at (B.id, user.id) for some other App B of the same Agent.
       // Existing rows that pre-date the migration may have appId = NULL —
@@ -593,7 +622,7 @@ async function canWriteToMemoryRowAsHolder(
   // Worker's working memory also admits its current holder. The shared Worker
   // gate checks the live casting, row shape, and matching App tenant owner.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     const teamSpaceMember = opts.teamSpaceMemberIds
       ? opts.teamSpaceMemberIds.has(memoryId)
@@ -729,7 +758,7 @@ export async function isWriteBeyondRead(
  * and no row can reach {@link canReadMemoryRow} without its tombstone.
  */
 const MEMORY_READ_ROW_SELECT = {
-  id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+  id: true, appMemberHolding: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
   ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
   createdBy: true,
   // #7243: the tombstone, judged before any arm of the gate.
@@ -737,7 +766,7 @@ const MEMORY_READ_ROW_SELECT = {
 } as const satisfies Prisma.MemorySelect;
 type MemoryReadRow = Pick<
   Memory,
-  'id' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
+  'id' | 'appMemberHolding' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
   | 'deletedAt'
 >;
 
@@ -846,6 +875,8 @@ async function canReadMemoryRowAsHolder(
     // #6352: a MemoryShare grantee acting as themselves, at either role (see shareAdmits).
     if (await shareAdmits(db, auth, memory, opts, false)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
+    // #9074: another App's own personal or private memory is not read from a session of this one.
+    if (refusedBySessionApp(auth, memory)) return false;
 
     if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
 
@@ -863,6 +894,10 @@ async function canReadMemoryRowAsHolder(
     // #1503: the same call-App rule as canWriteToMemory, so read and write agree.
     const callAppId = await strictOwnerCallAppId(db, auth, memory, opts);
     if (callAppId) {
+      if (memory.appMemberHolding) {
+        if (memory.appId !== callAppId) return false;
+        return !!memory.appId && !!memory.userId && memoryAccessRules().memberHolding.licensed({ db, appId: memory.appId, userId: memory.userId });
+      }
       // Same legacy guard as canWriteToMemory: when memory.appId is NULL,
       // require the calling App to have the memory's Agent installed via
       // AppAgent.
@@ -897,7 +932,7 @@ async function canReadMemoryRowAsHolder(
   // The only non-owner reach into a user-owned non-strict memory is the
   // current holder of a live Worker's working memory, and the grant arm above.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     if (await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory })) return true;
     return memory.class === 'app' &&
@@ -924,26 +959,27 @@ async function canReadMemoryRowAsHolder(
   // on this memory via *any* of their App memberships?"
   // #6715 (QMT A, QMX A; cor:dmo:050:13): never for an Agent's instructions, a `system` row a live Agent points at (an
   // install memory answered above). A platform ADMIN/OWNER, by that role, does not read them; a manager reads them
-  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts). A `system` row no
-  // live Agent points at is nobody's instructions and keeps the shortcut.
-  let platformAdminOnDefinition = false;
+  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts).
+  // hadron-internal#32 (cor:acl:120:01): a `system` row opens through a live Agent, as the record gate
+  // (`systemMemoryReadGrants`) has it, so the role shortcut is for every other class and the rows below reach the map.
+  let platformAdminOnSystemRow = false;
   if (isPlatformAdmin(auth)) {
-    if (!await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
-    // #6715 fix forward: an Agent's instructions, which the role does not open. The commonest way a platform admin
-    // still reads them is managing the Agent: ask that one question before the whole access map below, which carries
-    // the same answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches
-    // (an App the admin takes part in, for one).
+    if (memory.class !== 'system') return true;
+    // A `system` row, which the role does not open. The commonest way a platform admin still reads one is managing
+    // its Agent (#6715 fix forward): ask that one question before the whole access map below, which carries the same
+    // answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches (an App the
+    // admin takes part in, for one).
     if (opts.managedDefinitionIds?.has(memory.id)) return true;
     if (!opts.access && !opts.managedDefinitionIds &&
       await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId: memory.id })) return true;
-    platformAdminOnDefinition = true;
+    platformAdminOnSystemRow = true;
   }
   // `opts.access` is a REQUEST-SCOPED memo of this same call for this same
   // auth, nothing more — a caller checking many memories at once would
   // otherwise rebuild the whole App fold per memory.
   // #6715 fix forward: for the case #6826 added (a platform admin on an Agent's instructions), one map per MCP tool call
   // (memoryAccessMemo.ts), so a tool that reads several Agents' instructions builds it once.
-  const access = opts.access ?? (platformAdminOnDefinition
+  const access = opts.access ?? (platformAdminOnSystemRow
     ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
     : await getMemoryAccess(db, auth));
   if (access.has(memory.id)) return true;
@@ -966,6 +1002,23 @@ export async function canReadMemory(
   auth: AuthContext,
   memoryId: string,
   opts: { access?: Map<string, string> } & MemoryGateOptions = {},
+): Promise<boolean> {
+  // hadron-internal#82: within one tool call the same question about the same memory is asked once. Only a call whose options are the
+  // two the key carries is memoized (a caller-supplied access map or a write destination changes the answer); anything else asks as before.
+  const { explicitRef, withoutShare, access, destination, ...rest } = opts;
+  if (access === undefined && destination === undefined && Object.keys(rest).length === 0) {
+    // Keyed on the caller the gate judges (`gateCaller`: a pure App key's binding, read for this request), not on the raw connection object.
+    const caller = gateCaller(auth);
+    return memoizedMemoryRead(db, caller, `${memoryId}|${explicitRef ? 1 : 0}|${withoutShare ? 1 : 0}`, () => canReadMemoryAsked(db, caller, memoryId, opts));
+  }
+  return canReadMemoryAsked(db, auth, memoryId, opts);
+}
+
+async function canReadMemoryAsked(
+  db: DbClient,
+  auth: AuthContext,
+  memoryId: string,
+  opts: { access?: Map<string, string> } & MemoryGateOptions,
 ): Promise<boolean> {
   auth = gateCaller(auth);
   const memory = await db.memory.findUnique({
@@ -1051,7 +1104,7 @@ export async function filterReadableMemoryIds(
     ? await memoryAccessRules().ownAppIdMemory.reach({ db, caller: auth, onlyIds: ownCandidates.map((memory) => memory.id) }) : undefined;
   // #6153: the strict owner's hold, loaded once for the batch by the rule `strictOwnerHold` (core/needs.ts).
   const strictOwnerHold = auth.appId && auth.userId
-    ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId, userId: auth.userId, rows: memories })
+    ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: gateAppId(auth) ?? auth.appId, userId: auth.userId, rows: memories })
     : undefined;
   // #6352, #6958: the caller's live shares among the batch's other people's personal memories and the caller's live
   // memberships, read once for the batch (or handed in), so the share arm makes no lookup per row.
@@ -1098,8 +1151,11 @@ export async function getAccessibleMemoryIds(
   // #7552: `isPlatformAdmin` is the one test of the platform role; `amalit_run_task`'s discovery (`listRunnableMemories`) skips
   // its second row gate on the same test, because this branch has already judged every candidate with that gate.
   if (isPlatformAdmin(auth)) {
+    // #8991: plus the team space and install memory of a person's App the caller is a member of, as candidates in the same
+    // query; the row gate below judges them.
+    const memberArm = memberAppSpaceWhere(auth);
     const all = await db.memory.findMany({
-      where: { deletedAt: null, NOT: foreignIdentityScopedMemoryFilter(auth.userId) },
+      where: { deletedAt: null, ...(memberArm ? { OR: [{ NOT: foreignIdentityScopedMemoryFilter(auth.userId) }, memberArm] } : { NOT: foreignIdentityScopedMemoryFilter(auth.userId) }) },
       select: { id: true },
     });
     const workerIds = await memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });

@@ -32,7 +32,7 @@ async function fixture() {
   const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: 'pin.test:runner', name: 'runner' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
-  const ctx = { db, userId: user.id, roles: [] };
+  const ctx = { workerCredential: null, db, userId: user.id, roles: [] };
   const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Mover', cron: '* * * * *', entryNodeUrn: 'hrn:node:pin.test:flow:entry', runAsSelf: true, agentRef: agent.id } }, ctx);
   const run = () => mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, userId: user.id, agentId: agent.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
   const llm = vi.fn(async () => ({ text: 'ok', tokensIn: 1, tokensOut: 1, provider: 'test', model: 'test' }));

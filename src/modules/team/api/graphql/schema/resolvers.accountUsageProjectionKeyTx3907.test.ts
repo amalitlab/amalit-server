@@ -69,8 +69,8 @@ function expectMoveAnswer(r: any): void {
 describe('the App-key arm of accountUsageProjection survives a slow read (#3907)', () => {
   it('answers the key like a participant when a two-selector move outlasts the default 5 s transaction cap', async () => {
     const vars = { account: 'acct-a', whatIf: { moveWorker: { worker: 'Anne', toAccount: 'acct-b' } } };
-    const keyCtx: Context = { db: slowDb, appId, appKeyId: keyId, roles: [] };
-    const memberCtx: Context = { db: slowDb, userId: memberId, roles: ['READER'] };
+    const keyCtx: Context = { workerCredential: null, db: slowDb, appId, appKeyId: keyId, roles: [] };
+    const memberCtx: Context = { workerCredential: null, db: slowDb, userId: memberId, roles: ['READER'] };
     reads = 0;
     const asMember = await Q.accountUsageProjection({}, { ...vars, appRef: appId }, memberCtx);
     // the fixture is real: both selector reads ran (~6 s, past the 5 s default) and the move produced its answer

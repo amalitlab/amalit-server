@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 
 async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
-  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
   await ensureTestAction(action);
   await insertGrantUnguarded({ appId, userId } as never, {
     user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
@@ -112,6 +112,7 @@ describe('#2448: refused principals, both doors, role-holders included', () => {
 describe('#2448: the role arms still succeed', () => {
   it('user-owner, org admin, platform admin (org App) and owner-role member can add and remove', async () => {
     const ownerMember = await mkUser();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: ownerMember.id, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.create({ data: { appId: orgApp.id, userId: ownerMember.id, role: 'owner' } });
     const platformAdmin = await mkUser(['ADMIN']);
     const cases: Array<[string, Context]> = [

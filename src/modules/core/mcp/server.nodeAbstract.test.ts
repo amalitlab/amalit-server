@@ -55,7 +55,7 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 
 beforeEach(async () => {
@@ -71,7 +71,7 @@ beforeEach(async () => {
     data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
   });
 
-  const localGqlCtx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const localGqlCtx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
   const memory = await resolvers.Mutation.createMemory(
     {},
     { orgRef: org.id, name: 'absmem' },

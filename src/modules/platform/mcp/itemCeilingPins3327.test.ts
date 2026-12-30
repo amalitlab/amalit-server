@@ -87,7 +87,7 @@ it('#3327 case 1: an owned legacy holding is in the intermediate ceiling but in 
 
   // Only the App-derived maps: getMemoryAccess adds the owner's own rows through the owner rule, an independent path
   // that is not an item fold and is deliberately not asserted here.
-  const principal = { userId: f.user.id, roles: ['READER' as const] };
+  const principal = { workerCredential: null, userId: f.user.id, roles: ['READER' as const] };
   for (const access of [await getPrincipalAppMemoryAccess(db, principal),
     await getPrincipalAppMemoryAccess(db, { ...principal, appId: app.id })]) {
     expect(access.get(control.id)).toBe('READ_WRITE');
@@ -116,7 +116,7 @@ it('#3327 case 2: refusing an item on a system memory leaves the independently a
   expect(viaApp.get(f.primary.system.id)).toBe('READ_ONLY'); // the Agent's own system memory folds on its own rule
   expect(viaApp.get(f.second.system.id)).not.toBe('READ_WRITE'); // never a write from the refused item
 
-  const principal = { userId: f.user.id, roles: ['READER' as const] };
+  const principal = { workerCredential: null, userId: f.user.id, roles: ['READER' as const] };
   for (const access of [await getPrincipalAppMemoryAccess(db, principal), await getMemoryAccess(db, principal)]) {
     expect(access.has(knowledge.id)).toBe(false);
     expect(access.get(f.primary.system.id)).toBe('READ_ONLY');
@@ -148,7 +148,7 @@ async function publicSubscriber() {
     id: generateId(), memoryId: memory.id, organizationId: f.org.id, role: 'CONTRIBUTOR',
   } });
   const canWrite = async () => {
-    try { await requireMemoryWriteAccess({ db, userId: f.user.id, roles: [] } as Context, memory.id); return true; }
+    try { await requireMemoryWriteAccess({ workerCredential: null, db, userId: f.user.id, roles: [] } as Context, memory.id); return true; }
     catch (error) {
       const e = error as { extensions?: { code?: string } };
       if (e.extensions?.code !== 'FORBIDDEN') throw error;

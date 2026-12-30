@@ -28,7 +28,7 @@ import { hasUsableEditGrant, isGrantableEdit, spendEditGrant } from '../../../li
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 
 const EDIT = 'bootprompt.source.edit';
 
@@ -42,7 +42,7 @@ let otherWorkerId: string;
 let installMemoryId: string;
 let agentMemoryId: string;
 const asWorker = <T>(fn: () => Promise<T>, id = workerId) => runAsActor({ workerId: id, agentId: null }, fn);
-const ctx = (): Context => ({ db, userId: admin.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) {
     return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;
@@ -288,7 +288,7 @@ describe('over MCP (amalit_update_node): no grant, the memory\'s gate (#5453 Ask
   // An install memory is writable only through the GraphQL door (access-control.ts canWriteToMemory), so MCP reaches the role
   // Agent's own system-memory source.
   const mcpEdit = (urn: string, content = 'via mcp') => {
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     return asWorker(() => mcp.callToolText('amalit_update_node', { urn, content }).then((t) => String(t), (e: Error) => e.message));
   };
   it('admitted without a grant, and again with one, which stays unspent; the worker is recorded', async () => {
@@ -307,7 +307,7 @@ describe('over MCP (amalit_update_node): no grant, the memory\'s gate (#5453 Ask
   it('over MCP a name or properties supplied with the text is admitted too (was F1), and spends nothing', async () => {
     const s = await src(agentMemoryId, 'boot:source');
     const g = await grant(s.id);
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = 'hrn:node:g3823.example:agent-sys:boot:source';
     for (const extra of [{ name: 'renamed' }, { properties: { injected: true } }]) {
       const out = await asWorker(() => mcp.callToolText('amalit_update_node', { urn, content: 'x', ...extra }).then((t) => String(t), (e: Error) => e.message));
@@ -410,6 +410,7 @@ describe('there is no lift any more, so no door is special (#5453 Ask 5; was #38
 
   it('the Agent system-memory source: who signed a grant is no longer asked (was Riana F3, V54); the holder manages the Agent, so the edit is admitted', async () => {
     const s = await src(agentMemoryId, 'boot:source');
+    await db.orgMember.create({ data: { organizationId: orgId, userId: stranger.id, role: 'READER' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.create({ data: { appId, userId: stranger.id, role: 'owner' } });
     const g = await grant(s.id, { verified_by: stranger.id, issuer_user_id: stranger.id });
     expect(await codeOf(edit(s.id))).toBe('NO_ERROR');

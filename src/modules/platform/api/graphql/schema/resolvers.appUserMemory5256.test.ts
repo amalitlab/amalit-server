@@ -44,7 +44,7 @@ vi.mock('../../../../auth/api/graphql/schema/authorizedTx.js', async (importOrig
 type Fn = (_: unknown, a: Record<string, unknown>, c: Context) => Promise<any>;
 const create = resolvers.Mutation.createMemoryInApp as Fn;
 const code = (e: unknown) => (e as { extensions?: { code?: string } })?.extensions?.code;
-const asUser = (userId: string): Context => ({ db, userId, roles: [] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 let org: { id: string; urn: string };
 let agent: { id: string; urn: string };

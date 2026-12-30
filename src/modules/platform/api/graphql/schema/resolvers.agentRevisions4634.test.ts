@@ -30,7 +30,7 @@ vi.mock('../../../lib/agentRevisions.js', async (importOriginal) => {
 
 let manager: { id: string };
 let agent: { id: string; systemMemoryId: string | null };
-const ctx = (): Context => ({ db, roles: ['READER'], userId: manager.id });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: manager.id });
 const save = () => resolvers.Mutation.createRevision({}, { agentRef: agent.id }, ctx());
 const publish = (loc: string) => resolvers.Mutation.publishRevision({}, { agentRef: agent.id, revisionLoc: loc }, ctx());
 const del = (loc: string) => resolvers.Mutation.deleteAgentRevision({}, { agentRef: agent.id, revisionLoc: loc }, ctx());

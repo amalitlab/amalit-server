@@ -504,7 +504,9 @@ describe('#2261 failure after reserve (review, Andi P2)', () => {
     gate.hold = Promise.reject(new Error('app resolution failed'));
     gate.hold.catch(() => undefined);
     gate.entered = 0;
-    const res = Object.assign(new EventEmitter(), { setHeader: () => undefined, status: () => ({ json: () => undefined }), destroyed: false, writableEnded: false, writableFinished: false });
+    // hadron-internal#83: the failure is now answered (the fixed 503), not rethrown; what is pinned is unchanged: the slot goes back.
+    const answered: { status?: number; body?: unknown } = {};
+    const res = Object.assign(new EventEmitter(), { setHeader: () => undefined, status: (code: number) => { answered.status = code; return { json: (body: unknown) => { answered.body = body; } }; }, destroyed: false, writableEnded: false, writableFinished: false });
     const req = {
       method: 'POST',
       headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${a.token}`, host: '127.0.0.1' },
@@ -513,8 +515,10 @@ describe('#2261 failure after reserve (review, Andi P2)', () => {
       get: (h: string) => (h.toLowerCase() === 'host' ? '127.0.0.1' : undefined),
     };
     try {
-      // Called directly: Express 4 never answers a rejected async handler, so over HTTP this is an unhandled rejection.
-      await expect(handleMcpRequest(req as never, res as never)).rejects.toThrow('app resolution failed');
+      // Called directly. Before hadron-internal#83 it rejected, and Express 4 never answers a rejected async handler, so over HTTP
+      // that was an unhandled rejection; now the request is answered with the fixed 503 and nothing is thrown.
+      await expect(handleMcpRequest(req as never, res as never)).resolves.toBeUndefined();
+      expect(answered).toEqual({ status: 503, body: { error: 'Authentication temporarily unavailable' } });
     } finally {
       gate.hold = null;
     }

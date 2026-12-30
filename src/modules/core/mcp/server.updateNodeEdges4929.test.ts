@@ -37,7 +37,7 @@ let e1: N;
 let e2: N;
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: adminId } as Context);
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText(tool, args);
 const urnIn = (urn: string, loc: string) => `${urn.replace(':', '::')}::${loc}`;
 const nodeUrnOf = (loc: string) => urnIn(memUrn, loc);

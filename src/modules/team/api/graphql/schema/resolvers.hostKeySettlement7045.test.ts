@@ -12,7 +12,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { hostKeyDoorRecorded, markHostKeyUsesHeld, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
-import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../../../platform/test/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { settleSigningFieldUse, signingFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { recordHostKeyUse } from '../../../lib/hostOperations/hostKey.js';
@@ -25,7 +25,7 @@ let w: World;
 let manager: { id: string };
 let keyId: string;
 
-const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: keyId, organizationId: w.orgId, roles: [] }) as Context;
+const ctxFor = (): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: keyId, organizationId: w.orgId, roles: [] }) as Context;
 const rows = async () =>
   (await db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: [{ usedAt: 'asc' }, { id: 'asc' }] })).map((r) => [r.action, r.count, r.refusedCode]);
 const store = () => ({ doorRecorded: false, txRows: [], settles: true });

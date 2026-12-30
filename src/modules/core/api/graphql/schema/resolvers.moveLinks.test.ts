@@ -19,7 +19,7 @@ beforeEach(async () => {
   sourceMemoryId = own.graph.id;
   destinationId = (await db.memory.create({ data: { organizationId: own.org.id, urn: 'links-own:destination', name: 'Destination', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
   hiddenMemoryId = (await createDbOrgAndGraph(db, { orgName: 'links-other', graphName: 'hidden', visibility: 'ORGANIZATION' })).graph.id;
-  ctx = { db, userId: user.id, roles: [] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: [] };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -30,7 +30,7 @@ for (const operation of ['moveNode', 'mcp'] as const) {
       await createDbNode(db, { memoryId: sourceMemoryId, loc: target });
       const source = await createDbNode(db, { memoryId: sourceMemoryId, loc: 'moving', content: `[[${target}]]` });
       if (operation === 'mcp') {
-        const server = createTestableMcpServer({ userId: ctx.userId, roles: [], clientId: `user:${ctx.userId}` },
+        const server = createTestableMcpServer({ workerCredential: null, userId: ctx.userId, roles: [], clientId: `user:${ctx.userId}` },
           { sessionId: 'move-links-session', cachedAppResolution: { kind: 'multi-app' } });
         const result = await server.callTool('amalit_move_node', {
           urn: 'hrn:node:links-own:source:moving', targetUrn: 'hrn:node:links-own:destination:moving',

@@ -9,19 +9,21 @@
 //
 // The library's only door into `src/` (src/shared/test/urnLibDoor4534.test.ts): import it from here, never directly.
 //
-// hadron-server#4534, PR 2: the library reads `ama:`, `hrn:` and `urn:` and writes `ama:`, but the server still writes
-// `hrn:` (`EMITTED_SCHEME`) until the clients read `ama:`. So every export that writes a scheme is wrapped here: a URN it
-// returns, a URN field of what it returns and the text of an error it throws come back under `hrn:`. A wrapped error
-// keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
+// hadron-server#4534: the library reads `ama:`, `hrn:` and `urn:` and writes `ama:`. Since #7852 the server writes `ama:`
+// too (`EMITTED_SCHEME`), so a wrapper no longer changes what the library writes; it still turns a `hrn:` the library
+// reports into the server's scheme and reads `hrn:` input (`inLibraryScheme`). Every export that writes a scheme stays
+// wrapped here: a URN it returns, a URN field of what it returns and the text of an error it throws come back under
+// the scheme the server writes. A wrapped error keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
 // library exports is either wrapped or listed in `WRITES_NO_SCHEME`; the door test fails on one that is neither.
 import * as lib from '@amalit/urn-lib-js';
 import { EMITTED_SCHEME, hasCurrentScheme, inCurrentForm, inEmittedScheme } from './urnScheme.js';
+import { chargeUrnText } from './urnTextBudget.js';
 
 export * from '@amalit/urn-lib-js';
 
 /**
  * The library's `CANONICAL_SCHEME` is `ama`, the scheme it writes. Through this door it is the scheme the server writes, so
- * a URN built from it is written under `hrn:` like every other URN the door hands out. Name schemes through `urnScheme.ts`.
+ * a URN built from it is written under `ama:` like every other URN the door hands out. Name schemes through `urnScheme.ts`.
  */
 export const CANONICAL_SCHEME: string = EMITTED_SCHEME;
 
@@ -64,9 +66,18 @@ function rewrittenError(err: unknown, args: readonly unknown[]): unknown {
   return err;
 }
 
-/** `fn`, its result passed through `out` and its error's text rewritten. */
-function wrapped<A extends unknown[], R>(fn: (...args: A) => R, out?: (result: R, ...args: A) => R) {
+/**
+ * `fn`, its result passed through `out` and its error's text rewritten. `readsUrnText`: the function reads its first
+ * argument as a whole URN, so that text is counted against the request's URN-text budget (`urnTextBudget.ts`, hadron-internal#115)
+ * before the library sees it. Composers and the slug validators are not counted: they write what the server decided, or
+ * judge one short part. A client string that reaches a composer is counted where a caller first reads it; a composer is not
+ * itself a gate (hadron-internal#250: `urnTextBudgetDoor250.test.ts` holds the list of what is uncounted, and why).
+ * The `out` functions below read their input a second time without a charge: a constant factor, inside the ceiling that
+ * `urnTextBudgetMargin250.test.ts` holds.
+ */
+function wrapped<A extends unknown[], R>(fn: (...args: A) => R, out?: (result: R, ...args: A) => R, readsUrnText = false) {
   const wrapper = (...args: A): R => {
+    if (readsUrnText) chargeUrnText(args[0]);
     let result: R;
     try {
       result = fn(...args);
@@ -143,9 +154,12 @@ export function readingCurrentForm<A extends [unknown, ...unknown[]], R>(fn: (..
   };
 }
 
-/** A URN read under any scheme, under the scheme the library compares with. Never for output. */
+/**
+ * A URN read under the pre-rename scheme, under the scheme the library compares with. Never for output. The server now
+ * writes the library's scheme (#7852), so the one scheme this must turn is the one stored data and older clients still hold.
+ */
 const inLibraryScheme = (input: string): string =>
-  input.startsWith(`${EMITTED_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(EMITTED_SCHEME.length)}` : input;
+  input.startsWith(`${lib.PRE_RENAME_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(lib.PRE_RENAME_SCHEME.length)}` : input;
 
 // Composers: the URN they return.
 export const composeUrnV2 = wrapped(lib.composeUrnV2, inEmittedScheme);
@@ -166,9 +180,9 @@ export const composeNodeUrn = wrapped(lib.composeNodeUrn, inEmittedScheme);
 export const composeEdgeUrn = wrapped(lib.composeEdgeUrn, inEmittedScheme);
 export const composeInstalledAgentUrn = wrapped(lib.composeInstalledAgentUrn, inEmittedScheme);
 export const formatUrn = wrapped(lib.formatUrn, inEmittedScheme);
-export const toParserCanonical = wrapped(lib.toParserCanonical, inEmittedScheme);
+export const toParserCanonical = wrapped(lib.toParserCanonical, inEmittedScheme, true);
 /** Any scheme to the one the server writes (the library's turns all three into `ama:`). */
-export const normalizeScheme = wrapped(lib.normalizeScheme, inEmittedScheme);
+export const normalizeScheme = wrapped(lib.normalizeScheme, inEmittedScheme, true);
 
 // Parsers: the URN fields of what they return, and their errors. A `scheme` field stays the library's: it names the
 // grammar, and nothing in the server reads it.
@@ -178,16 +192,16 @@ export const parseUrn = wrapped(readingCurrentForm(lib.parseUrn), (p, input) => 
   ...p,
   parserCanonical: inEmittedScheme(p.parserCanonical),
   parserRewrites: hasCurrentScheme(input) ? p.parserRewrites.filter((r) => r !== 'legacy-urn-scheme') : p.parserRewrites,
-}));
-export const parseDisplayUrn = wrapped(readingCurrentForm(lib.parseDisplayUrn), (p) => ({ ...p, fullUrn: inEmittedScheme(p.fullUrn) }));
+}), true);
+export const parseDisplayUrn = wrapped(readingCurrentForm(lib.parseDisplayUrn), (p) => ({ ...p, fullUrn: inEmittedScheme(p.fullUrn) }), true);
 export const parseFor = wrapped(lib.parseFor, (p) => ({ ...p, canonical: inEmittedScheme(p.canonical) }));
-export const parseUrnV2 = wrapped(readingCurrentForm(lib.parseUrnV2));
-export const parseSecretUrnV2 = wrapped(readingCurrentForm(lib.parseSecretUrnV2));
-export const parseNodeRevUrnV2 = wrapped(readingCurrentForm(lib.parseNodeRevUrnV2));
-export const parseUrnInput = wrapped(readingCurrentForm(lib.parseUrnInput));
-export const splitNodeUrn = wrapped(readingCurrentForm(lib.splitNodeUrn));
-export const splitEdgeUrn = wrapped(readingCurrentForm(lib.splitEdgeUrn));
-export const assertFullyQualifiedUrn = wrapped(readingCurrentForm(lib.assertFullyQualifiedUrn));
+export const parseUrnV2 = wrapped(readingCurrentForm(lib.parseUrnV2), undefined, true);
+export const parseSecretUrnV2 = wrapped(readingCurrentForm(lib.parseSecretUrnV2), undefined, true);
+export const parseNodeRevUrnV2 = wrapped(readingCurrentForm(lib.parseNodeRevUrnV2), undefined, true);
+export const parseUrnInput = wrapped(readingCurrentForm(lib.parseUrnInput), undefined, true);
+export const splitNodeUrn = wrapped(readingCurrentForm(lib.splitNodeUrn), undefined, true);
+export const splitEdgeUrn = wrapped(readingCurrentForm(lib.splitEdgeUrn), undefined, true);
+export const assertFullyQualifiedUrn = wrapped(readingCurrentForm(lib.assertFullyQualifiedUrn), undefined, true);
 export const validateAtomShape = wrapped(lib.validateAtomShape);
 export const validateUserSlug = wrapped(lib.validateUserSlug);
 export const validateOrgSlug = wrapped(lib.validateOrgSlug);
@@ -196,5 +210,27 @@ export const validateUserHandle = wrapped(lib.validateUserHandle);
 export const validateUrnType = wrapped(lib.validateUrnType, (message) => (message === null ? null : inEmittedText(message, [])));
 
 // Whether a URN is canonical: the library says yes only to `ama:`; here the scheme the server writes counts as well.
-export const isFlatV2 = wrapped(lib.isFlatV2, (yes, input) => yes || lib.isFlatV2(inLibraryScheme(input)));
-export const isParserCanonical = wrapped(lib.isParserCanonical, (yes, input) => yes || lib.isParserCanonical(inLibraryScheme(input)));
+export const isFlatV2 = wrapped(lib.isFlatV2, (yes, input) => yes || lib.isFlatV2(inLibraryScheme(input)), true);
+export const isParserCanonical = wrapped(lib.isParserCanonical, (yes, input) => yes || lib.isParserCanonical(inLibraryScheme(input)), true);
+
+// The readers that write no scheme (`WRITES_NO_SCHEME`) take a whole URN too, and are counted the same way. They stay in that
+// list: the door test holds each to it, and the list says what they do not do.
+function counted<A extends [string, ...unknown[]], R>(fn: (...args: A) => R) {
+  const wrapper = (...args: A): R => {
+    chargeUrnText(args[0]);
+    return fn(...args);
+  };
+  WRAPPED.add(wrapper);
+  return wrapper;
+}
+export const hasSchemePrefix = counted(lib.hasSchemePrefix);
+export const normalizeUrnForLookup = counted(lib.normalizeUrnForLookup);
+export const legacyMemoryUrnToCanonical = counted(lib.legacyMemoryUrnToCanonical);
+export const agentSlugFromUrn = counted(lib.agentSlugFromUrn);
+/**
+ * #8793: `normalizeUrnForLookup` for a value the server stored (a row's bare memory urn), read without a charge. Emission
+ * composes every node and edge URN of a read from its row's stored memory urn; counting that text spent the request's budget
+ * on the server's own rows, so a long list read ran out and every later row was served as a fallback. Never pass it client
+ * text: that is counted where a caller first reads it, through `normalizeUrnForLookup` above. The door test lists it.
+ */
+export const normalizeStoredUrnForLookup = (stored: string): string => lib.normalizeUrnForLookup(stored);

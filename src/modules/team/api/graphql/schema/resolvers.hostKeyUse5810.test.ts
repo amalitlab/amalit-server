@@ -34,7 +34,7 @@ async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: { usedAt: 'asc' } });
 
 beforeEach(async () => {
@@ -74,6 +74,7 @@ const DOORS: Door[] = [
   { name: 'teamUtilization', at: 'resolvers.utilization.ts:23 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamUtilization({}, { appRef: r }, c) },
   { name: 'accountUsageAccounts', at: 'resolvers.accountUsage.ts:85', call: (r, c) => Q.accountUsageAccounts({}, { appRef: r }, c) },
   { name: 'accountUsageProjection', at: 'resolvers.accountUsage.ts:92', call: (r, c) => Q.accountUsageProjection({}, { appRef: r, account: 'a' }, c) },
+  { name: 'accountUseByWorker', at: 'resolvers.accountUsage.ts (#7987)', call: (r, c) => Q.accountUseByWorker({}, { appRef: r, from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z' }, c) },
   { name: 'reviewQualityReport', at: 'resolvers.reviewQuality.ts:110', call: (r, c) => Q.reviewQualityReport({}, { appRef: r, month: '2026-11' }, c) },
 ];
 

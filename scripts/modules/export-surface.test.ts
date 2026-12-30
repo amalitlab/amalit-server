@@ -16,6 +16,7 @@ import { buildSchema } from 'graphql';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { MCP_SURFACE_PRINCIPALS } from '../../src/shared/test/mcpSurfacePrincipals.js';
+import { notPartOf } from './sdl-subset.js';
 import { buildMcpServer, collectSurface, mcpToolList, outDirOf, sortedSdl, stableJson, type McpServerInstance } from './export-surface.js';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
@@ -44,19 +45,13 @@ describe('#6865 pnpm modules:surface', () => {
     expect(buildSchema(first['core-v1.sdl']).getQueryType()).toBeTruthy();
     expect(first['core-v1.sdl'].length).toBeGreaterThan(first['auth-v1.sdl'].length);
     expect(first['core-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
-    // #7926: length alone would pass an empty or a wrong schema. Core's endpoint states core's own types, and every type
-    // and field in it is one of the whole schema's.
+    // #7926: length alone would pass an empty or a wrong schema. Core's endpoint states core's own types, and each one is a
+    // part of the whole schema's (#8065: by kind, field types, arguments, enum values, union members, inputs and scalars).
     const core = buildSchema(first['core-v1.sdl']);
     const whole = buildSchema(first['graphql.sdl']);
     expect(core.getType('Memory')).toBeTruthy();
     expect(core.getType('Node')).toBeTruthy();
-    for (const type of Object.values(core.getTypeMap())) {
-      if (type.name.startsWith('__') || !('getFields' in type)) continue;
-      const wholeType = whole.getType(type.name);
-      expect(wholeType && 'getFields' in wholeType, `core-v1.sdl type ${type.name} is in graphql.sdl`).toBeTruthy();
-      const wholeFields = Object.keys((wholeType as unknown as { getFields(): object }).getFields());
-      for (const field of Object.keys(type.getFields())) expect(wholeFields, `${type.name}.${field}`).toContain(field);
-    }
+    expect(notPartOf(core, whole)).toEqual([]);
     expect(JSON.parse(first['graphql-owners.json'])).toHaveProperty('Query.memory', 'core');
     const tools = JSON.parse(first['mcp-tools.json']) as Record<string, Array<{ name: string }>>;
     // The principals and, for each, the tools are the tool golden's: the export lists what the golden pins, by name.

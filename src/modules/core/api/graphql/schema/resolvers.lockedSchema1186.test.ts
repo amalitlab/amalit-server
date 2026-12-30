@@ -29,7 +29,7 @@ vi.mock('../../../lib/nodeSubtreeLock.js', async (importOriginal) => {
 let userId: string;
 let memoryId: string;
 let memoryUrn: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const schema = { objectTypes: { item: { fields: {
   priority: { type: 'enum', values: ['low', 'high'], required: true },
 } } } };
@@ -67,7 +67,7 @@ for (const surface of ['GraphQL', 'MCP'] as const) {
   describe(`${surface} #1186 locked resulting-state schema`, () => {
     async function write(mode: 'create' | 'update', fields: Record<string, unknown>) {
       if (surface === 'MCP') {
-        return createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` })
+        return createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` })
           .callToolText(mode === 'create' ? 'amalit_create_node' : 'amalit_update_node', {
             urn: emitNodeUrnV2(memoryUrn, 'doc'), ...fields,
           });

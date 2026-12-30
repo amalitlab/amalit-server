@@ -60,7 +60,7 @@ let adminId: string;
 const MEMORY_URN = 'imp-org::impmem';
 
 function gqlCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
 }
 
 async function importNode(input: Record<string, unknown>) {
@@ -159,6 +159,7 @@ describe('importNode — authorization precedes any fetch', () => {
       data: { githubId: 9982, githubUsername: 'imp-outsider', roles: ['READER'] },
     });
     const outsiderCtx: Context = {
+      workerCredential: null,
       db,
       roles: ['READER'],
       userId: outsider.id,

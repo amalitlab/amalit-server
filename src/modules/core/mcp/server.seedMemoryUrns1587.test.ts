@@ -12,7 +12,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { splitNodeUrn } from '../../../shared/lib/urn.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { PARALLEL_DBS, baseTestDbUrl, workerDbUrl } from '../../../shared/test/dbWorkers.js';
+import { PARALLEL_DBS, baseTestDbUrl, isTestDatabaseName, workerDbUrl } from '../../../shared/test/dbWorkers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 const exec = promisify(execFile);
@@ -31,7 +31,7 @@ function seedDatabaseName(value: string | undefined, expected: string): string {
   let name: string;
   try { name = decodeURIComponent(new URL(value).pathname.slice(1)); }
   catch { throw new Error('Seed fixture requires a valid configured Vitest database'); }
-  if (!/^hadron_test(?:_|$)/.test(name)) throw new Error('Seed fixture refuses a non-test database');
+  if (!isTestDatabaseName(name)) throw new Error('Seed fixture refuses a non-test database');
   return name;
 }
 
@@ -67,13 +67,13 @@ async function fixture(root: string) {
   const memory = personal.find(m => m.appId === app.id);
   if (!memory) throw new Error(`Missing personal fixture for ${root}`);
   expect(memory.userId).toBe(mike.id);
-  const client = createTestableMcpServer({ userId: mike.id, roles: mike.roles as NonNullable<AuthContext['roles']>, clientId: `user:${mike.id}` });
-  expect(await client.callToolText('amalit_set_active_app', { app: `hrn:app:${app.urn}` })).toContain(`Active App set to: **hrn:app:${app.urn}**`);
+  const client = createTestableMcpServer({ workerCredential: null, userId: mike.id, roles: mike.roles as NonNullable<AuthContext['roles']>, clientId: `user:${mike.id}` });
+  expect(await client.callToolText('amalit_set_active_app', { app: `ama:app:${app.urn}` })).toContain(`Active App set to: **ama:app:${app.urn}**`);
   return { memory, client };
 }
 function savedUrn(text: string) {
   expect(text).toContain('Node saved:');
-  const urn = /Node saved: (hrn:node:\S+)/.exec(text)?.[1];
+  const urn = /Node saved: (ama:node:\S+)/.exec(text)?.[1];
   expect(urn).toBeTruthy();
   return urn!;
 }

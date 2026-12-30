@@ -36,7 +36,7 @@ let outsider: { id: string };
 let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 
-const as = (client: unknown = db): Context => ({ db: client as Context['db'], userId: admin.id, roles: [] });
+const as = (client: unknown = db): Context => ({ workerCredential: null, db: client as Context['db'], userId: admin.id, roles: [] });
 const spec = (loc: string, name: string, content: string | null) => db.node.create({
   data: { id: generateId(), memoryId: draft.id, loc, name, content, role: 'spec', nodeType: 'info' },
 });

@@ -22,16 +22,18 @@ import {
 } from 'jose';
 import { enforceIdTokenNonce, type NonceExpectation } from './providerNonce.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
+import { isHandleTaken } from '../lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../lib/registry/claimedRoot.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Apple ID token. */
 export interface AppleIdentity {
   /** Apple account id (`sub`) — team-scoped, stored as User.appleId. */
   sub: string;
   email: string | null;
-  /** Apple's assertion that it verified `email`. Gates account linking. */
+  /** Apple's assertion that it verified `email`. The new account keeps `email` only when true. */
   emailVerified: boolean;
   /** Hide-My-Email relay address (@privaterelay.appleid.com). Stored like any
    *  other email — it's real and routable — surfaced for observability. */
@@ -191,21 +193,15 @@ export function parseAppleUserField(raw: unknown): string | null {
 }
 
 /**
- * Find-or-link-or-create the platform User for a verified Apple identity —
- * same match order and guards as resolveGoogleUser (#581 /
- * findings:oidc-login-sub-is-identity-email-is-not):
+ * Find-or-create the platform User for a verified Apple identity — same match order and rules as resolveGoogleUser:
  *
- *   (a) existing user by appleId → login;
- *   (b) else existing user by email, ONLY when Apple verified it AND the
- *       row is not already linked to a different Apple account → link
- *       (set appleId, keep the existing identityProvider);
- *   (c) else create a fresh user (identityProvider APPLE).
+ *   (a) existing user by appleId → login (one linked by email before amalit-server#9062 included);
+ *   (b) else a fresh user (identityProvider APPLE). An email address never connects an Apple sign-in to an existing
+ *       account.
  *
- * An unverified email is never linked and never stored. `name` is the
- * first-auth capture from parseAppleUserField — it only fills gaps on
- * (a)/(b) (Apple is the secondary provider on a linked account) and is
- * usually null on every login after the first. No handle is derived (Apple
- * has no username; the user picks one in setup).
+ * The fresh account carries the email only when Apple verified it and no other account holds it. `name` is the
+ * first-auth capture from parseAppleUserField — it only fills gaps on (a) and is usually null on every login after the
+ * first. No handle is derived (Apple has no username; the user picks one in setup).
  */
 export async function resolveAppleUser(identity: AppleIdentity, name: string | null) {
   const bySub = await db.user.findUnique({ where: { appleId: identity.sub } });
@@ -217,26 +213,8 @@ export async function resolveAppleUser(identity: AppleIdentity, name: string | n
     });
   }
 
-  if (identity.email && identity.emailVerified) {
-    const byEmail = await db.user.findUnique({ where: { email: identity.email } });
-    // Link ONLY when the row has no Apple identity yet — a different existing
-    // appleId means a different Apple account once owned this email
-    // (recycled-email takeover; sub is the identity, email is not). Refused
-    // links fall through to (c), which creates a fresh, email-less user.
-    if (byEmail && byEmail.appleId === null) {
-      return db.user.update({
-        where: { id: byEmail.id },
-        data: {
-          appleId: identity.sub,
-          name: byEmail.name ?? name,
-        },
-      });
-    }
-    if (byEmail) {
-      return createFreshUser({ ...identity, email: null }, name);
-    }
-  }
-
+  // amalit-server#9062 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): a matching email address never connects a
+  // sign-in.
   return createFreshUser(identity, name);
 }
 
@@ -251,30 +229,38 @@ async function createFreshUser(identity: AppleIdentity, name: string | null) {
   // attempts so a lost handle race regenerates rather than failing signup; the
   // DB `lower(handle)` unique index stays the real guard.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const handle = await generateUniqueHandle(db, {
-      seeds: [name, identity.email?.split('@')[0]],
-    });
+    // amalit-server#8924: the handle is reserved at the registry too (a handle it calls taken or invalid is replaced by the next
+    // candidate), and the transaction below confirms the claim as its last step. On an island both are no-ops.
+    const seeds = [name, identity.email?.split('@')[0]];
+    const claim = await reserveGeneratedHandle(db, { seeds });
+    let handle = claim.name; // the name the transaction used last (a re-reservation may replace it)
     try {
       // #692: create the user and mint its pool principal in ONE transaction.
-      return await db.$transaction(async (tx) => {
+      return await withClaimedRoot(db, claim, async (tx, claimed) => {
+        handle = claimed.name;
         const user = await tx.user.create({
           data: {
             appleId: identity.sub,
-            handle,
+            handle: claimed.name,
             identityProvider: 'APPLE',
             email: identity.emailVerified ? identity.email : null,
             name,
             roles: ['READER'],
           },
         });
-        await ensureUserPrincipal(tx, user);
-        return user;
-      });
+        const principalId = await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'apple', via: 'signup' });
+        return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
+      }, { regenerate: () => reserveGeneratedHandle(db, { seeds }) });
     } catch (err: any) {
       if (err instanceof RootNameTakenError) continue; // pool race → regenerate
       if (err?.code === 'P2002') {
         const winner = await db.user.findUnique({ where: { appleId: identity.sub } });
         if (winner) return winner;
+        // An address another account holds stays there (the column is unique): create this account without it.
+        if (identity.email && await db.user.findUnique({ where: { email: identity.email }, select: { id: true } })) {
+          return createFreshUser({ ...identity, email: null }, name);
+        }
         // Only a genuine handle collision is retryable; anything else rethrows.
         if (await isHandleTaken(db, handle)) continue;
       }

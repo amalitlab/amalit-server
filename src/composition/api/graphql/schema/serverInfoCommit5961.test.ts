@@ -84,8 +84,8 @@ describe('#5961 GraphQL serverInfo.commit', () => {
 });
 
 describe('#5961 MCP amalit_server_info parity', () => {
-  const asUser = (): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
-  const asKey = (): AuthContext => ({ appId, roles: [] });
+  const asUser = (): AuthContext => ({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
+  const asKey = (): AuthContext => ({ workerCredential: null, appId, roles: [] });
 
   it('reports the same commit as GraphQL, for a user and for a key', async () => {
     vi.stubEnv('AMALIT_COMMIT_SHA', SHA);
@@ -106,7 +106,7 @@ describe('#5961 MCP amalit_server_info parity', () => {
 
   it('a principal-less context (no user, no key) gets none, as GraphQL answers anonymous null', async () => {
     vi.stubEnv('AMALIT_COMMIT_SHA', SHA);
-    const text = await createTestableMcpServer({ roles: [] } as AuthContext).callToolText('amalit_server_info', {});
+    const text = await createTestableMcpServer({ workerCredential: null, roles: [] } as AuthContext).callToolText('amalit_server_info', {});
     expect(text).toMatch(/^commit: none$/m);
     expect(text).not.toContain(SHA);
   });

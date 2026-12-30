@@ -18,16 +18,18 @@ import {
 } from 'jose';
 import { enforceIdTokenNonce, type NonceExpectation } from './providerNonce.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
+import { isHandleTaken } from '../lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../lib/registry/claimedRoot.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Google ID token. */
 export interface GoogleIdentity {
   /** Google account id (OIDC `sub`) — the stable key, stored as User.googleId. */
   sub: string;
   email: string | null;
-  /** Google's assertion that it verified `email`. Gates account linking. */
+  /** Google's assertion that it verified `email`. The new account keeps `email` only when true. */
   emailVerified: boolean;
   name: string | null;
   picture: string | null;
@@ -150,23 +152,17 @@ export function googleReauthenticatedSince(authTime: number | null, startedAt: D
 }
 
 /**
- * Find-or-link-or-create the platform User for a verified Google identity
- * (#581 match order):
+ * Find-or-create the platform User for a verified Google identity:
  *
- *   (a) existing user by googleId → login;
- *   (b) else existing user by email, ONLY when Google verified it AND the
- *       row is not already linked to a different Google account → link
- *       (set googleId, keep the existing identityProvider);
- *   (c) else create a fresh user (identityProvider GOOGLE).
+ *   (a) existing user by googleId → login (one linked by email before amalit-server#9062 included);
+ *   (b) else a fresh user (identityProvider GOOGLE). An email address never connects a Google sign-in to an existing
+ *       account: Google's check shows the person had the address once, not that they have it now. A person connects one
+ *       from account settings.
  *
- * Linking on an unverified email is an account-takeover vector, so (b) is
- * gated on `emailVerified`; for the same reason (c) stores the email only
- * when verified — an attacker-controlled unverified address must not become
- * a magic-link/invite identity. No handle is derived (Google has no
- * username; mirrors the email flow — the user picks one in setup).
- * Profile fields only fill gaps on (a)/(b): Google is the secondary
- * provider on a linked account, so it must not overwrite an existing
- * name/avatar.
+ * The fresh account carries the email only when Google verified it (an attacker-controlled unverified address must not
+ * become a magic-link/invite identity) and no other account holds it. No handle is derived (Google has no username;
+ * mirrors the email flow — the user picks one in setup). Profile fields only fill gaps on (a): Google may be the
+ * secondary provider of the account, so it must not overwrite an existing name/avatar.
  */
 export async function resolveGoogleUser(identity: GoogleIdentity) {
   const bySub = await db.user.findUnique({ where: { googleId: identity.sub } });
@@ -181,30 +177,8 @@ export async function resolveGoogleUser(identity: GoogleIdentity) {
     });
   }
 
-  if (identity.email && identity.emailVerified) {
-    const byEmail = await db.user.findUnique({ where: { email: identity.email } });
-    // Link ONLY when the row has no Google identity yet. A different existing
-    // googleId means a DIFFERENT Google account once owned this email (e.g. a
-    // Workspace admin recreated a deleted account with the same address —
-    // same email, new `sub`). Overwriting would hand the old row to the new
-    // account; Google's guidance is that `sub` is the identity, email is not.
-    // Fall through to (c), which creates a fresh, email-less user (the email
-    // stays on — and unique to — the originally linked row).
-    if (byEmail && byEmail.googleId === null) {
-      return db.user.update({
-        where: { id: byEmail.id },
-        data: {
-          googleId: identity.sub,
-          name: byEmail.name ?? identity.name,
-          avatarUrl: byEmail.avatarUrl ?? identity.picture,
-        },
-      });
-    }
-    if (byEmail) {
-      return createFreshUser({ ...identity, email: null });
-    }
-  }
-
+  // amalit-server#9062 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): a matching email address never connects a
+  // sign-in.
   return createFreshUser(identity);
 }
 
@@ -219,16 +193,19 @@ async function createFreshUser(identity: GoogleIdentity) {
   // Two attempts so a lost handle race regenerates rather than failing signup;
   // the DB `lower(handle)` unique index stays the real guard.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const handle = await generateUniqueHandle(db, {
-      seeds: [identity.name, identity.email?.split('@')[0]],
-    });
+    // amalit-server#8924: the handle is reserved at the registry too (a handle it calls taken or invalid is replaced by the next
+    // candidate), and the transaction below confirms the claim as its last step. On an island both are no-ops.
+    const seeds = [identity.name, identity.email?.split('@')[0]];
+    const claim = await reserveGeneratedHandle(db, { seeds });
+    let handle = claim.name; // the name the transaction used last (a re-reservation may replace it)
     try {
       // #692: create the user and mint its pool principal in ONE transaction.
-      return await db.$transaction(async (tx) => {
+      return await withClaimedRoot(db, claim, async (tx, claimed) => {
+        handle = claimed.name;
         const user = await tx.user.create({
           data: {
             googleId: identity.sub,
-            handle,
+            handle: claimed.name,
             identityProvider: 'GOOGLE',
             email: identity.emailVerified ? identity.email : null,
             name: identity.name,
@@ -236,9 +213,10 @@ async function createFreshUser(identity: GoogleIdentity) {
             roles: ['READER'],
           },
         });
-        await ensureUserPrincipal(tx, user);
-        return user;
-      });
+        const principalId = await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'google', via: 'signup' });
+        return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
+      }, { regenerate: () => reserveGeneratedHandle(db, { seeds }) });
     } catch (err: any) {
       // The handle got taken in the pool between the probe and the mint (a
       // rare race) — regenerate and retry.
@@ -247,6 +225,10 @@ async function createFreshUser(identity: GoogleIdentity) {
         // Provider-id race: the concurrent winner already created this account.
         const winner = await db.user.findUnique({ where: { googleId: identity.sub } });
         if (winner) return winner;
+        // An address another account holds stays there (the column is unique): create this account without it.
+        if (identity.email && await db.user.findUnique({ where: { email: identity.email }, select: { id: true } })) {
+          return createFreshUser({ ...identity, email: null });
+        }
         // Only a genuine handle collision is retryable — regenerate against the
         // now-updated table. Any other unique conflict rethrows (not masked).
         if (await isHandleTaken(db, handle)) continue;

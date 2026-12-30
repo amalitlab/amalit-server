@@ -1,12 +1,13 @@
 /** #1162: only our typed DB guard becomes a public provenance refusal. */
 import { GraphQLError } from 'graphql';
-import { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 
 export function workerReferenceError(error: unknown): GraphQLError | null {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError || error instanceof Prisma.PrismaClientUnknownRequestError)) return null;
+  if (!(error instanceof prismaRuntime.PrismaClientKnownRequestError || error instanceof prismaRuntime.PrismaClientUnknownRequestError)) return null;
   // PostgreSQL errors retain our static marker in both model and raw-query
   // wrappers. Hex carries exactly the ref, without escaping/diagnostic prose.
-  const meta = error instanceof Prisma.PrismaClientKnownRequestError ? error.meta : undefined;
+  const meta = error instanceof prismaRuntime.PrismaClientKnownRequestError ? error.meta : undefined;
   const diagnostic = meta?.code === 'P1162' && typeof meta.message === 'string'
     ? meta.message
     : error.message.match(/PostgresError \{ code: "P1162", message: "([^"]*)"/)?.[1];

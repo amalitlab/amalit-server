@@ -14,7 +14,7 @@ import { serveEveryAgent } from '../../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { takePendingSessionCheckpoint, writeSessionCheckpointRegistration } from './resolvers.sessionRecovery5532.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -133,17 +133,15 @@ describe('2: register and take', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
     let firstTaken: { nodeId: string } | null = null;
-    let firstPid = 0;
-    let firstHas!: () => void;
-    const firstHasIt = new Promise<void>((r) => { firstHas = r; });
+    let firstHas!: (pid: number) => void;
+    const firstHasIt = new Promise<number>((r) => { firstHas = r; });
     const first = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      firstPid = pid;
+      const pid = await backendPid(tx);
       firstTaken = await takePendingSessionCheckpoint(tx, sess, adaMemory);
-      firstHas();
+      firstHas(pid);
       await held; // commit only once the second taker is OBSERVED blocked behind this transaction
     }, { timeout: 20_000 });
-    await firstHasIt;
+    const firstPid = await firstHasIt;
     const second = takePendingSessionCheckpoint(db, sess, adaMemory);
     await waitForLockWaitersBlockedBy(db, firstPid);
     release();

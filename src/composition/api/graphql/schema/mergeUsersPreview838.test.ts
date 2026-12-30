@@ -65,3 +65,42 @@ it('includes readable memory membership and share collisions without exposing an
   // A grantee can read this record, but not the owner's co-grantee list.
   expect(rows.some(row => row.resourceId === shared.id)).toBe(false);
 });
+
+it('#8246: the preview served over GraphQL names, for the external group and the profile group, what the GraphQL merge then writes', async () => {
+  const admin = await db.user.create({ data: { handle: 'gql-grid-admin', roles: ['ADMIN'] } });
+  const source = await db.user.create({ data: { handle: 'gql-grid-source' } });
+  const target = await db.user.create({ data: { handle: 'gql-grid-target' } });
+  const app = await db.app.create({ data: { ownerUserId: source.id, name: 'Grid', urn: 'gql-grid-source:grid' } });
+  await db.user.update({ where: { id: source.id }, data: {
+    externalAppId: app.id, externalId: 'gql-ext', linkedAt: new Date('2026-01-02T03:04:05.000Z'),
+    identityProvider: 'GITHUB', name: 'Source Name', avatarUrl: 'https://example.test/source.png',
+  } });
+  // The target keeps its own name only: identityProvider and avatarUrl come from the source, name stays the target's.
+  await db.user.update({ where: { id: target.id }, data: { name: 'Target Name' } });
+  const sourceRow = await db.user.findUniqueOrThrow({ where: { id: source.id } });
+  const targetRow = await db.user.findUniqueOrThrow({ where: { id: target.id } });
+  const proof = await approvedMergeProof(db, source.id, target.id, admin.id);
+  const contextValue = { db, userId: admin.id, roles: ['ADMIN'] } as Context;
+  const input = { source: source.id, target: target.id, consentProof: proof };
+  const previewRes = await server.executeOperation({
+    query: `query Preview($input: MergeUsersPreviewInput!) { mergeUsersPreview(input: $input) { fields { field winner } } }`,
+    variables: { input },
+  }, { contextValue });
+  if (previewRes.body.kind !== 'single') throw new Error('unexpected response');
+  expect(previewRes.body.singleResult.errors).toBeUndefined();
+  const fields = (previewRes.body.singleResult.data?.mergeUsersPreview as { fields: { field: string; winner: string }[] }).fields;
+  const winners = Object.fromEntries(fields.map(x => [x.field, x.winner]));
+  expect(winners).toMatchObject({
+    externalAppId: 'SOURCE', externalId: 'SOURCE', linkedAt: 'SOURCE', identityProvider: 'SOURCE', name: 'TARGET', avatarUrl: 'SOURCE',
+  });
+  const mergeRes = await server.executeOperation({
+    query: `mutation Merge($input: MergeUsersInput!) { mergeUsers(input: $input) { id } }`,
+    variables: { input },
+  }, { contextValue });
+  if (mergeRes.body.kind !== 'single') throw new Error('unexpected response');
+  expect(mergeRes.body.singleResult.errors).toBeUndefined();
+  const merged = await db.user.findUniqueOrThrow({ where: { id: target.id } });
+  for (const field of ['externalAppId', 'externalId', 'linkedAt', 'identityProvider', 'name', 'avatarUrl'] as const) {
+    expect(merged[field], field).toEqual(winners[field] === 'SOURCE' ? sourceRow[field] : targetRow[field]);
+  }
+});

@@ -6,6 +6,7 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
+import type { KeyHolding } from '../lib/sessionKeyCache.js';
 import type { AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import type { textResult } from '../../../shared/mcp/textResult.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
@@ -80,7 +81,7 @@ export interface CoreMcpHost {
     toolName: string,
   ) => MemoryKeyHolder | { refusal: ReturnType<typeof refusalResult> | ReturnType<typeof textResult> };
   /** #6233: hold `key` for `memoryId` on the named session `sessionId`; false when that session ended meanwhile. */
-  readonly holdKeyOnNamedSession: (db: PrismaClient, sessionId: string, memoryId: string, key: EncryptionKey) => Promise<boolean>;
+  readonly holdKeyOnNamedSession: (db: PrismaClient, sessionId: string, memoryId: string, key: EncryptionKey, holding: KeyHolding) => Promise<boolean>;
   /** The answer to a call whose named session is not one of the caller's open sessions, as the request layer words it. */
   readonly namedSessionRefusal: (toolName: string) => { isError: true; content: Array<{ type: 'text'; text: string }> };
 }

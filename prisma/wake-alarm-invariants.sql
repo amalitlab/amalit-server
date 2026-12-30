@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS wake_ceiling_episodes (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS wake_ceiling_episodes_event_id_key ON wake_ceiling_episodes (event_id);
 CREATE INDEX IF NOT EXISTS wake_ceiling_episodes_app_id_ended_at_idx ON wake_ceiling_episodes (app_id, ended_at);
+-- #8438: holdOne's closed-episode lookup (max(ended_at) WHERE worker_id = $1 AND ended_at IS NOT NULL). Migration 20261224200000_wake_ceiling_worker_ended_idx builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS wake_ceiling_episodes_worker_id_ended_at_idx ON wake_ceiling_episodes (worker_id, ended_at);
 ALTER TABLE wake_ceiling_episodes DROP CONSTRAINT IF EXISTS chk_wake_ceiling_episodes_shape;
 ALTER TABLE wake_ceiling_episodes ADD CONSTRAINT chk_wake_ceiling_episodes_shape CHECK (
   last_held_at >= held_since

@@ -21,8 +21,8 @@ beforeEach(async () => {
   bob = (await db.user.create({ data: { handle: 'fresh-bob', roles: [] } })).id;
 });
 
-const consume = (browserNonceHash: string, actingUserId: string, purpose: FreshSignInPurpose = 'register') =>
-  db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash, actingUserId, purpose }));
+const consume = (browserNonceHash: string, actingUserId: string, purpose: FreshSignInPurpose = 'register', strong?: Parameters<typeof consumeFreshSignIn>[1]['strong']) =>
+  db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash, actingUserId, purpose, ...(strong ? { strong } : {}) }));
 
 /** Move a row's times back, past the guard, to simulate age. */
 async function age(id: string, seconds: number) {
@@ -107,7 +107,11 @@ describe('IdP leg', () => {
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await db.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
-      await tx.$executeRaw`UPDATE fresh_sign_ins SET expires_at = created_at + interval '1 millisecond', signed_in_at = created_at WHERE id = ${id}`;
+      // #9173: back-dated, so no round trip can finish inside the leg (it once expired 1 ms after creation). created_at
+      // moves too, because chk_fresh_sign_in_shape needs expires_at > created_at; signed_in_at stays created_at.
+      await tx.$executeRaw`UPDATE fresh_sign_ins SET (created_at, signed_in_at, expires_at) =
+        (SELECT t - interval '2 seconds', t - interval '2 seconds', t - interval '1 second' FROM (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS t) n)
+        WHERE id = ${id}`;
     });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(false);
   });
@@ -121,7 +125,7 @@ describe('IdP leg', () => {
   it('revoke accepts an IdP sign-in', async () => {
     const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
-    expect(await consume(BROWSER_A, alice, 'revoke')).toMatchObject({ method: 'google' });
+    expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toMatchObject({ method: 'google' }); // #9067: the caller names the strong ones
   });
 });
 
@@ -145,10 +149,85 @@ describe('email leg', () => {
   });
 });
 
+/**
+ * #9165 (follow-up of #9164, cor:aut:030:01): `consumeFreshSignIn` is the SQL backstop of the passkey steps. The doors check
+ * strength before it and under the anchor; this pins what the backstop does on its own, with the confirmation row itself
+ * asserted (spent or not), not only the return value.
+ */
+describe('the strong set of consumeFreshSignIn (#9165)', () => {
+  type Method = 'github' | 'google' | 'apple';
+  /** A confirmed provider sign-in of `user` in browser A; its row. */
+  async function idpRow(user: string, method: Method) {
+    const { legId } = await recordIdpSignIn(db, { userId: user, method, browserNonceHash: BROWSER_A });
+    expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(true);
+    return db.freshSignIn.findFirstOrThrow({ where: { userId: user, method } });
+  }
+  async function emailRow(user: string) {
+    const { token } = await startEmailSignIn(db, { userId: user, browserNonceHash: BROWSER_A });
+    expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_A, channel: 'email' })).toBe(true);
+    return db.freshSignIn.findFirstOrThrow({ where: { userId: user, method: 'email' } });
+  }
+  const spent = async (id: string) => (await db.freshSignIn.findUniqueOrThrow({ where: { id } })).consumedAt !== null;
+  const consumedFor = async (id: string) => (await db.freshSignIn.findUniqueOrThrow({ where: { id } })).consumedFor;
+
+  describe('revoke', () => {
+    it.each([['no strong set given', undefined], ['an empty strong set', [] as const]])('with %s it refuses a confirmed provider sign-in and spends nothing', async (_n, strong) => {
+      const row = await idpRow(alice, 'google');
+      expect(await consume(BROWSER_A, alice, 'revoke', strong)).toBeNull();
+      expect(await spent(row.id), 'the confirmation row is still unconsumed').toBe(false);
+      expect(await consumedFor(row.id)).toBeNull();
+      // The control: the same row is taken once the caller names it strong, so the refusal above is the missing set and nothing else.
+      expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toMatchObject({ id: row.id, method: 'google' });
+      expect(await spent(row.id)).toBe(true);
+    });
+
+    it('with a set it takes only a member: a provider outside it is refused and stays unspent', async () => {
+      const github = await idpRow(alice, 'github');
+      expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toBeNull();
+      expect(await spent(github.id)).toBe(false);
+      expect(await consume(BROWSER_A, alice, 'revoke', ['github'])).toMatchObject({ id: github.id });
+    });
+  });
+
+  describe('end-window', () => {
+    it.each([['no strong set given', undefined], ['an empty strong set', [] as const]])('with %s it refuses every provider and takes only an emailed link', async (_n, strong) => {
+      const github = await idpRow(alice, 'github');
+      const google = await idpRow(alice, 'google');
+      expect(await consume(BROWSER_A, alice, 'end-window', strong)).toBeNull();
+      expect(await spent(github.id)).toBe(false);
+      expect(await spent(google.id)).toBe(false);
+      const mail = await emailRow(alice);
+      expect(await consume(BROWSER_A, alice, 'end-window', strong)).toMatchObject({ id: mail.id, method: 'email' });
+      expect(await consumedFor(mail.id)).toBe('end-window');
+      expect(await consume(BROWSER_A, alice, 'end-window', strong), 'no provider is left to take').toBeNull();
+      expect(await spent(github.id)).toBe(false);
+      expect(await spent(google.id)).toBe(false);
+    });
+
+    it('with a set it takes only its members and an emailed link, never another provider', async () => {
+      const github = await idpRow(alice, 'github');
+      const google = await idpRow(alice, 'google');
+      const apple = await idpRow(alice, 'apple');
+      const mail = await emailRow(alice);
+      const taken = new Set<string>();
+      for (let i = 0; i < 3; i++) {
+        const got = await consume(BROWSER_A, alice, 'end-window', ['google']);
+        if (got) taken.add(got.id);
+      }
+      expect(taken).toEqual(new Set([google.id, mail.id]));
+      expect(await spent(github.id), 'a provider outside the set is never taken').toBe(false);
+      expect(await spent(apple.id), 'a provider outside the set is never taken').toBe(false);
+    });
+  });
+});
+
 describe('guard', () => {
   it('the migration and both schema-push paths carry the same guard', () => {
     const guard = readFileSync('prisma/fresh-sign-in-invariants.sql', 'utf8');
-    expect(readFileSync('prisma/migrations/20261021080000_fresh_sign_ins/migration.sql', 'utf8').endsWith(guard)).toBe(true);
+    // amalit-server#9061 widened consumed_for: its migration carries the file's shape check verbatim (not the trigger
+    // function, whose later search_path pin a re-create would drop).
+    const shape = /ALTER TABLE "fresh_sign_ins" DROP CONSTRAINT IF EXISTS "chk_fresh_sign_in_shape";[\s\S]*?\n\);\n/.exec(guard)![0];
+    expect(readFileSync('prisma/migrations/20261227140000_provider_sign_in_records/migration.sql', 'utf8')).toContain(shape);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir fresh-sign-in-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
     expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('fresh-sign-in-invariants.sql');

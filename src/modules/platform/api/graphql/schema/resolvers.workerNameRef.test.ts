@@ -18,12 +18,13 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const W = resolvers.Worker as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -78,6 +79,8 @@ beforeEach(async () => {
     },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: roleAgent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, roleAgent.id);
   await serveEveryAgent(db); // #2712: binds need a served prompt
 });
 
@@ -276,7 +279,7 @@ describe('#990 — App lifecycle is checked on the ctx.appId path (PR #996 revie
   // When appId comes from an App-key credential / MCP active-App SELECTION
   // rather than appRef, the name branch is the ONLY lifecycle check before
   // session.create. A stale selection must not open a session in a dead App.
-  const appKeyCtx = (): Context => ({ db, appId: app.id, roles: ['READER'] });
+  const appKeyCtx = (): Context => ({ workerCredential: null, db, appId: app.id, roles: ['READER'] });
 
   it('resolves a name on the App-key path while the App is healthy', async () => {
     const w = await cast('Iris');

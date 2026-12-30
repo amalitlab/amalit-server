@@ -14,6 +14,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -269,7 +270,8 @@ describe('pin 13 and ruling 4: deleteUser keeps a person\'s entries without the 
   it('after deleteUser the entry is kept without the person (#5302); an admin may still read, nobody else may', async () => {
     await gql(GRANT, adminCtx(), { input: grant({ userRef: q, sourceId: 'cs_q' }) });
     const before = await db.creditLedgerEntry.findFirstOrThrow({ where: { ownerUserId: q } });
-    const del = await gql(DELETE, adminCtx(), { u: q, r: 'pin 13' });
+    // hadron-internal#29: deleteUser's caller is a person on a fresh portal sign-in.
+    const del = await gql(DELETE, { ...adminCtx(), ...portalPersonFields(admin) }, { u: q, r: 'pin 13' });
     expect(del.errors).toBeUndefined();
     // #5302 (cor:dmo:170:08, Edge Cases: "kept without the person"): the entry stays, unchanged but for the owner link.
     const kept = await db.creditLedgerEntry.findUniqueOrThrow({ where: { id: before.id } });

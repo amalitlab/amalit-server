@@ -84,8 +84,27 @@ export function waitersBehindIn(waiters: readonly LockWaiter[], holderPid: numbe
  * take the closure.
  *
  * A caller that pairs this read with a second one (`pg_locks` for an exact advisory key, say) reads two snapshots, not one
- * atomic view: a backend can start or stop waiting between them. Keep such pairs inside a retrying poll, where a mismatch costs
- * one more round.
+ * atomic view: a backend can start or stop waiting between them. That can go wrong in two ways.
+ * - A false negative: the second read misses what the first saw. Inside a retrying poll it costs one more round.
+ * - A false match (#8219): each read matches, but the two facts never held at the same moment. That is excluded only when
+ *   the HOLDER keeps the key from before the first read until after the second. A wait on a key whose holder still holds
+ *   it ends only by the holder releasing it or by the waiter's statement failing (a lock or statement timeout, or the
+ *   deadlock detector picking it), and that failure reaches the test as an error. So while the holder holds the key, a
+ *   waiter seen on it is still on it at the later read, and a waiter on a key the holder holds waits behind the holder at
+ *   that same moment. Both reads then describe one instant: the later read's.
+ *
+ * The sites that pair the two reads all have that shape. The holder is a transaction the test itself parks, holding the
+ * key, and it releases only after the check returns:
+ * - `waitForMemoryKey` in `resolvers.searchReplaceGovernance1213` and `resolvers.governanceMemory1213`. It also re-proves
+ *   the holder still holds the key after both reads (`expectHoldsMemoryKey`).
+ * - The restore pin in `governanceMemory1213`. `owner` is held until `release.resolve()` in its `finally`.
+ * - `nodeLockCompatibility2054`. A is parked at `pauseOn` and released in the `finally`.
+ * - `resolvers.attestationSeams3437`. The create is parked at the admission seam until the check returns.
+ * - `resolvers.searchReplace`. The bulk write is parked by `pauseBulkAfterWriting` until `paused.release()`.
+ * - `blockedBehind` in `races2170`. `first` is held at its fence until `race` releases it.
+ * The `restoreUnretire` pair is not such a pair: its `pg_locks` read is a precondition (B holds its insert), and the
+ * closure read alone decides the wait. A new pair whose holder can release between the reads must not rely on this: read
+ * the lock identity and the waits-for edge in one statement instead.
  */
 export async function lockWaitersBehind(db: LockWaitReader, holderPid: number): Promise<Map<number, LockWaiter>> {
   return waitersBehindIn(await readLockWaiters(db), Number(holderPid));
@@ -94,6 +113,21 @@ export async function lockWaitersBehind(db: LockWaitReader, holderPid: number): 
 /** #8117: whether `waiterPid` waits behind `holderPid`, directly or queued behind other waiters ({@link lockWaitersBehind}). */
 export async function isWaitingBehind(db: LockWaitReader, holderPid: number, waiterPid: number): Promise<boolean> {
   return (await lockWaitersBehind(db, holderPid)).has(Number(waiterPid));
+}
+
+/**
+ * #8575: the pid of the backend `db` runs on, for a lock barrier's holder to hand to {@link waitForLockWaitersBlockedBy}.
+ * Call it inside the holder's own transaction (a Prisma interactive transaction pins one connection) or on the one `pg`
+ * client that holds the lock; on a pool or the plain Prisma client it names whichever connection answers. Resolve the
+ * holder's `holding` promise WITH the result, so a caller that forgets to await `holding` has no pid at all and fails
+ * where it reads it, rather than waiting behind a placeholder `0`.
+ */
+export async function backendPid(db: LockWaitReader): Promise<number> {
+  const rows = '$queryRaw' in db
+    ? await db.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`
+    : ((await db.query('SELECT pg_backend_pid()::int AS pid')).rows as Array<{ pid: number }>);
+  if (rows.length !== 1 || typeof rows[0].pid !== 'number') throw new Error('backendPid: pg_backend_pid() did not answer one pid');
+  return rows[0].pid;
 }
 
 /**
@@ -249,4 +283,62 @@ export async function withLockHolders<T>(
     }
     throw new Error(`${(err as Error).message}\nlock holders on ${relation} at the failure (#3272):\n${holders}`, { cause: err });
   }
+}
+
+/**
+ * #4676 F7: the advisory-key observers the node-lock tests share. A one-argument key (`pg_advisory_xact_lock(bigint)`, the memory
+ * structure lock) shows in `pg_locks` as `objsubid = 1` with the signed 32-bit key split into `classid` (the sign bits) and `objid`;
+ * a two-argument key (`pg_advisory_xact_lock(int, int)`, a memory's path locks) as `objsubid = 2`, `classid` the first argument,
+ * `objid` the second. Each reads the backend by its exact pid, so a hit is attributed to that backend and no other.
+ */
+export function advisoryKeyParts(key: number): { classid: number; objid: number } {
+  return { classid: key < 0 ? 4_294_967_295 : 0, objid: key >>> 0 };
+}
+
+/** True when `pid` waits (not granted) on the one-argument advisory `key`. */
+export async function waitingOnAdvisoryKey(db: LockWaitReader, pid: number, key: number): Promise<boolean> {
+  const { classid, objid } = advisoryKeyParts(key);
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${classid}::bigint::oid AND objid = ${objid}::bigint::oid AND objsubid = 1) AS hit`;
+  return readHit(db, sql);
+}
+
+/** True when `pid` holds (granted) the one-argument advisory `key`. */
+export async function holdsAdvisoryKey(db: LockWaitReader, pid: number, key: number): Promise<boolean> {
+  const { classid, objid } = advisoryKeyParts(key);
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${classid}::bigint::oid AND objid = ${objid}::bigint::oid AND objsubid = 1) AS hit`;
+  return readHit(db, sql);
+}
+
+/** True when `pid` waits on a two-argument advisory key `(first, second)` for any `second` in `seconds`. */
+export async function waitingOnPathKey(db: LockWaitReader, pid: number, first: number, seconds: readonly number[]): Promise<boolean> {
+  if (seconds.length === 0) return false; // `objid IN ()` is not valid SQL, and nothing can match an empty list
+  const list = seconds.map((s) => `${s >>> 0}::bigint::oid`).join(', ');
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${first >>> 0}::bigint::oid AND objid IN (${list}) AND objsubid = 2) AS hit`;
+  return readHit(db, sql);
+}
+
+/** True when `pid` holds the two-argument advisory key `(first, second)`. */
+export async function holdsPathKey(db: LockWaitReader, pid: number, first: number, second: number): Promise<boolean> {
+  const sql = `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND pid = ${Number(pid)} AND classid = ${first >>> 0}::bigint::oid AND objid = ${second >>> 0}::bigint::oid AND objsubid = 2) AS hit`;
+  return readHit(db, sql);
+}
+
+/**
+ * Runs one `SELECT … AS hit` and reads the boolean. The statements above are built with `Number(pid)` and `>>> 0` integers only, never a
+ * caller string, which is why the unsafe raw form is safe here.
+ */
+type UnsafeReader = { $queryRawUnsafe<T>(query: string): Promise<T> };
+const isPrismaReader = (db: LockWaitReader): db is LockWaitReader & UnsafeReader => '$queryRawUnsafe' in db;
+
+async function readHit(db: LockWaitReader, sql: string): Promise<boolean> {
+  if (isPrismaReader(db)) return (await db.$queryRawUnsafe<Array<{ hit: boolean }>>(sql))[0]!.hit;
+  return ((await (db as Exclude<LockWaitReader, Pick<PrismaClient, '$queryRaw'>>).query(sql)).rows as Array<{ hit: boolean }>)[0]!.hit;
 }

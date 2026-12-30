@@ -20,10 +20,10 @@ import { formatGraphQLError } from '../formatError.js';
 
 let memoryId: string;
 let adminId: string;
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
 const at = (loc: string) => db.node.findFirst({ where: { memoryId, loc } });
-const mcp = () => createTestableMcpServer({ userId: adminId, roles: ['ADMIN'] as never, clientId: `user:${adminId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'] as never, clientId: `user:${adminId}` });
 const urn = (loc: string) => `hrn:node:door5489-org.test:corpus:${loc}`;
 const code = async (p: Promise<unknown>) => { try { await p; return 'OK'; } catch (e) { return e instanceof GraphQLError ? String(e.extensions.code) : `RAW ${(e as Error).message.slice(0, 80)}`; } };
 

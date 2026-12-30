@@ -87,7 +87,7 @@ describe('#5627 an AmbiguousUserRefError that reaches the formatter raw (Vera co
 describe('#5627 doors', () => {
   let org: { id: string };
   let owner: { id: string };
-  const asOwner = (): Context => ({ db, userId: owner.id, roles: ['READER'] });
+  const asOwner = (): Context => ({ workerCredential: null, db, userId: owner.id, roles: ['READER'] });
   const upper = `Dup-${MARK}@Example.com`;
   beforeEach(async () => {
     await cleanDb(db);

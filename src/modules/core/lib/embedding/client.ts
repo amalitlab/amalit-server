@@ -1,7 +1,7 @@
 /**
  * 033-rag-vector-retrieval — embedding client.
  *
- * v1 uses a single platform-fixed, self-hosted 768-dim embedding model reached
+ * v1 uses a single self-hosted 768-dim embedding model per deployment, reached
  * at a configurable endpoint. The model is configuration (`EMBEDDING_MODEL`):
  * `nomic-embed-text` (nomic-embed-text-v1.5, served by Ollama) is the LOCAL
  * default, and each deployment sets its own backend and model. Two backends are
@@ -17,11 +17,13 @@
  *     compute, so no plaintext leaves Amalit infrastructure (privacy
  *     posture, FR-026).
  *
- * The nomic family (nomic-embed-text, modernbert-embed-base) requires task-instruction prefixes — `search_document:` for indexed
+ * The nomic family (nomic-embed-text, modernbert-embed-base) requires
+ * task-instruction prefixes — `search_document:` for indexed
  * documents, `search_query:` for queries (D-R1). Getting this wrong silently
  * degrades recall, so every client implementation applies it via
  * {@link applyNomicPrefix} (never the call site).
  */
+import { httpStatusErrorCode, urlHostOnly, type VectorIndexErrorCode } from './errorCode.js';
 
 export type EmbedPurpose = 'document' | 'query';
 
@@ -88,11 +90,26 @@ export class EmbeddingDimensionMismatchError extends Error {
  */
 export class EmbeddingRequestError extends Error {
   readonly retryable: boolean;
+  /** The stored/returned code for this failure; the message is for no caller (see errorCode.ts). */
+  readonly code: VectorIndexErrorCode;
+  /** HTTP status of the endpoint's answer, when there was one (for the server log line). */
+  readonly status: number | undefined;
+  /** AWS exception name, when the SDK threw one (for the server log line). */
+  readonly exception: string | undefined;
+  /** Host (and port) of the endpoint URL, never its userinfo, path or query (for the server log line). */
+  readonly host: string | undefined;
 
-  constructor(message: string, opts: { retryable?: boolean } = {}) {
+  constructor(
+    message: string,
+    opts: { retryable?: boolean; code?: VectorIndexErrorCode; status?: number; exception?: string; host?: string } = {},
+  ) {
     super(`EMBEDDING_REQUEST_FAILED: ${message}`);
     this.name = 'EmbeddingRequestError';
     this.retryable = opts.retryable ?? true;
+    this.code = opts.code ?? httpStatusErrorCode(opts.status);
+    this.status = opts.status;
+    this.exception = opts.exception;
+    this.host = opts.host;
   }
 }
 
@@ -121,7 +138,7 @@ export function classifyEmbedError(err: unknown): 'retryable' | 'permanent' {
 /**
  * Wrap a client so no single upstream request carries more than `maxBatch`
  * inputs (#882 bug 1). The served endpoint has a hard batch ceiling (TEI's
- * max_client_batch_size, 32 on the production SageMaker endpoint) that
+ * max_client_batch_size, 32 on a SageMaker endpoint running TEI) that
  * neither backend enforced, so any node chunking to more inputs than the
  * ceiling could NEVER embed — a permanent 413 on every retry. This splits
  * the input into sub-batches, embeds them sequentially, and concatenates
@@ -190,8 +207,8 @@ export class HttpEmbeddingClient implements EmbeddingClient {
         body: JSON.stringify({ model: this.model, input }),
       });
     } catch (err) {
-      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`);
-      throw new EmbeddingRequestError(err instanceof Error ? err.message : String(err));
+      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`, { code: 'timeout' });
+      throw new EmbeddingRequestError(err instanceof Error ? err.message : String(err), { host: urlHostOnly(this.url) });
     }
 
     if (!res.ok) {
@@ -202,20 +219,20 @@ export class HttpEmbeddingClient implements EmbeddingClient {
       // it is the ModelError pass-through carrying container timeouts.
       const retryable =
         res.status >= 500 || res.status === 408 || res.status === 424 || res.status === 429;
-      throw new EmbeddingRequestError(`HTTP ${res.status} from ${this.url}`, { retryable });
+      throw new EmbeddingRequestError(`HTTP ${res.status} from ${this.url}`, { retryable, status: res.status, host: urlHostOnly(this.url) });
     }
 
     let body: unknown;
     try {
       body = await res.json();
     } catch {
-      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`);
-      throw new EmbeddingRequestError('response was not valid JSON');
+      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`, { code: 'timeout' });
+      throw new EmbeddingRequestError('response was not valid JSON', { code: 'bad-response' });
     }
 
     const vectors = extractVectors(body);
     if (vectors === null) {
-      throw new EmbeddingRequestError('response had no recognizable embeddings');
+      throw new EmbeddingRequestError('response had no recognizable embeddings', { code: 'bad-response' });
     }
     validateVectorShape(vectors, texts.length, this.dim);
     return vectors;
@@ -235,6 +252,7 @@ export function validateVectorShape(
   if (vectors.length !== expectedCount) {
     throw new EmbeddingRequestError(
       `expected ${expectedCount} vectors, got ${vectors.length}`,
+      { code: 'bad-response' },
     );
   }
   for (const v of vectors) {

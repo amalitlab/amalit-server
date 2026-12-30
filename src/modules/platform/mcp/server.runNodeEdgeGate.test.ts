@@ -50,11 +50,11 @@ let fx: Fixture;
 
 /** The caller who owns the run node's memory but NOT the edge target's. */
 function outsiderAuth(): AuthContext {
-  return { userId: fx.outsiderId, roles: [], clientId: `user:${fx.outsiderId}` };
+  return { workerCredential: null, userId: fx.outsiderId, roles: [], clientId: `user:${fx.outsiderId}` };
 }
 /** A caller who can read both memories — the control. */
 function ownerAuth(): AuthContext {
-  return { userId: fx.ownerId, roles: ['ADMIN'], clientId: `user:${fx.ownerId}` };
+  return { workerCredential: null, userId: fx.ownerId, roles: ['ADMIN'], clientId: `user:${fx.ownerId}` };
 }
 
 function nodeUrn(memUrn: string, loc: string): string {
@@ -89,7 +89,7 @@ beforeEach(async () => {
     data: { organizationId: org.id, userId: outsider.id, role: 'READER' },
   });
 
-  const ctx: Context = { db, roles: ['ADMIN'], userId: owner.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: owner.id };
   const mkMem = async (name: string, memoryClass?: 'personal') => {
     const created = (await resolvers.Mutation.createMemory(
       {},
@@ -183,7 +183,7 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
     const preview = (await resolvers.Query.renderRunNode(
       {},
       { nodeRef: fx.runnerUrn },
-      { db, roles: [], userId: fx.outsiderId } as Context,
+      { workerCredential: null, db, roles: [], userId: fx.outsiderId } as Context,
     )) as string;
 
     expect(preview).not.toContain(SECRET);

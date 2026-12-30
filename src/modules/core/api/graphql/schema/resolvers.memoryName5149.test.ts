@@ -22,7 +22,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, outsider: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -170,7 +170,7 @@ describe('#5149 MCP delegates', () => {
     ['amalit_create_memory', () => ({ org: org.id })],
     ['amalit_create_app_memory', () => ({ app: app.id })],
   ];
-  const mcp = () => createTestableMcpServer({ userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` });
+  const mcp = () => createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` });
   for (const [tool, args] of tools) {
     it(`${tool} creates a memory whose name ends in a colon`, async () => {
       await mcp().callToolText(tool, { ...args(), name: 'abc:' });

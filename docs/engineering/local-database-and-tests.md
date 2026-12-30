@@ -20,6 +20,21 @@ the "Production database" section.
 | `hadron_test` | Vitest's base name. **Parallel mode (default) never reads it** (#1922): each run clones `hadron_test_s<fingerprint>`, a template globalSetup builds from EMPTY for the checkout's schema. Serial mode (`AMALIT_TEST_PARALLEL=0`) runs against `hadron_test` itself, rebuilt by `pnpm db:test-setup`. | `holger` | `postgresql://holger@localhost:5432/hadron_test` |
 | `hadron_dev` | **Deprecated / unused.** Older docs + the `db:dev-reset` script pointed here while `.env` actually used `hadron`; that split caused a long-running "phantom drift" confusion. Don't rely on it. | `holger` | `postgresql://holger@localhost:5432/hadron_dev` |
 
+**Socket or TCP (#8236).** The connection strings above are the TCP form. Where Postgres has a unix socket at
+`/var/run/postgresql/.s.PGSQL.5432` (orca1, where `holger` is admitted by `peer` through a pg_ident map), the harness and the
+dev scripts default to the one accepted socket form, `postgresql://holger@localhost/<db>?host=/var/run/postgresql`: Prisma,
+node-postgres and `psql` all read `host=` as the socket directory. The empty-host form (`postgresql://holger@/<db>?...`) is not
+accepted: `new URL` throws on it, and `dbWorkers.ts` parses every URL with it. Where the socket file does not exist (macOS, a dev
+box with TCP only, CI), the default is the TCP URL, unchanged. The rule lives in one helper,
+`src/shared/test/defaultTestDbUrl.ts` (`vitest.config.ts` and `dbWorkers.ts`'s `baseTestDbUrl` both ask it); the three dev scripts
+(`scripts/dev-setup.sh`, `scripts/reset-db.sh`, `scripts/dev-from-prod-snapshot.sh`) carry the same rule in shell. `TEST_DATABASE_URL`,
+when set, wins, and it is the escape hatch: a socket that exists does not prove `holger` may log in over it (a `peer` rule with no
+map for your OS user refuses), so a host in that state sets `TEST_DATABASE_URL` to its TCP URL; the helper looks only for the default
+port's socket file `.s.PGSQL.5432` and tests that it is a socket, as the scripts' `-S` does. `isLocalDbHost` also inspects a `host=`
+parameter: a socket directory or a local name counts as local, another machine's name does not. A checkout's `.env` `DATABASE_URL` is its own: it is not rewritten by this default. The merge train is not the
+harness: `scripts/merge-train-test.mjs` keeps its TCP default and refuses a `host=` parameter, so the batch stays on TCP as
+`hadron_train` (pinned in `scripts/merge-train5976-boundary.test.ts`).
+
 Both `hadron` and `hadron_test` are managed via `prisma db push` (no migration
 history on these DBs — `prisma migrate dev/deploy` does not work cleanly because
 older migrations reference the dropped `stations` table).
@@ -128,9 +143,16 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # AMALIT_TEST_MAX_WORKERS=<positive int>. Unset keeps vitest's default; an
 # invalid value warns and keeps it too (src/shared/test/dbWorkers.ts testMaxWorkers).
 #
+# To read a flake after the fact (#8502), set AMALIT_TEST_KEEP_FAILED_CLONE=1: the FIRST failing file's worker
+# clone is kept for 24 hours (a database comment the orphan sweep honours). The failing worker reads the node_embeddings
+# vector_dims counts and the HNSW index size at the failure; the teardown prints that, then the same two as the run ended
+# (files that ran on the pool after the failing one kept writing), the files before and after it, and the
+# drop command: DROP DATABASE "<name>" WITH (FORCE) from the postgres database. Unset: every clone is dropped as
+# before. Hand check: scripts/test-harness/keep-failed-clone-check.sh. Train runs: merge-train.mjs test --keep-failed-clone.
+#
 # A WHOLE-SUITE `pnpm test` LEAVES OUT THE SLOW TESTS listed in
-# src/shared/test/slowTestList.ts (70 tests of 5-120 s each: rate windows, statement
-# timeouts, large fixtures, migration replays; rules in src/shared/test/slowTests.ts).
+# src/shared/test/slowTestList.ts (74 tests of 3.6-120 s each: rate windows, statement
+# timeouts, large fixtures, migration replays, inner vitest runs; rules in src/shared/test/slowTests.ts).
 # They are reported as skipped, so a green whole-suite run on your machine does
 # not cover them. They run:
 # - when the command names files or directories AS ARGUMENTS (`pnpm test
@@ -194,8 +216,9 @@ DATABASE_URL='postgresql://holger@localhost:5432/hadron' pnpm tsx prisma/seed.ts
 psql postgresql://holger@localhost:5432/hadron -v ON_ERROR_STOP=1 -f prisma/post-push.sql
 
 # Restore a PROD snapshot into a SEPARATE local DB (refuses to touch `hadron`).
-# Excludes _prisma_migrations; restores as `holger`. Encrypted columns won't
-# decrypt locally without the prod key — don't copy it. Add --sync to bring the
+# Excludes _prisma_migrations; restores as `holger`. The copy holds no credential
+# that opens another system (see below); it still holds real people's data and the
+# hashes of API keys. Don't copy the prod key here. Add --sync to bring the
 # snapshot up to your working schema.prisma.
 PROD_DATABASE_URL='postgresql://…prod…' pnpm db:dev-from-prod
 
@@ -217,3 +240,33 @@ pnpm admin:mint-token --email you@example.com
 # production needs its own register grant (ops step O2a (5)).
 pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
 ```
+
+**What the restored copy holds (#8364).** Right after the restore, and before `--sync`, `scripts/dev-from-prod-snapshot.sh` runs
+`scripts/dev-from-prod-inert.sql` in one transaction. The copy holds no credential that opens another system, as far as the list and
+its name rule reach.
+
+- **Made inert.** Every column on `scripts/dev-from-prod-credential-columns.tsv` with an action: `null`; `value`, a fixed text, where a
+  constraint demands a value; `random`, a new unique value (the rows stay); `strip-url`, an address a person typed keeps its scheme, host, port and path and loses its
+  user-info, query and fragment (a key can ride in any of them; for the path see "Still unsafe"); `strip-url-path`, the same without the path
+  (`mcp_servers.url`, `webfetch_poll_bindings.url`: hook addresses, bot tokens and a hosted tool's secret segment live there); an address that is
+  not a plain scheme-and-host form once its user-info is stripped (an `@` that could be user-info or query or path text, a `/`, `?` or `#`
+  in the user-info, an `@` left after the user-info strip such as `/@user` in a path, leading whitespace, a host outside letters, digits, `.`, `-` and `_`) is replaced by `https://inert.invalid/`; `empty-array`; `delete-rows`.
+- **Left, with the reason.** A column that holds a name, a flag, a count or data stays and says why on its line. The content and asset
+  bytes of an `is_encrypted` memory are data and stay as restored, and so does free-form Json (`ai_service_configs.params`, `secrets.metadata`,
+  `secret_change_requests.metadata`, `auth_handoff_codes.login_evidence`): no rule reads Json content, so a person who knows of a credential
+  there clears it by hand.
+- **The check.** A column whose name has `encrypt`, `_enc`, `cipher`, `secret`, `token`, `passw`, `private_key`, `key_material`,
+  `wrapped_key`, `api_key`, `signing_key`, `salt`, `verifier`, `credential` or `slug` (and is not a `_hash`, `_id`, `_ids`, `_preview`,
+  `_at` or a token count; the exact rule is in the SQL) must be on the list, or the run stops and the copy is dropped. A migration that
+  adds such a column adds a line to the list; `scripts/dev-from-prod-inert.test.ts` fails first. It is a name rule: a credential kept under
+  another name is not found, so a reviewer of a new column reads it.
+- **Left-out tables.** `secret_app_keys`, `secret_versions`, `secret_change_requests` and `secret_root_check` must come back empty, or the run stops.
+- **When the copy is dropped.** Any exit between the restore and the end of the inert step drops it. A hard kill (`SIGKILL`) skips the
+  trap: drop `$TARGET_DB` by hand. The triggers of the listed tables fire during the step, as they do for any update.
+- **Still unsafe.** A key carried in the PATH of an address stays in the
+  three columns that keep it (`hadron_server.url`, `home_assistant_instances.url`, `ai_service_configs.endpoint`: an address by design; the
+  key is a header there). Free-form Json stays too. The copy holds real people's data, the hashes of API keys, real addresses and due jobs: a server started on it can
+  mail or call web addresses with the developer's own settings. Treat it as production-classified.
+- **Manual check of the drop** (the shell path has no automated test): point `PROD_DATABASE_URL` at a scratch database with the schema, add
+  a column such as `ALTER TABLE ai_service_configs ADD COLUMN extra_token text` to it, and run the script; it must stop on that column,
+  exit 1 and leave no `hadron_prod_snapshot` behind.

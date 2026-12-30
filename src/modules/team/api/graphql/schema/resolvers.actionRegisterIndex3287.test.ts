@@ -18,7 +18,7 @@ import { emitEventCodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/u
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string, dbc: any = db): Context => ({ db: dbc, userId, roles: ['READER'] });
+const ctx = (userId: string, dbc: any = db): Context => ({ workerCredential: null, db: dbc, userId, roles: ['READER'] });
 
 let org: { id: string; urn: string };
 let foreignOrg: { id: string; urn: string };
@@ -104,11 +104,11 @@ describe('#3287 resolution and states (acceptance 1, 2)', () => {
     expect(r.hasMore).toBe(false);
     const teamBaseMem = await memUrn(teamBase.memoryId), teamMem = await memUrn(team.memoryId);
     expect(r.entries).toEqual([
-      { code: 'a.base', state: 'MAPPED', eventCodeUrn: actionUrn(teamBase.urn, 'a.base'), entryUrn: `hrn:node:${teamBaseMem}:register:a.base`,
-        definedBy: agentUrn(teamBase), taskLoc: 'tasks:alpha', taskUrn: `hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha` },
-      { code: 'b.over', state: 'MAPPED', eventCodeUrn: actionUrn(team.urn, 'b.over'), entryUrn: `hrn:node:${teamMem}:register:b.over`,
-        definedBy: agentUrn(team), taskLoc: 'tasks:beta', taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:beta` },
-      { code: 'c.unres', state: 'UNRESOLVED', eventCodeUrn: actionUrn(teamBase.urn, 'c.unres'), entryUrn: `hrn:node:${teamBaseMem}:register:c.unres`,
+      { code: 'a.base', state: 'MAPPED', eventCodeUrn: actionUrn(teamBase.urn, 'a.base'), entryUrn: `ama:node:${teamBaseMem}:register:a.base`,
+        definedBy: agentUrn(teamBase), taskLoc: 'tasks:alpha', taskUrn: `ama:node:${await memUrn(coder.memoryId)}:tasks:alpha` },
+      { code: 'b.over', state: 'MAPPED', eventCodeUrn: actionUrn(team.urn, 'b.over'), entryUrn: `ama:node:${teamMem}:register:b.over`,
+        definedBy: agentUrn(team), taskLoc: 'tasks:beta', taskUrn: `ama:node:${await memUrn(engineer.memoryId)}:tasks:beta` },
+      { code: 'c.unres', state: 'UNRESOLVED', eventCodeUrn: actionUrn(teamBase.urn, 'c.unres'), entryUrn: `ama:node:${teamBaseMem}:register:c.unres`,
         definedBy: agentUrn(teamBase), taskLoc: 'tasks:none', taskUrn: null },
       { code: 'd.bad', state: 'UNMAPPED', eventCodeUrn: null, entryUrn: null, definedBy: null, taskLoc: null, taskUrn: null },
     ]);
@@ -127,7 +127,7 @@ describe('#3287 resolution and states (acceptance 1, 2)', () => {
 
   it('the base asking resolves its own task, not the child override', async () => {
     const r = await index({ agentRef: engineer.id, code: 'a.base' });
-    expect(r.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
+    expect(r.entries[0].taskUrn).toBe(`ama:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
   });
 
   it('a nearest malformed entry is UNMAPPED: the farther well-formed one is never used', async () => {
@@ -214,7 +214,7 @@ describe('#3287 whole-chain gate, ruling 0107 (acceptance 3, 5a)', () => {
   });
 
   it('a soft-deleted system memory empties the page even for a platform admin, whose access reads it', async () => {
-    const platform: Context = { db, userId: admin.id, roles: ['ADMIN'] };
+    const platform: Context = { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
     expect((await index({}, platform)).total).toBe(4);
     const empty = await noTeamAnswer();
     await db.memory.update({ where: { id: engineer.memoryId }, data: { deletedAt: new Date() } });
@@ -248,9 +248,9 @@ describe('#3287 filters (acceptance 4)', () => {
 describe('#3287 the asking Agent (acceptance 5, ruling 0106)', () => {
   it('a worker session with no agentRef resolves through its own Agent', async () => {
     const r = await asWorker(coder.id, () => index({ agentRef: undefined, code: 'a.base' }));
-    expect(r.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
+    expect(r.entries[0].taskUrn).toBe(`ama:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
     const viaEngineer = await asWorker(engineer.id, () => index({ agentRef: undefined, code: 'a.base' }));
-    expect(viaEngineer.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
+    expect(viaEngineer.entries[0].taskUrn).toBe(`ama:node:${await memUrn(engineer.memoryId)}:tasks:alpha`);
   });
 
   it('a person with no agentRef is refused BAD_USER_INPUT', async () => {
@@ -259,7 +259,7 @@ describe('#3287 the asking Agent (acceptance 5, ruling 0106)', () => {
 
   it('a cast worker Agent not installed in the App may be named', async () => {
     const r = await index({ agentRef: agentUrn(coder), code: 'a.base' });
-    expect(r.entries[0].taskUrn).toBe(`hrn:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
+    expect(r.entries[0].taskUrn).toBe(`ama:node:${await memUrn(coder.memoryId)}:tasks:alpha`);
   });
 
   it('a retired worker no longer admits its Agent: refused like an unknown Agent', async () => {
@@ -405,13 +405,13 @@ describe('#3367 action-register live cast is scoped to the asked App', () => {
   });
 
   it('a workerless session bound in App B reaches the asking gate and is refused like an outside Agent', async () => {
-    const binding = await validateSessionBinding(db, { userId: admin.id }, (await session(null)).id);
+    const binding = await validateSessionBinding(db, { workerCredential: null, userId: admin.id }, (await session(null)).id);
     expect(binding?.actor).toEqual({ workerId: null, agentId: castElsewhere.id });
     expect(await wire(requestActorStorage.run(binding!.actor, implicit))).toBe(await outsideRefusal());
   });
 
   it('a worker session bound in App B stops at App participation, before the asking gate', async () => {
-    const binding = await validateSessionBinding(db, { userId: admin.id }, (await session(otherWorker.id)).id);
+    const binding = await validateSessionBinding(db, { workerCredential: null, userId: admin.id }, (await session(otherWorker.id)).id);
     expect(binding?.actor).toEqual({ workerId: otherWorker.id, agentId: castElsewhere.id });
     expect(JSON.parse(await wire(requestActorStorage.run(binding!.actor, implicit))).extensions.code).toBe('APP_NOT_FOUND');
   });
@@ -467,11 +467,15 @@ describe('#3365 implicit asking Agent readability (ruling 0122)', () => {
     } });
     // Use the product deletion door: Coder is cast-only, not installed.
     await M.deleteAgent({}, { ref: agentUrn(coder) }, ctx(admin.id));
-    const binding = await validateSessionBinding(db, { userId: admin.id }, session.id);
+    const binding = await validateSessionBinding(db, { workerCredential: null, userId: admin.id }, session.id);
     expect(binding?.actor).toEqual({ workerId: coderWorker.id, agentId: coder.id });
     const named = await wire(index({ agentRef: agentUrn(coder) }));
     expect(JSON.parse(named).extensions.code).toBe('AGENT_NOT_FOUND');
-    expect(await wire(requestActorStorage.run(binding!.actor, implicit))).toBe(named);
+    // #8878: the deletion retires the Agent's Workers (AGENT_DELETED), so the session's Worker is retired and the App door refuses
+    // the implicit read before the Agent is looked at; the deleted Agent is still not read through it.
+    const implicitRefusal = JSON.parse(await wire(requestActorStorage.run(binding!.actor, implicit)));
+    expect(implicitRefusal.extensions.code).toBe('APP_NOT_FOUND');
+    expect(JSON.stringify(implicitRefusal)).not.toContain(coder.id);
   });
 
   it('types a missing implicit row without exposing its database id', async () => {
@@ -595,19 +599,19 @@ describe('#3319 task-side inheritance and soft-delete pins', () => {
     await task(engineer.memoryId, 'tasks:p', { role: 'boot-prompt' });     // nearer, not inheritable
     await task(engBase.memoryId, 'tasks:p');                               // farther, eligible
     const r = await index({ code: 'p.boot' });
-    expect(r.entries).toEqual([expect.objectContaining({ code: 'p.boot', state: 'MAPPED', taskUrn: `hrn:node:${await memUrn(engBase.memoryId)}:tasks:p` })]);
+    expect(r.entries).toEqual([expect.objectContaining({ code: 'p.boot', state: 'MAPPED', taskUrn: `ama:node:${await memUrn(engBase.memoryId)}:tasks:p` })]);
 
     // The asking Agent's OWN memory serves anything, the excluded role included.
     await entry(teamBase.memoryId, 'q.own', 'tasks:q');
     await task(coder.memoryId, 'tasks:q', { role: 'boot-prompt' });
     const own = await index({ code: 'q.own' });
-    expect(own.entries).toEqual([expect.objectContaining({ code: 'q.own', state: 'MAPPED', taskUrn: `hrn:node:${await memUrn(coder.memoryId)}:tasks:q` })]);
+    expect(own.entries).toEqual([expect.objectContaining({ code: 'q.own', state: 'MAPPED', taskUrn: `ama:node:${await memUrn(coder.memoryId)}:tasks:q` })]);
   });
 
   it('a soft-deleted nearer task is absent, not non-runnable: the base task is MAPPED (not UNRESOLVED, not the deleted node)', async () => {
     await db.node.updateMany({ where: { memoryId: coder.memoryId, loc: 'tasks:alpha' }, data: { deletedAt: new Date() } });
     const r = await index({ code: 'a.base' });
-    expect(r.entries).toEqual([expect.objectContaining({ code: 'a.base', state: 'MAPPED', taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:alpha` })]);
+    expect(r.entries).toEqual([expect.objectContaining({ code: 'a.base', state: 'MAPPED', taskUrn: `ama:node:${await memUrn(engineer.memoryId)}:tasks:alpha` })]);
   });
 
   it('a soft-deleted entry in the Team Agent own memory is absent: unlisted with no other entry, the base entry shows through otherwise', async () => {
@@ -623,8 +627,8 @@ describe('#3319 task-side inheritance and soft-delete pins', () => {
     const shown = await index({ code: 'b.over' });
     expect(shown.entries).toEqual([expect.objectContaining({
       code: 'b.over', state: 'MAPPED', definedBy: agentUrn(teamBase), taskLoc: 'tasks:base-b',
-      entryUrn: `hrn:node:${await memUrn(teamBase.memoryId)}:register:b.over`,
-      taskUrn: `hrn:node:${await memUrn(engineer.memoryId)}:tasks:base-b`,
+      entryUrn: `ama:node:${await memUrn(teamBase.memoryId)}:register:b.over`,
+      taskUrn: `ama:node:${await memUrn(engineer.memoryId)}:tasks:base-b`,
     })]);
   });
 });

@@ -1,4 +1,5 @@
 import { verifyAutomationPin, checkAutomationRevisions, assertPinnedAiIdentity, type AutomationPreview } from '../lib/automation/pins.js';
+import { isIncludeLiteralNode } from '../../core/lib/includes/spliceIncludes.js';
 /**
  * Production RunExecutionDeps (spec 040 plan §6 + plan-multi-node §4) — the
  * seams between the run kernel and the platform:
@@ -54,6 +55,21 @@ import type { RunExecutionDeps, RunNodeSpec } from './appRuns.js';
 import { dispatchRunCallback } from '../api/webhooks.js';
 import { currentRunToolName } from '../lib/runner/runToolNames.js';
 
+/** #8160 F4: each translated run-tool name, with the name the node declared for it (the first, when it declared both). */
+function declaredToolNames(declared: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const name of declared) {
+    const current = currentRunToolName(name);
+    if (!out.has(current)) out.set(current, name);
+  }
+  return out;
+}
+
+/** An unknown tool as the error names it: the declared name, then the current one when they differ (`hadron_x (amalit_x)`). */
+function unknownToolLabel(current: string, declaredAs: ReadonlyMap<string, string>): string {
+  const declared = declaredAs.get(current);
+  return declared && declared !== current ? `${declared} (${current})` : current;
+}
 export function runContext(db: PrismaClient, run: AppRun): Context {
   return { db, ...runAuthContext(run) };
 }
@@ -120,13 +136,16 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       }
       let tools: string[] | null = null;
       if (Array.isArray(data.tools)) {
-        // #4534: a former run-tool name (`amalit_*`) becomes the current one here, ONCE, before anything judges it;
+        // #4534: a former `hadron_` run-tool name becomes the current one here, ONCE, before anything judges it;
         // a node that declares both names gets the tool once (runToolNames.ts).
-        const names = [...new Set((data.tools as unknown[]).filter((t): t is string => typeof t === 'string').map(currentRunToolName))];
+        const declared = (data.tools as unknown[]).filter((t): t is string => typeof t === 'string');
+        const names = [...new Set(declared.map(currentRunToolName))];
+        // #8160 F4: the error below names what the author wrote; this map goes back from the translated name to it.
+        const declaredAs = declaredToolNames(declared);
         if (names.length > 0) {
           // #5077: a run of an App a person owns refuses the organization-only tools here, before any model call.
           const refused = orgOnlyToolsRefused(requireOwnerRefOf(run), names);
-          if (refused.length > 0) throw new Error(orgOnlyToolsMessage(refused));
+          if (refused.length > 0) throw new Error(orgOnlyToolsMessage(refused.map((n) => unknownToolLabel(n, declaredAs))));
           // Unknown names fail the hop LOUD before any LLM call (D-TL-6).
           // `mcp__<slug>__<tool>` / `ha__<slug>__<op>` names resolve
           // against the run org's registries instead of the static
@@ -145,7 +164,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           );
           const allUnknown = [...unknown, ...unknownMcp, ...unknownHa];
           if (allUnknown.length > 0) {
-            throw new Error(`Unknown tool(s) on "${nodeUrn}": ${allUnknown.join(', ')}.`);
+            throw new Error(`Unknown tool(s) on "${nodeUrn}": ${allUnknown.map((n) => unknownToolLabel(n, declaredAs)).join(', ')}.`);
           }
           tools = names;
         }
@@ -170,15 +189,17 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         }
         const name = currentRunToolName(call.tool); // #4534: the same one translation as `data.tools`
         // #5077: the same organization-only refusal for a script node's one tool.
+        // #8289: both refusals below name the tool as the author wrote it, then the current name when they differ.
+        const declaredAs = declaredToolNames([call.tool as string]);
         const refusedScript = orgOnlyToolsRefused(requireOwnerRefOf(run), [name]);
-        if (refusedScript.length > 0) throw new Error(orgOnlyToolsMessage(refusedScript));
+        if (refusedScript.length > 0) throw new Error(orgOnlyToolsMessage(refusedScript.map((n) => unknownToolLabel(n, declaredAs))));
         const unknown = isMcpRunToolName(name)
           ? await unknownMcpToolNames(db, requireOwnerRefOf(run), [name])
           : isHaRunToolName(name)
             ? await unknownHaToolNames(db, requireOwnerRefOf(run), [name])
             : (await platformNeeds.use('runTools')([name])).unknown;
         if (unknown.length > 0) {
-          throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.join(', ')}.`);
+          throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.map((n) => unknownToolLabel(n, declaredAs)).join(', ')}.`);
         }
         script = { tool: name, args: (call.args ?? {}) as Record<string, unknown> };
       }
@@ -283,7 +304,9 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         // requireMemoryWriteAccess applies — surfaced here, before any
         // write, as a plain message naming the destination and the next
         // step instead of the generic Forbidden.
-        if (!(await canWriteToMemory(db, ctx, targetMemory.id, { destination: { loc: split.loc, verb: 'upsert' } }))) {
+        // #9109: the write below always passes `includeTagPolicy`, so its include tags are judged in the write (`includesJudged`); the
+        // pre-check names the same destination the write's own gate will.
+        if (!(await canWriteToMemory(db, ctx, targetMemory.id, { destination: { loc: split.loc, verb: 'upsert', includesJudged: true } }))) {
           throw new Error(
             `Output destination "${targetMemory.urn}" is not granted to this app — ` +
               `grant the app read-write access to that memory (or a write grant for this location), or change the flow's output destination.`,
@@ -298,6 +321,11 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
 
       let content = text;
       if (spec.mode === 'append') {
+        // #9040: this read is outside the writer's transaction; the write below is judged against the locked row (the include policy
+        // reads `current.content` under the lock). A concurrent edit between the two can therefore make a legitimate append REFUSED
+        // (RUN_INCLUDE_TAG_REFUSED), and the append, built from this older text, can overwrite that edit (as it always could).
+        // It fails closed: the stale read can only make the write refused, never admit a live include tag. Reading under the lock
+        // would change behaviour and is its own issue.
         const existing = await db.node.findUnique({
           where: { loc_memoryId: { loc: targetLoc, memoryId: targetMemoryId } },
           select: { content: true, deletedAt: true },
@@ -312,8 +340,12 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       // fresh target: create. Same eager-validation split as importNode.
       const exists = await db.node.findUnique({
         where: { loc_memoryId: { loc: targetLoc, memoryId: targetMemoryId } },
-        select: { id: true },
+        select: { id: true, nodeType: true, data: true },
       });
+      // #9012 (QAJA = refuse): a run's output into an EXISTING page that is not literal is not stamped (the page keeps its type, its
+      // data and its includes), and a live include tag in the text is refused in the write; the run then fails OUTPUT_WRITE_FAILED with
+      // the refusal's message, as for any other refused output write. A literal target (record, chat-message, stamped) is stamped as before.
+      const pageStaysAsItIs = exists !== null && !isIncludeLiteralNode(exists);
       // A FRESH node always needs a name — including a writeTo target that
       // doesn't exist yet (first live urgent-triage run, 2026-07-07:
       // "Argument `name` is missing"). Derive it from the target loc's last
@@ -327,14 +359,23 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           loc: targetLoc,
           name: exists ? (spec.writeTo ? undefined : createName) : createName,
           content,
-          nodeType: 'record',
-          data: { appRunId: run.id, generatedAt: new Date().toISOString() },
+          // amalit-server#8314 (cor:dmo:020:04): a work product, `info`; `data.appRunId` keeps its body literal (isIncludeLiteralNode).
+          // Only a NEW node: an existing target keeps its type (QYY: existing rows stay, new rows only).
+          nodeType: exists ? undefined : 'info',
+          ...(pageStaysAsItIs ? {} : { data: { appRunId: run.id, generatedAt: new Date().toISOString() } }),
           reason: `headless run ${run.id} (${run.triggerKind.toLowerCase()})`,
         } as never,
         ctx,
         exists ? 'update' : 'create',
         // #1328: generated output states no task, so a governed target refuses.
-        { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run) },
+        {
+          ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run),
+          // #9104 (QAJF = yes): a replace and an append alike keep the page's own tags and add none. #9109: a fresh node too, judged
+          // as written (stamped, so literal); the policy also lets a userless run's grant reach these rules.
+          includeTagPolicy: 'no-more',
+          // #9096 (cor:agt:010:03): the two stamp entries are added to what an existing node's `data` holds, never in its place.
+          ...(exists ? { keepStoredData: true } : {}),
+        },
       );
       return written.id as string;
     },

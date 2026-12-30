@@ -36,7 +36,7 @@ beforeAll(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'R4938', urn: `r4938-${generateId()}.test` } });
   const userId = (await db.user.create({ data: { handle: `r4938-${generateId()}` } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
-  const ctx = (): Context => ({ db, userId, roles: [] });
+  const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
   mem = (await M.createMemory(null, { orgRef: org.id, name: 'r4938-chunks' }, ctx())).id;
   otherMem = (await M.createMemory(null, { orgRef: org.id, name: 'r4938-other' }, ctx())).id;
   await db.memory.updateMany({ where: { id: { in: [mem, otherMem] } }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });

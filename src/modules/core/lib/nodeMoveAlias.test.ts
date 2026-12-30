@@ -21,8 +21,9 @@ let source: { id: string; urn: string };
 let target: { id: string; urn: string };
 
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn}:${loc}`;
-const graphCtx = (userId = mover.id): Context => ({ db, userId, roles: userId === mover.id ? ['ADMIN'] : [] });
+const graphCtx = (userId = mover.id): Context => ({ workerCredential: null, db, userId, roles: userId === mover.id ? ['ADMIN'] : [] });
 const mcpAuth = (userId = mover.id): AuthContext => ({
+  workerCredential: null,
   userId, roles: userId === mover.id ? ['ADMIN'] : [], clientId: `user:${userId}`,
 });
 const createNode = (memoryId: string, loc: string) => db.node.create({

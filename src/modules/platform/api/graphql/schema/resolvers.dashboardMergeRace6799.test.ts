@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { dashboardMutations } from './resolvers.dashboard.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -66,7 +66,7 @@ function tracked<T>(work: Promise<T>): Promise<T> {
  * backend of the latest transaction it opened, and `failures` keeps every error a transaction ended with.
  */
 function hookedDb(): { client: PrismaClient; pid: () => number; failures: Error[] } {
-  let pid = 0;
+  let pid: number | undefined;
   const failures: Error[] = [];
   const armed = (model: string, method?: string) => [...hooks.keys()]
     .filter((point) => (method ? point.call === `${model}.${method}` : point.call.startsWith(`${model}.`)));
@@ -97,7 +97,7 @@ function hookedDb(): { client: PrismaClient; pid: () => number; failures: Error[
         return async (fn: (tx: object) => Promise<unknown>, opts?: object) => {
           try {
             return await real.$transaction(async (tx) => {
-              pid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+              pid = await backendPid(tx);
               return fn(wrapTx(tx));
             }, opts);
           } catch (e) {
@@ -112,7 +112,7 @@ function hookedDb(): { client: PrismaClient; pid: () => number; failures: Error[
       return typeof v === 'function' && typeof prop === 'string' && prop.startsWith('$') ? v.bind(real) : v;
     },
   });
-  return { client, pid: () => pid, failures };
+  return { client, pid: () => { if (pid === undefined) throw new Error('hookedDb: no transaction has opened yet, so there is no backend pid to read'); return pid; }, failures };
 }
 
 function deferred() {

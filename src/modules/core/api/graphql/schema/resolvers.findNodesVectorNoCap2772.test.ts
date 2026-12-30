@@ -322,7 +322,7 @@ describe('#2772 an older pgvector (the exact scan) still gives the true page and
 
 describe('#2772 both surfaces give the same answer', () => {
   it('GraphQL and MCP amalit_find_nodes return the same deep filtered page', async () => {
-    const mcp = createTestableMcpServer({ userId: 'admin-2772', roles: ['ADMIN'], clientId: 'user:admin-2772' });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: 'admin-2772', roles: ['ADMIN'], clientId: 'user:admin-2772' });
     const want = await reference(`n.role = 'spec'`, 3, 3);
     const gql = await findNodes({ query: 'q', mode: 'vector', limit: 3, offset: 3, filter: { role: 'spec' } });
     expect(ids(gql)).toEqual(want);

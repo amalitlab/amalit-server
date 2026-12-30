@@ -64,11 +64,14 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8882: this file reads handoffs from a Worker's own working memory, so the App has no main Agent (a main Agent's
+  // Workers write theirs under workers:<id>:handoffs in the App's shared memory; team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: app.id }, data: { mainAgentId: null } });
 });
 
 /** A user caller with an active-App selection — the ordinary MCP shape. */
 function hybridAuth(userId = user.id): AuthContext {
-  return { userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
 }
 
 /**
@@ -77,12 +80,12 @@ function hybridAuth(userId = user.id): AuthContext {
  * 400-vs-404 — this is the state #1005 was filed about).
  */
 function reconnectedAuth(userId = user.id): AuthContext {
-  return { userId, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` };
 }
 
 /** A pure App-key principal — a credential, no user identity. */
 function appKeyAuth(): AuthContext {
-  return { appId: app.id, roles: [] };
+  return { workerCredential: null, appId: app.id, roles: [] };
 }
 
 const worker = (name: string, slug: string, extra: Record<string, unknown> = {}) =>
@@ -147,7 +150,7 @@ describe('#1016 — amalit_whoami recovers the session id', () => {
     const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(session.id);
     expect(out).toContain('Iris');
-    expect(out).toContain(`hrn:worker:${org.urn}:team:iris`);
+    expect(out).toContain(`ama:worker:${org.urn}:team:iris`);
     expect(out).toContain('Team App');
     expect(out).toContain('Ship the roster read');
     // …and tells the model what the id is FOR, which is the point.

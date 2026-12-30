@@ -28,7 +28,7 @@ let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 let minted: { id: string; urn: string };
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const reserve = (memoryRef: string, loc: string, name?: string, userId = admin.id) =>
   resolvers.Mutation.reserveSpecCitation(null, { memoryRef, loc, ...(name ? { name } : {}) }, as(userId));
 const updateSpec = (memoryId: string, loc: string, patch: Record<string, unknown>) =>
@@ -53,7 +53,7 @@ beforeEach(async () => {
 describe('reserveSpecCitation (#1450)', () => {
   it('commits the marker in an encrypted memory and never mirrors it to Git (R206)', async () => {
     await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-    sessionKeyCache.set('placeholder-encrypted-mirror', draft.id, generateDataKey());
+    sessionKeyCache.set('placeholder-encrypted-mirror', draft.id, generateDataKey(), { memoryClass: 'private' });
     const mirror = vi.mocked(writeNodeToGit);
     mirror.mockClear();
     try {

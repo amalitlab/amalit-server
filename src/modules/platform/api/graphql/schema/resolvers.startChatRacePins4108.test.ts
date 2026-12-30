@@ -26,7 +26,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, agentId: string, systemId: string, agentOrgId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 /** The unspied transaction, for the test's own external writers. */
 const realTransaction = db.$transaction.bind(db) as (...args: any[]) => Promise<any>;
 
@@ -238,7 +238,7 @@ describe('#4108 item 3: the home App between selection and locked admission', ()
       const seen = observeStart(async () => {
         if (changed) return;
         changed = true;
-        await db.memory.update({ where: { id: home }, data: { appId: move === 'detached' ? null : other } });
+        await db.memory.update({ where: { id: home }, data: { appMemberHolding: false, appId: move === 'detached' ? null : other } });
         expectedMemories = await memories();
       });
       const result = await settle(startChat());

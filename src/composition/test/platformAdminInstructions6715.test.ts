@@ -215,7 +215,7 @@ describe('#6715 acceptance 3: Pat reads no node of N\'s or R\'s instructions, an
       // The manager's default-scope call: the same scope rule, and it finds nothing either (see above).
       const mgr = text(await mcp(authOf(agent === agentN ? ana : acmeAdmin)).callTool('amalit_find_nodes', { query: SECRET }));
       expect(mgr, kind).toBe(agent === agentN ? DEFAULT_SCOPE_EMPTY
-        : `scope: global — organization hrn:org:${(await db.organization.findUniqueOrThrow({ where: { id: acme.id }, select: { urn: true } })).urn} (via active-org). Pass scope: "global" for your whole organization, or a scope id / name.\n\nNo nodes found matching "${SECRET}".`);
+        : `scope: global — organization ama:org:${(await db.organization.findUniqueOrThrow({ where: { id: acme.id }, select: { urn: true } })).urn} (via active-org). Pass scope: "global" for your whole organization, or a scope id / name.\n\nNo nodes found matching "${SECRET}".`);
       for (const [who, caller] of platformCallers()) {
         // The exact refusal, as for a parent that is not there: it names neither the child's loc nor its name.
         expect(await listChildren(authOf(caller)), `${kind}, ${who}`).toBe(NODE_HIDDEN);
@@ -314,11 +314,13 @@ describe('#6715 acceptance 13: effectiveAccess agrees with the gates', () => {
   });
 });
 
-describe('#6715 limit: a `system` row no live Agent points at is nobody\'s instructions; the platform role keeps it', () => {
+describe('#6715 limit: a `system` row no live Agent points at is nobody\'s instructions; the platform role keeps the write, not the read', () => {
   // The rulings (QMT A, QMX A) are about an Agent's instructions. A system row that was never attached, or whose Agent
-  // was deleted, is outside them, and the platform role keeps the read and write it had (the issue's "Settled" 5 asks only
-  // that its purge still works). Each gate answers it apart from the Agent rows beside it in the same batch.
-  it('never attached, and left behind by a deleted Agent: Pat reads and writes it, on GraphQL and MCP', async () => {
+  // was deleted, is outside them, and the platform role keeps the write it had (the issue's "Settled" 5 asks only that its
+  // purge still works). hadron-internal#32 (cor:acl:120:01): the read follows the record gate, which opens a system row
+  // through a live Agent only, so the role no longer reads or lists such a row. Each gate answers it apart from the Agent
+  // rows beside it in the same batch.
+  it('never attached, and left behind by a deleted Agent: Pat writes it but does not read or list it, on GraphQL and MCP', async () => {
     const orphan = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'orphan', urn: `${acme.id.toLowerCase()}:orphan-6715`, organizationId: acme.id } });
     // An Agent row gone while its system memory stays live (the golden world's `sys:agentDel`; `deleteAgent` itself also
     // removes the memory, which then lists nowhere).
@@ -326,13 +328,13 @@ describe('#6715 limit: a `system` row no live Agent points at is nobody\'s instr
     for (const memoryId of [orphan.id, agentR.systemMemoryId]) {
       for (const ctx of [ctxOf(pat), ctxOf(pat, { appId: generateId() })]) await expect(requireMemoryWriteAccess(ctx, memoryId)).resolves.toBeUndefined();
       expect(await canWriteToMemory(db, authOf(pat), memoryId)).toBe(true);
-      expect(await canReadMemory(db, authOf(pat), memoryId)).toBe(true);
+      expect(await canReadMemory(db, authOf(pat), memoryId)).toBe(false);
     }
     const batch = await filterReadableMemoryIds(db, authOf(pat), [orphan.id, agentR.systemMemoryId, agentN.systemMemoryId, knowledge.id]);
-    expect([...batch].sort()).toEqual([orphan.id, agentR.systemMemoryId, knowledge.id].sort());
+    expect([...batch]).toEqual([knowledge.id]);
     const listed = await getAccessibleMemoryIds(db, authOf(pat));
-    expect(listed).toEqual(expect.arrayContaining([orphan.id, agentR.systemMemoryId]));
-    expect(listed).not.toContain(agentN.systemMemoryId);
+    expect(listed).toContain(knowledge.id);
+    for (const id of [orphan.id, agentR.systemMemoryId, agentN.systemMemoryId]) expect(listed).not.toContain(id);
   });
 });
 
@@ -455,7 +457,7 @@ describe('#6715 fix cycle 1, Jamir part 2 P2: the tester judge decides the platf
 });
 
 describe('#6715 fix cycle 1: the remaining doors on both transports and both kinds', () => {
-  const memUrnOf = async (memoryId: string) => `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn}`;
+  const memUrnOf = async (memoryId: string) => `ama:mem:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn}`;
   const installInAcmeApp = async () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme team', urn: `${acme.id.toLowerCase()}:team2-6715` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
@@ -543,7 +545,7 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     expect([...large.out].filter((id) => special.includes(id))).toEqual([patOwned.id]);
     expect(many.every((id) => large.out.has(id))).toBe(true);
     // The listing takes its labels from it: R read-only, every ordinary row read-write.
-    const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', {}));
+    const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', { limit: 200 }));
     const lineOf = async (memoryId: string) => { const urn = await memUrnOf(memoryId); return listed.split('\n').find((l) => l.includes(`**${urn}**`)); };
     for (const id of many) expect(await lineOf(id), id).toMatch(/\(read-write\)$/);
     expect(await lineOf(agentR.systemMemoryId)).toMatch(/\(read-only\)$/);

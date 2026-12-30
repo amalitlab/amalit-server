@@ -10,7 +10,7 @@ const Q = resolvers.Query as any;
 let user: { id: string };
 let other: { id: string };
 
-const userCtx = (userId: string, o: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...o });
+const userCtx = (userId: string, o: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...o });
 const hide = (id: string, hidden: boolean, c: Context = userCtx(user.id)) => M.setUserApiKeyHidden(undefined, { id, hidden }, c);
 const list = (args: object = {}, c: Context = userCtx(user.id)) => Q.myUserApiKeys(undefined, args, c) as Promise<{ id: string }[]>;
 async function mint(owner = user.id, label = 'k') {

@@ -23,8 +23,8 @@ let writer: { id: string };
 let decider: { id: string };
 let memory: { id: string; urn: string };
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
-const adminAuth = (): AuthContext => ({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 /** The refusal for an operation that would delete, move or merge a question or a log, as `platform` words it. */

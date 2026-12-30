@@ -11,7 +11,7 @@ import { holdInTransaction } from '../../../../../shared/test/lockHold.js';
 import { deadline, waitBlocked } from '../../../../../shared/test/lockObserver.js';
 const M = resolvers.Mutation as any;
 let userId: string, memoryId: string, source: any, a: any, b: any;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const edges = (target: any) => [{ targetRef: target.id, name: 'uses' }];
 const update = (input: Record<string, unknown>) => M.updateNode(null, { input: { ref: source.id, ...input } }, ctx());
 async function state() {
@@ -81,7 +81,7 @@ describe('#3497 GraphQL inline edges', () => {
 describe('#3558 governed node: edge-only needs no attestation', () => {
  let govMemoryId: string, taskId: string, gov: any, tgt: any, other: any;
  const reader = vi.fn(async (..._a: unknown[]) => true);
- const gctx = (): Context => ({ db, userId, roles: ['ADMIN'], readsAuthorTask: reader as never });
+ const gctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'], readsAuthorTask: reader as never });
  const claim = () => ({ task: taskId, revision: 1 });
  const gupdate = (input: Record<string, unknown>) => M.updateNode(null, { input: { ref: gov.id, ...input } }, gctx());
  const stamp = (r: any) => ({ k: r.authorshipKind, t: r.authoredByTask, v: r.authoredByRevision, h: r.authoredByHuman, at: r.authoredAt });

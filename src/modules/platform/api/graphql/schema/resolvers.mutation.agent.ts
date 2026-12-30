@@ -1,3 +1,4 @@
+import { parseWeightExpression } from '../../../lib/agentTasks/taskWeight.js';
 import { validateChatLimitSettings } from '../../../lib/chatTurnLimits.js';
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
@@ -5,6 +6,7 @@ import { softDeleteMemoryAssets } from '../../../../core/lib/asset/memoryDelete.
 import { assertHoldsNoSpec } from '../../../../core/lib/specPlacement.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
+import { endRetiredWorkersGrants, retireWorkersOfDeletedAgent } from '../../../lib/installWorkers.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { refuseLegacyBaseUrl, requireEndpointFor, requireKeyFor, validateApiStyle, validateEndpoint } from '../../../lib/aiEndpoint.js';
 import { testAiServiceConfig, type AiConfigTestOverride } from '../../../controller/operations/testAiServiceConfig.js';
@@ -47,6 +49,7 @@ import {
   AgentImportUserParentUnsupportedError,
   MissingGrantError,
   PositionConflictError,
+  AgentImportAlreadyExistsError,
 } from '../../../controller/operations/publishAgentImport.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { assertMaySubscribeOrgToPublicAgent } from '../../../controller/operations/subscribeOrgToPublicAgent.js';
@@ -102,6 +105,7 @@ import type { TxContext } from '../../../../auth/lib/auth/authRequest.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
+import { removeAgentLinksOfMemory } from '../../../lib/agentMemoryLinkCascade.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
 import { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
@@ -186,6 +190,8 @@ export interface CreateAgentCoreInput {
   openTaskLimit?: number | null;
   /** #6113: the waiting-task weight, a decimal from 0.1 to 1 (at most two places): omitted or null is 1. */
   waitingTaskWeight?: number | null;
+  /** #6114: the weight expression (JSONLogic text): omitted or null is none (slice 1's rule). */
+  weightExpression?: string | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -597,6 +603,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
         ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
         ...(input.waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(input.waitingTaskWeight) } : {}),
+        ...(input.weightExpression != null ? { weightExpression: parseWeightExpressionInput(input.weightExpression) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -759,6 +766,20 @@ function parseWaitingTaskWeight(v: unknown): number {
   throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
 }
 
+/**
+ * #6114 (slice 2 of #6106): an Agent's weight expression as sent: a JSONLogic expression as text, at most 2,000
+ * characters, reading only the task facts of `TASK_WEIGHT_INPUTS` (never `properties`, QWX A) with the edge-condition
+ * engine's operators. Anything else is BAD_USER_INPUT, judged here so nothing invalid is stored. Returns the text as sent;
+ * an empty or blank text is null (no expression).
+ */
+function parseWeightExpressionInput(v: unknown): string | null {
+  if (typeof v !== 'string') throw new GraphQLError('weightExpression is a JSONLogic expression as text.', { extensions: { code: 'BAD_USER_INPUT' } });
+  if (v.trim() === '') return null;
+  const parsed = parseWeightExpression(v);
+  if (!parsed.ok) throw new GraphQLError(`weightExpression ${parsed.message}.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  return v;
+}
+
 function parseOpenTaskLimit(v: unknown): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
     throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -769,7 +790,7 @@ function parseOpenTaskLimit(v: unknown): number {
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, weightExpression, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; weightExpression?: string | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -858,13 +879,14 @@ export const agentMutations = {
         contextCap,
         openTaskLimit,
         waitingTaskWeight,
+        weightExpression,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome, chatTurnLimits }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null; chatTurnLimits?: unknown },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, weightExpression, registerDefaults, memberRoles, defaultChatHome, chatTurnLimits }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; weightExpression?: string | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null; chatTurnLimits?: unknown },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -1132,6 +1154,8 @@ export const agentMutations = {
         }
         let lockedMemoryIds: string[] = [];
         if (visibility === 'PUBLIC') {
+          // #9075, left on purpose: this chooses WHICH memories to lock before publishing and returns nothing, so it sees every live
+          // link row (a link to a memory of a soft-deleted organization included): locking one row more is harmless.
           const linked = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1204,6 +1228,7 @@ export const agentMutations = {
           // narrowing of that new memory). The suite stays green without it;
           // the hole it closes is a PUBLIC agent linked to non-public
           // knowledge.
+          // #9075, left on purpose: the same set as the first read (every live link row), compared with it; see above.
           const afterLock = await tx.agentMemoryItem.findMany({
             where: { agentId: id, deletedAt: null },
             select: { memoryId: true },
@@ -1360,6 +1385,10 @@ export const agentMutations = {
           // #6113: the same gate and lock as openTaskLimit; null and omitted change nothing. Raising it makes a waiting task
           // count more, which takes no task from a worker either.
           ...(waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(waitingTaskWeight) } : {}),
+          // #6114: the same gate and lock as openTaskLimit. Omitted leaves it; null or a blank text clears it (slice 1's rule).
+          // A new expression takes no task from a worker: the matcher re-reads it on the Agent row it holds, so it only
+          // changes further matches.
+          ...(weightExpression !== undefined ? { weightExpression: weightExpression === null ? null : parseWeightExpressionInput(weightExpression) } : {}),
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),
@@ -1453,6 +1482,10 @@ export const agentMutations = {
       const agent = await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      // #8878 (security review of #9144): the Apps holding a live Worker of this Agent are anchored with it, so `withAuthorizedTx` takes
+      // their rows (app, rank 2) BEFORE the Agent row (rank 4), the order an App reinstall takes them in (App row, then Agent rows).
+      // Reaching the App rows only after the Agent row was held crossed that order and deadlocked against a reinstall.
+      const workerApps = (await ctx.db.worker.findMany({ where: { agentId: id, retiredAt: null }, select: { appId: true }, distinct: ['appId'] })).map((w) => w.appId);
       // Soft-delete the agent and its owned system memory (if any) in the
       // same pass. System memories are owned by the agent and cannot be
       // detached, so deleting the agent is the only way they get cleaned up.
@@ -1460,6 +1493,7 @@ export const agentMutations = {
       // Question containment is checked in the same transaction.
       await withAuthorizedTx(ctx, [
         { kind: 'agent', id },
+        ...workerApps.map((appId) => ({ kind: 'app' as const, id: appId })),
         ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
         ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
         ...(agent.systemMemoryId ? [{ kind: 'memory' as const, id: agent.systemMemoryId }] : []),
@@ -1479,19 +1513,26 @@ export const agentMutations = {
         // #4172 D4 is vacuous on main: assertNoLiveAgentReferences (above) refuses deleting an agent installed in a live App, so a
         // deleted parent never witnesses a derived install there; pinned in resolvers.agentUninstallDeparture4172.test.ts.
         await tx.agent.update({ where: { id }, data: { deletedAt } });
+        // #8878 (#6382 W5): its Workers are retired for good (AGENT_DELETED), under a retirement's locks, before the grant rows below.
+        const retiredWorkers = await retireWorkersOfDeletedAgent(tx, { agentId: id, byUserId: ctx.userId ?? null, anchoredAppIds: new Set(workerApps) });
         // #3690 / ruling 0259: any agent delete, soft delete included, is a departure. No FK action fires on a soft delete, so the grants
         // the agent HOLDS end here, after the `agents FOR UPDATE` lock (afterLock below): the grant row lock is the last one.
         await endHeldGrants(tx, 'agent', id, 'AGENT_DELETED');
+        await endRetiredWorkersGrants(tx, retiredWorkers);
         if (agent.systemMemoryId) {
           await tx.memory.updateMany({ where: { id: agent.systemMemoryId }, data: { deletedAt } });
           // #5124: the system memory's files go with it, at the same instant.
           await softDeleteMemoryAssets(tx, agent.systemMemoryId, deletedAt);
+          // #8736: no Agent keeps a link to the tombstoned system memory.
+          await removeAgentLinksOfMemory(tx, agent.systemMemoryId);
         }
       }, {
         // An exclusive authority bracket prevents two deleters from upgrading
         // the same SHARE row locks concurrently. Memory precedes Agent, as in
         // publication/attachment; set-base and install/import writers share Agent.
         lockMode: 'exclusive', allowDeletedMemory: true,
+        // The Apps anchored for their Workers' sake may be uninstalled or deleted: their Workers are retired all the same.
+        allowInactiveApp: true,
         afterLock: async tx => {
           if (agent.systemMemoryId) {
             await tx.$queryRaw`SELECT id FROM memories WHERE id = ${agent.systemMemoryId} FOR UPDATE`;
@@ -1851,7 +1892,8 @@ export const agentMutations = {
           e instanceof MultiLevelImportError ||
           e instanceof AgentImportUserParentUnsupportedError ||
           e instanceof MissingGrantError ||
-          e instanceof PositionConflictError
+          e instanceof PositionConflictError ||
+          e instanceof AgentImportAlreadyExistsError
         ) {
           throw new GraphQLError((e as Error).message, {
             extensions: { code: (e as Error).name },
@@ -1981,6 +2023,9 @@ export const agentMutations = {
           WHERE user_id = ${resolvedUserId}
             AND user_memory_of_agent_id = ${resolvedAgentId}
             AND class IN ('personal', 'private')
+            -- Canonical identity belongs to the App/user, across Agents. A
+            -- single Agent revocation must not delete another Agent's holding.
+            AND app_member_holding = false
             AND deleted_at IS NULL
           LIMIT 1
           FOR UPDATE`;

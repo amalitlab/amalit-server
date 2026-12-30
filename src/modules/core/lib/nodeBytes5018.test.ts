@@ -47,7 +47,7 @@ const snapshot = async (nodeId: string, tx: Pick<typeof db, 'node' | 'nodeRevisi
     nodeType: n.nodeType, tags: [],
   } as never);
 };
-const adminCtx = (): Context => ({ db, userId: ownerId, roles: ['ADMIN'] });
+const adminCtx = (): Context => ({ workerCredential: null, db, userId: ownerId, roles: ['ADMIN'] });
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -35,6 +35,7 @@ beforeEach(async () => {
     entryNodeUrn: 'hrn:node:example.test:flows:start',
   } });
   ctx = { db, run, log: vi.fn(), principal: {
+    workerCredential: null,
     db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}`,
   } };
   vi.mocked(httpRequest).mockResolvedValue({

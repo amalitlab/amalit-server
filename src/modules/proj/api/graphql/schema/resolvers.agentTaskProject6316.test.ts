@@ -24,7 +24,7 @@ let alice: { id: string };
 let outsider: { id: string };
 let app: { id: string; urn: string };
 let other: { id: string; urn: string };
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const create = (appId: string, input: Record<string, unknown>) =>
   M.createAgentTask({}, { input: { appRef: appId, assignee: { user: alice.id }, ...input } }, as(alice));
 const projectOf = async (task: { id: string }) => {

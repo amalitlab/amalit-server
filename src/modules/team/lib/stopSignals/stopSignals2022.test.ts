@@ -61,7 +61,7 @@ async function mkKey(label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -147,6 +147,8 @@ describe('cor:agt:090:06 — who may set and lift a stop signal', () => {
   });
 
   it('S5: a worker in its own session is refused, even though the person holding it could manage the App', async () => {
+    // hadron-internal#125: an owner of an org App is a live member of it
+    await db.orgMember.create({ data: { organizationId: org.id, userId: mia.id, role: 'CONTRIBUTOR' } });
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: mia.id } }, data: { role: 'owner' } });
     const e = await refusal(asWorker(ada, () => set(ctx(mia.id), { level: 'PAUSE_DISPATCH', scope: 'TEAM', worker: 'Ada' })));
     expect(e.extensions).toMatchObject({ code: 'APP_MANAGER_REQUIRED', right: 'manage-app' });
@@ -253,7 +255,7 @@ describe('cor:agt:090:03 — every level stops assignment', () => {
     const setter = handle ? `@${handle}` : `user ${max.id}`;
     expect(e.message).toBe(`Can't assign to Liam: a PAUSE_DISPATCH stop signal (TEAM, set by ${setter}, until ${until.toISOString()}) covers them. Assign someone else, or whoever manages the App lifts it (\`amalit team stop lift\`, signal id ${s.id}).`);
     expect(e.extensions).toMatchObject({
-      code: 'TASK_STOPPED', workerId: liam.id, workerUrn: expect.stringMatching(/^hrn:worker:.*:liam$/), moreBlockers: false,
+      code: 'TASK_STOPPED', workerId: liam.id, workerUrn: expect.stringMatching(/^ama:worker:.*:liam$/), moreBlockers: false,
       blockers: [{ id: s.id, level: 'PAUSE_DISPATCH', scope: 'TEAM', setByUserId: max.id, setByHandle: handle, setByHostKey: false, until: until.toISOString() }],
     });
     expect(await assigneeOf(assigned.id)).toBe(kit.id);

@@ -40,7 +40,7 @@ describe('#6561 door 4: MCP', () => {
   it('before T Ben searches P over MCP; after T the search finds nothing, as for a memory he was never given', async () => {
     await shareTo('reader', hours(1));
     const find = () => mcp().callToolText('amalit_find_nodes', { query: 'sentinel6561p', allMemories: true });
-    expect(await find()).toContain(`hrn:node:${P.urn}:probe`);
+    expect(await find()).toContain(`ama:node:${P.urn}:probe`);
     await lapse();
     const afterLapse = await find();
     expect(afterLapse).not.toContain(P.urn);
@@ -58,7 +58,7 @@ describe('#6561 door 4: MCP', () => {
 
   it('5 control: a share with no end time searches on MCP as today', async () => {
     await shareTo('reader', null);
-    expect(await mcp().callToolText('amalit_find_nodes', { query: 'sentinel6561p', allMemories: true })).toContain(`hrn:node:${P.urn}:probe`);
+    expect(await mcp().callToolText('amalit_find_nodes', { query: 'sentinel6561p', allMemories: true })).toContain(`ama:node:${P.urn}:probe`);
   });
 });
 

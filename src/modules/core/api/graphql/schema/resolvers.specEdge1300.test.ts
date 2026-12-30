@@ -19,7 +19,7 @@ let ownerId: string;
 /** Exactly what the server builds for a JWT user: the user row's own roles. */
 const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
-  return { db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
+  return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
@@ -115,7 +115,7 @@ describe('#1300 — an org OWNER with default platform roles', () => {
       const t = `${Date.now()}-${Math.floor(Math.random() * 1e5)}`;
       const stranger = await db.user.create({ data: { id: generateId(), githubId: 13003, githubUsername: `or-${t}` } });
       const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-      const missingNode = `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:n:nope`;
+      const missingNode = `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:n:nope`;
       const missingEdge = 'hrn:edge:nowhere.example:m:n:rel:n';
       for (const who of [
         { db, roles: ['READER'], userId: stranger.id, clientId: `user:${stranger.id}` } as Context,
@@ -134,7 +134,7 @@ describe('#1300 — an org OWNER with default platform roles', () => {
       const t = `${Date.now()}-${Math.floor(Math.random() * 1e5)}`;
       const stranger = await db.user.create({ data: { id: generateId(), githubId: 13005, githubUsername: `po-${t}` } });
       const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-      const missing = (loc: string) => `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+      const missing = (loc: string) => `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
       for (const who of [
         { db, roles: ['READER'], userId: stranger.id, clientId: `user:${stranger.id}` } as Context,
         { db, roles: [] } as unknown as Context,

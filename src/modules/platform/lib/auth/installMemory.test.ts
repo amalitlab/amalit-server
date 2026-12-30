@@ -51,7 +51,8 @@ async function fixture() {
   await db.node.create({ data: { id: generateId(), memoryId: install.id, loc: 'prompts:lane', name: 'Lane', nodeType: 'page' } });
 
   const admin = await user('org-admin'); await orgRole(admin.id, 'ADMIN');
-  const appOwner = await user('app-owner'); await createDbAppMember(db, app.id, appOwner.id, 'owner');
+  const appOwner = await user('app-owner'); await orgRole(appOwner.id, 'CONTRIBUTOR'); // hadron-internal#125: an owner of an org App is a live member of it
+  await createDbAppMember(db, app.id, appOwner.id, 'owner');
   const member = await user('plain-member'); await createDbAppMember(db, app.id, member.id, 'member');
   const contributor = await user('contributor'); await orgRole(contributor.id, 'CONTRIBUTOR');
   const stranger = await user('stranger');
@@ -116,7 +117,7 @@ describe('#2044 install memory — read / write / delete audience (live App)', (
 
   it('an App key, a bound session, an impersonation and an AppRun principal never reach it', async () => {
     const f = await fixture();
-    const appKey = { appId: f.app.id, organizationId: orgId, roles: [], clientId: `app:${f.app.id}` } as AuthContext;
+    const appKey = { workerCredential: null, appId: f.app.id, organizationId: orgId, roles: [], clientId: `app:${f.app.id}` } as AuthContext;
     expect(await canReadMemory(db, appKey, f.install.id)).toBe(false);
     expect(await canWriteToMemory(db, appKey, f.install.id)).toBe(false);
     const run = auth(f.admin.id, { appId: f.app.id, clientId: 'run:abc' });
@@ -193,8 +194,8 @@ describe('#2044 install memory — after the App is soft-deleted (ruling A, R45)
   it('the audience is computed once: a deleted App yields record+delete for managers only', async () => {
     const f = await deleted();
     const row = await db.memory.findUniqueOrThrow({ where: { id: f.install.id } });
-    expect(await installMemoryAudience(db, { userId: f.admin.id, roles: [] }, row)).toEqual({ read: false, record: true, write: false, delete: true });
-    expect(await installMemoryAudience(db, { userId: f.member.id, roles: [] }, row)).toEqual({ read: false, record: false, write: false, delete: false });
+    expect(await installMemoryAudience(db, { workerCredential: null, userId: f.admin.id, roles: [] }, row)).toEqual({ read: false, record: true, write: false, delete: true });
+    expect(await installMemoryAudience(db, { workerCredential: null, userId: f.member.id, roles: [] }, row)).toEqual({ read: false, record: false, write: false, delete: false });
   });
 });
 

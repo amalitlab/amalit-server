@@ -35,7 +35,7 @@ afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let org: any, admin: any, app: any, installed: any, source: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 beforeEach(async () => {
   await cleanDb(db);

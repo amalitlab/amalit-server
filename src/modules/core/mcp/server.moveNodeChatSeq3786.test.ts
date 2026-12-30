@@ -31,6 +31,7 @@ let admin: { id: string };
 let memory: { id: string; urn: string };
 
 const adminAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: admin.id,
   roles: ['ADMIN'],
   clientId: `user:${admin.id}`,

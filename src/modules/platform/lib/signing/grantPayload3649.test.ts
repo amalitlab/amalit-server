@@ -77,8 +77,8 @@ describe('G1: the fixture is the reference, and it matches cor:acl:140:09', () =
     expect(signatureChallenge(payload).toString('base64url')).toBe(c.challengeBase64url);
   });
 
-  it('new grant requests pin v1, and a version the server cannot build is refused, never substituted', () => {
-    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('hadron-grant-signature-v1');
+  it('new grant requests pin the amalit-* v2 (#8365; v1 under #8431), and a version the server cannot build is refused, never substituted', () => {
+    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v2'); // #8365 item 2 (QAAP = B), flipped after #9224's deploy
     const c = byName('spec-example');
     for (const v of ['hadron-grant-signature-v2', 'hadron-grant-signature-v0', SIGNATURE_PAYLOAD_V3, '']) {
       expect(() => grantSignaturePayloadBytes(v, payloadOf(c))).toThrow(UnsupportedSignaturePayloadError);
@@ -251,7 +251,7 @@ describe('G3: a grant payload and a node payload are separate bytes and separate
   });
 
   it('the v3 node fixture still builds byte for byte', () => {
-    const v3 = JSON.parse(readFileSync(new URL('../signaturePayload.v3.fixture.draft.json', import.meta.url), 'utf8')) as {
+    const v3 = JSON.parse(readFileSync(new URL('../signaturePayload.v3.fixture.json', import.meta.url), 'utf8')) as {
       cases: Array<{ nodeId: string; approvalHash: string; requestId: string; payloadUtf8: string }>;
     };
     for (const c of v3.cases) {

@@ -14,7 +14,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 let admin: { id: string };
 let mem: { id: string };
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'], clientId: 'pin-6912' });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'], clientId: 'pin-6912' });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const node = (loc: string) =>
   db.node.create({ data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: 'cat', role: 'spec' } });

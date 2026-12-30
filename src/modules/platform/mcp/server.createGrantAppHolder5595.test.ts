@@ -10,7 +10,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { addAppSecretVersion } from '../lib/secrets/appSecrets.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
-import { dropTestActions, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../test/grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { SHAPE_CREATE_GRANT } from './grantTools.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
@@ -23,7 +23,7 @@ let outsider: string; // a READER of the App's organization: manages nothing
 let kb: { id: string };
 
 const mcp = (userId: string) => createTestableMcpServer(
-  { userId, roles: [], clientId: `user:${userId}`, appId: w.appId, organizationId: w.orgId } as AuthContext,
+  { workerCredential: null, userId, roles: [], clientId: `user:${userId}`, appId: w.appId, organizationId: w.orgId } as AuthContext,
   { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
 const ctxOf = (userId: string): Context => ({ db, userId, roles: [] } as unknown as Context);
 const input = (over: Record<string, unknown> = {}): Record<string, unknown> & { startsAt?: string; expiresAt?: string } => ({

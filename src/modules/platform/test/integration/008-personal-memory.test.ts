@@ -154,8 +154,8 @@ describe('T049: access-control gate 3 enforces Memory.app_id === the call\'s App
       },
     });
 
-    const ctxAtX: AuthContext = { appId: appAtX.id, userId: mike.id, organizationId: orgX.id, signInCredential: true };
-    const ctxAtY: AuthContext = { appId: appAtY.id, userId: mike.id, organizationId: orgY.id, signInCredential: true };
+    const ctxAtX: AuthContext = { workerCredential: null, appId: appAtX.id, userId: mike.id, organizationId: orgX.id, signInCredential: true };
+    const ctxAtY: AuthContext = { workerCredential: null, appId: appAtY.id, userId: mike.id, organizationId: orgY.id, signInCredential: true };
 
     expect(await canReadMemory(db, ctxAtX, memX.id)).toBe(true);
     expect(await canWriteToMemory(db, ctxAtX, memX.id)).toBe(true);
@@ -195,7 +195,7 @@ describe('T049: access-control gate 3 enforces Memory.app_id === the call\'s App
       },
     });
 
-    const bobAtX: AuthContext = { appId: appAtX.id, userId: bob.id, organizationId: orgX.id };
+    const bobAtX: AuthContext = { workerCredential: null, appId: appAtX.id, userId: bob.id, organizationId: orgX.id };
     expect(await canReadMemory(db, bobAtX, memX.id)).toBe(false);
     // Even though Bob is a member of appAtX with an AgentSubscription, the
     // strict-ownership gate denies cross-user reads of personal memory.
@@ -254,6 +254,7 @@ describe('T049: access-control gate 3 enforces Memory.app_id === the call\'s App
       // legacy-Mealplan memory. With the agent-match guard, this is denied
       // because otherApp.agentId !== legacyMem.userMemoryOfAgentId.
       const attackCtx: AuthContext = {
+        workerCredential: null,
         appId: otherApp.id,
         userId: mike.id,
         organizationId: orgX.id,
@@ -264,6 +265,7 @@ describe('T049: access-control gate 3 enforces Memory.app_id === the call\'s App
       // The legitimate path still works: Mike's session through appAtX
       // (whose agentId IS mealplan) can read the legacy memory.
       const goodCtx: AuthContext = {
+        workerCredential: null,
         appId: appAtX.id,
         userId: mike.id,
         organizationId: orgX.id,

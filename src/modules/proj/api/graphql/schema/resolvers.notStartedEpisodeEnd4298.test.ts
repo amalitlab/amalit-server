@@ -28,7 +28,7 @@ const at = (hhmm: string, ms = 0): Date => new Date(new Date(`${DAY}T${hhmm}:00Z
 const iso = (hhmm: string): string => at(hhmm).toISOString();
 /** The gap Cedar observed between the row's `assignedAt` and its `task.assigned` event. */
 const GAP_MS = 9;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 // #4098: the forward feed serves only sealed transactions, so a positive read waits for the horizon first.
 const server = new ApolloServer<Context>({ typeDefs, resolvers: { ...resolvers, Query: settledTeamEventQueries(resolvers.Query, db) } });
 

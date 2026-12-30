@@ -8,10 +8,10 @@ import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../shared/lib/id.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { maintenanceUrl, withDbName } from '../../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName, quoteDbIdent } from '../../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../../shared/test/schemaTemplate.js';
 import { buildTestSchema } from '../../../../shared/test/schemaTemplate.js';
 
 const execFileAsync = promisify(execFile);
@@ -38,13 +38,13 @@ const IDENTITY_SQL = readFileSync(new URL('../../../../../prisma/stamp-key-ident
  * cleanup error never hides the test's own failure.
  */
 async function withPushBuiltTable(setup: string, body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `sk4337_${generateId().toLowerCase()}`;
+  const name = scratchDbName('sk4337');
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let pg: Client | undefined;
   let failure: unknown;
   try {
-    await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE "${name}" TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
     await pg.connect();
     await pg.query(`CREATE TABLE stamp_signing_keys (id SERIAL PRIMARY KEY, key_material text NOT NULL,
@@ -185,13 +185,13 @@ describe('#4337 the conversion block in prisma/stamp-key-identity-invariants.sql
 
   // #4714 F7b: "Prisma reads the identity as autoincrement(), so a later db push leaves it" was probed, not tested.
   it('a LATER prisma db push leaves the identity and its sequence as they were (#4714 F7b)', async () => {
-    const name = `sk4714_${generateId().toLowerCase()}`;
+    const name = scratchDbName('sk4714');
     const admin = new Client({ connectionString: maintenanceUrl() });
     await admin.connect();
     let pg: Client | undefined;
     let failure: unknown;
     try {
-      await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+      await admin.query(`CREATE DATABASE "${name}" TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
       const url = withDbName(maintenanceUrl(), name);
       await buildTestSchema(url); // pre-push, push, post-push: the same three steps as dev-setup
       pg = new Client({ connectionString: url });

@@ -6,7 +6,8 @@
  * from the modules above it. The composed `Query` map spreads this map; the fields, their gates and their answers are
  * unchanged.
  */
-import { type Context, resolveReadableMemoryId, getAccessibleMemoryIds, nonNegativeTake, requireRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { type Context, resolveReadableMemoryId, getAccessibleMemoryIds, requireRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
 import { type UsageActivityBucketSize, getUsageActivity, isValidTimeZone, resolveWindow } from '../../../lib/usageActivity.js';
 import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
@@ -164,7 +165,7 @@ export const usageQueries = {
           memoryId: { in: accessibleMemoryIds },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: nonNegativeTake(limit),
+        take: clampListTake(limit), // #8601: at most LIST_PAGE_MAX; the page answer is usageEventsPage(loc:)
       });
       // #3688: a loc names a resource, so other principals' rows are volumes only (cor:acl:090:01, ruling 0246).
       return projectUsageRowsFor(ctx, rows);

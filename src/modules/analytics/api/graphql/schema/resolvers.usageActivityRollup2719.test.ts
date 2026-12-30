@@ -15,7 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 const Q = resolvers.Query as any;
 let memA: { id: string }, memB: { id: string }, member: { id: string }, outsider: { id: string };
 const asMember = (): Context => ({ db, userId: member.id, roles: ['READER'] }) as Context;
-const asKey = (): Context => ({ db, appId: 'app-1', roles: [] }) as Context;
+const asKey = (): Context => ({ workerCredential: null, db, appId: 'app-1', roles: [] }) as Context;
 const hourAgo = () => new Date(Date.now() - 3 * 3_600_000);
 const seed = (n: number, o: { userId?: string; memoryId?: string }) =>
   db.usageEvent.createMany({ data: Array.from({ length: n }, () => ({ id: generateId(), type: 'read', userId: o.userId ?? null, memoryId: o.memoryId ?? null, createdAt: hourAgo() })) });

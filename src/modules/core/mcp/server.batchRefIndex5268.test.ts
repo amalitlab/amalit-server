@@ -32,7 +32,7 @@ let admin: { id: string };
 let memory: { id: string; urn: string };
 
 function adminAuth(): AuthContext {
-  return { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
+  return { workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
 }
 
 beforeEach(async () => {

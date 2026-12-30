@@ -107,7 +107,7 @@ beforeEach(async () => {
   await cleanDb(db);
   await upsertPlatformActions(db);
   const users = await Promise.all(Array.from({ length: 8 }, () => db.user.create({ data: { email: `${generateId()}@app-cap.test` } })));
-  [manager, member, other] = users.slice(0, 3).map(u => ({ db, userId: u.id, roles: [] }));
+  [manager, member, other] = users.slice(0, 3).map(u => ({ workerCredential: null, db, userId: u.id, roles: [] }));
   fillers = users.slice(3).map(u => u.id);
   appId = (await db.app.create({ data: { ownerUserId: manager.userId!, name: 'app cap', urn: `${generateId().toLowerCase()}:appcap` } })).id;
   await db.appMember.createMany({ data: users.slice(1, 3).map(u => ({ appId, userId: u.id, role: 'reader' })) });

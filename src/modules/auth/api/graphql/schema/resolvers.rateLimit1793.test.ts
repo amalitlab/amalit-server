@@ -153,7 +153,7 @@ describe('#1793 real consumer refusals', () => {
     const peer=(await db.user.create({data:{id:generateId(),githubId:179301,githubUsername:'rate-peer'}})).id;
     await gql(READ);
     await db.rateLimitPolicy.update({where:{fieldClass:'CREDENTIALS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
-    const c={limiterIdentity:transportRateIdentity({userId},'192.0.2.10')};
+    const c={limiterIdentity:transportRateIdentity({ workerCredential: null,userId},'192.0.2.10')};
     const query=`mutation { beginMergeUsersConsent(source:"${userId}", target:"${peer}") { proof expiresAt } }`;
     const clock = forceBoundary ? await atRateBoundary(db, 900) : undefined;
     await withinOneRateWindow(clock?.db ?? db, 'CREDENTIALS');

@@ -59,7 +59,7 @@ describe('amalit_set_asset_public_link', () => {
     const id = await asset();
     const text = await mcp(writer.id).callToolText('amalit_set_asset_public_link', { asset: id, enabled: true });
     expect(text).toMatch(/^\[permission_denied\]/);
-    await expect(M.setAssetPublicLink({}, { assetRef: id, enabled: true }, { db, userId: writer.id, roles: [] } as Context))
+    await expect(M.setAssetPublicLink({}, { assetRef: id, enabled: true }, { workerCredential: null, db, userId: writer.id, roles: [] } as Context))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect((await db.asset.findUniqueOrThrow({ where: { id } })).publicLinkEnabled).toBe(false);
     expect(await db.assetPublicLinkAudit.count()).toBe(0);

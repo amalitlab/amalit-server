@@ -12,7 +12,7 @@ async function fixture(kind: 'knowledge' | 'private' = 'private') {
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   const memory = await db.memory.create({ data: { urn: 'parent2526.example:tree', name: 'tree', class: kind, organizationId: org.id, ...(kind === 'private' ? { userId: user.id } : {}) } });
   for (const loc of ['qa-facts', ...children.map(name => `qa-facts:${name}`)]) await db.node.create({ data: { memoryId: memory.id, loc, name: loc } });
-  const auth: AuthContext = { userId: user.id, signInCredential: true, roles: kind === 'knowledge' ? ['ADMIN'] : ['READER'], clientId: `user:${user.id}` };
+  const auth: AuthContext = { workerCredential: null, userId: user.id, signInCredential: true, roles: kind === 'knowledge' ? ['ADMIN'] : ['READER'], clientId: `user:${user.id}` };
   const srv = createTestableMcpServer(auth);
   return { user, org, memory, auth, srv };
 }
@@ -33,7 +33,7 @@ it('keeps the knowledge ADMIN and unscoped private discovery controls', async ()
 it('makes unknown and foreign private qualified parents indistinguishable', async () => {
   const {memory} = await fixture();
   const other = await db.user.create({data:{handle:'foreign',roles:['ADMIN']}});
-  const srv=createTestableMcpServer({userId:other.id,roles:['ADMIN'],clientId:`user:${other.id}`});
+  const srv=createTestableMcpServer({ workerCredential: null,userId:other.id,roles:['ADMIN'],clientId:`user:${other.id}`});
   for(const urn of [memory.urn,'parent2526.example:missing']) {
     expect(await srv.callToolText('amalit_find_nodes',{query:'*',parentRel:`hrn:node:${urn}:qa-facts`})).toBe('No nodes found matching "*".');
   }

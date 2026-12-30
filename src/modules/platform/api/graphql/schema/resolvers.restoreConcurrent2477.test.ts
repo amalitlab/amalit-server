@@ -18,7 +18,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Restore concurrency', urn: 'restore-2477.example' } });
   const user = await db.user.create({ data: { githubId: 2477001, githubUsername: 'restore-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  context = { db, userId: user.id, roles: ['ADMIN'] };
+  context = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'] };
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Restore concurrency', visibility: 'PERSONAL' }, context);
   agentId = agent.id;
   memoryId = agent.systemMemoryId!;

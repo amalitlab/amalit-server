@@ -45,7 +45,7 @@ beforeEach(async () => {
     data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
   });
 
-  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 
   // Create a memory via the GraphQL resolver to get the proper URN format.
   const memData = (await resolvers.Mutation.createMemory(
@@ -106,7 +106,7 @@ beforeEach(async () => {
 
 describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   it('runs a task by full node URN', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     const result = await resolvers.Mutation.runTask(
       {},
       { nodeRef: nodeUrnOf(fx.alpha, 'tasks:deploy') },
@@ -119,7 +119,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   });
 
   it('runs a task by node ID (PK)', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     const result = await resolvers.Mutation.runTask({}, { nodeRef: fx.deployNodeId }, ctx);
     expect(result).toContain('# Node: Deploy App');
     expect(result).toContain('Run: npm run deploy');
@@ -139,7 +139,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
       },
     });
 
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     const result = await resolvers.Mutation.runTask(
       {},
       { nodeRef: nodeUrnOf(fx.alpha, 'tasks:greet'), args: { name: 'Alice', title: 'awesome' } },
@@ -162,7 +162,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
       },
     });
 
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     const urn = nodeUrnOf(fx.alpha, 'tasks:conditional');
 
     // With admin=1 (truthy)
@@ -179,7 +179,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   });
 
   it('rejects an unqualified nodeRef (bare loc without a memory)', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     try {
       await resolvers.Mutation.runTask({}, { nodeRef: 'tasks:deploy' }, ctx);
       expect.fail('Expected an error');
@@ -190,7 +190,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   });
 
   it('errors when the referenced node does not exist', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     try {
       await resolvers.Mutation.runTask(
         {},
@@ -205,7 +205,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   });
 
   it('rejects an empty nodeRef', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     try {
       await resolvers.Mutation.runTask({}, { nodeRef: '  ' }, ctx);
       expect.fail('Expected an error');
@@ -216,7 +216,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   });
 
   it('records a usage event on successful run', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     await resolvers.Mutation.runTask(
       {},
       { nodeRef: nodeUrnOf(fx.alpha, 'tasks:deploy') },
@@ -237,7 +237,7 @@ describe('GraphQL runTask mutation (#542 — nodeRef)', () => {
   // before the read raced a loaded shard. Delay the insert past the old 100 ms
   // window: the read must wait on drainNodeUsage, not a clock.
   it('records a usage event even when the insert settles late (#643)', async () => {
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     const create = db.usageEvent.create.bind(db.usageEvent) as (args: unknown) => Promise<unknown>;
     const spy = vi.spyOn(db.usageEvent, 'create').mockImplementation(((args: unknown) =>
       new Promise((resolve) => setTimeout(resolve, 300)).then(() => create(args))) as never);

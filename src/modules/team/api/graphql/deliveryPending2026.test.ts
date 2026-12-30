@@ -284,7 +284,7 @@ describe('#2671 the selective oracle', () => {
 
 describe('#2026 review closure controls', () => {
  it('preserves the ambient actor semantics of an actor-neutral callback', async () => {
-  const server = createTestableMcpServer({userId:user.id,apiKeyId:key.id,appId:app.id,roles:['READER']});
+  const server = createTestableMcpServer({ workerCredential: null,userId:user.id,apiKeyId:key.id,appId:app.id,roles:['READER']});
   const spy = vi.spyOn(resolvers.Mutation, 'startSession').mockImplementation(async () => {
    publishActor({workerId:worker.id,agentId:worker.agentId});
    return session;

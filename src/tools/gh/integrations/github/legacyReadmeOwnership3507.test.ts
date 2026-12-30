@@ -91,7 +91,7 @@ for (const route of ['incremental', 'bulk'] as const) {
     } else await incremental(a);
     expect(existsSync(legacyPath())).toBe(true);
     expect(readFileSync(legacyPath(), 'utf8')).toBe(before);
-    expect(readNodeFileId(legacyPath())).toBe(child.id);
+    expect(readNodeFileId(legacyPath(), checkout())).toBe(child.id);
     expect(rmSync).not.toHaveBeenCalledWith(legacyPath(), { force: true });
   });
 
@@ -171,7 +171,7 @@ for (const route of ['move', 'retry'] as const) {
   expect(git(env.bare, 'show', 'refs/heads/main:a.md')).toContain('updated by ' + route);
   expect(existsSync(legacyPath())).toBe(true);
   expect(readFileSync(legacyPath(), 'utf8')).toBe(before);
-  expect(readNodeFileId(legacyPath())).toBe(child.id);
+  expect(readNodeFileId(legacyPath(), checkout())).toBe(child.id);
   expect(rmSync).not.toHaveBeenCalledWith(legacyPath(), { force: true });
  });
 }
@@ -216,7 +216,7 @@ for (const route of ['move', 'retry'] as const) {
     expect(await db.gitMirrorObligation.count({ where: { memoryId, nodeId: a.id, kind: 'WRITE' } })).toBe(0);
    }
    expect(readFileSync(join(checkout(), 'a.md'), 'utf8')).toContain(content);
-   expect(readNodeFileId(join(checkout(), 'a.md'))).toBe(a.id);
+   expect(readNodeFileId(join(checkout(), 'a.md'), checkout())).toBe(a.id);
    expect(git(env.bare, 'show', 'refs/heads/main:a.md')).toContain(content);
    expect(existsSync(legacyPath())).toBe(false);
    expect(git(checkout(), 'ls-tree', '--name-only', 'HEAD', 'a/README.md')).toBe('');
@@ -241,5 +241,5 @@ it('3517 writer requires a typed decision but preserves JavaScript omission and 
  const javascriptCall = writeNodeFile as unknown as (path: string, node: typeof payload) => boolean;
  expect(javascriptCall(checkout(), payload)).toBe(true);
  expect(existsSync(legacyPath())).toBe(false);
- expect(readNodeFileId(join(checkout(), 'a.md'))).toBe(a.id);
+ expect(readNodeFileId(join(checkout(), 'a.md'), checkout())).toBe(a.id);
 });

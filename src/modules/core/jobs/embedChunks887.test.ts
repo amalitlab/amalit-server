@@ -152,7 +152,7 @@ describe('#887 partial indexing (fake client, real disposable DB)', () => {
   it('MCP reports truncation as informational rather than an issue', async () => {
     await truncated();
     const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    const text = await createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_validate', { memoryUrn: `hrn:mem:${memory.urn}` });
+    const text = await createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_validate', { memoryUrn: `hrn:mem:${memory.urn}` });
     expect(text).toContain('No issues found.');
     expect(text).toContain('Informational findings (1)');
     expect(text).toContain('[index-truncated]');

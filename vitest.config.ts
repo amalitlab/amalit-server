@@ -2,6 +2,7 @@ import { readRenamedEnv } from './src/shared/lib/renamedEnv.js';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { PARALLEL_DBS, testMaxWorkers } from './src/shared/test/dbWorkers.js';
+import { defaultTestDbUrl } from './src/shared/test/defaultTestDbUrl.js';
 import { commandNamesFiles } from './src/shared/test/slowTestCommand.js';
 import { SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
 
@@ -43,15 +44,14 @@ export default defineConfig({
     maxWorkers: testMaxWorkers(readRenamedEnv('TEST_MAX_WORKERS')),
     // gitEnvSetup.ts registers no hook, only drops the variables that choose a git repository (#6573), so it can lead.
     // slowTestsSetup.ts comes first of the hooks: its beforeEach skips a left-out test before any other hook does work for it.
-    setupFiles: ['./src/shared/test/gitEnvSetup.ts', './src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
+    setupFiles: ['./src/shared/test/gitEnvSetup.ts', './src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/keepFailedCloneSetup.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
     // CHECK constraints declared in migrations don't survive `prisma db push`
     // (which is what tests use to set up a fresh schema). Apply them once
     // here, before any test file runs. Per spec 005-agent-subscription FR-014.
     globalSetup: ['./src/shared/test/globalSetup.ts'],
     env: {
       [SLOW_TEST_MODE_ENV]: SLOW_TEST_MODE,
-      DATABASE_URL:
-        process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test',
+      DATABASE_URL: defaultTestDbUrl(),
       DB_PROVIDER: 'postgresql',
       JWT_SECRET: 'test-secret-at-least-32-characters-!!',
       RATE_LIMIT_KEYRING: JSON.stringify({ current: 'test', keys: { test: '1'.repeat(64) } }),
@@ -77,6 +77,9 @@ export default defineConfig({
       // #4534/#7575 — the former names are still read, so a dev machine's .env would reach any test that blanks or unsets the
       // new name. Blank is unset for readRenamedEnv; tests that need a former name set it explicitly.
       HADRON_ENCRYPTION_KEY: '',
+      // #8950 — the brand name is read from either name; a dev machine's .env must not reach a page pin.
+      AMALIT_BRAND_NAME: '',
+      HADRON_BRAND_NAME: '',
       HADRON_MULTIPLE_APPS_DOCS_URL: '',
       HADRON_PORT_FILE: '',
       HADRON_LOG_DETAIL: '',

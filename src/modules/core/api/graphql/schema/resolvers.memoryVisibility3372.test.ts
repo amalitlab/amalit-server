@@ -10,7 +10,7 @@ const M = resolvers.Mutation as any;
 const noVisibility = ['system', 'app', 'personal', 'private'] as const;
 const allClasses: MemoryClass[] = [...noVisibility, 'knowledge', 'group'];
 let orgId: string, ownerId: string, outsiderId: string, readerId: string, appId: string;
-const ctx = (userId = ownerId): Context => ({ db, userId, roles: [] });
+const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 async function memory(memoryClass: MemoryClass, appScoped = false) {
   return db.memory.create({ data: {

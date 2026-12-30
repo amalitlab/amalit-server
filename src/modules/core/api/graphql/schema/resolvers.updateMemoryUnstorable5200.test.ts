@@ -24,7 +24,7 @@ let admin: any;
 let outsider: any;
 let org: any;
 let memory: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] as any, clientId: `user:${userId}` });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] as any, clientId: `user:${userId}` });
 const update = (patch: Record<string, unknown>, userId = admin.id) => M.updateMemory({}, { ref: memory.id, ...patch }, ctx(userId));
 const row = () => db.memory.findUniqueOrThrow({ where: { id: memory.id } });
 

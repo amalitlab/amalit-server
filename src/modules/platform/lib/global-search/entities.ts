@@ -10,6 +10,16 @@
  *   - AiServiceConfig: the id read's gate (#3917, aiConfigReadScope): org ADMIN+, a user-owned App/Agent's owner, platform admin for server-owned
  *   - User:            authenticated viewer only (parity with `searchUsers`)
  *
+ * A worker session's credential (hadron-internal#207, cor:dmo:050:12, `principal.credentialOwner`) is bounded further by
+ * the owner of its own App, AND-ed onto each scope above, so it only narrows:
+ *   - Organization:    that organization, or a discoverable one (any signed-in caller finds it, a stranger included)
+ *   - Memory / Node:   unchanged here: the accessible set the surface hands in is already the credential's
+ *   - Agent:           the owner's Agents and those installed in a live App of it (`agentsOfAppOwnerWhere`)
+ *   - App:             the owner's Apps
+ *   - AiServiceConfig: the owner's own configs, and those of its Apps and Agents; never a server's
+ *   - User:            a live member of the owner organization; for a person, that person
+ *   - AgentTask:       tasks of the owner's Apps
+ *
  * Encryption: only Node `content` is ciphertext on encrypted memories
  * (`name`/`loc`/`description` stay plaintext — see `nodeCrypto.ts`), so the
  * `content` predicate is guarded to non-encrypted memories and emits a degraded
@@ -34,12 +44,15 @@ import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../shared/lib/urnScheme.
 import type { GlobalSearchHit, SearchEntityType, SearchField, SearchPrincipal } from './types.js';
 import { userUrn } from '../../../auth/lib/userHandle.js';
 import { canSeeUserPersonalFields, type UserVisibilityCtx } from '../../../auth/lib/auth/userVisibility.js';
+import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../core/lib/auth/memoryOwnership.js';
 import { discoverableOrgWhere } from '../../../auth/lib/orgDiscoverability.js';
 import { aiConfigReadScope } from '../aiConfigReadScope.js';
 import { aiConfigOwnerKey, loadAiConfigOwners, type AiConfigOwnerRef } from '../aiConfigOwner.js';
 import { composeAiConfigUrn } from '../entityRef/aiConfigRef.js';
 import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../agentTasks/taskUrn.js';
+import { agentsOfAppOwnerWhere, type CredentialAppOwnerWhere } from '../auth/sessionCredentialReach.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 
 type AnyWhere = Record<string, unknown>;
 
@@ -93,6 +106,27 @@ function nodeScopeWhere(p: SearchPrincipal): AnyWhere {
   return p.orgScopeId ? { AND: [scoped, { memory: { organizationId: p.orgScopeId } }] } : scoped;
 }
 
+/**
+ * hadron-internal#207: the credential's owner bound for each kind but Memory and Node, as a `where` to AND onto the kind's
+ * scope; `{}` for a caller that is not a credential. A credential with no owner never reaches an adapter (`globalSearch`).
+ */
+const ownerBound = {
+  organization: (o: CredentialAppOwnerWhere): Prisma.OrganizationWhereInput =>
+    // A discoverable organization stays: any signed-in caller finds it, so it is nothing the holder's membership adds.
+    o.organizationId ? { OR: [{ id: o.organizationId }, discoverableOrgWhere()] } : discoverableOrgWhere(),
+  agent: (o: CredentialAppOwnerWhere): Prisma.AgentWhereInput => agentsOfAppOwnerWhere(o),
+  app: (o: CredentialAppOwnerWhere): Prisma.AppWhereInput => o,
+  aiServiceConfig: (o: CredentialAppOwnerWhere): Prisma.AiServiceConfigWhereInput => ({
+    OR: [...(o.organizationId ? [{ organizationId: o.organizationId }] : []), { app: o }, { agent: o }],
+  }),
+  user: (o: CredentialAppOwnerWhere): Prisma.UserWhereInput =>
+    'ownerUserId' in o ? { id: o.ownerUserId } : { memberships: { some: { organizationId: o.organizationId, ...LIVE_ORG_MEMBERSHIP } } },
+};
+
+function credentialBound<K extends keyof typeof ownerBound>(p: SearchPrincipal, kind: K): ReturnType<(typeof ownerBound)[K]> | AnyWhere {
+  return p.credentialOwner ? ownerBound[kind](p.credentialOwner) as ReturnType<(typeof ownerBound)[K]> : {};
+}
+
 // ── Predicate builders ──────────────────────────────────────────────────────
 
 function pkPred(q: string): AnyWhere {
@@ -112,6 +146,17 @@ function urnPreds(column: string, urnTerm: string): AnyWhere[] {
 
 function textPred(column: string, q: string): AnyWhere {
   return searchContains(column, literal(q)) as AnyWhere;
+}
+
+/**
+ * The whole value, case-insensitively. Prisma compiles an insensitive `equals` to ILIKE, so the term is escaped (`literal`):
+ * an address with `_` matches itself and a `%` or `_` in the term is a character, not a pattern.
+ */
+function emailEquals(q: string): AnyWhere {
+  return { email: { equals: literal(q), mode: 'insensitive' } };
+}
+function handleEquals(q: string): AnyWhere {
+  return { handle: { equals: literal(q), mode: 'insensitive' } };
 }
 
 /**
@@ -199,7 +244,7 @@ async function searchOrganizations(ctx: AdapterCtx): Promise<GlobalSearchHit[]> 
 
   const rows = await ctx.db.organization.findMany({
     where: {
-      AND: [orgScope, { deletedAt: null }, { OR: preds }],
+      AND: [orgScope, credentialBound(principal, 'organization'), { deletedAt: null }, { OR: preds }],
     } as Prisma.OrganizationWhereInput,
     select: { id: true, urn: true, name: true },
     take: ctx.cap,
@@ -389,7 +434,7 @@ async function searchAgents(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   if (preds.length === 0) return [];
   if (principal.orgIds !== null && principal.orgIds.length === 0) return [];
 
-  const scope: AnyWhere[] = [{ deletedAt: null }, { OR: preds }];
+  const scope: AnyWhere[] = [{ deletedAt: null }, { OR: preds }, credentialBound(principal, 'agent')];
   if (principal.orgIds !== null) {
     scope.push({ organizationId: { in: principal.orgIds } });
   }
@@ -449,6 +494,7 @@ async function searchApps(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
     where: {
       AND: [
         principal.orgIds !== null ? { organizationId: { in: principal.orgIds } } : {},
+        credentialBound(principal, 'app'),
         { deletedAt: null },
         { uninstalledAt: null }, // active rows only (021 FR-028 partial-unique URN)
         { OR: preds },
@@ -503,14 +549,15 @@ async function searchAiServiceConfigs(ctx: AdapterCtx): Promise<GlobalSearchHit[
   if (fields.has('name')) preds.push(textPred('name', q));
   if (preds.length === 0 && !wantUrn) return [];
 
-  const readable = await aiConfigReadScope(ctx.db, {
+  const scope = await aiConfigReadScope(ctx.db, {
     viewerUserId: principal.viewerUserId,
     isPlatformAdmin: principal.isPlatformAdmin,
     orgIds: principal.orgIds,
     orgScopeId: principal.orgScopeId,
     impersonationOrgId: principal.impersonationOrgId,
   });
-  if (!readable) return [];
+  if (!scope) return [];
+  const readable: Prisma.AiServiceConfigWhereInput = { AND: [scope, credentialBound(principal, 'aiServiceConfig')] };
 
   // AiServiceConfig has NO deletedAt (hard-deleted) — no soft-delete filter.
   const select = {
@@ -618,23 +665,52 @@ async function searchUsers(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   if (wantPk) preds.push(pkPred(q));
   if (wantUrn) preds.push(...urnPreds('handle', urnTerm));
   if (wantName) {
-    preds.push(textPred('name', q));
+    // The SQL matches only on the fields this viewer may see (cor:acl:070:01, :02), so a page of at most 20 holds the users who
+    // matched on one of those. A handle and a GitHub username are public identifiers: any
+    // substring. An email matches its whole value only, for every viewer (as the `users` query matches it). A name matches
+    // for a platform admin and for a user who shares a live organization with the viewer; the viewer finds their own name
+    // through that same arm, so a viewer with no live membership finds themself by handle or GitHub username only.
     preds.push(textPred('handle', q));
     preds.push(textPred('githubUsername', q));
-    preds.push(textPred('email', q));
+    preds.push(emailEquals(q));
+    if (principal.isPlatformAdmin) {
+      preds.push(textPred('name', q));
+    } else {
+      // The viewer's live organizations, narrowed to the one shared org under impersonation: the same set the
+      // `canSeeUserPersonalFields` check below uses, so the two cannot disagree.
+      const viewerOrgIds = await getMemberOrgIds(ctx.db, principal.viewerUserId, principal.impersonationOrgId ?? undefined);
+      preds.push({ AND: [textPred('name', q), { memberships: { some: { organizationId: { in: viewerOrgIds }, ...LIVE_ORG_MEMBERSHIP } } }] });
+    }
   }
 
-  const rows = await ctx.db.user.findMany({
-    where: { AND: [{ deletedAt: null }, { OR: preds }] } as Prisma.UserWhereInput,
-    select: { id: true, name: true, handle: true, githubUsername: true, email: true },
-    take: Math.min(ctx.cap, 20),
+  const take = Math.min(ctx.cap, 20);
+  const select = { id: true, name: true, handle: true, githubUsername: true, email: true } as const;
+  // A fixed order, on columns every viewer may see (never `name` or `email`), so the page is the same page every time.
+  const orderBy = [{ handle: 'asc' }, { id: 'asc' }] as const;
+  const bound = [{ deletedAt: null }, credentialBound(principal, 'user')];
+  // The rows the term names exactly (an id, a handle, a GitHub username, a whole email) come first, so a page of substring
+  // matches that sorts ahead of them by handle cannot cut them off. The substring page then fills what is left.
+  const exact: AnyWhere[] = [];
+  if (wantPk) exact.push(pkPred(q));
+  if (wantUrn) exact.push(...urnSearchVariants(urnTerm).map((v) => handleEquals(v)));
+  if (wantName) exact.push(handleEquals(q), { githubUsername: { equals: literal(q), mode: 'insensitive' } }, emailEquals(q));
+  const exactRows = exact.length === 0 ? [] : await ctx.db.user.findMany({
+    where: { AND: [...bound, { OR: preds }, { OR: exact }] } as Prisma.UserWhereInput,
+    select, orderBy: [...orderBy], take,
   });
+  const restRows = take - exactRows.length <= 0 ? [] : await ctx.db.user.findMany({
+    where: { AND: [...bound, { OR: preds }, { id: { notIn: exactRows.map((r) => r.id) } }] } as Prisma.UserWhereInput,
+    select, orderBy: [...orderBy], take: take - exactRows.length,
+  });
+  const rows = [...exactRows, ...restRows];
 
   // #384: name/email are PII. For rows the viewer can't fully see (not a
   // co-member), drop name/email from BOTH the match candidates and the display
-  // fallback — so a stranger can locate a user by handle/urn/githubUsername but
-  // can't discover them by, or read back, their real name or email. handle and
-  // githubUsername are public-ish identifiers and stay visible.
+  // fallback — so a stranger can locate a user by handle/urn/githubUsername, or by typing the
+  // whole email, but can't discover them by a name or a part of an email, or read back their real
+  // name or the stored email. handle and githubUsername are public-ish identifiers and stay visible.
+  // The SQL above already admits only rows that match on a field the viewer may see; this check
+  // stays as the one rule for what a hit shows, and as a second line if the two ever drift.
   const visCtx: UserVisibilityCtx = {
     db: ctx.db,
     userId: principal.viewerUserId ?? undefined,
@@ -661,7 +737,9 @@ async function searchUsers(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
       { field: 'name', value: name },
       { field: 'name', value: r.handle },
       { field: 'name', value: r.githubUsername },
-      { field: 'name', value: email },
+      // An email is a candidate when the viewer may see it, or when the term IS the whole address (what the SQL admits it on).
+      // The candidate is then the term itself, never the stored address. The hit's display below uses `email`, null when hidden.
+      { field: 'name', value: email ?? (r.email && r.email.toLowerCase() === q.toLowerCase() ? q : null) },
       { field: 'pk', value: r.id, tier: r.id === q ? 3 : 0 },
     ];
     const m = bestMatch(candidates, q, fields);
@@ -813,12 +891,14 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const anyDirect = [...byName, ...urn.direct];
   if (anyDirect.length === 0 && urn.broad.length === 0) return [];
   const appScope: AnyWhere =
-    principal.orgScopeId || principal.taskAppScope
+    principal.orgScopeId || principal.taskAppScope || principal.credentialOwner
       ? {
           app: {
             AND: [
               ...(principal.orgScopeId ? [{ organizationId: principal.orgScopeId }] : []),
               ...(principal.taskAppScope ? [principal.taskAppScope] : []),
+              // hadron-internal#207: a credential's tasks are those of its own App's owner's Apps.
+              ...(principal.credentialOwner ? [principal.credentialOwner] : []),
             ],
           },
         }

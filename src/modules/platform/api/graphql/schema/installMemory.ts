@@ -125,11 +125,14 @@ export async function withInstallMemory<T>(
   });
   // Conceal retired anchors before their liveness refusal; the held gate below still decides.
   if (!app || !(await isAppParticipant(ctx, app))) throw new AppNotFoundError(target.appRef);
-  // The Agent resolves only here, AFTER the participant gates: resolving it earlier let a caller the
+  // hadron-internal#208, cor:api:140:02: the App is the resource and the Agent the counterparty, so a participant who does
+  // not manage is refused before the Agent ref is read. The held gate below re-checks under its anchors and still decides.
+  if (!(await managesApp(ctx, app))) throw memoryWriteForbidden();
+  // The Agent resolves only here, AFTER the App gates: resolving it earlier let a caller the
   // gates were about to refuse tell an existing App (the Agent arm's typed error) from a missing one
   // (the fold's AppNotFoundError) — an App-existence oracle on a concealment PR (#4948). Every
   // non-participant gets the one unknown-App answer above whatever their agentRef says; only a caller
-  // the gates admitted reaches the typed Agent contract, which is why this stays OUTSIDE the fold try.
+  // who manages reaches the typed Agent contract, which is why this stays OUTSIDE the fold try.
   const agentId = (await resolveAgentRef(ctx.db, target.agentRef)).id;
   return withAuthorizedTx(
     ctx,

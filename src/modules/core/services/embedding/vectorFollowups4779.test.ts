@@ -99,7 +99,7 @@ beforeAll(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'R4779', urn: `r4779-${generateId()}.test` } });
   const userId = (await db.user.create({ data: { handle: `r4779-${generateId()}` } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
-  const ctx = (): Context => ({ db, userId, roles: [] });
+  const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
   winMem = (await M.createMemory(null, { orgRef: org.id, name: 'r4779-win' }, ctx())).id;
   const at = (i: number) => { const v = q.slice(); v[3] = i * 0.1; return lit(v); };
   const content: string[] = [];

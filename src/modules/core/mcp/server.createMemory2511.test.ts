@@ -23,8 +23,8 @@ let revokedId: string;
 
 const ctxFor = (userId: string | undefined, extra: Partial<Context> = {}): Context =>
   ({ db, roles: [], userId, ...extra }) as Context;
-const authFor = (userId: string): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
-const appKeyAuth = (): AuthContext => ({ appId, roles: [], clientId: `app:${appId}` });
+const authFor = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
+const appKeyAuth = (): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: `app:${appId}` });
 const callAs = (auth: AuthContext, args: Record<string, unknown>): Promise<string> =>
   createTestableMcpServer(auth).callToolText('amalit_create_memory', args);
 // The tool names the organization `org`; the mutation takes it as `orgRef`.

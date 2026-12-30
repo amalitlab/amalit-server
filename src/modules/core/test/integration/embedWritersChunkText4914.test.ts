@@ -50,7 +50,7 @@ beforeEach(async () => {
   const admin = await db.user.create({ data: { id: generateId(), handle: 'embed4914', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   orgId = org.id;
-  ctx = { db, roles: ['ADMIN'], userId: admin.id };
+  ctx = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 });
 
 afterEach(async () => {
@@ -72,7 +72,7 @@ async function embedInto(embeddingSource: 'abstract' | 'contentChunks' | 'both')
     ctx,
   );
   expect(updated.vectorIndexEncryptedAckAt, 'the risk is acknowledged').not.toBeNull();
-  sessionKeyCache.set('embed4914', memory.id, parseDataKey(generateDataKey().raw.toString('base64')));
+  sessionKeyCache.set('embed4914', memory.id, parseDataKey(generateDataKey().raw.toString('base64')), { memoryClass: 'private' });
   // The dispatcher (one per process) admits a fresh prompt only when no sweep is due; a refused prompt is dropped, not
   // queued. No timer makes one due here: the worker loop starts with the server (src/server.ts), which this file never builds, so only writes and their jobs nudge it.
   await idle();

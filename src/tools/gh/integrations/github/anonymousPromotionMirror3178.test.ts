@@ -73,8 +73,8 @@ let nodeId: string;
 let ownerId: string;
 let localPath: string;
 let appContextId: string;
-const appCtx = (): Context => ({ db, appId: appContextId, roles: [] });
-const userCtx = (): Context => ({ db, userId: ownerId, roles: [] });
+const appCtx = (): Context => ({ workerCredential: null, db, appId: appContextId, roles: [] });
+const userCtx = (): Context => ({ workerCredential: null, db, userId: ownerId, roles: [] });
 const promote = () => withTestOperationKey(dataKey, appContextId, () =>
   resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memoryId, externalUserId: 'promotion-owner-3178' }, appCtx()));
 const refs = (): MirrorObligationRef[] => [{ nodeId, kind: 'WRITE' }];

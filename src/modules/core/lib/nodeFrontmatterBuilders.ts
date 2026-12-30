@@ -52,6 +52,13 @@ export interface FrontmatterNodeFields {
  * at runtime.
  */
 export interface EdgeForGit {
+  /**
+   * #6742 (cor:dmo:010:04): a soft-deleted edge is not-found, so the builder never writes it. The loaders
+   * (`loadNodeForGit`, the whole-memory push, the node move) carry the column and this one builder is the filter, so every route
+   * (and the node export) answers the same. Required (#8982): a loader that leaves it out no longer type-checks, so it cannot
+   * mirror a deleted edge again by omission.
+   */
+  deletedAt: Date | null;
   /** `INCLUDE` marks an edge derived from an include tag (#2040); it is never mirrored (the tag in the content is the source). */
   governedKind?: string | null;
   target: { id: string; loc?: string | null };
@@ -159,7 +166,9 @@ export function buildNodeFrontmatter(
   if (node.properties != null) frontmatter.properties = node.properties;
   // Edges last, so the human-readable header (name/description/abstract) stays
   // on top. Omitted entirely when there are none.
-  if (outgoingEdges.length > 0) frontmatter.nodes = buildEdgeFrontmatter(outgoingEdges);
+  // #6742: judged on the LIVE edges, so a node whose only edge is deleted gets no `nodes:` key, as its API export (a key
+  // of `[]` would differ from it).
+  if (outgoingEdges.some((e) => !e.deletedAt)) frontmatter.nodes = buildEdgeFrontmatter(outgoingEdges);
   return frontmatter;
 }
 
@@ -192,7 +201,7 @@ export function buildNodeFrontmatter(
  */
 export function buildEdgeFrontmatter(outgoingEdges: EdgeForGit[]): Array<Record<string, unknown>> {
   return outgoingEdges
-    .filter((e) => e && e.target && e.governedKind !== 'INCLUDE')
+    .filter((e) => e && e.target && e.governedKind !== 'INCLUDE' && !e.deletedAt)
     .map((e) => {
       const entry: Record<string, unknown> = { id: e.target.id };
       if (e.target.loc) entry.loc = e.target.loc;

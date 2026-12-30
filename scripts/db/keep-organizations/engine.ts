@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
 import { LOOKS_LIKE_A_REFERENCE, looseTarget, SAFE_TO_CLEAR } from './references.js';
 import { type Moved, planRename, type RenamePlan } from './rename.js';
-import { RULES, SEEDED } from './rules.js';
+import { RULES, type Rule, SEEDED } from './rules.js';
 
 export interface KeepInput {
   /** URNs of the organizations that stay in full. */
@@ -39,6 +39,13 @@ export interface KeepInput {
    * domain.
    */
   keepAgents: string[];
+  /**
+   * #8266: old URN -> new URN, for a moved Agent or memory (of `keepAgents`) whose `<serverOrganization>:<slug>` is
+   * taken. The new URN is `<serverOrganization>:<slug>` too, and must be free. Left out or empty: every moved row keeps
+   * its slug, as before, and the input has the same digest. A key that is not a moved row, a new URN under another
+   * owner, or one already taken refuses at `plan`: nothing is guessed.
+   */
+  renames?: Record<string, string>;
 }
 
 export class KeepRefusal extends Error {}
@@ -52,6 +59,15 @@ export function refuseInput(input: KeepInput): void {
   // Judged here, for every verb, so a misspelled entry is not ignored when the scan does not run (#7929).
   for (const entry of input.allowReferences ?? [])
     if (!ALLOW_ENTRY.test(entry)) throw new KeepRefusal(`allowReferences: "${entry}" is not table.column:count`);
+  const renames = input.renames;
+  if (
+    renames !== undefined &&
+    (typeof renames !== 'object' ||
+      renames === null ||
+      Array.isArray(renames) ||
+      !Object.values(renames).every((v) => typeof v === 'string'))
+  )
+    throw new KeepRefusal('renames is not a map of an old URN to a new URN');
 }
 
 interface Ref {
@@ -62,12 +78,16 @@ interface Ref {
   target: string;
   fk: 'c' | 'r' | 'a' | 'n' | 'd' | null;
 }
+export type Rules = Readonly<Record<string, Rule>>;
+
 export interface Catalog {
   tables: string[];
   refs: Ref[];
   key: Map<string, string>;
   primary: Map<string, string[]>;
   blocks: { table: string; target: string }[];
+  /** The rules this catalog was read under: `RULES` unless a caller passes others (a test, #8268 item 5). */
+  rules: Rules;
 }
 /** Which database, in which cluster, a plan was made for (#7930). */
 export interface Identity {
@@ -113,11 +133,12 @@ export interface Plan extends RenamePlan {
   movedHash: string;
 }
 /**
- * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now
- * and
- * former (matched anywhere in a value), and the handles of the people who do not stay in full (matched only as the
- * first
- * part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word).
+ * What names an organization or a person that goes: an organization's id (matched as a whole value); its URNs, now and
+ * former (matched as a URN segment, #8342: a bare root without `.` or `:`, such as `company`, only in a root's place,
+ * since in prose it is a word; a URN that contains a `.` also after a `.` on its left, so a host under a removed domain
+ * counts; `orgUrnPatterns` in apply.ts); and the handles of the people who do not stay in full (matched only as the
+ * first part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word). An
+ * empty URN is refused, as it would match every value (#8359).
  */
 export interface Removed {
   ids: string[];
@@ -140,14 +161,23 @@ export const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const quoteLiteral = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const keepSetSelect = (name: string) => `SELECT id FROM pg_temp.${quoteIdent(`keep_${name}`)}`;
 
-/** An empty `keepAgents` is left out, so an input written before #7862 keeps its digest. */
+/** An empty `keepAgents` is left out, so an input written before #7862 keeps its digest; so are absent or empty
+ * `renames` (#8266), whose entries are hashed in order of their keys. */
 export const inputDigest = (input: KeepInput) =>
   createHash('sha256')
     .update(
       JSON.stringify(
         Object.entries(input)
           .filter(([k, v]) => !(k === 'keepAgents' && Array.isArray(v) && !v.length))
-          .map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v])
+          .filter(([k, v]) => !(k === 'renames' && (v === undefined || !Object.keys(v as object).length)))
+          .map(([k, v]) => [
+            k,
+            Array.isArray(v)
+              ? [...v].sort()
+              : k === 'renames'
+                ? Object.entries(v as Record<string, string>).sort(([a], [b]) => (a < b ? -1 : 1))
+                : v,
+          ])
           .sort(([a], [b]) => (a < b ? -1 : 1)),
       ),
     )
@@ -178,14 +208,14 @@ const notMoved = (r: { table: string; column: string }) => {
 /** References cleared on rows that go, so that a circle of RESTRICT or NO ACTION keys can be deleted at all. */
 const CIRCLES = ['agents.extends_agent_id', 'grants.signature_id'];
 
-export async function readCatalog(c: Client): Promise<Catalog> {
+export async function readCatalog(c: Client, rules: Rules = RULES): Promise<Catalog> {
   const tables = (
     await c.query(
       `SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
         AND relname NOT IN ('_prisma_migrations', '_keep_organizations_copy') ORDER BY 1`,
     )
   ).rows.map((r) => r.relname as string);
-  const ruled = new Set([...Object.keys(RULES), ...SEEDED]);
+  const ruled = new Set([...Object.keys(rules), ...SEEDED]);
   const unruled = tables.filter((t) => !ruled.has(t));
   const gone = [...ruled].filter((t) => !tables.includes(t));
   if (unruled.length || gone.length)
@@ -231,7 +261,7 @@ export async function readCatalog(c: Client): Promise<Catalog> {
       continue;
     }
     // A column of a foreign key to something else than a primary key is judged by its name, like one without a key.
-    if (!(LOOKS_LIKE_A_REFERENCE.test(r.col) || r.in_key) || RULES[r.t] === 'none') continue;
+    if (!(LOOKS_LIKE_A_REFERENCE.test(r.col) || r.in_key) || rules[r.t] === 'none') continue;
     const target = looseTarget(r.t, r.col);
     if (target === undefined) undecided.push(`${r.t}.${r.col}`);
     if (target && !r.txt) undecided.push(`${r.t}.${r.col} (neither text nor text[])`);
@@ -249,18 +279,18 @@ export async function readCatalog(c: Client): Promise<Catalog> {
   const widening = refs
     .filter(
       (r) =>
-        RULES[r.table] === 'all' &&
+        rules[r.table] === 'all' &&
         ['organizations', 'apps', 'agents', 'memories'].includes(r.target) &&
         r.table !== 'hadron_server',
     )
     .map((r) => `${r.table}.${r.column}`);
   if (widening.length)
     throw new KeepRefusal(`every row of these tables is kept, but they name a tenant: ${widening.join(', ')}`);
-  const open = losable({ tables, refs, key, primary, blocks: [] }).filter(
+  const open = losable({ tables, refs, key, primary, blocks: [], rules }).filter(
     (r) =>
       SCOPES.includes(r.target) &&
-      RULES[r.table] !== 'all' &&
-      !judgedByRule(r) &&
+      rules[r.table] !== 'all' &&
+      !judgedByRule(rules, r) &&
       !SAFE_TO_CLEAR(`${r.table}.${r.column}`),
   );
   if (open.length)
@@ -280,7 +310,7 @@ export async function readCatalog(c: Client): Promise<Catalog> {
       [CIRCLES],
     )
   ).rows as Catalog['blocks'];
-  return { tables, refs, key, primary, blocks };
+  return { tables, refs, key, primary, blocks, rules };
 }
 
 /** Dependencies first. Throws on a circle, naming it. */
@@ -311,7 +341,7 @@ const parts = (rule: string) =>
 
 /** The keep sets a table's rule and its required loose columns read. */
 function reads(cat: Catalog, table: string): string[] {
-  const rule = RULES[table];
+  const rule = cat.rules[table];
   if (!rule || rule === 'all' || rule === 'none') return [];
   const named = rule.startsWith('need ')
     ? parts(rule).map((p) => p.of)
@@ -340,9 +370,9 @@ const GOES_WITH = [
 const SCOPES = ['organizations', 'apps', 'agents', 'memories', 'scopes', 'channels'];
 
 /** The table's rule, or GOES_WITH, already decides what happens to the row when this column's target goes. */
-function judgedByRule(r: Ref): boolean {
-  const rule = RULES[r.table] ?? '';
-  if (r.fk === 'c' && RULES[r.table]) return true;
+function judgedByRule(rules: Rules, r: Ref): boolean {
+  const rule = rules[r.table] ?? '';
+  if (r.fk === 'c' && rules[r.table]) return true;
   return (
     GOES_WITH.includes(`${r.table}.${r.column}`) ||
     (rule.startsWith('need ')
@@ -354,7 +384,7 @@ function judgedByRule(r: Ref): boolean {
 /** Columns that take their row along and that the rule does not judge itself: required, ON DELETE CASCADE, or listed
  * above. */
 function required(cat: Catalog, table: string): Ref[] {
-  const rule = RULES[table] ?? '';
+  const rule = cat.rules[table] ?? '';
   const judged = rule.startsWith('need ') ? parts(rule).map((p) => p.column) : [];
   return cat.refs.filter(
     (r) =>
@@ -370,7 +400,7 @@ function required(cat: Catalog, table: string): Ref[] {
 /** The WHERE over alias `t` that says a row stays. */
 export function keepWhere(cat: Catalog, table: string): string {
   if ((SEEDED as readonly string[]).includes(table)) return `t.id IN (${keepSetSelect(table)})`;
-  const rule = RULES[table];
+  const rule = cat.rules[table];
   if (rule === 'all') return 'true';
   if (rule === 'none') return 'false';
   const own = rule.startsWith('sql ')
@@ -387,7 +417,7 @@ export function keepWhere(cat: Catalog, table: string): string {
 
 /** The row `t` points at exists and is on its way out. */
 function isLeavingRow(cat: Catalog, r: Ref): string {
-  if (RULES[r.target] === 'all') return 'false';
+  if (cat.rules[r.target] === 'all') return 'false';
   const k = quoteIdent(cat.key.get(r.target) ?? 'id');
   return `(EXISTS (SELECT 1 FROM ${quoteIdent(r.target)} x WHERE x.${k} = t.${quoteIdent(r.column)})
     AND t.${quoteIdent(r.column)}::text NOT IN (${keepSetSelect(r.target)}))`;
@@ -573,7 +603,8 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   }
 
   await fillKeepSet(c, 'users', keepSetSelect('full_users'));
-  for (const r of cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && RULES[x.table] !== 'none')) {
+  const toUsers = cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && cat.rules[x.table] !== 'none');
+  for (const r of toUsers) {
     await fillKeepSet(
       c,
       'users',
@@ -589,7 +620,11 @@ const linkName = (r: Ref) => `${r.table}.${r.column} > ${r.target}`;
 /** Nullable references from kept rows to rows that go. */
 export function losable(cat: Catalog): Ref[] {
   return cat.refs.filter(
-    (r) => RULES[r.table] !== 'none' && RULES[r.target] !== 'all' && (!r.notNull || r.array) && cat.key.has(r.target),
+    (r) =>
+      cat.rules[r.table] !== 'none' &&
+      cat.rules[r.target] !== 'all' &&
+      (!r.notNull || r.array) &&
+      cat.key.has(r.target),
   );
 }
 export function lostWhere(cat: Catalog, r: Ref): string {
@@ -617,11 +652,31 @@ const DETACHES = {
   when: "t.class IN ('personal', 'private')",
 };
 
+/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When any of them is
+ * lost, the whole stamp goes and the signature stays (#8258, #8268 item 1): clearing one column alone would break the
+ * CHECK. `apply` clears a stamp twice over: `removeTheRest` through `afterClearing` below, where a column of the group
+ * is lost, and `clearEveryStamp` in apply.ts, which clears every stamp with a key, as stamp keys are never kept
+ * (`stamp_signing_keys` is 'none', pinned in keep-organizations.test.ts). Both read this list (#8268 item 4). */
+export const STAMP_GROUP = {
+  table: 'node_signatures',
+  key: 'stamp_key_id',
+  link: 'node_signatures.stamp_key_id',
+  columns: ['ceremony_stamp', 'stamp_key_id', 'stamp_memory_id', 'stamp_owner_kind', 'stamp_owner_id'],
+} as const;
+
 /** Column -> value after the clean-up, for the links one table loses. */
 function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
   const value = new Map(
     lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${quoteIdent(r.column)} END`]),
   );
+  const stamp = lost.filter(
+    (r) => r.table === STAMP_GROUP.table && (STAMP_GROUP.columns as readonly string[]).includes(r.column),
+  );
+  if (stamp.length) {
+    const anyLost = stamp.map((r) => isLost(cat, r)).join(' OR ');
+    for (const column of STAMP_GROUP.columns)
+      value.set(column, `CASE WHEN ${anyLost} THEN NULL ELSE t.${quoteIdent(column)} END`);
+  }
   const agent = lost.find((r) => `${r.table}.${r.column}` === DETACHES.link);
   if (agent)
     value.set(
@@ -679,7 +734,7 @@ export async function broken(
 ): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const r of cat.refs.filter(
-    (x) => !x.fk && RULES[x.table] !== 'none' && RULES[x.target] !== 'none' && cat.key.has(x.target),
+    (x) => !x.fk && cat.rules[x.table] !== 'none' && cat.rules[x.target] !== 'none' && cat.key.has(x.target),
   )) {
     const from = r.array
       ? `${quoteIdent(r.table)} t CROSS JOIN LATERAL unnest(t.${quoteIdent(r.column)}) e(id)`
@@ -738,7 +793,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     )
   ).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
-  const rename = await planRename(c, cat, input.serverOrganization);
+  const rename = await planRename(c, cat, input.serverOrganization, input.renames ?? {});
   // The vectors of a rewritten node go, and the target builds them again.
   tables.node_embeddings = { ...tables.node_embeddings, keep: tables.node_embeddings.keep - rename.embeddingsDropped };
   const gone = `SELECT id, urn FROM organizations WHERE id NOT IN (${keepSetSelect('organizations')})`;
@@ -766,7 +821,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     ...rename,
     movedHash: movedDigest(rename.moved),
   };
-  const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
+  const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: cat.rules, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
   // swaps one kept row for another keeps every count (#7930).
   const sets = (
@@ -834,7 +889,7 @@ export async function removeTheRest(c: Client, cat: Catalog, p: Plan): Promise<v
   // primary key, never by ctid: a SET NULL from an earlier delete rewrites a row and moves it.
   const doomed: string[] = [];
   for (const t of childrenFirst) {
-    if (RULES[t] === 'all') continue;
+    if (cat.rules[t] === 'all') continue;
     await c.query(
       `CREATE TEMP TABLE ${quoteIdent(`gone_${t}`)} AS SELECT ${cat.primary
         .get(t)!

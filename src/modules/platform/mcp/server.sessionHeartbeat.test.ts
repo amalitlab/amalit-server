@@ -73,7 +73,7 @@ beforeEach(async () => {
 });
 
 function auth(userId = user.id): AuthContext {
-  return { userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
 }
 
 /**

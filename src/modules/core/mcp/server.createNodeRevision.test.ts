@@ -48,7 +48,7 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 
 /** Seed a live node directly, bypassing the write surfaces under test. */

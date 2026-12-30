@@ -78,11 +78,11 @@ async function setupFixture(): Promise<Fixture> {
 }
 
 function adminCtx(userId: string): Context {
-  return { db, userId, roles: ['ADMIN'] };
+  return { workerCredential: null, db, userId, roles: ['ADMIN'] };
 }
 
 function userCtx(userId: string): Context {
-  return { db, userId };
+  return { workerCredential: null, db, userId };
 }
 
 async function canRead(memoryId: string, userId: string): Promise<boolean> {

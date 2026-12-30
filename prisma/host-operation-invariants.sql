@@ -15,7 +15,8 @@ LANGUAGE sql IMMUTABLE AS $$ SELECT host_operation_token_ok(t) AND length(t) <= 
 -- a host-operation token. There is no free-form or shell type, and no argument
 -- that could carry one. `workerId` is the operation's worker column.
 CREATE OR REPLACE FUNCTION host_operation_args_ok(op_type text, args jsonb, op_worker_id text) RETURNS boolean
-LANGUAGE plpgsql IMMUTABLE AS $$
+-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).
+LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$
 DECLARE
   required text[];
   optional text[] := '{}';
@@ -35,6 +36,8 @@ BEGIN
     -- #2162 (cor:agt:050:27): reset a worker's context, a shed and never a session end.
     -- #4225: the task is named only when there is one (a context-cap reset has none), and the cause is a closed set.
     WHEN 'worker.reset-context' THEN required := ARRAY['workerId', 'sessionId', 'resetId']; optional := ARRAY['taskId', 'cause'];
+    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.
+    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];
     ELSE RETURN false;
   END CASE;
   FOREACH k IN ARRAY required LOOP
@@ -259,6 +262,10 @@ ALTER TABLE task_session_end_requests ADD CONSTRAINT chk_task_session_end_reques
 -- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.
 -- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).
 -- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.
+-- #6513 (hadron-cli#3880) — the reason set gains plan_mode (a Claude session held in plan mode).
+-- Carried by migration 20261227120000_worker_terminal_plan_mode and by prisma/host-operation-invariants.sql.
+-- #9208 — the reason set gains the four named dialogs.
+-- Carried by migration 20261228140000_worker_terminal_locked and by prisma/host-operation-invariants.sql.
 ALTER TABLE workers DROP CONSTRAINT IF EXISTS chk_workers_terminal_shape;
 ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
   terminal IS NULL OR (
@@ -273,7 +280,7 @@ ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
     COALESCE((terminal ->> 'status') IN ('busy', 'idle', 'locked', 'dark'), false) AND
     COALESCE((terminal ->> 'prompt') IN ('empty', 'not_empty', 'menu', 'unknown'), false) AND
     (CASE WHEN (terminal ->> 'status') IN ('locked', 'dark')
-          THEN COALESCE((terminal ->> 'reason') IN ('model_at_capacity', 'token_budget_exhausted', 'rate_limited', 'guardrail_triggered', 'menu_or_question', 'shed_staged_not_relaunched', 'unrecognized', 'no_turn_for_due_ticker', 'no_terminal', 'bare_shell', 'no_agent', 'no_screen', 'multiple_terminals', 'draft_held'), false)
+          THEN COALESCE((terminal ->> 'reason') IN ('model_at_capacity', 'token_budget_exhausted', 'rate_limited', 'guardrail_triggered', 'menu_or_question', 'shed_staged_not_relaunched', 'unrecognized', 'no_turn_for_due_ticker', 'no_terminal', 'bare_shell', 'no_agent', 'no_screen', 'multiple_terminals', 'draft_held', 'plan_mode', 'account_mismatch', 'login_required', 'permission_prompt', 'trust_folder'), false)
           ELSE jsonb_typeof(terminal -> 'reason') = 'null' END) AND
     jsonb_typeof(terminal -> 'lastTurnAt') IN ('string', 'null') AND
     jsonb_typeof(terminal -> 'checkedAt') = 'string' AND

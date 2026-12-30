@@ -22,7 +22,7 @@ import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
@@ -54,7 +54,7 @@ let workerId: string;
 let otherWorkerId: string;
 
 const ctxOf = (userId: string | undefined, extra: Record<string, unknown> = {}): Context =>
-  ({ db, userId, roles: [], clientId: userId ? `user:${userId}` : undefined, ...extra }) as Context;
+  ({ db, userId, roles: [], clientId: userId ? `user:${userId}` : undefined, workerCredential: null, ...extra }) as Context;
 const asWorker = <T>(fn: () => Promise<T>, id = workerId) => runAsActor({ workerId: id, agentId: null }, fn);
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) { return String((e as { extensions?: { code?: string } }).extensions?.code ?? (e as Error).message); }

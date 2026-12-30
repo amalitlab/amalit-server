@@ -74,6 +74,13 @@ export interface ProtectedLoc {
   /** The Channel row's id. Nullable only because a second source may return null again. */
   channelId: string | null;
   /**
+   * #8890: the chat root the Channel stands on. A chatbot chat's own surface exempts exactly the Channel of the chat root it
+   * writes ({@link assertLocWritable}'s `ownsChannelRoot`), never another Channel on the path.
+   */
+  chatRootNodeId: string | null;
+  /** #8890: a chatbot chat's Channel (`AGENT_CHAT`), not a team Channel. */
+  chatbot: boolean;
+  /**
    * Is the owning Channel still live? #1226 — a TOMBSTONED Channel keeps its
    * address RESERVED but stops blocking cleanup; see `CLEANUP_OPS`.
    */
@@ -92,18 +99,69 @@ export function locsOverlap(a: string, b: string): boolean {
  * the header for why a tombstone still protects).
  */
 export async function protectedLocsIn(db: ChannelReader, memoryId: string): Promise<ProtectedLoc[]> {
-  const channels = await db.channel.findMany({
-    where: { memoryId },
-    select: { id: true, loc: true, name: true, deletedAt: true },
-  });
-  return channels.map((r) => ({
+  const channels = await db.channel.findMany({ where: { memoryId }, select: CHANNEL_SELECT });
+  return channels.map(toProtectedLoc);
+}
+
+const CHANNEL_SELECT = { id: true, loc: true, name: true, deletedAt: true, kind: true, chatRootNodeId: true } as const;
+
+function toProtectedLoc(r: { id: string; loc: string; name: string; deletedAt: Date | null; kind: string; chatRootNodeId: string }): ProtectedLoc {
+  return {
     loc: r.loc,
     name: r.name,
     source: 'channel',
     channelId: r.id,
+    chatRootNodeId: r.chatRootNodeId,
+    chatbot: r.kind === 'AGENT_CHAT',
     live: r.deletedAt === null,
-    owner: 'createTeamChatMessage / `amalit team chat post`',
-  }));
+    // #8890: a chatbot chat's messages are written by its turns, a team Channel's by its posts.
+    owner: r.kind === 'AGENT_CHAT' ? 'sendChatMessage / `amalit chat send`' : 'createTeamChatMessage / `amalit team chat post`',
+  };
+}
+
+/**
+ * Locs per covering query. Each loc brings itself, its strict ancestors and one prefix pattern as bind
+ * parameters, so a git sync handing over every file of a repository stays far under Postgres's limit
+ * (65535). One query in every ordinary write.
+ */
+const COVERING_LOCS_PER_QUERY = 200;
+
+/**
+ * The protected addresses that overlap one of `locs` (#8826): exactly the entries of `protectedLocsIn`
+ * for which `locsOverlap(entry.loc, loc)` holds for some `loc`, live and tombstoned alike, read without
+ * loading every Channel of the memory. A guarded write knows the locs it touches; a memory may hold a
+ * Channel for every chat, and this runs on every create, update, delete and move.
+ *
+ * The query asks for the two halves of the overlap: a Channel AT a loc or at one of its strict ancestors
+ * (`loc IN`, the `(memory_id, loc)` unique index), and a Channel UNDER a loc (`loc LIKE '<loc>:%'`, with
+ * `%`, `_` and `\` escaped, served by `channels_memory_loc_prefix_idx`). The rows it returns are then
+ * filtered with `locsOverlap` itself, so the answer is the predicate's and never the SQL's: a pattern
+ * that matched more than it should is dropped, and one that matched less would show as a missing row in
+ * the parity table (`protectedLocsCovering8826.test.ts`).
+ *
+ * Callers that need EVERY address of a memory (merge, extract, `deleteChat`, git-sync cleanup, a bulk
+ * replace over a whole memory) keep `protectedLocsIn`.
+ */
+export async function protectedLocsCovering(
+  db: ChannelReader, memoryId: string, locs: readonly string[],
+): Promise<ProtectedLoc[]> {
+  const unique = [...new Set(locs)];
+  const byId = new Map<string, ProtectedLoc>();
+  for (let i = 0; i < unique.length; i += COVERING_LOCS_PER_QUERY) {
+    const chunk = unique.slice(i, i + COVERING_LOCS_PER_QUERY);
+    const inChunk = new Set(chunk);
+    const atOrAbove = [...new Set(chunk.flatMap((loc) => [loc, ...ancestorsOf(loc)]))];
+    // A loc whose ancestor is in the same chunk adds no Channel under it that the ancestor's pattern misses.
+    const under = chunk
+      .filter((loc) => !ancestorsOf(loc).some((a) => inChunk.has(a)))
+      .map((loc) => ({ loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }));
+    const rows = await db.channel.findMany({
+      where: { memoryId, OR: [{ loc: { in: atOrAbove } }, ...under] },
+      select: CHANNEL_SELECT,
+    });
+    for (const r of rows) byId.set(r.id, toProtectedLoc(r));
+  }
+  return [...byId.values()].filter((p) => unique.some((loc) => locsOverlap(p.loc, loc)));
 }
 
 /**
@@ -194,6 +252,17 @@ function deadReservationCovers(entry: ProtectedLoc, loc: string): boolean {
 }
 
 /**
+ * #8892 — does a protected address hold the node AT `loc` itself, for a writer that moves or folds one row and nothing
+ * under it (a merge page)? The address and its subtree, never an ancestor: relocating or folding a `chats` row leaves
+ * `chats:team` where it is, so it touches no Channel. A dead Channel under a cleanup op keeps only its own address, as in
+ * {@link protectedCoversForOp}.
+ */
+export function protectedHoldsRow(entry: ProtectedLoc, loc: string, op: string): boolean {
+  if (releasesDeadChannelDescendants(entry, op)) return loc === entry.loc;
+  return loc === entry.loc || loc.startsWith(`${entry.loc}:`);
+}
+
+/**
  * THE predicate — does `entry` protect `loc` against `op`? Use this, never
  * `protectedLocCovers` plus a liveness test of your own.
  *
@@ -206,6 +275,10 @@ function deadReservationCovers(entry: ProtectedLoc, loc: string): boolean {
  * it gets the rule of its author's memory.
  */
 export function protectedCoversForOp(entry: ProtectedLoc, loc: string, op: string): boolean {
+  // #8890: a deleted chat (`deleteChat`) stays restorable from the trash, as it was before it had a Channel: its deleted
+  // Channel does not hold the generic restore of its own rows. Every other op stays held, so nothing can occupy the address
+  // meanwhile; the chat's next turn makes the Channel live again with it (`withChatRootLock`). A team Channel is unchanged.
+  if (!entry.live && entry.chatbot && op === 'restore') return false;
   return releasesDeadChannelDescendants(entry, op)
     ? deadReservationCovers(entry, loc)
     : protectedLocCovers(entry, loc);
@@ -275,11 +348,17 @@ export async function assertLocWritable(
    * generic writer does — and nothing is skipped.
    */
   owns?: ProtectedSource,
+  /**
+   * #8890: the chat root whose own Channel this caller writes (a chatbot chat's turn): that one Channel's entry is skipped,
+   * every other entry (a team Channel on the path included) still refuses. Judged on the rows read here, under the caller's
+   * lock, so a Channel a concurrent transaction gave the same root is the caller's too.
+   */
+  ownsChannelRoot?: string,
 ): Promise<void> {
   const list = Array.isArray(locs) ? locs : [locs];
   if (list.length === 0) return;
-  const all = await protectedLocsIn(db, memoryId);
-  const protectedLocs = owns ? all.filter((p) => p.source !== owns) : all;
+  const all = await protectedLocsCovering(db, memoryId, list);
+  const protectedLocs = all.filter((p) => !(owns && p.source === owns) && !(ownsChannelRoot && p.chatRootNodeId === ownsChannelRoot));
   if (protectedLocs.length === 0) return;
   // #1226: a tombstoned Channel does not block cleanup of what it ORPHANED —
   // but it still reserves its own address and the path to it, because a hard
@@ -301,7 +380,7 @@ export async function partitionProtected(
   memoryId: string,
   locs: string[],
 ): Promise<{ allowed: string[]; refused: Array<{ loc: string; channel: ProtectedLoc }> }> {
-  const protectedLocs = await protectedLocsIn(db, memoryId);
+  const protectedLocs = await protectedLocsCovering(db, memoryId, locs);
   const allowed: string[] = [];
   const refused: Array<{ loc: string; channel: ProtectedLoc }> = [];
   for (const loc of locs) {

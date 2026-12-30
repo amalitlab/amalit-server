@@ -23,7 +23,7 @@ interface NodeResolvers { content(node: unknown, args: object, ctx: Context, inf
 const nodeResolvers = (resolvers as unknown as { Node: NodeResolvers }).Node;
 
 let orgId: string, memoryId: string, agentId: string, adminId: string, partId: string, sourceId: string;
-const context = (): Context => ({ db, userId: adminId, roles: [] });
+const context = (): Context => ({ workerCredential: null, db, userId: adminId, roles: [] });
 
 beforeEach(async () => {
   await cleanDb(db);

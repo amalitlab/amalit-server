@@ -335,13 +335,15 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
       gql(token, 'mutation($c: ID!, $e: Int!) { deleteComment(commentRef: $c, expectedRevision: $e) { id } }', { c: c.id, e: c.revSeq });
     const alive = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).deletedAt === null;
     // "away" is not even readable by the credential. "publicAway" is: read, not written, so only the manage gate's entry
-    // check (the credential judged as writing) stops the delete there.
+    // check (the credential judged as writing) stops the delete there. Each refusal is the gate's own code (#8121): "away"
+    // answers like a missing comment (the memory's existence is not disclosed), "publicAway" says it needs write access.
+    // Any other error, an internal one included, would also leave the comment alive and must not pass.
     const refused: Record<string, { id: string; revSeq: number }> = {};
-    for (const m of [away, publicAway]) {
+    for (const [m, code] of [[away, 'COMMENT_NOT_FOUND'], [publicAway, 'COMMENT_FORBIDDEN']] as const) {
       const theirs = (refused[m.urn] = await comment(key, m.nodeId));
       const r = await remove(cred, theirs);
       expect(r.json?.data ?? null, m.urn).toBeNull();
-      expect(codeOf(r), m.urn).toBeTruthy();
+      expect(codeOf(r), m.urn).toBe(code);
       expect(await alive(theirs.id), m.urn).toBe(true);
     }
     // Controls: the very comment the credential was refused is the holder's to delete with the holder's own token, and

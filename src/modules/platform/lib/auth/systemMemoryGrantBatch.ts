@@ -7,7 +7,7 @@
 import type { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import type { participantSystemMemoryFolds } from './appIdFold.js';
 
-export type GrantPrincipal = { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null; clientId?: string | null };
+export type GrantPrincipal = { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null; clientId?: string | null; workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null };
 
 /**
  * #1813: the principal-keyed lookups {@link systemMemoryReadGrants} repeats per record, memoized for ONE list.

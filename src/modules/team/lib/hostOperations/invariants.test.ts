@@ -47,7 +47,18 @@ beforeEach(async () => {
 
 describe('the invariants file', () => {
   it('the migration carries a byte-identical copy, and post-push includes it after the file whose token function it uses', () => {
-    const current4291 = readFileSync(new URL('../../../../../prisma/host-operation-invariants.sql', import.meta.url), 'utf8');
+    const now8997 = readFileSync(new URL('../../../../../prisma/host-operation-invariants.sql', import.meta.url), 'utf8');
+    // amalit-server#8997 (S6 of #1880) gave host_operation_args_ok a type, worker.relaunch. 20261228130000 carries the
+    // function as it is now; every older copy is compared with the file as it was before (the two #8997 lines taken out).
+    const L8997 = "    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.\n    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];\n";
+    expect(now8997).toContain(L8997);
+    const argsFnNow = now8997.slice(now8997.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok'), now8997.indexOf('$$;', now8997.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok')) + 3);
+    const reissue8997 = readFileSync(new URL('../../../../../prisma/migrations/20261228130000_worker_session_credential_reissue/migration.sql', import.meta.url), 'utf8');
+    expect(reissue8997).toContain(argsFnNow);
+    // The same function now pins its own search path (newer than the #5096 loop); the older copies had the loop do it.
+    const SET8997 = "-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).\nLANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$\n";
+    expect(now8997).toContain(SET8997);
+    const current4291 = now8997.replace(L8997, '').replace(SET8997, () => 'LANGUAGE plpgsql IMMUTABLE AS $$\n'); // a function: '$$' in a replacement string is one '$'
     // #4291 (S14) widened worker.start once more (an optional `tier`: high, mid or low). 20261116210000_run_settings
     // carries host_operation_args_ok as it is now; every older copy is compared with the file as it was before, so the
     // S14 lines are taken out first and the comparisons below are unchanged.
@@ -137,7 +148,26 @@ describe('the invariants file', () => {
     // #4259 lines (its comment line and the two new failure reasons).
     // #6402: the reason list widened again (draft_held); 20261221060000 carries the current block, and every older
     // copy is compared with the block as it was before.
-    const widened = source.slice(source.indexOf(block));
+    const widenedNow = source.slice(source.indexOf(block));
+    // #6513: the list widened once more (plan_mode); 20261227120000 carries the current block, and the #6402 copy is compared
+    // with the block as it was before.
+    const L6513 = '-- #6513 (hadron-cli#3880) — the reason set gains plan_mode (a Claude session held in plan mode).\n-- Carried by migration 20261227120000_worker_terminal_plan_mode and by prisma/host-operation-invariants.sql.\n';
+    expect(widenedNow).toContain(L6513);
+    expect(widenedNow).toContain(", 'plan_mode'");
+    const planMode = readFileSync(new URL('../../../../../prisma/migrations/20261227120000_worker_terminal_plan_mode/migration.sql', import.meta.url), 'utf8');
+    // #9208: the list widened again (four named dialogs); 20261228140000 carries the current block.
+    const L9208 = '-- #9208 — the reason set gains the four named dialogs.\n-- Carried by migration 20261228140000_worker_terminal_locked and by prisma/host-operation-invariants.sql.\n';
+    const NAMES9208 = ", 'account_mismatch', 'login_required', 'permission_prompt', 'trust_folder'";
+    expect(widenedNow).toContain(L9208);
+    const locked = readFileSync(new URL('../../../../../prisma/migrations/20261228140000_worker_terminal_locked/migration.sql', import.meta.url), 'utf8');
+    expect(locked.endsWith(`\n${widenedNow}`)).toBe(true);
+    const before9208 = widenedNow.replace(L9208, '').split(NAMES9208).join('');
+    expect(planMode.endsWith(`\n${before9208}`)).toBe(true);
+    // The rollback note gives the statement that clears plan_mode, and says the widened CHECK stays.
+    expect(planMode).toContain("UPDATE workers SET terminal = NULL WHERE terminal ->> 'reason' = 'plan_mode';");
+    expect(planMode).toContain('There is no down migration: the widened CHECK stays');
+    // Every plan_mode in the block goes, not only the first.
+    const widened = before9208.replace(L6513, '').split(", 'plan_mode'").join('');
     const L6402 = '-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).\n-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.\n';
     expect(widened).toContain(L6402);
     expect(widened).toContain(", 'draft_held'");
@@ -232,7 +262,11 @@ describe('cor:agt:070:03 — the closed set, with exactly its typed arguments', 
     await expect(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1', resetId: 'r1' } })).resolves.toBeTruthy();
     await expectCheck(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1' } }));
     await expectCheck(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1', resetId: 'r1', command: 'kill' } }));
-    expect(HOST_OPERATION_TYPES).toHaveLength(6);
+    // amalit-server#8997: the relaunch, with exactly its ids.
+    await expect(op({ type: 'worker.relaunch', args: { workerId: kit.id, sessionId: 's1' } })).resolves.toBeTruthy();
+    await expectCheck(op({ type: 'worker.relaunch', args: { workerId: kit.id } }));
+    await expectCheck(op({ type: 'worker.relaunch', args: { workerId: kit.id, sessionId: 's1', grant: 'x' } }));
+    expect(HOST_OPERATION_TYPES).toHaveLength(7);
   });
 
   it('a shell type, an extra or missing argument, a non-string, a bad token or another worker\'s id is refused', async () => {

@@ -22,7 +22,7 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 let admin: { id: string };
 let source: { id: string };
 let target: { id: string };
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 
 /** A value for every engine key, as a chat root written before #3501 held them in its data. */
 const engineData = (): Record<string, unknown> => ({

@@ -15,7 +15,7 @@ import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 const F = resolvers as any;
 const M = resolvers.Mutation as any;
 let orgId: string, appA: string, appB: string, member: string, outsider: string, manager: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function task(appId: string, title: string) {
   const agent = await db.agent.create({ data: { name: `Ag-${title}`, urn: `batch-${generateId()}:agent`, organizationId: orgId } });

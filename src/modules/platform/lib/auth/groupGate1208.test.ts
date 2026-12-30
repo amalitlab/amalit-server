@@ -147,12 +147,13 @@ function userCtx(userId: string) {
 }
 
 function gqlCtx(userId: string): Context {
-  return { db, userId, roles: [] };
+  return { workerCredential: null, db, userId, roles: [] };
 }
 
 /** An impersonation session scoped to `orgId`, driven AS `userId` (#3595). */
 function impersonationCtx(userId: string, orgId: string): Context {
   return {
+    workerCredential: null,
     db,
     userId,
     roles: [],

@@ -21,7 +21,7 @@ let org: { id: string };
 let admin: { id: string };
 let memory: { id: string };
 let logId: string;
-const gqlCtx = (): Context => ({ db, userId: admin.id, roles: [] });
+const gqlCtx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const mcp = () => createTestableMcpServer(
   { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}`, organizationId: org.id } as AuthContext,
   { sessionId: `q-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },

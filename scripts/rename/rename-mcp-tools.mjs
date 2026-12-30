@@ -12,12 +12,19 @@
 //
 //   UPDATE_TOOL_GOLDEN=1 pnpm -s vitest run src/modules/platform/mcp/server.sharedToolShapes2260.test.ts
 //
-// It changes only names on the closed lists. `hadron_*` is also the prefix of database functions, triggers and test
-// databases; those are not touched. A name an MCP tool and a run tool share is renamed everywhere: there is no run-tool
-// context to keep a former name in (pull request 1 had one, as a hand-made list; BLIND F2 on #7715).
+// It changes names on the closed lists, and a standalone `hadron_` that is the start of a name built or matched by part
+// (PART below: `hadron_` followed by `${`, `*`, `set_active_`, `register_`, `chatbot_`, or `create_${` / `update_${`),
+// whether in a name or in a comment. A comment that means a FORMER name must not put `hadron_` in front of one of those
+// (write "a former `hadron_` name"), or the script rewrites it (#8160 F1). A line that names a former name on purpose
+// carries the marker `rename:keep` (in a comment, or an HTML comment in a doc) and is left as written: the WHOLE line is
+// exempt, so any other former name on it stays unrewritten too (keep the marker on a line that names only what it
+// must). `hadron_*` is also the prefix of database functions, triggers and test databases; those are not touched. A name
+// an MCP tool and a run tool share is renamed everywhere: there is no run-tool context to keep a former name in (pull
+// request 1 had one, as a hand-made list; BLIND F2 on #7715).
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const check = process.argv.includes('--check');
 
@@ -80,14 +87,23 @@ const SKIP_PATH = [
   /^AGENTS\.md$/, // tells agents which tools to call NOW: it follows when the host they use serves the new names
   /^src\/shared\/mcp\/renamedToolNames\.ts$/, // the table of former names
   /^src\/modules\/platform\/lib\/runner\/runToolNames\.ts$/, // the table of former run-tool names
+  /(?:runToolPolicyChain8160|resolveRunTools8160)\.test\.ts$/, // pin the former run-tool names on purpose (#8160)
   /^src\/shared\/lib\/renamedRequestNames/, // former cookies
   /[Tt]oolRename4534\.test\.ts$/, // call and store the former names on purpose
+  /(?:toolRenameFollowups|renameMcpTools)7861\.test\.ts$/, // call and store the former names on purpose (#7861)
   /taskIntakeRetired4085\.test\.ts$/, // pins that retired names are gone under both prefixes
   /toolSurface2260\.json$/, // generated
+  /^src\/composition\/mcp\/version-notes\//, // the version notes say what a version shipped, under the names of the time (#8581)
 ];
-/** The version log says what a version shipped, under the names it had then. */
+/** The version log says what a version shipped, under the names it had then (its notes directory is in SKIP_PATH, #8581). */
 const VERSION_LOG = 'src/composition/mcp/deploymentInfo.ts';
-const isVersionLogLine = (line) => line.startsWith('//');
+/** A version-log comment line (#7861): `//`, or the start of a plain block comment (`/*`, not the `/**` of a doc). */
+const isVersionLogLine = (line) => /^\s*(?:\/\/|\/\*(?!\*))/.test(line);
+/** A plain block comment that starts on this line and does not end on it: its following lines are log lines too. */
+const opensLogBlock = (line) => /^\s*\/\*(?!\*)/.test(line) && !line.includes('*/');
+
+/** A line carrying this marker is left as written: it names a former tool name on purpose (stored content, a test of it). */
+const KEEP = 'rename:keep';
 
 const names = [...LIVE, ...RUN, ...SWITCHED_OFF, ...RETIRED].sort((a, b) => b.length - a.length);
 const NAME = new RegExp(`(?<![A-Za-z0-9_])hadron_(${names.join('|')})(?![A-Za-z0-9_])`, 'g');
@@ -95,13 +111,30 @@ const NAME = new RegExp(`(?<![A-Za-z0-9_])hadron_(${names.join('|')})(?![A-Za-z0
 const PART = /(?<![A-Za-z0-9_])hadron_(?=\$\{|\*|(?:set_active|register|chatbot)_(?![a-z])|(?:create|update)_\$\{)/g;
 
 let changed = 0;
-const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+// #7861: paths are the repository's, whatever directory the script runs from (the skip list is anchored at the root).
+let root;
+try {
+  root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+} catch {
+  console.error('rename-mcp-tools: not inside a git repository');
+  process.exit(2);
+}
+const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 for (const path of files) {
   if (SKIP_PATH.some((re) => re.test(path)) || !/\.(ts|mts|js|mjs|json|md|sh|ya?ml|prisma|example)$|Dockerfile/.test(path)) continue;
-  const before = readFileSync(path, 'utf8');
+  const file = join(root, path);
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue; // deleted from the working tree, or a gitlink (a directory)
+  const before = readFileSync(file, 'utf8');
   if (!/hadron_|\b[Aa] [`'"]?amalit_/.test(before)) continue;
+  let inLogBlock = false;
   const after = before.split('\n').map((line, i) => {
-    if (path === VERSION_LOG && isVersionLogLine(line)) return line;
+    if (path === VERSION_LOG) {
+      const protectedLine = inLogBlock || isVersionLogLine(line);
+      if (inLogBlock) inLogBlock = !line.includes('*/');
+      else if (opensLogBlock(line)) inLogBlock = true;
+      if (protectedLine) return line;
+    }
+    if (line.includes(KEEP)) return line; // a line that names a former name on purpose (#8160)
     let out = line.replace(NAME, 'amalit_$1').replace(PART, 'amalit_');
     out = out.replace(/\b([Aa]) (?=[`'"]?amalit_)/g, '$1n '); // "a hadron_x call" → "an amalit_x call"
     if (check && out !== line) console.log(`${path}:${i + 1}: ${line.trim().slice(0, 160)}`);
@@ -109,7 +142,7 @@ for (const path of files) {
   }).join('\n');
   if (after === before) continue;
   changed += 1;
-  if (!check) writeFileSync(path, after);
+  if (!check) writeFileSync(file, after);
 }
 console.log(`${check ? 'would change' : 'changed'} ${changed} files`);
 if (check && changed) process.exit(1);

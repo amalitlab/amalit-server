@@ -59,6 +59,8 @@ export interface NodeForGit {
   authoredByTask: string | null;
   authoredByRevision: number | null;
   outgoingEdges: Array<{
+    /** #6742: a soft-deleted edge is not written (`buildEdgeFrontmatter` filters it). Required (#8982): every loader names it. */
+    deletedAt: Date | null;
     /** `INCLUDE` edges are derived from content and never mirrored (#2040). */
     governedKind?: string | null;
     target: { id: string; loc?: string | null };
@@ -210,7 +212,7 @@ export function removeNodeFile(localPath: string, loc: string, expectedNodeId: s
  * leave the repository without its front page until the next full push.
  */
 export function restoreLegacyRootFile(localPath: string, legacyRoot: NodeForGit, leftNodeId: string, memoryUrn: string | undefined): void {
-  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn)) !== leftNodeId) return;
+  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn), localPath) !== leftNodeId) return;
   if (!writeNodeFile(localPath, legacyRoot, memoryUrn, false)) throw new Error('The legacy root payload cannot be written');
 }
 

@@ -98,7 +98,7 @@ describe('#4845 miscastHasReferences, driven with a recording db', () => {
 // ---- integration ----------------------------------------------------------------------------------------------------------
 const BOUND_MS = 1500;
 let f: any;
-const ctx = (): Context => ({ db, userId: f.holder.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: f.holder.id, roles: ['READER'] });
 const remove = () => M.deleteWorker({}, { workerRef: f.target.id, confirmNoExternalAttribution: true }, ctx());
 const preview = () => Q.deleteWorkerPreview({}, { workerRef: f.target.id }, ctx());
 async function refusal(p: Promise<unknown>) {
@@ -114,6 +114,9 @@ beforeEach(async () => {
   f = { holder, org, app };
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'server-engineer' }, ctx());
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
+  // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: app.id }, data: { mainAgentId: null } });
   const caller = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Caller', slug: 'caller', heldByUserId: holder.id } });
   const target = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Miscast' }, ctx());
   f = { ...f, agent, caller, target };

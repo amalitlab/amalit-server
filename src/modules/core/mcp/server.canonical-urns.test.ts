@@ -46,7 +46,9 @@ const TOOL_SHAPES_TS = [
   join(__dirname, '..', '..', 'platform', 'mcp', 'platformToolShapes.ts'),
   join(__dirname, '..', '..', 'team', 'mcp', 'teamToolShapes.ts'),
 ];
-const readServerSources = (): string => [SERVER_TS, ...TOOL_SHAPES_TS].map((f) => readFileSync(f, 'utf8')).join('\n');
+// #46 slice 1: the selection tools (amalit_set_active_memory among them) moved out of server.ts into selectionTools.ts.
+const SELECTION_TOOLS_TS = join(__dirname, '..', '..', '..', 'composition', 'mcp', 'selectionTools.ts');
+const readServerSources = (): string => [SERVER_TS, SELECTION_TOOLS_TS, ...TOOL_SHAPES_TS].map((f) => readFileSync(f, 'utf8')).join('\n');
 
 /**
  * Strip TypeScript/JavaScript comments from source before running
@@ -66,14 +68,14 @@ function stripComments(source: string): string {
 /**
  * Find every v1 (`::`) URN literal in `source`.
  *
- * Matches any `hrn:`/`urn:`-scheme `<type>:…` literal with one or more
+ * Matches any `ama:`/`urn:`-scheme `<type>:…` literal with one or more
  * hierarchy segments in EITHER separator, then flags the ones containing `::`.
  * `<>` is in the segment charset so placeholder templates
- * (`hrn:node:<org>::<memory>::<loc>`) are caught alongside concrete examples —
+ * (`ama:node:<org>::<memory>::<loc>`) are caught alongside concrete examples —
  * the templates are what a caller copies.
  *
  * The quantifier is `+`, not `{3,}`: a two-segment entity URN
- * (`hrn:mem:acme.com::dev`, `hrn:app:acme::notes`) is just as much a v1
+ * (`ama:mem:acme.com::dev`, `ama:app:acme::notes`) is just as much a v1
  * literal as a node URN, and the narrower quantifier exempted all of them.
  *
  * Extracted so the audit's own regex is testable — an audit nobody tests is an
@@ -86,7 +88,7 @@ export function findV1UrnLiterals(
   const lines = source.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const urnLiteralRegex =
-      /(?:urn|hrn):(?:org|app|agent|mem|memory|node|edge)(?:::?[a-zA-Z0-9._<>-]+)+/g;
+      /(?:urn|hrn|ama):(?:org|app|agent|mem|memory|node|edge)(?:::?[a-zA-Z0-9._<>-]+)+/g;
     let match: RegExpExecArray | null;
     while ((match = urnLiteralRegex.exec(lines[i])) !== null) {
       if (match[0].includes('::')) {
@@ -131,31 +133,31 @@ describe('spec 027: MCP surface URN canonical-form audit', () => {
     // The audit is only worth what its regex catches, so pin the detector
     // itself. The original `{3,}` quantifier (inherited from the pre-#865
     // version, which only ever looked at 3+-segment NODE URNs) silently
-    // exempted every TWO-segment entity URN — `hrn:mem:acme.com::dev`,
-    // `hrn:app:acme::notes` — so v1 could be reintroduced for memories, apps,
+    // exempted every TWO-segment entity URN — `ama:mem:acme.com::dev`,
+    // `ama:app:acme::notes` — so v1 could be reintroduced for memories, apps,
     // orgs and agents without tripping the ratchet at all. Caught in PR #870
     // review by both Codex and Copilot independently.
     describe('the detector itself', () => {
       it.each([
-        ['2-segment memory URN', 'hrn:mem:acme.com::dev'],
-        ['2-segment legacy memory URN', 'hrn:memory:acme.com::dev'],
-        ['2-segment app URN', 'hrn:app:acme::notes'],
-        ['2-segment agent URN', 'hrn:agent:acme.com::helper'],
-        ['3-segment node URN', 'hrn:node:acme.com::mmdata::architecture'],
-        ['edge URN', 'hrn:edge:acme.com::mmdata::a:b'],
+        ['2-segment memory URN', 'ama:mem:acme.com::dev'],
+        ['2-segment legacy memory URN', 'ama:memory:acme.com::dev'],
+        ['2-segment app URN', 'ama:app:acme::notes'],
+        ['2-segment agent URN', 'ama:agent:acme.com::helper'],
+        ['3-segment node URN', 'ama:node:acme.com::mmdata::architecture'],
+        ['edge URN', 'ama:edge:acme.com::mmdata::a:b'],
         ['legacy urn: scheme', 'urn:node:acme.com::mmdata::architecture'],
-        ['placeholder template', 'hrn:node:<org>::<memory>::<loc>'],
-        ['install chain', 'hrn:agent:acme.com::app::author.com:slug'],
+        ['placeholder template', 'ama:node:<org>::<memory>::<loc>'],
+        ['install chain', 'ama:agent:acme.com::app::author.com:slug'],
       ])('flags a v1 %s', (_label, urn) => {
         expect(findV1UrnLiterals(`  .describe('${urn}'),`)).toHaveLength(1);
       });
 
       it.each([
-        ['2-segment memory URN', 'hrn:mem:acme.com:dev'],
-        ['3-segment node URN', 'hrn:node:acme.com:mmdata:architecture'],
-        ['multi-atom loc', 'hrn:node:acme.com:mmdata:review:sort-imports'],
-        ['placeholder template', 'hrn:node:<root>:<memory>:<loc>'],
-        ['org URN', 'hrn:org:acme.com'],
+        ['2-segment memory URN', 'ama:mem:acme.com:dev'],
+        ['3-segment node URN', 'ama:node:acme.com:mmdata:architecture'],
+        ['multi-atom loc', 'ama:node:acme.com:mmdata:review:sort-imports'],
+        ['placeholder template', 'ama:node:<root>:<memory>:<loc>'],
+        ['org URN', 'ama:org:acme.com'],
       ])('accepts a v2 %s', (_label, urn) => {
         expect(findV1UrnLiterals(`  .describe('${urn}'),`)).toHaveLength(0);
       });
@@ -163,21 +165,21 @@ describe('spec 027: MCP surface URN canonical-form audit', () => {
       it('does not flag a bare "::" that is not part of a URN literal', () => {
         // e.g. prose saying "legacy :: forms still resolve", and the internal
         // `${memId}::${loc}` dedup key — neither teaches a URN shape.
-        expect(findV1UrnLiterals('Legacy hrn:memory: and :: forms still resolve.')).toHaveLength(0);
+        expect(findV1UrnLiterals('Legacy ama:memory: and :: forms still resolve.')).toHaveLength(0);
         expect(findV1UrnLiterals('const k = `${memId}::${loc}`;')).toHaveLength(0);
       });
 
       it('reports the line number of each offender', () => {
-        const src = ['ok', "x('hrn:mem:acme.com::dev')", 'ok'].join('\n');
+        const src = ['ok', "x('ama:mem:acme.com::dev')", 'ok'].join('\n');
         expect(findV1UrnLiterals(src)).toEqual([
-          { lineNumber: 2, text: 'hrn:mem:acme.com::dev' },
+          { lineNumber: 2, text: 'ama:mem:acme.com::dev' },
         ]);
       });
     });
 
     it('shape templates do not teach the v1 "::" form', () => {
       // The placeholder templates in tool description text (e.g.
-      // "fully qualified (hrn:node:<root>:<memory>:<loc>)") are what a caller
+      // "fully qualified (ama:node:<root>:<memory>:<loc>)") are what a caller
       // copies, so they must teach v2. `org::memory::loc` was the v1 template.
       expect(nonCommentSource).not.toMatch(/\borg::memory(::loc)?\b/);
       expect(nonCommentSource).not.toMatch(/<org>::<memory>/);
@@ -219,7 +221,7 @@ describe('spec 027 FR-008: R2 install URN round-trip', () => {
     // intra-segment `:` alone.
     const bare = 'micromentor.org::coding-app::hadronmemory.com:coding-agent';
     expect(formatCanonicalUrn('agent', bare)).toBe(
-      'hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
+      'ama:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
     );
   });
 
@@ -273,22 +275,22 @@ describe('spec 027 US2: legacy input → canonical output (composition guarantee
     // amalit_set_active_memory accepts memoryUrn input; response echoes the
     // resolved memory's URN via formatCanonicalUrn('memory', mem.urn).
     // If mem.urn is still legacy in DB, the wrapper canonicalizes.
-    expect(formatCanonicalUrn('memory', 'acme.com:dev')).toBe('hrn:memory:acme.com::dev');
+    expect(formatCanonicalUrn('memory', 'acme.com:dev')).toBe('ama:memory:acme.com::dev');
   });
 
   it('legacy single-colon App URN input round-trips to canonical output', () => {
     // amalit_set_active_app and amalit_list_apps emit App URNs via
     // formatCanonicalUrn('app', a.urn).
-    expect(formatCanonicalUrn('app', 'acme-corp:notes')).toBe('hrn:app:acme-corp::notes');
+    expect(formatCanonicalUrn('app', 'acme-corp:notes')).toBe('ama:app:acme-corp::notes');
   });
 
   it('amalit_list_apps style — multiple bare App URNs canonicalize independently', () => {
     const apps = ['acme-corp:mealplan', 'mentor-co:juno', 'startup.io::beta'];
     const canonical = apps.map((u) => formatCanonicalUrn('app', u));
     expect(canonical).toEqual([
-      'hrn:app:acme-corp::mealplan',
-      'hrn:app:mentor-co::juno',
-      'hrn:app:startup.io::beta',
+      'ama:app:acme-corp::mealplan',
+      'ama:app:mentor-co::juno',
+      'ama:app:startup.io::beta',
     ]);
   });
 
@@ -324,25 +326,25 @@ describe('spec 027: nodeUrn-style composition pattern', () => {
 
   function simulateNodeUrn(memUrn: string, loc: string): string {
     const memCanonical = formatCanonicalUrn('memory', memUrn);
-    const bareMemCanonical = memCanonical.substring('hrn:memory:'.length);
-    return `hrn:node:${bareMemCanonical}::${loc}`;
+    const bareMemCanonical = memCanonical.substring('ama:memory:'.length);
+    return `ama:node:${bareMemCanonical}::${loc}`;
   }
 
   it('produces canonical form for a legacy memUrn + simple multi-atom loc', () => {
     expect(simulateNodeUrn('acme.com:dev', 'review:sort-imports')).toBe(
-      'hrn:node:acme.com::dev::review:sort-imports',
+      'ama:node:acme.com::dev::review:sort-imports',
     );
   });
 
   it('produces canonical form for an already-canonical memUrn', () => {
     expect(simulateNodeUrn('acme.com::dev', 'review:sort-imports')).toBe(
-      'hrn:node:acme.com::dev::review:sort-imports',
+      'ama:node:acme.com::dev::review:sort-imports',
     );
   });
 
   it('produces canonical form for a single-atom loc', () => {
     expect(simulateNodeUrn('acme.com:dev', 'services')).toBe(
-      'hrn:node:acme.com::dev::services',
+      'ama:node:acme.com::dev::services',
     );
   });
 
@@ -351,7 +353,7 @@ describe('spec 027: nodeUrn-style composition pattern', () => {
     // hierarchy levels. The explicit `::` separator between memUrn
     // and loc enforces this.
     expect(simulateNodeUrn('acme.com:dev', 'services:db:helpers')).toBe(
-      'hrn:node:acme.com::dev::services:db:helpers',
+      'ama:node:acme.com::dev::services:db:helpers',
     );
   });
 });
@@ -362,7 +364,7 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
   // input is shown verbatim; any "use this instead" template MUST be
   // in canonical form only.
 
-  // urn-lib-js 0.0.27 words its remedy hints in grammar v2 (single colon, `hrn:` examples) and
+  // urn-lib-js 0.0.27 words its remedy hints in grammar v2 (single colon, `ama:` examples) and
   // says the v1 double-colon form is still accepted on input; these pins follow the library.
   it('assertFullyQualifiedUrn for memory uses the grammar-v2 "org:memory" hint', () => {
     let thrown: UrnNotQualifiedError | undefined;
@@ -373,7 +375,7 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
     }
     expect(thrown).toBeDefined();
     expect(thrown!.message).toContain('org:memory');
-    expect(thrown!.message).toContain('hrn:mem:acme.com:mmdata');
+    expect(thrown!.message).toContain('ama:mem:acme.com:mmdata');
   });
 
   it('assertFullyQualifiedUrn for app uses the grammar-v2 "org:app-slug" hint', () => {
@@ -408,12 +410,12 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
     expect(thrown).toBeDefined();
     expect(thrown!.message).toContain('org:memory:loc');
     // Example URN in the hint uses the v2 form.
-    expect(thrown!.message).toContain('hrn:node:acme.com:mmdata:review:sort-imports');
+    expect(thrown!.message).toContain('ama:node:acme.com:mmdata:review:sort-imports');
     // The example the hint quotes is itself accepted by the node gate.
-    expect(() => assertFullyQualifiedUrn('hrn:node:acme.com:mmdata:review:sort-imports', 'node')).not.toThrow();
+    expect(() => assertFullyQualifiedUrn('ama:node:acme.com:mmdata:review:sort-imports', 'node')).not.toThrow();
   });
 
-  it('generic UrnNotQualifiedError (no expectedType) uses the grammar-v2 "hrn:<type>:<root>" template', () => {
+  it('generic UrnNotQualifiedError (no expectedType) uses the grammar-v2 "ama:<type>:<root>" template', () => {
     let thrown: UrnNotQualifiedError | undefined;
     try {
       // Construct the error directly without an expectedType to
@@ -423,12 +425,12 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
       thrown = e as UrnNotQualifiedError;
     }
     expect(thrown).toBeDefined();
-    expect(thrown!.message).toContain('hrn:<type>:<root>[:<segment>...]');
+    expect(thrown!.message).toContain('ama:<type>:<root>[:<segment>...]');
   });
 
   it('wrong-prefix error in amalit_set_active_memory quotes grammar-v2 examples', () => {
     // The error template in amalit_set_active_memory (`Pass
-    // 'hadronmemory.com:dev' or 'hrn:mem:hadronmemory.com:dev'.`) is a
+    // 'hadronmemory.com:dev' or 'ama:mem:hadronmemory.com:dev'.`) is a
     // free-form string built at runtime, so verify it by reading server.ts.
     //
     // This assertion USED TO BE INVERTED, and that is the point. Written when
@@ -448,11 +450,13 @@ describe('spec 027 US3: error messages quote canonical-form recovery templates',
     // 'hadronmemory.com::dev'). Only what ships in an error template counts.
     const serverTs = stripComments(readServerSources());
     expect(serverTs).toContain("'hadronmemory.com:dev'");
-    expect(serverTs).toContain("'hrn:mem:hadronmemory.com:dev'");
+    expect(serverTs).toContain("'ama:mem:hadronmemory.com:dev'");
+    expect(serverTs).not.toContain("'hrn:mem:hadronmemory.com:dev'");
     // Negative: the v1 `::` form must not come back in an error template.
     // (v1 stays accepted on INPUT forever — this is about what we tell the
     // caller to write, not what we parse.)
     expect(serverTs).not.toContain("'hadronmemory.com::dev'");
+    expect(serverTs).not.toContain("'ama:memory:hadronmemory.com::dev'");
     expect(serverTs).not.toContain("'hrn:memory:hadronmemory.com::dev'");
   });
 });

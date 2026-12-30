@@ -29,7 +29,7 @@ beforeEach(async () => { await cleanDb(db); vi.mocked(fetchWebPage).mockClear();
 afterEach(() => { vi.unstubAllEnvs(); });
 
 const context = (userId: string, database: Context['db'] = db): Context =>
-  ({ db: database, userId, roles: [], clientId: `user:${userId}` }) as Context;
+  ({ workerCredential: null, db: database, userId, roles: [], clientId: `user:${userId}` }) as Context;
 
 async function fixture() {
   const org = await db.organization.create({ data: { name: 'Import 3101', urn: `import3101-${generateId().toLowerCase()}.test` } });

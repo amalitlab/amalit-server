@@ -5,7 +5,7 @@
  * top-level node as depth 1; for a branch-only memory the branch root is that first level.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../branchReadFixtures5982.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);
@@ -14,7 +14,7 @@ async function branchMemory(branch: string | string[], locs: string[]) {
   const m = await alicesMemory();
   for (const loc of locs) await node(m.id, loc, 'x', `n-${loc}`);
   for (const b of Array.isArray(branch) ? branch : [branch]) await activeGrant({ memory: m.id, branch: b });
-  return { m, memUrn: `hrn:mem:${m.urn}` };
+  return { m, memUrn: `ama:mem:${m.urn}` };
 }
 
 beforeEach(() => seedBranchRig('bl5500'));
@@ -28,9 +28,9 @@ function rowsOf(out: string): Array<{ urn: string; name: string }> {
     return { urn: urn!, name: rest.join(' — ') };
   });
 }
-/** A node row's loc, read once from its URN: `hrn:node:<memory urn>:<loc>`, so the loc is what follows the memory's own prefix. */
+/** A node row's loc, read once from its URN: `ama:node:<memory urn>:<loc>`, so the loc is what follows the memory's own prefix. */
 const locOfUrn = (urn: string, memUrn: string): string => {
-  const prefix = `hrn:node:${memUrn.slice('hrn:mem:'.length)}:`;
+  const prefix = `ama:node:${memUrn.slice('ama:mem:'.length)}:`;
   if (!urn.startsWith(prefix)) throw new Error(`row ${urn} is not under ${prefix}`);
   return urn.slice(prefix.length);
 };

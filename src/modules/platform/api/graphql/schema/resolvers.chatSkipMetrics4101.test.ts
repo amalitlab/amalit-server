@@ -12,7 +12,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'SkipMetrics4101', urn: 'skip4101.example' } });
   const user = await db.user.create({ data: { githubId: 41011, githubUsername: 'skip4101', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  context = { db, roles: ['ADMIN'], userId: user.id };
+  context = { workerCredential: null, db, roles: ['ADMIN'], userId: user.id };
   const agent = await resolvers.Mutation.createAgent({}, { orgRef: org.id, name: 'Skip fixture', visibility: 'ORGANIZATION' }, context);
   agentId = agent.id; const memoryId = agent.systemMemoryId!;
   // #5394: a start names the App that supplies the chat; the org ADMIN takes part in this org App.

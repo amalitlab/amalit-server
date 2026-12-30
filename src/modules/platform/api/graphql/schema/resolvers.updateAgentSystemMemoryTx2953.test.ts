@@ -57,7 +57,7 @@ function staleCtx(userId: string): { ctx: Context; staleReads: () => number } {
       return typeof v === 'function' ? v.bind(target) : v;
     },
   });
-  return { ctx: { db: staleDb as typeof db, userId, roles: ['READER'] }, staleReads: () => stale };
+  return { ctx: { workerCredential: null, db: staleDb as typeof db, userId, roles: ['READER'] }, staleReads: () => stale };
 }
 
 beforeEach(async () => {

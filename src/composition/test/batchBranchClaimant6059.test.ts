@@ -13,7 +13,7 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 
 const BRANCH = 'brc6059:branch'; // [claimant read through a branch grant only, unreadable claimant]
 const DELETED = 'brc6059:deleted'; // [soft-deleted claimant the caller holds a whole grant on, unreadable claimant]
@@ -27,7 +27,7 @@ let readableId: string;
 let names: string[];
 
 const at = (addr: string) => `hrn:node:${addr}:docs`;
-const mcp = () => createTestableMcpServer({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const mcp = () => createTestableMcpServer({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 async function batch(refs: string[]): Promise<string> {
   try {
     return JSON.stringify(await mcp().callToolText('amalit_get_nodes', { refs }));

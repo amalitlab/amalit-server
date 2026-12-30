@@ -6,7 +6,7 @@ import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 let appId: string, userId: string, outsiderId: string;
 const day = (n: number) => new Date(`2026-01-${String(n).padStart(2, '0')}T00:00:00Z`);
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const list = (args = {}, context = ctx()) => (resolvers.Query as any).agentTasks(null, { appRef: appId, ...args }, context);
 const titles = (rows: any[]) => rows.map(row => row.title);
 async function task(title: string, extra: Record<string, unknown> = {}) {
@@ -64,7 +64,7 @@ it('overdue is strictly past database now, never backlog, started or ended', asy
 });
 it('preserves APP_NOT_FOUND for every filter combination before validation', async () => {
   for (const args of [{}, { tagsAll: ['red'], source: 'issue:exact', overdue: true, createdAfter: day(1) }])
-    await expect(list(args, { db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+    await expect(list(args, { workerCredential: null, db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
 });
 it('retains default order and the 200 cap after filtering', async () => {
   await db.agentTask.createMany({ data: Array.from({ length: 205 }, (_, i) => ({ appId, ownerUserId: userId, title: `cap-${i}`, tags: ['cap'] })) });
@@ -89,7 +89,7 @@ it('exposes the filters in executable GraphQL and the resolver', async () => {
 it('refuses invalid or reversed date ranges after the same read gate', async () => {
   for (const args of [{ createdAfter: 'not-a-date' }, { finishedAfter: day(3), finishedBefore: day(2) }]) {
     await expect(list(args)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
-    await expect(list(args, { db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+    await expect(list(args, { workerCredential: null, db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
   }
 });
 
@@ -100,7 +100,7 @@ it('rejects lenient date strings on the resolver and GraphQL paths', async () =>
     for (const field of ['createdAfter', 'createdBefore', 'startedAfter', 'startedBefore', 'finishedAfter', 'finishedBefore']) {
       for (const value of ['1', '2026', 'Jan 3 2026', '2026-01-03T00:00:00', '2026-02-30T00:00:00Z']) {
         await expect(list({ [field]: value })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
-        await expect(list({ [field]: value }, { db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+        await expect(list({ [field]: value }, { workerCredential: null, db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
         const gql = await api.executeOperation({ query: `query($app:ID!,$date:DateTime!){agentTasks(appRef:$app,${field}:$date){id}}`, variables: { app: appId, date: value } }, { contextValue: ctx() });
         expect(gql.body.kind).toBe('single');
         if (gql.body.kind === 'single') expect(gql.body.singleResult.errors?.length).toBeGreaterThan(0);
@@ -131,7 +131,7 @@ it.each(['tagsAny', 'tagsAll'])('%s accepts 32 tags and a 64-character tag, refu
     for (const value of refused) {
       await expect(list({ [field]: value })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
       // After the read gate: an outsider is told the App is not found, never the bound.
-      await expect(list({ [field]: value }, { db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+      await expect(list({ [field]: value }, { workerCredential: null, db, userId: outsiderId, roles: ['READER'] })).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
       expect(await gql(value)).toBe('BAD_USER_INPUT');
     }
     expect(await list({ [field]: [] })).toEqual(await list());

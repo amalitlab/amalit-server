@@ -17,8 +17,8 @@ describe("the test setup fills analytics' slot requestCountsAsActivity", () => {
 
   it("with platform's judgment: no session, or a client with no session table, does not count; a live owned session does", async () => {
     const judge = analyticsNeeds.use('requestCountsAsActivity');
-    expect(await judge({}, { userId: 'u1' }, null)).toBe(false);
-    expect(await judge({}, { userId: 'u1' }, 's1')).toBe(false);
+    expect(await judge({}, { workerCredential: null, userId: 'u1' }, null)).toBe(false);
+    expect(await judge({}, { workerCredential: null, userId: 'u1' }, 's1')).toBe(false);
 
     const { attributedRequestActivity } = await import('../../modules/platform/lib/requestActivity.js');
     const now = new Date('2026-12-17T09:00:00Z');
@@ -35,9 +35,9 @@ describe("the test setup fills analytics' slot requestCountsAsActivity", () => {
       $executeRaw: vi.fn(async () => 0),
       $queryRaw: vi.fn(async () => []),
     };
-    expect(await attributedRequestActivity(db, { userId: 'u1' }, 's1', { at: now })).toBe(true);
-    expect(await judge(db, { userId: 'u1' }, 's1', { at: now })).toBe(true);
+    expect(await attributedRequestActivity(db, { workerCredential: null, userId: 'u1' }, 's1', { at: now })).toBe(true);
+    expect(await judge(db, { workerCredential: null, userId: 'u1' }, 's1', { at: now })).toBe(true);
     // Someone else's session never counts (the ownership half of the judgment).
-    expect(await judge(db, { userId: 'u2' }, 's1', { at: now })).toBe(false);
+    expect(await judge(db, { workerCredential: null, userId: 'u2' }, 's1', { at: now })).toBe(false);
   });
 });

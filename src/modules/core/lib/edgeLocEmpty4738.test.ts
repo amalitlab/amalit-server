@@ -11,13 +11,13 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 
 let user: { id: string };
 let mem: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] });
 const node = (loc: string) => db.node.create({
   data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: `body of ${loc}` },
 });
 const urn = (loc: string) => `hrn:node:${mem.urn}:${loc}`;
 const M = resolvers.Mutation as any;
-const mcpServer = () => createTestableMcpServer({ userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
+const mcpServer = () => createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 /** A GraphQL node write must return the node; an unchecked result would fail later with a misleading message. */
 const gql = async (op: 'createNode' | 'updateNode', input: Record<string, unknown>) => {
   const written = await M[op]({}, { input }, ctx());

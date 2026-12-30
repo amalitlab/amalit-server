@@ -39,7 +39,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -120,6 +120,9 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
+  // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
+  // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: app.id }, data: { mainAgentId: null } });
   await db.appMember.create({ data: { appId: app.id, userId: appMember.id, role: 'member' } });
   await db.appMember.create({ data: { appId: app.id, userId: appReader.id, role: 'reader' } });
   await serveEveryAgent(db); // #2712: binds need a served prompt
@@ -136,7 +139,7 @@ async function workerSession(userId: string, name = 'Iris'): Promise<{ workerId:
   await db.session.create({
     data: { id: sessionId, appId: app.id, userId, agentId: teamAgent.id, workerId: worker.id },
   });
-  return { workerId: worker.id, workerName: worker.name, sessionId };
+  return { workerId: worker.id, workerName: worker.name!, sessionId };
 }
 
 /**
@@ -672,7 +675,7 @@ describe('teamChatMessages — mentions round trip', () => {
     const byName = await read(ctx(appMember.id), { mentionsRef: s.workerName.toUpperCase() });
     expect(byName.total).toBe(1);
 
-    const forUser = await read(ctx(appMember.id), { mentionsRef: `hrn:user:${appMember.handle}` });
+    const forUser = await read(ctx(appMember.id), { mentionsRef: `ama:user:${appMember.handle}` });
     expect(forUser.total).toBe(1);
     expect(forUser.items[0].body).toContain('merged');
 
@@ -688,7 +691,7 @@ describe('teamChatMessages — mentions round trip', () => {
 
   it('an unresolvable mentionsRef collapses to the empty page, never an error', async () => {
     await post(ctx(appMember.id), { body: '@nobody hello' });
-    const page = await read(ctx(appMember.id), { mentionsRef: 'hrn:agent:no-such-org.com:ghost' });
+    const page = await read(ctx(appMember.id), { mentionsRef: 'ama:agent:no-such-org.com:ghost' });
     expect(page).toMatchObject({ items: [], total: 0 });
   });
 
@@ -842,7 +845,7 @@ describe('teamChatMessages — pagination + sinceSeq', () => {
       data: { id: generateId(), organizationId: org.id, name: 'Fresh App', urn: `${org.urn}:fresh` },
     });
     const page = await Q.teamChatMessages({}, { appRef: app2.id }, ctx(admin.id));
-    expect(page).toEqual({ items: [], total: 0 });
+    expect(page).toEqual({ items: [], total: 0, readMark: { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null } });
   });
 });
 
@@ -943,7 +946,7 @@ describe('auth matrix — one case per principal shape', () => {
     // Gate check via read (no bootstrap on reads): owner gets the empty page,
     // anyone else — even a platform org admin — is refused.
     const page = await Q.teamChatMessages({}, { appRef: userApp.id }, ctx(owner.id));
-    expect(page).toEqual({ items: [], total: 0 });
+    expect(page).toEqual({ items: [], total: 0, readMark: { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null } });
     await expectCode(Q.teamChatMessages({}, { appRef: userApp.id }, ctx(admin.id)), 'APP_NOT_FOUND');
   });
 });
@@ -1108,7 +1111,10 @@ describe('#1029 — worker handoff', () => {
     const continuity = await resolvers.Worker.continuity(fresh as any, {}, ctx(appReader.id));
     expect(continuity!.status).toBe('CURRENT');
     expect(continuity!.handoff!.content).toContain('PR #1042 is open');
-    expect(continuity!.previousSession!.id).toBe(first.id);
+    // hadron-internal#195: the previous session's object goes only to a caller who may read that session (cor:acl:090:02); this
+    // second driver is an App member who is neither in the organization nor that session's user, so it is null, and the status above
+    // is judged on the unmasked row.
+    expect(continuity!.previousSession).toBeNull();
     // The chain is walkable, which it was not before: prevSessionId has been in
     // the schema since the beginning with nothing writing it.
     expect(second.prevSessionId).toBe(first.id);
@@ -1457,7 +1463,7 @@ describe('teamChatMessages beforeSeq (#1116)', () => {
 describe('#1209 — TeamChatMessage.urn', () => {
   it('the post result and the read page carry the SAME urn, and it resolves to that very node', async () => {
     const posted = await post(ctx(appMember.id), { body: 'address me' });
-    expect(posted.urn).toMatch(/^hrn:node:/);
+    expect(posted.urn).toMatch(/^ama:node:/);
 
     const page = await read(ctx(appMember.id));
     const readBack = page.items.find((m: { nodeId: string }) => m.nodeId === posted.nodeId);
@@ -1476,7 +1482,7 @@ describe('#1209 — TeamChatMessage.urn', () => {
     expect(items).toHaveLength(2);
     for (const m of items) {
       const node = await db.node.findUniqueOrThrow({ where: { id: m.nodeId }, include: { memory: { select: { urn: true } } } });
-      expect(m.urn).toBe(`hrn:node:${node.memory.urn}:${node.loc}`);
+      expect(m.urn).toBe(`ama:node:${node.memory.urn}:${node.loc}`);
     }
     expect(new Set(items.map((m: { urn: string }) => m.urn)).size).toBe(2);
   });
@@ -1543,7 +1549,7 @@ describe('#1874 — the reply fold on an ENCRYPTED team chat (cor:agt:020:04 has
       where: { loc: TEAM_CHAT_LOC, memory: { appId: app.id, class: 'app' } },
     });
     const key = generateDataKey();
-    sessionKeyCache.set('tc-1874', root!.memoryId, key);
+    sessionKeyCache.set('tc-1874', root!.memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: root!.memoryId }, data: { isEncrypted: true } });
     const messages = await db.node.findMany({
       where: { memoryId: root!.memoryId, nodeType: 'chat-message' },

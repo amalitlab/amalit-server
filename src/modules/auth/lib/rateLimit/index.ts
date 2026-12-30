@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, type FieldClass } from './config.js';
+import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
 import type { RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
@@ -57,25 +57,57 @@ export function validatePolicy(p: RateLimitPolicy): RateLimitPolicy {
     [p.principalLimit,p.keyLimit,p.ipLimit,p.version].some(n => !Number.isSafeInteger(n) || n < 1 || n > 2147483647)) throw new RateConfigurationError();
   return p;
 }
-/** Boot/first admin use only. Env seeds missing rows, never overwrites DB state; invalid configured keys refuse readiness. */
-export async function seedRateConfig(tx: RateTx) {
+/**
+ * #8344: a RATE_LIMIT_CREDENTIALS_MODE that is SET and differs from the stored CREDENTIALS row's mode. Both are checked
+ * enum values (`readCredentialsSeedMode` refuses anything else, `validatePolicy` the row), so this carries no raw text.
+ */
+export interface CredentialsModeDifference { configured: EnforcementMode; stored: EnforcementMode }
+/**
+ * #8344 (Riana's F1 on #8336): fixed text naming only the two modes. The variable seeds the row only when it is created
+ * (#8333), so a value set after the first boot does nothing; this line says so at boot. Never changes the row.
+ */
+export function credentialsModeDiffersLine(d: CredentialsModeDifference): string {
+  return `rate_limit_credentials_mode_differs: RATE_LIMIT_CREDENTIALS_MODE is ${d.configured} but the stored CREDENTIALS policy row is ${d.stored}; `
+    + 'the row is unchanged (the variable applies only when the row is created; change the row with setRateLimitPolicy)';
+}
+/**
+ * Boot/first admin use only. Env seeds missing rows, never overwrites DB state; invalid configured keys refuse readiness.
+ * #8344: returns the CREDENTIALS mode difference (null when the variable is unset, equal, or the row was just created);
+ * it logs nothing itself, because the admin read calls it on every read. `assertRateReadiness` logs it once per boot.
+ */
+export async function seedRateConfig(tx: RateTx): Promise<{ credentialsModeDiffers: CredentialsModeDifference | null }> {
   await configFence(tx, true);
   const ring = readRateKeys();
+  // #8333: judged before the first write, so a bad value refuses with nothing seeded; used only by a create below.
+  const credentialsMode = readCredentialsSeedMode();
+  const credentialsModeSet = process.env.RATE_LIMIT_CREDENTIALS_MODE !== undefined;
+  let credentialsModeDiffers: CredentialsModeDifference | null = null;
   const manifest = await tx.rateLimitManifest.findUnique({ where: { id: 'global' } });
   if (!manifest && (await tx.rateLimitPolicy.count() || await tx.rateLimitBucket.count() || await tx.rateLimitPolicyAudit.count())) throw new RateConfigurationError();
   if (!manifest) await tx.rateLimitManifest.create({ data: { id: 'global', keyIds: [ring.current], fingerprints: { [ring.current]: keyFingerprint(ring.keys.get(ring.current)!) } } });
   for (const fieldClass of RATE_CLASSES) {
     const exists = await tx.rateLimitPolicy.findUnique({ where: { fieldClass } });
     if (!exists && manifest) throw new RateConfigurationError();
-    if (!exists) await tx.rateLimitPolicy.create({ data: { fieldClass, ...seedLimits(fieldClass) } });
-    else validatePolicy(exists);
+    if (!exists) {
+      await tx.rateLimitPolicy.create({ data: { fieldClass, ...seedLimits(fieldClass),
+        ...(fieldClass === 'CREDENTIALS' ? { enforcementMode: credentialsMode } : {}) } });
+    }
+    else {
+      validatePolicy(exists);
+      if (fieldClass === 'CREDENTIALS' && credentialsModeSet && exists.enforcementMode !== credentialsMode) {
+        credentialsModeDiffers = { configured: credentialsMode, stored: exists.enforcementMode as EnforcementMode };
+      }
+    }
   }
   if (await tx.rateLimitPolicy.count() !== RATE_CLASSES.length) throw new RateConfigurationError();
   validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
+  return { credentialsModeDiffers };
 }
 export async function assertRateReadiness(db: PrismaClient) {
   readRateKeys();
-  await db.$transaction(seedRateConfig);
+  const { credentialsModeDiffers } = await db.$transaction(seedRateConfig);
+  // #8344: after the commit, so a refused readiness logs nothing; a warning, never a refusal: the row is the authority.
+  if (credentialsModeDiffers) console.warn(credentialsModeDiffersLine(credentialsModeDiffers));
 }
 /** Read-only health/readiness validation, including a manifest changed by a live overlap transition. */
 export async function checkRateConfiguration(db: PrismaClient): Promise<void> {
@@ -121,8 +153,15 @@ export const PII_ACCESS_APPENDS_PER_WINDOW = 600;
 export const PII_ACCESS_APPEND_WINDOW_SECONDS = 60;
 export const PII_ACCESS_APPEND_DAY_CLASS = 'PII_ACCESS_APPEND_DAY' as const;
 export const PII_ACCESS_APPENDS_PER_DAY = 20_000;
+/**
+ * #8912: the bounded graph route (`GET /core/v1/graph/memories/:memoryId`), 60 a minute per caller (the principal, or the
+ * client address before authentication), in the same constant-window buckets (no policy row, for the same reason).
+ */
+export const GRAPH_VIEW_CLASS = 'GRAPH_VIEW' as const;
+export const GRAPH_VIEW_PER_WINDOW = 60;
+export const GRAPH_VIEW_WINDOW_SECONDS = 60;
 type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS | typeof PII_ACCESS_APPEND_CLASS
-  | typeof PII_ACCESS_APPEND_DAY_CLASS;
+  | typeof PII_ACCESS_APPEND_DAY_CLASS | typeof GRAPH_VIEW_CLASS;
 export type EnforcedClass = FieldClass | ConstantWindowClass;
 export const REGEX_SEARCH_WINDOW_SECONDS = 60;
 export const REGEX_SEARCH_PER_WINDOW = 10;
@@ -165,10 +204,24 @@ function validateIdentity(identity: RateIdentity) {
   if (identity.internal && (!identity.principal?.startsWith('APP:') || identity.key || identity.ip)) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
 }
 export interface RateDecision { admitted: boolean; retryAfterSeconds: number; fieldClass: FieldClass }
-/** Caller supplies the transaction: consent proof and counters share commit/rollback. */
-export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity: RateIdentity): Promise<RateDecision> {
+/**
+ * A weighted operation's charge (#8699, cor:api:260:02 QAET): the units one admission spends from each budget. A whole
+ * number from 1; anything else is a programming error, refused before the store is touched.
+ */
+function validateWeight(weight: number): bigint {
+  if (!Number.isSafeInteger(weight) || weight < 1) throw new RateConfigurationError();
+  return BigInt(weight);
+}
+
+/**
+ * Caller supplies the transaction: consent proof and counters share commit/rollback. `weight` (default 1) is what an
+ * admitted call spends from each budget. Whether to admit is judged as for one unit: a budget with room admits, and the
+ * weight is then spent in full, so a weighted call may take a budget past its limit (the next call is refused).
+ */
+export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity: RateIdentity, weight = 1): Promise<RateDecision> {
   readRateKeys(); // Configuration/readiness failures are never a store-outage fail-open path.
   validateIdentity(identity);
+  const units = validateWeight(weight);
   const snapshot=await policySnapshot(tx,fieldClass);
   if (!snapshot) return unknownMode(fieldClass);
   const {p,manifest,keys}=snapshot;
@@ -199,9 +252,9 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     }
     if (over && p.enforcementMode === 'ENFORCING') throw new RateLimited(fieldClass, retry);
     for (const { dim: d, used } of counts) for (const subject of d.aliases) {
-      if (used >= MAX_COUNT) throw new RateConfigurationError();
+      if (used > MAX_COUNT - units) throw new RateConfigurationError();
       await tx.rateLimitBucket.upsert({ where: { fieldClass_dimension_subject_windowStart: { fieldClass, dimension: d.dim, subject, windowStart } },
-        create: { id: generateId(), fieldClass, dimension: d.dim, subject, windowStart, used: used+1n, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+1n } });
+        create: { id: generateId(), fieldClass, dimension: d.dim, subject, windowStart, used: used+units, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+units } });
     }
     await tx.$executeRawUnsafe('RELEASE SAVEPOINT rate_limit_admission');
     return { admitted: true, retryAfterSeconds: over ? retry : 0, fieldClass };
@@ -213,11 +266,12 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     return { admitted: true, retryAfterSeconds: 0, fieldClass };
   }
 }
-export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity) {
+export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1) {
   readRateKeys();
   validateIdentity(identity);
+  validateWeight(weight);
   if (!RATE_CLASSES.includes(fieldClass)) throw new RateConfigurationError();
-  try { return await db.$transaction(tx => admitRateInTx(tx, fieldClass, identity)); }
+  try { return await db.$transaction(tx => admitRateInTx(tx, fieldClass, identity, weight)); }
   catch (error) {
     if (!storeUnavailable(error)) throw error;
     return unknownMode(fieldClass);
@@ -227,13 +281,13 @@ export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identi
 // opening admission transactions, so one wide operation cannot occupy the pool
 // with connections all waiting on its own principal. Every alias still charges.
 const operationAdmissions=new WeakMap<object,Promise<void>>();
-export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity) {
+export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1) {
   const previous=operationAdmissions.get(operation) ?? Promise.resolve();
   let release!:()=>void;
   const done=new Promise<void>(r=>release=r);
   operationAdmissions.set(operation,done);
   await previous;
-  try {return await admitRate(db,fieldClass,identity);}
+  try {return await admitRate(db,fieldClass,identity,weight);}
   finally {release();if(operationAdmissions.get(operation)===done)operationAdmissions.delete(operation);}
 }
 /** Cleanup uses the same config→subject order and checks expiry after waits; never refreshes a refusal. */
@@ -273,6 +327,11 @@ export async function admitChatTurnRate(
 ): Promise<void> {
   const identity: RateIdentity = { principal: `USER:${who.userId}|APP:${who.appId ?? '-'}`, internal: false };
   await admitConstantWindow(db, kind, CHAT_TURN_PER_WINDOW, CHAT_TURN_WINDOW_SECONDS, identity);
+}
+
+/** #8912: admit one read of the bounded graph route for the caller; refused with `RATE_LIMITED` and `retryAfterSeconds`. */
+export async function admitGraphViewRate(db: PrismaClient, identity: RateIdentity): Promise<void> {
+  await admitConstantWindow(db, GRAPH_VIEW_CLASS, GRAPH_VIEW_PER_WINDOW, GRAPH_VIEW_WINDOW_SECONDS, identity);
 }
 
 /**

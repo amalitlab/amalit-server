@@ -89,7 +89,7 @@ describe('beginAssetUploadV2', () => {
   it('mints a presigned PUT URL for a valid v2 USER intent upload (input by ID)', async () => {
     const ticket = await beginAssetUploadV2(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       {
         memoryId: v2Memory.id,
         filename: 'recipe.pdf',
@@ -110,7 +110,7 @@ describe('beginAssetUploadV2', () => {
   it('mints a presigned PUT URL for a valid v2 USER intent upload (input by URN)', async () => {
     const ticket = await beginAssetUploadV2(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       {
         memoryId: v2Memory.urn,
         filename: 'recipe.pdf',
@@ -128,7 +128,7 @@ describe('beginAssetUploadV2', () => {
   it('mints a presigned PUT URL for a valid v2 USER intent upload (input by prefixed URN)', async () => {
     const ticket = await beginAssetUploadV2(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       {
         memoryId: `urn:memory:${v2Memory.urn}`,
         filename: 'recipe.pdf',
@@ -147,7 +147,7 @@ describe('beginAssetUploadV2', () => {
     await expect(
       beginAssetUploadV2(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         {
           memoryId: '0123456789abcdef0123456789abcdef',
           filename: 'x.pdf',
@@ -167,7 +167,7 @@ describe('beginAssetUploadV2', () => {
     await expect(
       beginAssetUploadV2(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         {
           memoryId: v2Memory.id,
           filename: 'x.pdf',
@@ -188,7 +188,7 @@ describe('beginAssetUploadV2', () => {
     await expect(
       beginAssetUploadV2(
         db,
-        { userId: otherUser.id },
+        { workerCredential: null, userId: otherUser.id },
         {
           memoryId: v2Memory.id,
           filename: 'x.pdf',
@@ -204,7 +204,7 @@ describe('beginAssetUploadV2', () => {
     await expect(
       beginAssetUploadV2(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         {
           memoryId: v2Memory.id,
           filename: 'huge.pdf',
@@ -220,7 +220,7 @@ describe('beginAssetUploadV2', () => {
     await expect(
       beginAssetUploadV2(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         {
           memoryId: v2Memory.id,
           filename: 'malware.exe',
@@ -236,7 +236,7 @@ describe('beginAssetUploadV2', () => {
     await expect(
       beginAssetUploadV2(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         {
           memoryId: v2Memory.id,
           filename: 'x.pdf',

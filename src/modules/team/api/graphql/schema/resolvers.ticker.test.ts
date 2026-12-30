@@ -28,7 +28,7 @@ const Q = resolvers.Query as any;
 const F = resolvers as any;
 
 function ctx(userId?: string, extra: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['READER'], ...extra };
+  return { db, userId, roles: ['READER'], workerCredential: null, ...extra };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -105,6 +105,8 @@ beforeEach(async () => {
   teamAgent = { id: created.id };
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: appOwner.id, role: 'CONTRIBUTOR' } });
   for (const [u, role] of [[appOwner, 'owner'], [member, 'member'], [liamHolder, 'member'], [coordHolder, 'member']] as const) {
     await db.appMember.create({ data: { appId: app.id, userId: u.id, role } });
   }
@@ -127,8 +129,8 @@ describe('tickers — create, read, URN, slug', () => {
     expect(t).toMatchObject({ name: 'Engineering', slug: 'engineering', cadenceSeconds: 600, relevance: 'ALL', enabled: true });
     expect(t.ownerUserId).toBe(member.id);
     expect(t.createdBy).toBe(member.id);
-    expect(await F.Ticker.urn(t, {}, ctx(member.id))).toBe(`hrn:ticker:${org.urn}:team:engineering`);
-    expect(await Q.ticker({}, { ref: `hrn:ticker:${org.urn}:team:engineering` }, ctx(member.id))).toMatchObject({ id: t.id });
+    expect(await F.Ticker.urn(t, {}, ctx(member.id))).toBe(`ama:ticker:${org.urn}:team:engineering`);
+    expect(await Q.ticker({}, { ref: `ama:ticker:${org.urn}:team:engineering` }, ctx(member.id))).toMatchObject({ id: t.id });
     expect(await Q.ticker({}, { ref: t.id }, ctx(member.id))).toMatchObject({ id: t.id });
   });
 
@@ -150,7 +152,7 @@ describe('tickers — create, read, URN, slug', () => {
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
     await joinHostForKey(db, key.id, 'orca1');
     await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
-    await expectCode(createTicker({ db, appId: app.id, appKeyId: key.id, roles: [] }), 'APP_NOT_FOUND');
+    await expectCode(createTicker({ workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] }), 'APP_NOT_FOUND');
   });
 
   it('a live name is compared as written: only the same name, ignoring case, is taken', async () => {
@@ -174,7 +176,7 @@ describe('tickers — create, read, URN, slug', () => {
     // The deleted ticker is no longer listed or readable by the public query, but its
     // permanent slug still resolves as an identity (history).
     expect(await Q.ticker({}, { ref: first.id }, ctx(member.id))).toBeNull();
-    expect((await resolveTickerRef(db, `hrn:ticker:${org.urn}:team:engineering`)).id).toBe(first.id);
+    expect((await resolveTickerRef(db, `ama:ticker:${org.urn}:team:engineering`)).id).toBe(first.id);
     expect((await Q.tickers({}, { appRef: app.id }, ctx(member.id))).map((t: any) => t.id).sort()).toEqual([again.id, third.id].sort());
   });
 
@@ -705,7 +707,7 @@ describe('over the wire (SDL and resolvers agree)', () => {
     );
     expect(created.errors).toBeUndefined();
     const t = (created.data as any).createTicker;
-    expect(t).toMatchObject({ urn: `hrn:ticker:${org.urn}:team:wire`, slug: 'wire', relevance: 'MENTIONS', channels: [] });
+    expect(t).toMatchObject({ urn: `ama:ticker:${org.urn}:team:wire`, slug: 'wire', relevance: 'MENTIONS', channels: [] });
     expect(t.owner.id).toBe(member.id);
 
     const sub = await run(

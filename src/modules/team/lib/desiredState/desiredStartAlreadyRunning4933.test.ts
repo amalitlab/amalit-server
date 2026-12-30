@@ -31,7 +31,7 @@ vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(asyn
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -406,6 +406,13 @@ describe('#4933: every terminal reason has a decided meaning, so a new one canno
     no_screen: false, multiple_terminals: false,
     // #6402: a delivery held behind a draft means an agent is there.
     draft_held: false,
+    // #6513: a session held in plan mode has an agent on the terminal.
+    plan_mode: false,
+    // #9208: each is a dialog an agent is showing.
+    account_mismatch: false,
+    login_required: false,
+    permission_prompt: false,
+    trust_folder: false,
   };
   const absent = new Set(Object.entries(table).filter(([, v]) => v).map(([k]) => k));
   it('the table has exactly the reasons that exist', () => {

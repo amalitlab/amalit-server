@@ -17,7 +17,7 @@ import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { hasBatchGrant } from '../../../lib/grants/bootPromptGrant.js';
@@ -38,9 +38,9 @@ let agentMemId: string;
 let installId: string;
 let workerId: string;
 let otherWorkerId: string;
-const ctx = (): Context => ({ db, userId: admin.id, roles: [], clientId: `user:${admin.id}` }) as Context;
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [], clientId: `user:${admin.id}` }) as Context;
 /** A session held by someone who may not write either memory (#5453: the holder's write access is what a compile needs). */
-const strangerCtx = (): Context => ({ db, userId: stranger.id, roles: [], clientId: `user:${stranger.id}` }) as Context;
+const strangerCtx = (): Context => ({ workerCredential: null, db, userId: stranger.id, roles: [], clientId: `user:${stranger.id}` }) as Context;
 const asWorker = <T>(fn: () => Promise<T>, id = workerId) => runAsActor({ workerId: id, agentId: null }, fn);
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) { return String((e as { extensions?: { code?: string } }).extensions?.code ?? (e as Error).message); }

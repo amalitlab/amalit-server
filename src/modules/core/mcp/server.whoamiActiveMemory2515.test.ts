@@ -15,7 +15,7 @@ let other: { id: string };
 let memA: { id: string; urn: string; name: string };
 let memB: { id: string; urn: string; name: string };
 
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 async function privateMem(userId: string, slug: string, name: string) {
   const org = await db.organization.create({ data: { id: generateId(), urn: `wam-${slug}`, name: `Org ${slug}` } });
@@ -45,7 +45,7 @@ describe('#2515 — amalit_whoami active memory report', () => {
     const s = createTestableMcpServer(auth(user.id));
     await s.callToolText('amalit_set_active_memory', { memoryUrn: memA.urn });
     const out = await s.callToolText('amalit_whoami', {});
-    expect(out).toContain(`active memory: hrn:mem:${memA.urn} (Alpha Memory)`);
+    expect(out).toContain(`active memory: ama:mem:${memA.urn} (Alpha Memory)`);
   });
 
   it('reports it with sessions listed and when a filter matches nothing', async () => {
@@ -53,10 +53,10 @@ describe('#2515 — amalit_whoami active memory report', () => {
     await s.callToolText('amalit_set_active_memory', { memoryUrn: memA.urn });
     const sess = await db.session.create({ data: { id: generateId(), userId: user.id, type: 'DEVELOPER' }, select: { id: true } });
     const listed = await s.callToolText('amalit_whoami', {});
-    expect(listed).toContain('active memory: hrn:mem:');
+    expect(listed).toContain('active memory: ama:mem:');
     expect(listed).toContain(sess.id);
     const none = await s.callToolText('amalit_whoami', { workerRef: 'nobody-by-that-name' });
-    expect(none).toContain('active memory: hrn:mem:');
+    expect(none).toContain('active memory: ama:mem:');
     expect(none).toContain('No matching session.');
   });
 
@@ -86,7 +86,7 @@ describe('#2515 — amalit_whoami active memory report', () => {
     await db.memory.update({ where: { id: memA.id }, data: { deletedAt: new Date() } });
     expect(await s.callToolText('amalit_whoami', {})).toContain('active memory: none');
     await db.memory.update({ where: { id: memA.id }, data: { deletedAt: null } });
-    expect(await s.callToolText('amalit_whoami', {})).toContain('hrn:mem:' + memA.urn);
+    expect(await s.callToolText('amalit_whoami', {})).toContain('ama:mem:' + memA.urn);
   });
 
   it('is per connection: two connections keep distinct selections', async () => {
@@ -100,7 +100,7 @@ describe('#2515 — amalit_whoami active memory report', () => {
   });
 
   it('leaves the refusals alone: no report on impersonation or unauthenticated', async () => {
-    const out = await createTestableMcpServer({ roles: [], clientId: 'anon' } as AuthContext).callToolText('amalit_whoami', {});
+    const out = await createTestableMcpServer({ workerCredential: null, roles: [], clientId: 'anon' } as AuthContext).callToolText('amalit_whoami', {});
     expect(out).not.toContain('active memory:');
   });
 

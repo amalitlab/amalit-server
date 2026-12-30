@@ -13,7 +13,7 @@ import { mintPrincipal } from '../../../lib/principal/mintPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let actorId: string;
-const ctx = (): Context => ({ db, userId: actorId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: actorId, roles: ['READER'] });
 
 async function snapshot() {
   const u = await db.user.findUniqueOrThrow({ where: { id: actorId } });

@@ -23,12 +23,11 @@ export const OWN_READ_REFUSAL =
  * is the database's as it is now.
  */
 export async function readsInOwnRight(
-  client: PrismaClient | Prisma.TransactionClient,
+  db: PrismaClient | Prisma.TransactionClient,
   caller: AuthContext,
   memoryId: string,
 ): Promise<boolean> {
   if (!isPlatformAdmin(caller)) return true;
-  const db = client;
   const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { class: true } });
   // The platform role reaches no personal or private memory, so whoever passed the door's gates did so on their own claim.
   if (memory?.class === 'personal' || memory?.class === 'private') return true;

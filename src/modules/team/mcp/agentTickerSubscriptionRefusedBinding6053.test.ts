@@ -23,7 +23,7 @@ beforeEach(async () => {
   agentId = (await db.agent.create({ data: { organizationId: org.id, name: 'Coordinator role', urn: 'rb6053mcp.example:agent' } })).id;
 });
 
-const person = (): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const person = (): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const add = (auth: AuthContext) =>
   createTestableMcpServer(auth).callToolText('amalit_agent_ticker_subscription_add', { agentRef: agentId, name: 'fresh' });
 

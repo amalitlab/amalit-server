@@ -38,7 +38,7 @@ vi.mock('../../../core/lib/urnAlias.js', async (importOriginal) => {
 const S = 'alias-src', T = 'alias-tgt';
 let source: { id: string };
 let target: { id: string };
-const ctxFor = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctxFor = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const merge = () => mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
 
 const root = (owner: { id: string }) => (owner === source ? S : T);

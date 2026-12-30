@@ -31,7 +31,8 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { createHash } from 'crypto';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { GraphQLError } from 'graphql';
-import type { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   canReadApp,
@@ -48,9 +49,11 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from '../../../../core/api/graphql/schema/resolvers.comments.js';
+import { mayNameUsers } from '../../../../core/api/graphql/schema/actorRefGate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -66,6 +69,7 @@ import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/r
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { ownerRoleOfPerson } from '../../../lib/auth/appManagement.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
@@ -215,6 +219,8 @@ export interface QuestionView {
    * Set by `attachEffectiveAssignees` on the read paths; undefined on a view a write holds.
    */
   effectiveAssigneeId?: string | null;
+  /** The account `effectiveAssigneeId` was followed from (the stored assignee, else the worker's holder), before any merge. */
+  effectiveAssigneeFromId?: string | null;
 }
 
 /** The log a `QuestionLog` field resolver reads. */
@@ -291,7 +297,7 @@ function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaul
     survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
     logDeciders: async () => new Set(await survivors(ctx.db, [...log.defaultDeciders, ...log.eligibleDeciders])),
     // The same predicate assertDecidersEligible applies, as that user.
-    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { userId: ctx.userId as string, roles: [] }, memoryId),
+    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { workerCredential: null, userId: ctx.userId as string, roles: [] }, memoryId),
   };
 }
 
@@ -434,7 +440,8 @@ async function isOwnerRoleAppMember(
   if (memory.class === 'personal' || memory.class === 'private') return false;
   if (!memory.appId || !ctx.userId || ctx.impersonation) return false;
   const member = await ctx.db.appMember.findFirst({
-    where: { appId: memory.appId, userId: ctx.userId, role: 'owner', app: { deletedAt: null, uninstalledAt: null } },
+    // hadron-internal#125: the same owner-role condition as managesApp, so an owner row of someone outside the App's organization counts for nothing.
+    where: { appId: memory.appId, ...ownerRoleOfPerson(ctx.userId), app: { deletedAt: null, uninstalledAt: null } },
     select: { userId: true },
   });
   return member !== null;
@@ -625,7 +632,7 @@ async function assertDecidersEligible(txCtx: ContextBase, memoryId: string, user
   for (const userId of userIds) {
     const user = await txCtx.db.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
     const writable = user && !user.deletedAt &&
-      await canWriteToMemory(txCtx.db, { userId, roles: [] }, memoryId);
+      await canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId);
     if (!writable) {
       throw questionError(
         'QUESTION_DECIDER_NOT_ELIGIBLE',
@@ -1485,7 +1492,9 @@ async function attachEffectiveAssignees(db: Pick<Tx, 'worker' | '$queryRaw'>, vi
   const links = mergeIds.length > 0 ? await mergeLinksFrom(db, mergeIds) : [];
   for (const v of views) {
     const stored = v.shown?.assignee;
-    v.effectiveAssigneeId = stored ? survivorOf(links, stored) : (() => { const h = v.shown?.askedBy.workerId ? holders.get(v.shown.askedBy.workerId) ?? null : null; return h ? survivorOf(links, h) : null; })();
+    const from = stored ?? (v.shown?.askedBy.workerId ? holders.get(v.shown.askedBy.workerId) ?? null : null);
+    v.effectiveAssigneeFromId = from;
+    v.effectiveAssigneeId = from ? survivorOf(links, from) : null;
   }
   return views;
 }
@@ -1649,6 +1658,50 @@ async function askerAppFilterId(ctx: Context, ref: string): Promise<FilterId> {
   return app && await canReadApp(ctx, app) ? id : NOTHING;
 }
 
+/**
+ * #4428 §5, #9340 — the readable memories a question-log listing covers: exactly one of appRef and memoryRef; an unknown or
+ * unreadable scope is no memory at all, so nothing tells them apart. The one gate `questionLogs` and the MCP page both use.
+ */
+async function questionLogScopeMemoryIds(args: { appRef?: string | null; memoryRef?: string | null }, ctx: Context): Promise<string[]> {
+  if ((args.appRef == null) === (args.memoryRef == null)) {
+    throw new GraphQLError('Give exactly one of appRef and memoryRef.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  let memoryIds: string[];
+  if (args.appRef != null) {
+    memoryIds = await readableAppMemoryIds(ctx, args.appRef);
+  } else {
+    let memory: { id: string };
+    try {
+      memory = await resolveMemoryRef(ctx.db, args.memoryRef!);
+    } catch (error) {
+      if (error instanceof EntityNotFoundError) return [];
+      throw error;
+    }
+    memoryIds = (await isMemoryReadableCached(ctx, memory.id)) ? [memory.id] : [];
+  }
+  return memoryIds;
+}
+
+/**
+ * #9340 (cor:api:120:04) — one page of the question logs `questionLogs` lists, for the MCP tool: counted and read in SQL, so
+ * more logs than the GraphQL field's cap answer a page with their total instead of a refusal. Ordered by memory id, loc, then
+ * node id (the last key is unique). The GraphQL field keeps its cap and its refusal.
+ */
+export async function questionLogsPage(
+  args: { appRef?: string | null; memoryRef?: string | null },
+  ctx: Context,
+  page: { limit: number; offset: number },
+): Promise<{ items: QuestionLogView[]; total: number }> {
+  const memoryIds = await questionLogScopeMemoryIds(args, ctx);
+  if (memoryIds.length === 0) return { items: [], total: 0 };
+  const where = { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } };
+  const [total, rows] = await Promise.all([
+    ctx.db.node.count({ where }),
+    ctx.db.node.findMany({ where, select: LOG_ROW_SELECT, orderBy: [{ memoryId: 'asc' }, { loc: 'asc' }, { id: 'asc' }], skip: page.offset, take: page.limit }),
+  ]);
+  return { items: rows.map((row) => ({ row, data: parseLogData(row) })), total };
+}
+
 export const questionQueries = {
   /** §6.1a — a log's settings, under its memory's read gate. Null when missing or unreadable. */
   questionLog: (_: unknown, { ref }: { ref: string }, ctx: Context) => loadLogView(ctx, ref),
@@ -1774,6 +1827,9 @@ export const questionQueries = {
     // #4428 §3 — every filter reads the EVALUATED view, never `properties`.
     const assigneeIds = assigneeUserId === undefined ? null : assigneeUserId === NOTHING ? new Set<string>() : await identitiesOf(ctx.db, assigneeUserId);
     const byMe = args.askedByMe ? true : null;
+    // The assignee filters match on the routing the caller is shown (a merge is stated only to a reader who may see both ends).
+    const mergedEnds = views.flatMap((v) => (v.effectiveAssigneeFromId && v.effectiveAssigneeId && v.effectiveAssigneeFromId !== v.effectiveAssigneeId ? [v.effectiveAssigneeFromId, v.effectiveAssigneeId] : []));
+    const visibleEnds = mergedEnds.length > 0 ? await canSeeUserPersonalFieldsMany(ctx, mergedEnds) : new Set<string>();
     views = views.filter((v) => {
       if (args.state && !args.state.includes(v.evaluation.state)) return false;
       if (tier && v.shown?.tier !== tier) return false;
@@ -1784,8 +1840,10 @@ export const questionQueries = {
         const isAnswered = st === 'ANSWERED_UNCONFIRMED' || st === 'DECIDED' || st === 'STALE';
         if (args.answered ? !isAnswered : st !== 'OPEN') return false;
       }
-      const eff = v.effectiveAssigneeId ?? null;
-      const mine = !!assigneeIds && eff !== null && assigneeIds.has(eff);
+      const eff = shownEffective(v, visibleEnds);
+      // A merge hidden from this caller is not matched through the survivor's identities: only the account named as the routing matches.
+      const hiddenMerge = eff !== null && eff === v.effectiveAssigneeFromId && eff !== v.effectiveAssigneeId;
+      const mine = !!assigneeIds && eff !== null && (hiddenMerge ? assigneeUserId === eff : assigneeIds.has(eff));
       if (assigneeIds && args.unassigned) { if (!mine && eff !== null) return false; }
       else if (assigneeIds) { if (!mine) return false; }
       else if (args.unassigned != null) { if (args.unassigned ? eff !== null : eff === null) return false; }
@@ -1816,22 +1874,7 @@ export const questionQueries = {
    * of appRef and memoryRef; an unknown or unreadable scope answers [] so nothing tells them apart.
    */
   questionLogs: async (_: unknown, args: { appRef?: string | null; memoryRef?: string | null }, ctx: Context): Promise<QuestionLogView[]> => {
-    if ((args.appRef == null) === (args.memoryRef == null)) {
-      throw new GraphQLError('Give exactly one of appRef and memoryRef.', { extensions: { code: 'BAD_USER_INPUT' } });
-    }
-    let memoryIds: string[];
-    if (args.appRef != null) {
-      memoryIds = await readableAppMemoryIds(ctx, args.appRef);
-    } else {
-      let memory: { id: string };
-      try {
-        memory = await resolveMemoryRef(ctx.db, args.memoryRef!);
-      } catch (error) {
-        if (error instanceof EntityNotFoundError) return [];
-        throw error;
-      }
-      memoryIds = (await isMemoryReadableCached(ctx, memory.id)) ? [memory.id] : [];
-    }
+    const memoryIds = await questionLogScopeMemoryIds(args, ctx);
     if (memoryIds.length === 0) return [];
     const rows = await ctx.db.node.findMany({
       where: { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } },
@@ -1844,6 +1887,24 @@ export const questionQueries = {
       throw questionError('QUESTION_LOG_TOO_LARGE_FOR_FILTER', `More than ${logCap} question logs; narrow the scope.`, { cap: logCap });
     }
     return rows.map((row) => ({ row, data: parseLogData(row) }));
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `questionLogs` as a page. The same scope rules (exactly one of appRef and memoryRef; an
+   * unknown or unreadable scope is the empty page) and the same logs in the same order (memory id, then loc: unique per memory;
+   * row id last), with the real total. It has no cap of 200: a scope with 201 logs answers `total` 201 where `questionLogs` refuses
+   * QUESTION_LOG_TOO_LARGE_FOR_FILTER, and the pages reach every log.
+   */
+  questionLogsPage: async (_: unknown, args: { appRef?: string | null; memoryRef?: string | null; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const memoryIds = await questionLogScopeMemoryIds(args, ctx);
+    const { take, skip } = pageArgs(args);
+    if (memoryIds.length === 0) return pageEnvelope([] as QuestionLogView[], 0, skip);
+    const where = { role: QUESTION_LOG_ROLE, deletedAt: null, memoryId: { in: memoryIds } };
+    const [total, rows] = await ctx.db.$transaction([
+      ctx.db.node.count({ where }),
+      ctx.db.node.findMany({ where, select: LOG_ROW_SELECT, orderBy: [{ memoryId: 'asc' }, { loc: 'asc' }, { id: 'asc' }], take, skip }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return pageEnvelope(rows.map((row) => ({ row, data: parseLogData(row) })), total, skip);
   },
 
   /** §8.1 — the integrity and evidence check, through the one evaluation. */
@@ -2014,11 +2075,17 @@ async function answerOut(ctx: Context, a: AnswerEntry) {
 const optionOut = (o: QuestionData['options'][number]) => ({ key: o.key, label: o.label, whyChoose: o.whyChoose, whyNot: o.whyNot, risks: o.risks });
 
 async function actorOut(ctx: Context, a: QuestionActor) {
+  // Each id goes only with its gated ref: a worker or an App the caller may not read is left out whole, the id included, and a user is
+  // named to a signed-in caller or an App key only.
+  const worker = a.workerId ? await loadCommentActor(ctx, 'worker', a.workerId) : null;
+  const app = a.appId ? await loadCommentActor(ctx, 'app', a.appId) : null;
   return {
-    userId: a.userId, workerId: a.workerId, appId: a.appId,
+    userId: a.userId && mayNameUsers(ctx) ? a.userId : null,
+    workerId: worker ? a.workerId : null,
+    appId: app ? a.appId : null,
     user: a.userId ? await loadCommentActor(ctx, 'user', a.userId) : null,
-    worker: a.workerId ? await loadCommentActor(ctx, 'worker', a.workerId) : null,
-    app: a.appId ? await loadCommentActor(ctx, 'app', a.appId) : null,
+    worker,
+    app,
   };
 }
 
@@ -2042,11 +2109,57 @@ function userIdsNamedIn(value: unknown, out = new Set<string>()): Set<string> {
  */
 async function identityMergesOf(ctx: Context, payload: unknown) {
   const links = await mergeLinksFrom(ctx.db, [...userIdsNamedIn(payload)]);
-  return Promise.all(links.map(async (l) => ({
+  // A link states that two accounts are one person: it goes only to a caller who may see the personal fields of BOTH ends
+  // (the shared predicate, batched over every end); otherwise the link is left out.
+  const visible = await canSeeUserPersonalFieldsMany(ctx, links.flatMap((l) => [l.sourceUserId, l.targetUserId]));
+  return Promise.all(links.filter((l) => visible.has(l.sourceUserId) && visible.has(l.targetUserId)).map(async (l) => ({
     fromUserId: l.sourceUserId, from: await loadCommentActor(ctx, 'user', l.sourceUserId),
     toUserId: l.targetUserId, to: await loadCommentActor(ctx, 'user', l.targetUserId),
     mergedAt: l.mergedAt,
   })));
+}
+
+/**
+ * The effective assignee a caller is shown. A merge is stated only to a caller who may see the personal fields of BOTH
+ * accounts (as for `identityMerges`); anyone else is shown the account the routing started from.
+ */
+async function effectiveAssigneeShownTo(ctx: Context, v: QuestionView): Promise<string | null> {
+  const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
+  if (!from || !to || from === to) return to;
+  return shownEffective(v, await visibleToCaller(ctx, [from, to]));
+}
+
+const visibilityTicks = new WeakMap<Context, { ids: Set<string>; visible: Promise<Set<string>> }>();
+
+/**
+ * #8372 — `effectiveAssigneeId` and `effectiveAssignee` are field resolvers, so a list of N merged questions asked this
+ * once per view (2N times). The calls made synchronously together (how graphql-js starts the fields of a list's rows) share
+ * ONE `canSeeUserPersonalFieldsMany` read over every account they name, the shared predicate and nothing of our own. The
+ * sharing lasts to the next microtask checkpoint, like {@link viewerLogReadsOf}: a later read asks again. Each caller gets
+ * back only the accounts it named, so the answer is what asking alone would have given (the predicate judges each target on
+ * its own); a database error rejects every call that shares the read.
+ */
+async function visibleToCaller(ctx: Context, ids: readonly string[]): Promise<Set<string>> {
+  let tick = visibilityTicks.get(ctx);
+  if (!tick) {
+    const fresh = { ids: new Set<string>(), visible: undefined as unknown as Promise<Set<string>> };
+    fresh.visible = Promise.resolve().then(() => {
+      if (visibilityTicks.get(ctx) === fresh) visibilityTicks.delete(ctx);
+      return canSeeUserPersonalFieldsMany(ctx, [...fresh.ids]);
+    });
+    visibilityTicks.set(ctx, fresh);
+    tick = fresh;
+  }
+  for (const id of ids) tick.ids.add(id);
+  const all = await tick.visible;
+  return new Set(ids.filter((id) => all.has(id)));
+}
+
+/** The same rule over a visibility set already read for a batch of views (the list filter matches on what the caller is shown). */
+function shownEffective(v: QuestionView, visible: ReadonlySet<string>): string | null {
+  const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
+  if (!from || !to || from === to) return to;
+  return visible.has(from) && visible.has(to) ? to : from;
 }
 
 const users = (ctx: Context, ids: readonly string[]) =>
@@ -2087,8 +2200,11 @@ export const questionFieldResolvers = {
     specsMustChange: (v: QuestionView) => (v.shown?.specsMustChange ?? []).map(refOut),
     assigneeId: (v: QuestionView) => v.shown?.assignee ?? null,
     assignee: (v: QuestionView, _: unknown, ctx: Context) => (v.shown?.assignee ? loadCommentActor(ctx, 'user', v.shown.assignee) : null),
-    effectiveAssigneeId: (v: QuestionView) => v.effectiveAssigneeId ?? null,
-    effectiveAssignee: (v: QuestionView, _: unknown, ctx: Context) => (v.effectiveAssigneeId ? loadCommentActor(ctx, 'user', v.effectiveAssigneeId) : null),
+    effectiveAssigneeId: (v: QuestionView, _: unknown, ctx: Context) => effectiveAssigneeShownTo(ctx, v),
+    effectiveAssignee: async (v: QuestionView, _: unknown, ctx: Context) => {
+      const id = await effectiveAssigneeShownTo(ctx, v);
+      return id ? loadCommentActor(ctx, 'user', id) : null;
+    },
     taskId: (v: QuestionView) => v.shown?.taskId ?? null,
     deciderIds: (v: QuestionView) => v.shown?.deciders ?? [],
     deciders: (v: QuestionView, _: unknown, ctx: Context) => users(ctx, v.shown?.deciders ?? []),

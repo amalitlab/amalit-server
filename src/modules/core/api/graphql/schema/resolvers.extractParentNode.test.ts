@@ -15,7 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 
 let org: { id: string };
 let memA: { id: string; urn: string };
@@ -321,6 +321,6 @@ describe('extractParentNodeToMemory — guards', () => {
     });
     await expect(
       M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: 'ex-org::extracted' }, asAdmin()),
-    ).rejects.toThrow(/already exists/);
+    ).rejects.toMatchObject({ extensions: { code: 'MEMORY_NAME_UNAVAILABLE' } }); // hadron-internal#71
   });
 });

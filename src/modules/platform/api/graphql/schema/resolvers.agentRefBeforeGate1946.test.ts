@@ -19,6 +19,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 
@@ -46,7 +47,7 @@ let agentB: { id: string; urn: string };
 let appB: { id: string; urn: string };
 let anaApp: { id: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const urnOf = (a: { urn: string }) => `hrn:agent:${a.urn}`;
 const nobody = () => `hrn:agent:${orgA.urn}:nobody`;
 const masked = (a: Answer, ref: string) => JSON.parse(JSON.stringify(a).split(ref).join('<ref>').replace(/"requestId":"[^"]+"/g, '"requestId":"<id>"'));
@@ -209,6 +210,7 @@ describe('#1946 controls: the legitimate callers keep their answers', () => {
 
   it('uninstall: idempotent for an Agent the admin can read, installed or not', async () => {
     expect((await ask(ctx(adminB), 'mutation($a: ID!, $r: ID!) { uninstallAgentFromApp(appRef: $a, agentRef: $r) { appId } }', { a: appB.id, r: pub.id })).error).toBeNull();
+    await releaseMainAgent(db, appB.id, agentB.id); // #9011: the subject is the uninstall's answer, not the main Agent
     expect((await ask(ctx(adminB), 'mutation($a: ID!, $r: ID!) { uninstallAgentFromApp(appRef: $a, agentRef: $r) { appId } }', { a: appB.id, r: agentB.id })).error).toBeNull();
     expect(await db.appAgent.count({ where: { appId: appB.id, agentId: agentB.id } })).toBe(0);
   });

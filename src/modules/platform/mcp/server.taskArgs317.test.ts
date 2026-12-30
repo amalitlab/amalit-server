@@ -40,7 +40,7 @@ beforeEach(async () => {
       data: { args: { file_path: { data_type: 'string', required: true } } },
     },
   });
-  auth = { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
+  auth = { workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
   nodeUrn = 'mta-org::mta-tasks::tasks:needs-file';
 });
 

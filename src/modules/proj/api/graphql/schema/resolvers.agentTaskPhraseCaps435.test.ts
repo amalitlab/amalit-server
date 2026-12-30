@@ -13,7 +13,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { urn: 'phrase435.example', name: 'phrase' } });
   const user = await db.user.create({ data: { handle: 'reader435', roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'READER' } });
-  ctx = { db, userId: user.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
   const memory = await db.memory.create({ data: { urn: 'phrase435.example:a', name: 'a', class: 'system', organizationId: org.id } });
   const a = await db.agent.create({ data: { urn: 'phrase435.example:a', name: 'a', visibility: 'ORGANIZATION', organizationId: org.id, systemMemoryId: memory.id } });
   agentId = a.id;

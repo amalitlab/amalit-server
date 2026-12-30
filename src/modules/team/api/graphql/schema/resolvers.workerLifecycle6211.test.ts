@@ -43,7 +43,7 @@ let plainKey: { id: string };
 let revokedScopeKey: { id: string };
 
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 async function refusal(p: Promise<unknown>): Promise<{ message: string; extensions: Record<string, unknown> }> {
   try { await p; } catch (e) {

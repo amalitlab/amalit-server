@@ -2,6 +2,7 @@ import { isUndeletableSystemMemory, requireMemoryDeleteAccess, undeletableSystem
 import {
   askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
 } from '../../../lib/memoryChangeHooks.js';
+import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../lib/appMemberHolding.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -39,6 +40,7 @@ import {
   MemoryNotFoundForShareError,
   MemoryShareGranteeMissingError,
   CrossOrgShareNotAllowedError,
+  EncryptedMemoryNotShareableError,
 } from '../../../controller/operations/createMemoryShare.js';
 import { cloneMemoryGraph } from '../../../controller/operations/cloneMemory.js';
 import { OWN_READ_REFUSAL, readsInOwnRight, requireOwnRead } from '../../../lib/auth/ownRead.js';
@@ -86,6 +88,7 @@ import {
 } from '../../../../../shared/lib/requestOperationKey.js';
 import { getRequestKey, requestKeyStorage, takeRequestFirstEncryption } from '../../../lib/requestKeys.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
+import { actsAsThemselves } from '../../../lib/auth/granteeShareAccess.js';
 import {
   generateKdfSalt,
   deriveDataKeyFromPassphrase,
@@ -126,6 +129,7 @@ import {
 import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
+import { memoryNameUnavailable, refuseLateMemoryAddressHolder, requireMemoryAddressReclaim } from '../../../lib/memoryNameUnavailable.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
@@ -159,6 +163,9 @@ import { requireCallerIdentity,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
+  shareArmRefusedTo,
+  assertMemberTargetRefShape,
+  isLiveMemoryMember,
   isMemoryMemberManager,
   memoryMemberForbidden,
   resolveMemoryRefForMemberGate,
@@ -354,6 +361,27 @@ async function requireOwnCloneClaim(ctx: Context, client: Context['db'] | Prisma
 /** A memory slug a client may not supply: one that starts with a scheme or a URN type word, or holds a `::` separator. */
 const PREFIXED_OR_HIERARCHICAL_SLUG = new RegExp(`^(?:${ANY_SCHEME_PATTERN}|memory|agent|app|node|org):|::`);
 
+
+/** #6909 (cor:sec:040:02): the classes that may be encrypted. QON A supersedes D-2026-07-06-B's private-only rule. */
+const isEncryptableClass = (memoryClass: string): boolean => memoryClass === 'private' || memoryClass === 'personal';
+/** #6909: only the owner acting as themselves encrypts a `personal` memory (the caller its key is served to). */
+const PERSONAL_ENCRYPT_REFUSAL = 'Only the owner, signed in as themselves, may encrypt a personal memory.';
+const ENCRYPTABLE_CLASS_REFUSAL = "Only class='private' or class='personal' memories support encryption (cor:sec:040:02).";
+
+/** #6909: no Git mirror binding is attached to an encrypted `personal` memory (it would never be cleaned). */
+const encryptedMirrorRefusal = () => new GraphQLError(
+  'An encrypted personal memory takes no Git mirror binding: the mirror would hold its content in plaintext.',
+  { extensions: { code: 'BAD_USER_INPUT', reason: 'MEMORY_ENCRYPTED' } },
+);
+
+/** #6909: a Git mirror binding, by the same columns the transfer blockers read (`resolvers.mutation.memoryTransfer.ts`). */
+export function hasGitMirrorBinding(memory: {
+  source: string | null; sourceTokenEncrypted: string | null; sourceTokenExpiresAt: Date | null; readBranch: string | null; writeBranch: string | null;
+}): boolean {
+  return memory.source !== null || memory.sourceTokenEncrypted !== null || memory.sourceTokenExpiresAt !== null ||
+    memory.readBranch !== null || memory.writeBranch !== null;
+}
+
 export const memoryMutations = {
     mergeMemories: async (
       _: unknown,
@@ -512,6 +540,7 @@ export const memoryMutations = {
         throw withPartialMerge(e, {
           applied: true,
           relocated: merged.relocatedCount,
+          channelsMoved: merged.channelsMovedCount,
           folded: merged.foldedCount,
           edgesMoved: merged.edgesMovedCount,
           edgesDropped: merged.edgesDroppedCount,
@@ -719,31 +748,28 @@ export const memoryMutations = {
       // #5203 S3: a slug DERIVED from the name never refuses the create (hrn:node:hadronmemory.com:specs:cor:urn:010:01):
       // it skips a reserved word and every row holding the URN, live or deleted, as `urn` or `legacyUrn` (the probe
       // mintMemoryUrnV2 uses), so a new memory never shadows a legacy redirect. Not reclaiming a deleted holder (it stays
-      // restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps today's answers below:
-      // a deleted holder is reclaimed, a live one refused CONFLICT. #5300: the probe is one query per batch of
+      // restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps its answers below: a
+      // deleted holder the caller may reclaim is reclaimed, any other holder is refused MEMORY_NAME_UNAVAILABLE
+      // (hadron-internal#71). #5300: the probe is one query per batch of
       // candidates, and the create runs again when it loses the race for a derived slug (retryDerivedSlugRace below).
       const derived = slug == null;
       const mintDerivedMemoryUrn = async () =>
         `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`;
       const suppliedUrn = derived ? null : `${memRoot}:${memorySlug}`;
-      // The one refusal of a supplied URN that is taken, from the pre-check below or (#6081) from the insert when the holder
-      // committed after that read: one builder, so the two answers are byte-equal.
-      const suppliedUrnConflict = () => new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
-        extensions: { code: 'CONFLICT' },
-      });
       // Check for existing memory with the same URN (a supplied slug only: a derived one was minted free above)
       const existing = suppliedUrn != null ? await ctx.db.memory.findUnique({ where: { urn: suppliedUrn } }) : null;
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
-          // Reusing an org-owned memory's URN takes memory.create on every arm, the personal one included (private#47).
-          if (existing.userId === null && !userOwned) await requireOrgAction(ctx, resolvedOrgId!, 'memory.create');
+          // Reusing an org-owned memory's URN takes memory.create on every arm, the personal one included (private#47); a
+          // caller without it gets MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254).
+          if (existing.userId === null && !userOwned) await requireMemoryAddressReclaim(ctx, resolvedOrgId!);
           // #1468 — refused for a stamped corpus still holding a spec.
           const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
           await repairs.run(ctx.db);
         } else {
-          // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw suppliedUrnConflict();
+          // Any other holder (hadron-internal#70, #71): the one refusal, also given by the insert below (#6081).
+          throw memoryNameUnavailable();
         }
       }
 
@@ -851,7 +877,7 @@ export const memoryMutations = {
         }
         return created;
       }));
-      }, suppliedUrnConflict);
+      }, memoryNameUnavailable);
 
       return memory;
     },
@@ -1173,19 +1199,25 @@ export const memoryMutations = {
         // concurrent attach and log creation cannot both succeed. #6153: the
         // module that holds such a memory answers, through `core`'s register.
         if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
+        // #6909 (Riana's plan condition 3): the reciprocal of encryptMemory's mirror refusal, under the same row lock, so an
+        // encryption and a binding never both succeed on a `personal` memory.
+        if ((source != null || readBranch != null || writeBranch != null) && lockedMemory.class === 'personal' && lockedMemory.isEncrypted) {
+          throw encryptedMirrorRefusal();
+        }
         if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
           // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
           // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
-          // corpus); a live holder, or another user's personal tombstone, is one CONFLICT. Under the memory's row lock and
+          // corpus); any other holder is MEMORY_NAME_UNAVAILABLE (hadron-internal#71), the refusal create, clone
+          // and extract give, naming no URN. Under the memory's row lock and
           // inside the rename's transaction, so the takeover and the rename commit or roll back together.
           const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
           if (holder && holder.id !== id) {
             if (holder.deletedAt && tombstoneReclaimableBy(holder, ctx.userId)) {
-              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Load-bearing: the manage gate admits an org-anchored personal or private memory's own user with no organization membership check, so a user who is not in the org, or only a READER, reaches this line (#2822 security review).
-              if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
+              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does; without it, MEMORY_NAME_UNAVAILABLE (hadron-internal#254). Load-bearing: the manage gate admits an org-anchored personal or private memory's own user with no organization membership check, so a user who is not in the org, or only a READER, reaches this line (#2822 security review).
+              if (holder.userId === null) await requireMemoryAddressReclaim(txCtx, memory.organizationId!);
               await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
             } else {
-              throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+              throw memoryNameUnavailable();
             }
           }
         }
@@ -1246,10 +1278,9 @@ export const memoryMutations = {
         },
         include: MEMORY_INCLUDE,
         }).catch((e: unknown) => {
-          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create).
-          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) {
-            throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
-          }
+          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create;
+          // hadron-internal#71).
+          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) throw memoryNameUnavailable();
           throw e;
         });
         // #1349 (@codex, PR #1357) — inside the SAME transaction as the
@@ -1542,27 +1573,27 @@ export const memoryMutations = {
       // The clone's display name is derived from the target slug (the arg that
       // named it), matching the URN the caller asked for.
       const name = targetSlug;
-      // URN collision handling matches createMemory: a soft-deleted holder
-      // is hard-deleted, a live one is an error.
+      // URN collision handling matches createMemory: a deleted holder the caller
+      // may reclaim is hard-deleted, any other is MEMORY_NAME_UNAVAILABLE.
       const existing = await ctx.db.memory.findUnique({ where: { urn: newUrn } });
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
-          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78).
-          if (existing.userId === null) await requireOrgAction(ctx, targetOrgId, 'memory.create');
+          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78);
+          // without it, MEMORY_NAME_UNAVAILABLE (hadron-internal#254).
+          if (existing.userId === null) await requireMemoryAddressReclaim(ctx, targetOrgId);
           // #1468 — refused for a stamped corpus still holding a spec.
           const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
           await repairs.run(ctx.db);
         } else {
-          // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          // Any other holder (hadron-internal#70, #71): the one refusal, also given by the insert below.
+          throw memoryNameUnavailable();
         }
       }
 
       const isUserOwned = source.class === 'personal' || source.class === 'private';
-      const { memoryId } = await cloneMemoryGraph(ctx.db, {
+      // A holder that commits after the read above meets the insert: the same refusal (hadron-internal#71, as #6081).
+      const { memoryId } = await refuseLateMemoryAddressHolder((e) => isUrnUniqueViolationOf(e, ['Memory']), async () => cloneMemoryGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         authorizeSource: (tx) => requireOwnCloneClaim(ctx, tx, source.id),
         sourceMemoryId: source.id,
@@ -1575,7 +1606,7 @@ export const memoryMutations = {
         actorId: ctx.userId ?? ctx.clientId ?? null,
         // #2167 — every copied include tag is checked against the copier's reads.
         copierReadableMemoryIds: await getAccessibleMemoryIds(ctx),
-      });
+      }));
 
       // 033 — the clone carries the source's vector-index config but no
       // vectors; stamp every node pending so the sweep (or prompt-drain on
@@ -1790,24 +1821,24 @@ export const memoryMutations = {
       const existing = await ctx.db.memory.findUnique({ where: { urn: newUrn } });
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
-          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78).
-          if (existing.userId === null) await requireOrgAction(ctx, targetOrgId, 'memory.create');
+          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78);
+          // without it, MEMORY_NAME_UNAVAILABLE (hadron-internal#254).
+          if (existing.userId === null) await requireMemoryAddressReclaim(ctx, targetOrgId);
           // #1468 — refused for a stamped corpus still holding a spec.
           const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
           await repairs.run(ctx.db);
         } else {
-          // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          // Any other holder (hadron-internal#70, #71): the one refusal, also given by the insert below.
+          throw memoryNameUnavailable();
         }
       }
 
       // The parent becomes the new memory's root — its rebased loc is the
       // slug (a valid loc), and the display name is the slug the caller chose.
       const vectorIndexEnabled = newClass === 'knowledge';
-      const { memoryId } = await mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
+      // A holder that commits after the read above meets the insert: the same refusal (hadron-internal#71, as #6081).
+      const { memoryId } = await refuseLateMemoryAddressHolder((e) => isUrnUniqueViolationOf(e, ['Memory']), () => mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         authorizeSource: (tx) => requireOwnRead(tx, ctx, source.id),
         sourceMemoryId: source.id,
@@ -1828,7 +1859,7 @@ export const memoryMutations = {
         principal: ctx,
         // #2167 — every copied include tag is checked against the copier's reads.
         copierReadableMemoryIds: await getAccessibleMemoryIds(ctx),
-      }));
+      })));
 
       // The extract carries the subtree's content but no vectors; stamp every
       // node pending so the sweep embeds it (no-op when not indexed).
@@ -1860,6 +1891,8 @@ export const memoryMutations = {
         if (current.deletedAt) throw new MemoryNotFoundError(ref);
         const txCtx = withoutRequestCaches(ctx, tx);
         await concealUnreadableDenial(txCtx, id, ref, () => requireMemoryManageAccess(txCtx, current));
+        // #6909: a token is part of a mirror binding (`hasGitMirrorBinding`): none on an encrypted `personal` memory.
+        if (current.class === 'personal' && current.isEncrypted) throw encryptedMirrorRefusal();
         return tx.memory.update({
           where: { id },
           data: {
@@ -2175,6 +2208,12 @@ export const memoryMutations = {
         // inheriting Prisma's five-second default. This is not a node limit
         // or an end-to-end latency guarantee (completion runs after commit).
         const rootedUnderUser = await ctx.db.$transaction(async (tx) => {
+          // Same user then pair fence as first-use provisioning and offline
+          // split: exactly one canonical result may claim this owner/App.
+          await lockAppMemberHoldingUser(tx, user.id);
+          await lockAppMemberHolding(tx, ctx.appId!, user.id);
+          const canonical=await tx.memory.findFirst({where:{appId:ctx.appId,userId:user.id,appMemberHolding:true,deletedAt:null},select:{id:true}});
+          if(canonical)throw new GraphQLError('The member already has a canonical holding.',{extensions:{code:'APP_MEMBER_HOLDING_EXISTS'}});
           // #5671: the user row first (the handle rename locks the user, then its memories). Held to commit, so the
           // handle the URN is minted under cannot be renamed, nor the user deleted, underneath the claim.
           const [owner] = await tx.$queryRaw<Array<{ handle: string; principal_id: string | null }>>`
@@ -2282,6 +2321,7 @@ export const memoryMutations = {
             UPDATE memories SET urn = ${newUrn}, created_by = ${user.id},
               anonymous_expires_at = NULL, is_encrypted = true,
               key_verifier = ${makeKeyVerifier(key)}, class = 'private', user_id = ${user.id},
+              app_member_holding = true,
               updated_by = ${ctx.appId}, updated_at = (clock_timestamp() AT TIME ZONE 'UTC')
             WHERE id = ${resolvedMemoryId} AND is_encrypted = false AND key_verifier IS NULL
               AND urn = ${memory.urn} AND user_id IS NULL
@@ -2391,19 +2431,21 @@ export const memoryMutations = {
             extensions: { code: 'FORBIDDEN' },
           });
         }
+        // #6909 (cor:sec:040:02): a `personal` memory's key is served only to its owner acting as themselves, so only they
+        // encrypt it: an App key carrying the owner's session, a run, a Worker session or an impersonation is refused,
+        // as it would be refused the key it set.
+        if (memory.class === 'personal' && !actsAsThemselves(ctx)) {
+          throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+        }
       });
-      // Class gate (D-2026-07-06-B, #516 resolved): 'private' is the ONLY
-      // encryptable class — no exceptions. Tier 2.5's SECRET-mode memories are
-      // now born class='private' (resolvers.mutation.session.ts) and the anon→
-      // registered encrypted promotion lands 'private' (linkMemoryToUser), so
-      // the pre-041 'personal' grandfather is retired and the platform has ONE
-      // answer to "which classes encrypt?".
-      const classAllowed = memory.class === 'private';
-      if (!classAllowed) {
-        throw new GraphQLError(
-          "Only class='private' memories support encryption (D-2026-07-06-B).",
-          { extensions: { code: 'BAD_USER_INPUT', memoryClass: memory.class } },
-        );
+      // Class gate (cor:sec:040:02): only `private` and `personal` encrypt. #6909 part 1: Holger's QON A (2026-12-16,
+      // D-2026-12-16-R8) SUPERSEDES D-2026-07-06-B's "'private' is the ONLY encryptable class": a `personal` memory may be
+      // encrypted again. Do not restore the private-only rule from the old decision. The classes with an audience
+      // (`knowledge`, `group`, `app`, `system`) stay refused. Session start with a key and `linkMemoryToUser` still birth
+      // `private`, and the owning App's completion (`appCompletionOnly`) stays `private`-only: it finishes only what an
+      // App itself birthed encrypted.
+      if (!isEncryptableClass(memory.class)) {
+        throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: memory.class } });
       }
       // #1434: an encryption interrupted after the flip, or completed before
       // historical revisions were included, may leave plaintext rows behind.
@@ -2498,9 +2540,29 @@ export const memoryMutations = {
               });
             }
           });
-          if (current.class !== 'private') {
-            throw new GraphQLError("Only class='private' memories support encryption (D-2026-07-06-B).", {
-              extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class },
+          if (!isEncryptableClass(current.class)) {
+            throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class } });
+          }
+          // #6909: the first gate judged the class read before this lock; a transfer that made the memory `personal` since
+          // is seen here, so only the owner acting as themselves sets a personal memory's key.
+          if (current.class === 'personal' && !actsAsThemselves(ctx)) {
+            throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+          }
+          // #6909 part 1 (QAMG, confirmed 2026-12-28): no share reaches an encrypted memory until the first kind of
+          // encrypted share is built. Judged under this row's FOR UPDATE, which conflicts with the FOR SHARE the share doors
+          // hold while they write, so a share and an encryption never both succeed, in either order. Any share row counts,
+          // an ended one too: its owner can renew it.
+          if (await tx.memoryShare.count({ where: { memoryId: resolvedMemoryId } }) > 0) {
+            throw new GraphQLError('Remove the shares of this memory before encrypting it: an encrypted memory is not shared yet.', {
+              extensions: { code: 'MEMORY_HAS_SHARES' },
+            });
+          }
+          // #6909 (Riana's plan review, P2-4 and condition 3): a Git mirror keeps the plaintext it already pushed, and every
+          // Git path refuses an encrypted memory, so nothing would ever remove it. A `personal` memory is not encrypted
+          // while it has a mirror binding; judged under this lock, which the binding's writer (`updateMemory`) also takes.
+          if (current.class === 'personal' && hasGitMirrorBinding(current)) {
+            throw new GraphQLError('Remove the Git mirror binding of this memory before encrypting it: the mirror keeps what it already pushed.', {
+              extensions: { code: 'MEMORY_HAS_GIT_MIRROR' },
             });
           }
           // #1641 §5.4 (Q5) — reciprocal to createQuestionLog's refusal: a
@@ -2539,8 +2601,12 @@ export const memoryMutations = {
                 current.class === 'private' && current.isEncrypted))) {
             throw new GraphQLError('Only the memory owner may encrypt it.', { extensions: { code: 'FORBIDDEN' } });
           }
+          // #6909: a completion of a memory encrypted while `private` converts nothing once a transfer made it `personal`.
+          if (current.class === 'personal' && !actsAsThemselves(ctx)) {
+            throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+          }
         });
-        if (!current || current.class !== 'private' || !current.isEncrypted || !current.keyVerifier ||
+        if (!current || !isEncryptableClass(current.class) || !current.isEncrypted || !current.keyVerifier ||
             !verifyDataKey(current.keyVerifier, key)) {
           throw new GraphQLError('Memory encryption state changed; retry with its current key.', {
             extensions: { code: 'BAD_UNLOCK_INPUT', memoryId: resolvedMemoryId },
@@ -2824,6 +2890,7 @@ export const memoryMutations = {
       } catch (e: unknown) {
         if (
           e instanceof InvalidMemoryClassForShareError ||
+          e instanceof EncryptedMemoryNotShareableError ||
           e instanceof MemoryNotFoundForShareError ||
           e instanceof MemoryShareGranteeMissingError ||
           e instanceof CrossOrgShareNotAllowedError
@@ -2892,6 +2959,14 @@ export const memoryMutations = {
       }
       if (!isPrincipal) {
         if (resolvedGranteeId !== ctx.userId) throw memoryShareForbidden();
+        // A context the share arm's refusal names holds no share here (cor:acl:010:01, cor:acl:100:03), so it is answered as
+        // someone with no share is, before the share row is read: the answer does not depend on whether the share exists.
+        // The memory's principal does not come through here, so its removal of a share is unchanged. That includes a
+        // principal acting through an impersonation, a refused binding, an App key or a run: it removes a grantee's share
+        // (today's behaviour, pinned in memoryShareLeaveRefusal.test.ts).
+        // A refused context skips the share read, so its call is shorter than one with no share: a timing difference only.
+        // It tells the caller nothing about whether a share exists, because the answer is the same FORBIDDEN either way.
+        if (shareArmRefusedTo(ctx)) throw memoryShareForbidden();
         // On the self path the SHARE ROW is the authorization — the caller has
         // no other claim on this memory. Requiring it is what keeps the
         // outcome uniform: non-participant and nonexistent-memory both answer
@@ -2913,6 +2988,8 @@ export const memoryMutations = {
           const principal = await isMemorySharePrincipal(txCtx, resolvedMemoryId!);
           if (!principal) {
             if (resolvedGranteeId !== txCtx.userId) throw memoryShareForbidden();
+            // The same refusal as before the transaction, asked of the transaction's context (defence in depth).
+            if (shareArmRefusedTo(txCtx)) throw memoryShareForbidden();
             const ownShare = await txCtx.db.memoryShare.findUnique({
               where: { memoryId_granteeId: { memoryId: resolvedMemoryId!, granteeId: resolvedGranteeId } },
               select: { memoryId: true },
@@ -2993,7 +3070,7 @@ export const memoryMutations = {
         return { memoryShare };
       } catch (e: unknown) {
         if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
-        if (e instanceof MemoryShareNotFoundError) {
+        if (e instanceof MemoryShareNotFoundError || e instanceof EncryptedMemoryNotShareableError) {
           throw new GraphQLError(e.message, {
             extensions: { code: e.name },
           });
@@ -3157,13 +3234,19 @@ export const memoryMutations = {
       // their target resolution maps any miss to the same FORBIDDEN and the
       // resolved id must equal the caller — an unknown handle/email is then
       // indistinguishable from a real user they can't act on.
+      // A malformed target reference answers the same on every memory, so it is judged before the memory is looked up. A
+      // blank memoryRef keeps its own shape answer first.
+      if (memoryRef?.trim()) assertMemberTargetRefShape(userRef);
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
       let resolvedUserId: string;
       if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {
         resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       } else {
+        // A blank ref is a shape error and still surfaces as such (cor:api:140:01); every answer that depends on what exists is
+        // the one FORBIDDEN, and the caller is judged on the memory here, before any anchor is taken.
         resolvedUserId = await resolveSelfUserRefForMemberGate(ctx, userRef);
         if (resolvedUserId !== ctx.userId) throw memoryMemberForbidden();
+        if (!(await isLiveMemoryMember(ctx, resolvedMemoryId))) throw memoryMemberForbidden();
       }
       await requireMemoryMemberOwnerOrSelf(ctx, resolvedMemoryId, resolvedUserId);
       try {

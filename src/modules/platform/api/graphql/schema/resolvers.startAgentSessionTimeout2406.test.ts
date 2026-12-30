@@ -13,7 +13,7 @@ const start = async (timeout?: number | null, withApp = true) => {
   const out = await server.executeOperation({
     query: 'mutation($a: ID!, $t: Int) { startAgentSession(agentRef: $a, sessionTimeoutSeconds: $t) { id expiresAt } }',
     variables: { a: agentId, ...(timeout === undefined ? {} : { t: timeout }) },
-  }, { contextValue: { db, roles: [], ...(withApp ? { appId } : {}) } });
+  }, { contextValue: { db, roles: [], ...(withApp ? { appId } : {}), workerCredential: null } });
   if (out.body.kind !== 'single') throw new Error('incremental response');
   return out.body.singleResult;
 };

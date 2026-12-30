@@ -15,7 +15,7 @@ import { normalizeTaskReferences, referenceKind, TaskReferenceError } from '../.
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let org: any, app: any, other: any, owner: any, manager: any, member: any, assignee: any, outsider: any;
-const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string = owner.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const ISSUE = 'https://github.com/amalitlab/hadron-server/issues/2649';
 const PR = 'https://github.com/amalitlab/hadron-server/pull/3104';
@@ -51,6 +51,8 @@ beforeEach(async () => {
     ['owner', 'manager', 'member', 'assignee', 'outsider'].map(h => db.user.create({ data: { handle: `refs2649-${h}` } })));
   app = await db.app.create({ data: { organizationId: org.id, name: 'Refs', urn: `${org.urn}:refs` } });
   other = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'CONTRIBUTOR' } });
   for (const [u, role] of [[owner, 'member'], [manager, 'owner'], [member, 'member'], [assignee, 'member']] as const) {
     await db.appMember.create({ data: { appId: app.id, userId: u.id, role } });
   }

@@ -14,7 +14,7 @@
  * cost is measured at one unit count and again at twice it. Statements are counted on a logged client for the library
  * calls (QueryCount3638) and as Prisma operations in a work scope for the MCP tool (#7097), which runs on the shared client.
  */
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient, type MemoryShareRole } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -33,6 +33,58 @@ const loggedClient = () => new PrismaClient({ datasourceUrl: process.env.DATABAS
 let logged: ReturnType<typeof loggedClient>;
 const counter = new QueryCount3638();
 const sqlSeen: string[] = [];
+/**
+ * #8324: Prisma's connection pool checks a connection that has sat idle with a bare `SELECT 1` before it hands it out (seen
+ * now and then after a 2 s pause, on most calls after 11 s, and on 13 of 300 back-to-back calls under full CPU load). The
+ * gates never send it, so it is not counted: a pass that met one counted a statement the other did not (`{all: 21}` against
+ * `{all: 20}` on the person path).
+ */
+const POOL_CHECK = /^\s*SELECT 1\s*$/i;
+/** #8324: each measured call's statements, by pass and measure, so a mismatch names the statement that differs. */
+const passSql: Record<string, string[]> = {};
+/**
+ * #8324: Prisma's library engine hands each query event to JavaScript through its own queue, apart from the call's result,
+ * so a call's last event can arrive after the call has resolved: counted in no window, or in the next one. A pass whose last
+ * statement (the `loadKnownShares` membership read) arrived late counted `{all: 20}` against the other pass's `{all: 21}`.
+ * So each counted window is closed by a fence: one marked statement on the logged client, waited for until its own event
+ * arrives. The events come through that one queue in the order they were logged, so every earlier statement's event is in
+ * by then. The fence itself is not counted.
+ */
+const FENCE = 'query_log_fence_8324';
+let fenceSeen: (() => void) | undefined;
+/**
+ * #8324: when set, the query events from the first statement it matches on are held and delivered 50 ms later, in order, as
+ * the engine's queue sometimes delivers a call's last event after the call has resolved.
+ */
+let lateFrom: RegExp | undefined;
+const held: string[] = [];
+/** #8479: the statements `deliver` held (not the fence, not the pool check), so a case can show the delay took place. */
+const heldSql: string[] = [];
+function deliver(query: string): void {
+  if (held.length === 0 && !lateFrom?.test(query)) { onQuery(query); return; }
+  held.push(query);
+  if (!POOL_CHECK.test(query) && !query.includes(FENCE)) heldSql.push(query);
+  if (held.length === 1) setTimeout(() => { while (held.length) onQuery(held.shift()!); }, 50);
+}
+
+function onQuery(query: string): void {
+  if (POOL_CHECK.test(query)) return;
+  if (query.includes(FENCE)) { fenceSeen?.(); return; }
+  counter.record(query); sqlSeen.push(query);
+}
+
+/** Wait until every statement sent so far on the logged client has had its query event delivered. */
+async function settle(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const seen = new Promise<void>((resolve, reject) => {
+    fenceSeen = resolve;
+    timer = setTimeout(() => reject(new Error(`#8324: the fence's query event did not arrive within 10 s`)), 10_000);
+  });
+  try {
+    // #8479: awaited together, so `seen` has its handler before the fence query is awaited.
+    await Promise.all([logged.$queryRawUnsafe(`SELECT 1 AS ${FENCE}`), seen]);
+  } finally { clearTimeout(timer); fenceSeen = undefined; }
+}
 
 let orgId: string;
 let grantee: string, adminGrantee: string;
@@ -63,13 +115,32 @@ async function grow(): Promise<void> {
   await db.memoryShare.create({ data: { memoryId: d.id, granteeId: leaver, grantorId: owner, role: 'writer' } });
 }
 
-/** The statements `f` sends through the logged client, warm (a first call fills any cache), and how many touch the shares. */
-async function sent(f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
+/**
+ * The statements `f` sends through the logged client, warm (a first call fills any cache), and how many touch the shares.
+ * #8324: each call is settled, so the window holds the measured call's statements, all of them and no others.
+ */
+async function sent(label: string, f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
   await f();
+  await settle();
   sqlSeen.length = 0;
   counter.begin();
   await f();
-  return { all: counter.end().sqlCount, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+  await settle();
+  const all = counter.end().sqlCount;
+  passSql[label] = [...sqlSeen];
+  return { all, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+}
+
+/** #8324: the statements measured call `a` sent and `b` did not (a bind list of any length reads as one). */
+function sqlMinus(a: string, b: string): string[] {
+  const shape = (q: string) => q.replace(/\$\d+(?:\s*,\s*\$\d+)*/g, '$n');
+  const left = (passSql[b] ?? []).map(shape);
+  return (passSql[a] ?? []).map(shape).filter((q) => { const i = left.indexOf(q); if (i < 0) return true; left.splice(i, 1); return false; });
+}
+
+/** #8324: the statements one pass of a measure sent and the other did not. */
+function sqlDiff(measure: string): { onlySmall: string[]; onlyLarge: string[] } {
+  return { onlySmall: sqlMinus(`small.${measure}`, `large.${measure}`), onlyLarge: sqlMinus(`large.${measure}`, `small.${measure}`) };
 }
 
 /** The Prisma operations one MCP tool call sends, counted in a work scope as the request line counts them. */
@@ -81,14 +152,14 @@ async function toolOps(auth: AuthContext, tool: string, args: Record<string, unk
   return scope.dbOps;
 }
 
-async function costs() {
+async function costs(pass: 'small' | 'large') {
   const person = signIn(grantee), admin = signIn(adminGrantee, ['ADMIN']);
   return {
     listMemories: await toolOps(person, 'amalit_list_memories', {}),
     adminListMemories: await toolOps(admin, 'amalit_list_memories', {}),
-    accessible: await sent(() => getAccessibleMemoryIds(logged as never, person)),
-    adminAccessible: await sent(() => getAccessibleMemoryIds(logged as never, admin)),
-    shared: await sent(() => readableSharedMemoryIds(logged as never, person)),
+    accessible: await sent(`${pass}.accessible`, () => getAccessibleMemoryIds(logged as never, person)),
+    adminAccessible: await sent(`${pass}.adminAccessible`, () => getAccessibleMemoryIds(logged as never, admin)),
+    shared: await sent(`${pass}.shared`, () => readableSharedMemoryIds(logged as never, person)),
   };
 }
 
@@ -114,31 +185,55 @@ function listedLevels(text: string): Map<string, string> {
 beforeAll(async () => {
   await cleanDb(db);
   logged = loggedClient();
-  logged.$on('query', (e) => { counter.record(e.query); sqlSeen.push(e.query); });
+  logged.$on('query', (e) => deliver(e.query));
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org6958.example' } })).id;
   grantee = (await db.user.create({ data: { handle: 'grantee6958' } })).id;
   adminGrantee = (await db.user.create({ data: { handle: 'admin6958', roles: ['ADMIN'] as never } })).id;
   for (const who of [grantee, adminGrantee]) await db.orgMember.create({ data: { organizationId: orgId, userId: who, role: 'READER' } });
 }, 600_000);
 
+afterAll(async () => { await logged?.$disconnect(); });
+
 describe('#6958 the MCP share gates read the shares once and cost the same at any number of shares', () => {
   it('amalit_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
     for (let i = 0; i < UNITS; i++) await grow();
-    const small = await costs();
+    const small = await costs('small');
     for (let i = 0; i < UNITS; i++) await grow();
-    const large = await costs();
+    const large = await costs('large');
     const why = JSON.stringify({ small, large });
     expect(large.listMemories, why).toBe(small.listMemories);
     expect(large.adminListMemories, why).toBe(small.adminListMemories);
-    expect(large.accessible, why).toEqual(small.accessible);
-    expect(large.adminAccessible, why).toEqual(small.adminAccessible);
-    expect(large.shared, why).toEqual(small.shared);
+    const whySql = (measure: string) => JSON.stringify({ small, large, ...sqlDiff(measure) });
+    expect(large.accessible, whySql('accessible')).toEqual(small.accessible);
+    expect(large.adminAccessible, whySql('adminAccessible')).toEqual(small.adminAccessible);
+    expect(large.shared, whySql('shared')).toEqual(small.shared);
     // The caller's share rows are read once per call, and passed on.
     expect(large.accessible.shares, why).toBe(1);
     expect(large.adminAccessible.shares, why).toBe(1);
     expect(large.shared.shares, why).toBe(1);
-    await logged.$disconnect();
   }, 600_000);
+
+  it('#8324: a measured call whose query events arrive after it resolved counts the same statements', async () => {
+    expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);
+    const person = signIn(grantee);
+    try {
+      const onTime = await sent('onTime.accessible', () => getAccessibleMemoryIds(logged as never, person));
+      // Only the measured call (the second) is delivered late, from its share-membership read (`loadKnownShares`, its last
+      // statement) on: the warm call's events arrive as usual, as in the failing CI pass.
+      let calls = 0;
+      heldSql.length = 0;
+      const late = await sent('late.accessible', () => {
+        lateFrom = ++calls === 2 ? /FROM "public"\."org_members".* "public"\."org_members"\."organization_id" IN/ : undefined;
+        return getAccessibleMemoryIds(logged as never, person);
+      });
+      expect(calls).toBe(2);
+      // #8479: the delay took place (a `lateFrom` that matches nothing holds nothing, and the case would prove nothing), and
+      // what was held is the end of the measured call, counted inside its window.
+      expect(heldSql.length, 'deliver() held no statement: lateFrom matched nothing').toBeGreaterThan(0);
+      expect(passSql['late.accessible'].slice(-heldSql.length), 'the held statements are the measured call\'s last, counted').toEqual(heldSql);
+      expect(late, JSON.stringify({ onTime, late, onlyOnTime: sqlMinus('onTime.accessible', 'late.accessible'), onlyLate: sqlMinus('late.accessible', 'onTime.accessible') })).toEqual(onTime);
+    } finally { lateFrom = undefined; }
+  }, 120_000);
 
   it('a platform admin\'s amalit_run_task discovery gates the accessible set once', async () => {
     expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);

@@ -62,7 +62,7 @@ async function build(): Promise<Fx> {
   return { memoryUrn, srcId: src.id, strangerId: stranger.id };
 }
 
-const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: generateId() });
+const adminCtx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: generateId() });
 
 describe('#386 nodeExport resolver', () => {
   let fx: Fx;
@@ -179,7 +179,7 @@ describe('#386 nodeExport resolver', () => {
   });
 
   it('denies a caller who cannot read the node\'s memory (NOT_FOUND)', async () => {
-    const strangerCtx: Context = { db, roles: ['READER'], userId: fx.strangerId };
+    const strangerCtx: Context = { workerCredential: null, db, roles: ['READER'], userId: fx.strangerId };
     await expect(nodeExport(null, { ref: fx.srcId, format: 'MD', full: true }, strangerCtx)).rejects.toMatchObject({ code: 'NODE_NOT_FOUND' }); // #4139: was NOT_FOUND
   });
 });

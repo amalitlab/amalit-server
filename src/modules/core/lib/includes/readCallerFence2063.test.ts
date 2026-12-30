@@ -16,7 +16,7 @@ import { poolWaitTolerance, readHostLoad } from '../../../../shared/test/hostLoa
 
 let userId: string;
 let memoryId: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 beforeEach(async () => {
   await cleanDb(db);
   const user = await db.user.create({ data: { handle: 'read-fence-admin', roles: ['ADMIN'] } });
@@ -66,7 +66,7 @@ describe('outer-fenced reconciliation read callers', () => {
       if (surface === 'node') return resolvers.Query.node(null, { ref: n.id, raw: true }, ctx());
       if (surface === 'revision') return resolvers.Node.revision(n as never, {}, ctx());
       if (surface === 'batch') return resolvers.Query.nodeBatch(null, { refs: [n.id] }, ctx());
-      const mcp = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+      const mcp = createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
       return surface === 'mcp'
         ? mcp.callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:steady' })
         : mcp.callToolText('amalit_get_nodes', { refs: ['hrn:node:read-fence.example:mem:steady'] });
@@ -94,7 +94,7 @@ describe('outer-fenced reconciliation read callers', () => {
         if (surface === 'node') return resolvers.Query.node(null, { ref: n.id, raw: true }, ctx());
         if (surface === 'revision') return resolvers.Node.revision(parent as never, {}, ctx());
         if (surface === 'batch') return resolvers.Query.nodeBatch(null, { refs: [n.id] }, ctx());
-        const mcp = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+        const mcp = createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
         return surface === 'mcp'
           ? mcp.callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' })
           : mcp.callToolText('amalit_get_nodes', { refs: ['hrn:node:read-fence.example:mem:drift'] });
@@ -160,7 +160,7 @@ describe('outer-fenced reconciliation read callers', () => {
     const result = await underHeldFence(
       async () => surface === 'node'
         ? resolvers.Query.node(null, { ref: n.id, raw: true }, ctx())
-        : createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' }),
+        : createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' }),
       async () => {
         await db.user.update({ where: { id: userId }, data: { roles: [] } });
         await db.orgMember.deleteMany({ where: { userId } });
@@ -195,7 +195,7 @@ describe('outer-fenced reconciliation read callers', () => {
         try {
           return surface === 'node'
             ? await resolvers.Query.node(null, { ref: n.id, raw: true }, ctx())
-            : await createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' });
+            : await createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_get_node', { urn: 'hrn:node:read-fence.example:mem:drift' });
         } catch (error) { return error; }
       },
       async () => {
@@ -232,7 +232,7 @@ describe('outer-fenced reconciliation read callers', () => {
   it('MCP impersonation never imports target platform roles after waiting', async () => {
     const n = await drifted();
     const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    const auth = { userId, roles: [], clientId: `user:${userId}`, impersonation: {
+    const auth = { workerCredential: null, userId, roles: [], clientId: `user:${userId}`, impersonation: {
       sessionId: generateId(), actorUserId: generateId(), orgId: memory.organizationId!, expiresAt: new Date(Date.now() + 60_000),
     } };
     const result = await underHeldFence(
@@ -259,14 +259,14 @@ describe('outer-fenced reconciliation read callers', () => {
     }
     const n = await db.node.create({ data: { memoryId: base.id, loc: 'inherited', name: 'Inherited', content: 'before' } });
     // Base remains readable after the child's org membership disappears.
-    expect(await resolvers.Query.node(null, { ref: n.id, raw: true }, { db, userId, roles: [] })).not.toBeNull();
+    expect(await resolvers.Query.node(null, { ref: n.id, raw: true }, { workerCredential: null, db, userId, roles: [] })).not.toBeNull();
     await db.node.update({ where: { id: n.id }, data: { content: 'raw inherited' } });
     const args = selection === 'explicit' ? { refs: ['hrn:node:read-fence.example:mem:inherited'] } : { memory: memoryId, locPrefix: 'inherited' };
     const result = await underHeldFence(
       async () => {
-        if (selection === 'node') return resolvers.Query.node(null, { ref: 'hrn:node:read-fence.example:mem:inherited', raw: true }, { db, userId, roles: [] });
-        if (selection.startsWith('mcp-')) return createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_get_nodes', selection === 'mcp-explicit' ? { refs: ['hrn:node:read-fence.example:mem:inherited'] } : { memoryUrn: 'hrn:mem:read-fence.example:mem', locPrefix: 'inherited' });
-        return resolvers.Query.nodeBatch(null, args, { db, userId, roles: [] });
+        if (selection === 'node') return resolvers.Query.node(null, { ref: 'hrn:node:read-fence.example:mem:inherited', raw: true }, { workerCredential: null, db, userId, roles: [] });
+        if (selection.startsWith('mcp-')) return createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_get_nodes', selection === 'mcp-explicit' ? { refs: ['hrn:node:read-fence.example:mem:inherited'] } : { memoryUrn: 'hrn:mem:read-fence.example:mem', locPrefix: 'inherited' });
+        return resolvers.Query.nodeBatch(null, args, { workerCredential: null, db, userId, roles: [] });
       },
       async () => {
         await db.orgMember.deleteMany({ where: { userId, organizationId: childMemory.organizationId! } });
@@ -277,7 +277,7 @@ describe('outer-fenced reconciliation read callers', () => {
     else if (typeof result === 'string') expect(result).not.toContain('raw inherited');
     else expect((result as { nodes: unknown[] }).nodes).toEqual([]);
     expect(await db.nodeRevision.count({ where: { nodeId: n.id } })).toBe(0);
-    expect(await resolvers.Query.node(null, { ref: n.id, raw: true }, { db, userId, roles: [] })).not.toBeNull();
+    expect(await resolvers.Query.node(null, { ref: n.id, raw: true }, { workerCredential: null, db, userId, roles: [] })).not.toBeNull();
   });
 
   it('unchanged other-tenant read finishes while a drift reader holds the fence waiting for a row', async () => {
@@ -301,7 +301,7 @@ describe('outer-fenced reconciliation read callers', () => {
     try {
       await waitForLockWaitersOfType(db, 'transactionid', 1, 750);
       const start = performance.now();
-      const bRead = resolvers.Query.node(null, { ref: b.id, raw: true }, { db, userId: otherUser.id, roles: [] });
+      const bRead = resolvers.Query.node(null, { ref: b.id, raw: true }, { workerCredential: null, db, userId: otherUser.id, roles: [] });
       bSettled = bRead.then((value) => ({ value }), (error: unknown) => ({ error }));
       const result = await Promise.race([bSettled, new Promise<'blocked'>((r) => { timer = setTimeout(() => r('blocked'), 750); })]);
       process.stdout.write(`S3b row-contention other-tenant ms ${performance.now() - start}\n`);
@@ -319,12 +319,12 @@ describe('outer-fenced reconciliation read callers', () => {
     const other = await db.memory.create({ data: { class: 'personal', ownerUserId: userB.id, userId: userB.id, urn: 'throughput.example:private', name: 'Other' } });
     const b = await db.node.create({ data: { memoryId: other.id, loc: 'steady', name: 'Other', content: 'other' } });
     const singleStart = performance.now();
-    await resolvers.Query.node(null, { ref: b.id, raw: true }, { db, userId: userB.id, roles: [] });
+    await resolvers.Query.node(null, { ref: b.id, raw: true }, { workerCredential: null, db, userId: userB.id, roles: [] });
     const baselineMs = performance.now() - singleStart;
     const start = performance.now();
     const load = Array.from({ length: 200 }, () => resolvers.Query.node(null, { ref: a.id, raw: true }, ctx()));
     const bStart = performance.now();
-    const otherRead = resolvers.Query.node(null, { ref: b.id, raw: true }, { db, userId: userB.id, roles: [] });
+    const otherRead = resolvers.Query.node(null, { ref: b.id, raw: true }, { workerCredential: null, db, userId: userB.id, roles: [] });
     let otherTenantMs = 0;
     const measuredOther = otherRead.then(() => { otherTenantMs = performance.now() - bStart; });
     const results = await Promise.allSettled(load);

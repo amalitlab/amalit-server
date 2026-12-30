@@ -35,7 +35,7 @@ const DAY = '2026-10-09';
 const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm.length === 5 ? `${hhmm}:00` : hhmm}Z`);
 
 function ctx(userId?: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 let app: { id: string };

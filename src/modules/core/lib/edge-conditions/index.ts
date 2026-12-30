@@ -10,7 +10,8 @@ export {
   type EvaluateRequest,
   type EvaluateResult,
 } from './evaluator.js';
-export type { ValidateResult } from './validator.js';
+export type { ValidateResult, LogicExpressionRules } from './validator.js';
+export { validateLogicExpression } from './validator.js';
 export type { MemoryLayerHandle, ScopeReadCtx } from './scope-resolver.js';
 export type {
   EvaluationError,

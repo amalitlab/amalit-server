@@ -23,7 +23,7 @@ let n: number;
 let org: { id: string; urn: string };
 const user: Record<string, string> = {};
 const mem: Record<string, string> = {};
-const ctxFor = (who: string): Context => ({ db, userId: user[who], roles: ['READER'] });
+const ctxFor = (who: string): Context => ({ workerCredential: null, db, userId: user[who], roles: ['READER'] });
 const oracle = async (who: string, id: string) => ((await r.Query.memory(null, { ref: id }, ctxFor(who))) as { id: string } | null)?.id ?? null;
 
 beforeEach(async () => {

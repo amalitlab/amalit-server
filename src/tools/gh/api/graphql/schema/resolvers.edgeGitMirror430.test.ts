@@ -87,7 +87,7 @@ describe('#430 edge writes mirror their source node', () => {
       sourceUrn: sourceId,
       targetUrn: targetId,
       name: 'cites',
-      auth: { userId: context.userId, roles: ['ADMIN'], clientId: context.clientId },
+      auth: { workerCredential: null, userId: context.userId, roles: ['ADMIN'], clientId: context.clientId },
     });
     expect(result).not.toHaveProperty('error');
     await vi.waitFor(() => expect(mirror).toHaveBeenCalledTimes(1));
@@ -99,7 +99,7 @@ describe('#430 edge writes mirror their source node', () => {
 
   it('never exports an encrypted source, even with a warm session key (R206)', async () => {
     const key = generateDataKey();
-    sessionKeyCache.set('edge-mirror-encrypted', memoryId, key);
+    sessionKeyCache.set('edge-mirror-encrypted', memoryId, key, { memoryClass: 'private' });
     await db.memory.update({
       where: { id: memoryId },
       data: { class: 'private', userId: context.userId, isEncrypted: true },

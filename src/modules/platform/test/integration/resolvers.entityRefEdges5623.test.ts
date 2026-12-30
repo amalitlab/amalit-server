@@ -25,7 +25,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const out = async (p: Promise<unknown>): Promise<string> => {
   try { return 'OK ' + JSON.stringify(await p); } catch (e) {
     if (e instanceof GraphQLError) return String(e.extensions.code);

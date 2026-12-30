@@ -38,8 +38,8 @@ let home: { id: string; urn: string };
 let shared: { id: string; urn: string };
 let sealed: { id: string; urn: string };
 let ids: Record<string, string>;
-const ctx = (): Context => ({ db, userId: reader.id, roles: [], clientId: `user:${reader.id}` });
-const mcp = () => createTestableMcpServer({ userId: reader.id, roles: [], clientId: `user:${reader.id}` });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [], clientId: `user:${reader.id}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: reader.id, roles: [], clientId: `user:${reader.id}` });
 const urnOf = (m: { urn: string }, loc: string) => `hrn:node:${m.urn}:${loc}`;
 const mk = async (memoryId: string, loc: string, content: string) => {
   const n = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content } });

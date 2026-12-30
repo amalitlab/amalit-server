@@ -56,12 +56,12 @@ beforeEach(async () => {
 
 describe('#7011 readableNestedAgent: the App-key arm is for a pure App key only', () => {
   it('control: a pure App key reads the installed private Agent', async () => {
-    const ctx: Context = { db, appId, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, appId, roles: ['READER'] };
     expect(await readableNestedAgent(ctx, installed)).toMatchObject({ id: installed.id });
   });
 
   it('an App session with a signed-in user who has no access of their own gets null', async () => {
-    const ctx: Context = { db, appId, userId: stranger, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, appId, userId: stranger, roles: ['READER'] };
     expect(await readableNestedAgent(ctx, installed)).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe('#7011 readableNestedAgent: the App-key arm is for a pure App key only'
   // without the `!ctx.userId` condition. It shows the fall-through reaches the person's access; the stranger test above is
   // the one that catches the mutation.
   it('control: an org member with an App and a user falls through to their own access and gets the Agent', async () => {
-    const ctx: Context = { db, appId, userId: member, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, appId, userId: member, roles: ['READER'] };
     expect(await readableNestedAgent(ctx, installed)).toMatchObject({ id: installed.id });
   });
 
@@ -77,10 +77,10 @@ describe('#7011 readableNestedAgent: the App-key arm is for a pure App key only'
     // `noUser` is the one that isolates impersonation: an App and no user, so only the impersonation condition keeps the
     // install arm from reading the Agent. `withUser` is also stopped by the user condition. (An impersonated session with
     // no App has no install to lean on, so it would pin nothing about the impersonation condition: not tested here.)
-    const withUser: Context = { db, appId, userId: owner, impersonation: impersonating(orgId), roles: ['READER'] };
+    const withUser: Context = { workerCredential: null, db, appId, userId: owner, impersonation: impersonating(orgId), roles: ['READER'] };
     // An App with an impersonation and no user is not a shape a real session takes (an impersonated session carries the
     // impersonated person); it is built here only to reach the install arm with the user condition out of the way.
-    const noUser: Context = { db, appId, impersonation: impersonating(orgId), roles: ['READER'] };
+    const noUser: Context = { workerCredential: null, db, appId, impersonation: impersonating(orgId), roles: ['READER'] };
     expect(await readableNestedAgent(withUser, installed)).toBeNull();
     expect(await readableNestedAgent(noUser, installed)).toBeNull();
   });
@@ -98,8 +98,8 @@ describe('#7011 directReadableAgentFilter: the own-Agent arm is not for an imper
     });
     const list = async (c: Context) => (await A.extendedBy({ id: base.id }, { first: 20 }, c) as { items: Array<{ id: string }> }).items.map((i) => i.id);
 
-    expect(await list({ db, userId: owner, roles: ['READER'] })).toEqual(expect.arrayContaining([mine.id, pub.id]));
-    const impersonated: Context = { db, userId: owner, impersonation: impersonating(orgId), roles: ['READER'] };
+    expect(await list({ workerCredential: null, db, userId: owner, roles: ['READER'] })).toEqual(expect.arrayContaining([mine.id, pub.id]));
+    const impersonated: Context = { workerCredential: null, db, userId: owner, impersonation: impersonating(orgId), roles: ['READER'] };
     const seen = await list(impersonated);
     expect(seen).toContain(pub.id);
     expect(seen).not.toContain(mine.id);

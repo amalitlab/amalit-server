@@ -10,7 +10,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const REFUSAL = { code: 'BAD_USER_INPUT', message: 'Renaming via urn is not supported for user-owned Apps.' };
 
 async function refusal(p: Promise<unknown>): Promise<{ code: unknown; message: string }> {

@@ -8,7 +8,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let admin: string, candidate: string, orgId: string, memoryId: string;
-const ctx = (): Context => ({ db, userId: admin, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin, roles: ['ADMIN'] });
 const createLog = (decider = admin) => M.createQuestionLog(null,
   { memoryRef: memoryId, loc: 'questions', defaultDeciders: [decider] }, ctx());
 const input = { title: 'Proceed?', yesno: true, recommendation: { key: 'yes', reason: 'ready' } };
@@ -35,7 +35,7 @@ describe('#3161 decider write eligibility at all three doors', () => {
         if (state === 'reader') await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: candidate } }, data: { role: 'READER' } });
         if (state === 'outsider') await db.orgMember.delete({ where: { organizationId_userId: { organizationId: orgId, userId: candidate } } });
         if (state === 'deleted') await db.user.update({ where: { id: candidate }, data: { deletedAt: new Date() } });
-        if (state !== 'deleted') expect(await canWriteToMemory(db, { userId: candidate, roles: [] }, memoryId)).toBe(state === 'writer');
+        if (state !== 'deleted') expect(await canWriteToMemory(db, { workerCredential: null, userId: candidate, roles: [] }, memoryId)).toBe(state === 'writer');
         const before = await db.node.findMany({ where: { memoryId }, select: { id: true, data: true, revSeq: true, content: true }, orderBy: { id: 'asc' } });
         const act = () => door === 'create' ? createLog(candidate)
           : door === 'replace' ? M.setQuestionLogDeciders(null, { logRef: log.row.id, defaultDeciders: [candidate], expectedRevision: log.row.revSeq, reason: 'change deciders' }, ctx())

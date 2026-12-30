@@ -152,7 +152,8 @@ describe('never clears, never replaces transport provenance', () => {
     const s = await start(holder, ada, { host: 'orca', transcriptPath: '/t/a.jsonl' });
     await claim(holder, s.id);
     const before = await row(s.id);
-    await resume(ctx(holder), { tool: 'mcp', host: 'elsewhere', transcriptPath: '/t/b.jsonl', description: 'other', llmModel: 'claude-opus-5-5' });
+    // #8433: another host on a live session is refused without force; the pin is that even a forced resume never replaces host.
+    await resume(ctx(holder), { tool: 'mcp', host: 'elsewhere', force: true, transcriptPath: '/t/b.jsonl', description: 'other', llmModel: 'claude-opus-5-5' });
     const after = await row(s.id);
     expect(after).toMatchObject({ tool: 'claude-code', host: before.host, transcriptPath: before.transcriptPath, plan: before.plan });
     expect(after.family).toBe('claude');

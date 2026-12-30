@@ -1,6 +1,6 @@
 /**
- * hadron-server#3951 — retrieval inside the server-owned chat turn (hrn:node:hadronmemory.com:specs:cor:cht:020:01,
- * "Retrieval from memories"; the item's retrieval mark, hrn:node:hadronmemory.com:specs:cor:dmo:050:09).
+ * hadron-server#3951 — retrieval inside the server-owned chat turn (ama:node:hadronmemory.com:specs:cor:cht:020:01,
+ * "Retrieval from memories"; the item's retrieval mark, ama:node:hadronmemory.com:specs:cor:dmo:050:09).
  *
  * Every model call goes to a fake provider (the #1418 `chatTurnDeps` seam): no real provider, no production data.
  */
@@ -53,7 +53,7 @@ let stranger: { id: string };
 let agent: { id: string; systemMemoryId: string };
 let app: { id: string };
 
-const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ db, roles: roles as never, userId });
+const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ workerCredential: null, db, roles: roles as never, userId });
 
 async function seedScript(systemMemoryId: string) {
   const nodes: Array<{ loc: string; data?: unknown; content?: string }> = [
@@ -335,7 +335,7 @@ describe('#3951 hits: framed, whole nodes, cut never refused, never stored', () 
     const ctx = context();
     expect(ctx).toContain('<<<UNTRUSTED_EXTERNAL_CONTENT>>>');
     expect(ctx.split('<<<END_UNTRUSTED_EXTERNAL_CONTENT>>>')).toHaveLength(2);
-    expect(ctx).toMatch(/URN: hrn:node:[^\n]+:evil/);
+    expect(ctx).toMatch(/URN: ama:node:[^\n]+:evil/);
     expect(ctx).toContain('Title: evil');
     expect(turnCalls.at(-1)!.system).not.toContain('axolotl');
   });
@@ -889,7 +889,7 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
     return { kb, key, stored };
   }
-  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key);
+  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key, { memoryClass: 'private' });
   afterEach(() => { sessionKeyCache.evict('s-7385'); });
 
   it('N1: a key cached after the search, before the refusal check, does not let a still-encrypted hit through', async () => {

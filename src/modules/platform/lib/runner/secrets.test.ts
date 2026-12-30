@@ -82,7 +82,7 @@ beforeEach(async () => {
     db,
     run,
     log: vi.fn(),
-    principal: { db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}` },
+    principal: { workerCredential: null, db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}` },
   };
 });
 

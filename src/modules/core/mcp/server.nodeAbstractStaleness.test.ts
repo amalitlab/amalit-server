@@ -49,7 +49,7 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 
 beforeEach(async () => {
@@ -65,7 +65,7 @@ beforeEach(async () => {
     data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
   });
 
-  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
   const memory = await resolvers.Mutation.createMemory(
     {},
     { orgRef: org.id, name: 'stalemem' },
@@ -386,7 +386,7 @@ describe('amalit_update_node — abstractStillAccurate (#1126)', () => {
     expect(rev).not.toBeNull();
 
     // The operation the spec's edge case is about.
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     await resolvers.Mutation.restoreNodeRevision({}, { nodeRevRef: rev!.id }, ctx);
 
     // Restored verbatim (plan D4) — the null comes back...

@@ -23,7 +23,7 @@ let stranger: string; // neither
 let agentId: string;
 const mem: Record<string, string> = {};
 
-const asUser = (userId: string): Context => ({ db, userId, roles: [] } as Context);
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] } as Context);
 const keyCtx = (): Context => ({ db, appId: app.id, roles: [], clientId: `app:${app.id}` } as unknown as AuthContext as Context);
 const page = async (c: Context, extra: Record<string, unknown> = {}) =>
   Q.appMemoryScope({}, { appRef: app.id, limit: 200, ...extra }, c) as Promise<{ items: Row[]; total: number }>;

@@ -14,9 +14,9 @@ let owner: { id: string }, member: { id: string }, other: { id: string };
 let orgId: string;
 let app: { id: string }, agent: { id: string }, otherApp: { id: string }, orgApp: { id: string };
 let own: { id: string; urn: string }, privateMem: { id: string; urn: string }, memberMem: { id: string; urn: string }, memberPrivate: { id: string; urn: string }, unshared: { id: string; urn: string }, shared: { id: string; urn: string };
-const userCtx = (userId: string): Context => ({ db, userId, roles: [] });
-const keyCtx = (appId: string): Context => ({ db, appId, appKeyId: generateId(), roles: ['READER'] });
-const client = (appId: string) => createTestableMcpServer({ appId, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appId}` });
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
+const keyCtx = (appId: string): Context => ({ workerCredential: null, db, appId, appKeyId: generateId(), roles: ['READER'] });
+const client = (appId: string) => createTestableMcpServer({ workerCredential: null, appId, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appId}` });
 const make = (userId: string, memoryClass: 'personal' | 'private') => M.createMemoryInApp(null, { appRef: app.id, agentRef: agent.id, memoryClass }, userCtx(userId));
 beforeEach(async () => {
   await cleanDb(db);
@@ -293,7 +293,7 @@ describe('#6055 personal App key reads', () => {
   it.each(['refused', 'bound'] as const)('MCP request-local %s session never inherits owner reach', async (kind) => {
     const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, userId: member.id, memoryId: memberMem.id } });
     const requestSession = kind === 'refused' ? { refused: true } : { refused: false, sessionId: session.id };
-    const mcp = createTestableMcpServer({ appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}`, requestSession });
+    const mcp = createTestableMcpServer({ workerCredential: null, appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}`, requestSession });
     expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(own.urn);
     expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
   });

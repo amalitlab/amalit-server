@@ -26,7 +26,7 @@ let memoryId: string;
 let otherUrn: string;
 
 const call = async (userId: string, tool: string, args: Record<string, unknown>) => {
-  const server = createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+  const server = createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
   const r = await server.callTool(tool, args) as Result;
   return { isError: r.isError === true, text: r.content.map((c) => c.text).join('\n') };
 };

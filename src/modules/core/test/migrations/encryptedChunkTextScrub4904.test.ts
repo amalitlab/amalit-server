@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { psqlEnvFromUrl } from '../../../../shared/test/dbWorkers.js';
 import { restoreEncryptedChunkTriggers } from './restoreEncryptedChunkTriggers.js';
 
 const run = promisify(execFile);
@@ -19,7 +20,7 @@ async function runFile(): Promise<void> {
   const url = new URL(process.env.DATABASE_URL!);
   expect(['localhost', '127.0.0.1', '[::1]']).toContain(url.hostname);
   await run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', FILE], {
-    env: { ...process.env, PGHOST: url.hostname, PGPORT: url.port || '5432', PGDATABASE: url.pathname.slice(1), PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password) },
+    env: { ...process.env, ...psqlEnvFromUrl(url.toString()) },
     timeout: 30_000,
   });
 }

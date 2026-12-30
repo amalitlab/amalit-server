@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 let ownerId: string, appId: string, secretId: string, workerId: string;
 let SESSION = '';
-const ctx = (): Context => ({ db, userId: ownerId, sessionId: SESSION, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: ownerId, sessionId: SESSION, roles: [] });
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const reveal = (clientId: string) => runAsActor({ workerId, agentId: null }, () => resolvers.Mutation.revealSecret({}, { clientId }, ctx()));
 const failure = (p: Promise<unknown>) => p.then(() => 'OK', e => e.extensions?.code ?? e.code ?? String(e));

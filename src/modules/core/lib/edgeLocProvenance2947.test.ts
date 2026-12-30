@@ -20,7 +20,7 @@ vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({ mirr
 let mover: { id: string };
 let mem: { id: string; urn: string };
 let other: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId: mover.id, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: mover.id, roles: ['ADMIN'] });
 const node = (memoryId: string, loc: string) => db.node.create({
   data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}` },
 });
@@ -47,7 +47,7 @@ describe('#2947 provenance is recorded by every writer', () => {
 
   it('MCP amalit_create_edge: the same rule', async () => {
     const a = await node(mem.id, 'a'); const c = await node(mem.id, 'c'); const d = await node(mem.id, 'd');
-    const mcp = createTestableMcpServer({ userId: mover.id, roles: ['ADMIN'], clientId: `user:${mover.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: mover.id, roles: ['ADMIN'], clientId: `user:${mover.id}` });
     await mcp.callToolText('amalit_create_edge', { sourceUrn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'c'), name: 'uses' });
     await mcp.callToolText('amalit_create_edge', { sourceUrn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'd'), name: 'uses', loc: 'a:uses:d' });
     expect(await flag((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: c.id } })).id)).toBe(false);
@@ -119,7 +119,7 @@ describe('#2947 the move names the edge URNs it changed (GraphQL and MCP share o
   it('MCP amalit_move_node says which edge URNs changed', async () => {
     const a = await node(mem.id, 'a'); const c = await node(mem.id, 'c');
     await resolvers.Mutation.createEdge(null, { sourceRef: a.id, targetRef: c.id, name: 'uses' } as never, ctx());
-    const mcp = createTestableMcpServer({ userId: mover.id, roles: ['ADMIN'], clientId: `user:${mover.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: mover.id, roles: ['ADMIN'], clientId: `user:${mover.id}` });
     const text = await mcp.callToolText('amalit_move_node', { urn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'b') });
     expect(text).toContain('Edge URNs changed (1)');
     expect(text).toContain(`${safeEdgeUrnV2(mem.urn, 'a:uses:c')} -> ${safeEdgeUrnV2(mem.urn, 'b:uses:c')}`);

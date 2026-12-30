@@ -30,7 +30,7 @@ beforeEach(async () => {
   ownerId = owner.id; appId = app.id; memoryId = memory.id; memoryUrn = memory.urn; assetId = asset.id;
 });
 
-const context = (extra: Partial<Context> = {}): Context => ({ db, userId: ownerId, appId, roles: ['READER'], apiKeyId: generateId(), ...extra });
+const context = (extra: Partial<Context> = {}): Context => ({ db, userId: ownerId, appId, roles: ['READER'], apiKeyId: generateId(), workerCredential: null, ...extra });
 describe('#5669 asset gates preserve caller authority', () => {
   it('lets the direct owner list and download after subscription revocation', async () => {
     const ctx = context();
@@ -207,13 +207,13 @@ describe('#5807 beginAssetUploadV2 post-write-refusal read keeps the caller prin
   });
   it('an outsider answers NOT_FOUND', async () => {
     const outsider = await db.user.create({ data: { handle: 'outsider5807' } });
-    await expect(begin({ db, userId: outsider.id, roles: ['READER'], apiKeyId: generateId() })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'memory not found' });
+    await expect(begin({ workerCredential: null, db, userId: outsider.id, roles: ['READER'], apiKeyId: generateId() })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'memory not found' });
   });
   it('control: a caller who can read but not write keeps PERMISSION_DENIED', async () => {
     const reader = await db.user.create({ data: { handle: 'reader5807' } });
     const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     const shared = await db.memory.create({ data: { id: generateId(), organizationId: memory.organizationId, urn: 'asset-owner-5669:shared', name: 'shared', class: 'knowledge', acceptsUploads: true } });
     await db.orgMember.create({ data: { organizationId: memory.organizationId!, userId: reader.id, role: 'READER' } });
-    await expect(begin({ db, userId: reader.id, roles: ['READER'], apiKeyId: generateId() }, shared.id)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await expect(begin({ workerCredential: null, db, userId: reader.id, roles: ['READER'], apiKeyId: generateId() }, shared.id)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
   });
 });

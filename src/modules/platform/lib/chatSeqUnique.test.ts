@@ -46,7 +46,7 @@ const INVARIANTS_SQL = read('../../../../prisma/chat-seq-invariants.sql');
 const INDEX_NAME = 'nodes_chat_message_seq_unique_idx';
 
 function ctx(userId?: string): Context {
-  return { db, userId, appId: undefined, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId: undefined, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {

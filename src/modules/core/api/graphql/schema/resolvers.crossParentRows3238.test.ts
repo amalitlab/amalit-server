@@ -13,6 +13,7 @@
  * Classification, not authorization: these pins show the nested field cannot exceed the direct read
  * for the principals and memory kinds below; they do not prove every principal.
  */
+import { isMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -94,6 +95,11 @@ beforeEach(async () => {
 });
 
 const direct = async (who: Who, id: string) => (await Q.memory({}, { ref: id }, who.ctx)) != null;
+/** The direct read opened the WHOLE record: not null, and not the metadata record a role-only admin gets (#8700). */
+const directWhole = async (who: Who, id: string) => {
+  const m = await Q.memory({}, { ref: id }, who.ctx);
+  return m != null && !isMetadataOnlyRecord(m);
+};
 const ids = (names: string[]) => names.map((n) => mems[n]!.id);
 const explain = (who: Who, loc?: string) => Q.scopeExplain({}, { scopeRef: scopeId, ...(loc ? { loc } : {}) }, who.ctx);
 const who = (name: string) => principals.find((p) => p.name === name)!;
@@ -148,7 +154,8 @@ describe('#3238 scope lens: ScopeExplanation.memories, .winner and ScopeMemoryEn
     const returned = ex.memories.map((m: any) => m.id);
     for (const slug of ['contrib-personal', 'reader-private', 'user-owned']) {
       expect(returned, slug).not.toContain(mems[slug]!.id);
-      expect(await direct(admin, mems[slug]!.id), `${slug} direct`).toBe(false);
+      // #8700 (QAES = a): the admin opens a person's knowledge or group memory only as its metadata record, never whole.
+      expect(await directWhole(admin, mems[slug]!.id), `${slug} direct`).toBe(false);
     }
     // The personal memory sits earlier in the order than the winner's memory, so a gate that let it through would win.
     expect(ex.winner.id).toBe(mems['foreign-org']!.id);

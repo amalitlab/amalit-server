@@ -7,6 +7,7 @@
  * it covers. Red on main: the `owner` argument, the owner columns on `app_runs` and every `isOwnedBy` site do not exist
  * there; a person's App passes main's `null !== null` comparisons and its `where: { organizationId: null }` filters.
  */
+import { inPinScheme } from '../../shared/lib/urnScheme.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../modules/core/integrations/objectstore/index.js', () => ({
@@ -74,7 +75,7 @@ async function person(handle: string, opts: { memberRow?: boolean } = {}): Promi
   const memory = await db.memory.create({ data: { name: `${handle} flow`, urn: `${handle}:flow`, class: 'app', appId: app.id, ownerUserId: user.id } });
   await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
   await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'Say ok.' } });
-  return { user, app, agent, memory, entryUrn: `hrn:node:${handle}:flow:entry` };
+  return { user, app, agent, memory, entryUrn: `ama:node:${handle}:flow:entry` };
 }
 
 const mintFor = (p: Person, extra: Partial<Parameters<typeof mintAppRun>[1]> = {}) => mintAppRun(db, {
@@ -181,17 +182,17 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
       throw new Error('refused');
     }],
     ['amalit_read_node', async (_a, b, run) => { const out = await call(amalitReadNode, run, { urn: b.entryUrn }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['amalit_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `hrn:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `ama:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
     ['amalit_update_node', async (_a, b, run) => { const out = await call(amalitUpdateNode, run, { urn: b.entryUrn, content: 'pwned' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['amalit_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `hrn:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `ama:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
     ['amalit_find_nodes (named memory)', async (_a, b, run) => {
-      const out = await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${b.memory.urn}` });
+      const out = await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `ama:mem:${b.memory.urn}` });
       // The tool answers `hits`; an empty list is the fence's answer for a memory outside the run's owner.
       if (out?.error || out?.isError || !(out.hits?.length > 0)) throw new Error('refused');
       return out;
     }],
     ['writeTo', async (_a, b, run) => {
-      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: (await db.memory.findFirstOrThrow({ where: { ownerUserId: run.ownerUserId! } })).id } }, data: { data: { output: { writeTo: `hrn:node:${b.memory.urn}:out` } } } });
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: (await db.memory.findFirstOrThrow({ where: { ownerUserId: run.ownerUserId! } })).id } }, data: { data: { output: { writeTo: `ama:node:${b.memory.urn}:out` } } } });
       return makeProdRunDeps(db).writeOutput(run, run.entryNodeUrn, 'text');
     }],
     ['amalit_record_content_validation', async (_a, b, run) => {
@@ -213,7 +214,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
         .catch((e: Error) => e);
       if (pin instanceof Error) return `followed, then: ${pin.message}`;
       const bEntry = await db.node.findFirstOrThrow({ where: { memoryId: b.memory.id, loc: 'entry' }, select: { id: true } });
-      if (pin.absentPartials.some((p) => p.urn === b.entryUrn) && !(bEntry.id in pin.nodes)) {
+      if (pin.absentPartials.some((p) => p.urn === inPinScheme(b.entryUrn)) && !(bEntry.id in pin.nodes)) {
         throw new Error('recorded as absent');
       }
       return pin;
@@ -253,7 +254,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
     await expect(loadFlowNode(db, a.entryUrn, { userId: a.user.id }, runContext(db, run))).resolves.toBeTruthy();
     expect(await runReadsNode(db, runContext(db, run), run, a.memory.id, 'entry')).toBe(true);
     expect(await foreignIncludeReader(db, runContext(db, run))(a.memory.id)).toBe(true);
-    expect((await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${a.memory.urn}` })).hits).toHaveLength(1);
+    expect((await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `ama:mem:${a.memory.urn}` })).hits).toHaveLength(1);
     const own = await db.node.findFirstOrThrow({ where: { memoryId: a.memory.id, loc: 'entry' } });
     await expect(call(amalitRecordContentValidation, run, { nodeRef: own.id, nodeRevision: 1, validationTaskRef: own.id, validationTaskRevision: 1, outcome: 'PASS' }))
       .rejects.toThrow(/No validation task is configured/);
@@ -344,11 +345,15 @@ describe('#5077 acceptance 7: quota', () => {
 
 describe('#5077 acceptance 8: organization-only tools', () => {
   const orgOnly = ['amalit_send_sms', 'amalit_send_email', 'web_poll_start', 'web_poll_cancel', 'web_poll_list', 'github_issue_snapshot', 'mcp__srv__tool', 'ha__home__get_state'];
-  for (const tool of orgOnly) {
-    it(`a node naming ${tool} fails NODE_LOAD_FAILED with no model call`, async () => {
+  // #8160 F3: the former names are translated before the refusal, so they are refused the same way, under the current name
+  // (a mutant that refuses before translating lets a former name through the load).
+  // #8289: the refusal names the tool as the node wrote it, then the current name when they differ (the unknown-tool label).
+  const formerOrgOnly: Array<[declared: string, refused: string]> = [['hadron_send_sms', 'hadron_send_sms (amalit_send_sms)'], ['hadron_send_email', 'hadron_send_email (amalit_send_email)']]; // rename:keep
+  for (const [declared, refused] of [...orgOnly.map((t): [string, string] => [t, t]), ...formerOrgOnly]) {
+    it(`a node naming ${declared} fails NODE_LOAD_FAILED with no model call`, async () => {
       const a = await person('pa5077');
       await db.aiServiceConfig.create({ data: { name: 'default', appId: a.app.id, provider: 'test', model: 'test' } });
-      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { tools: [tool] } } });
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { tools: [declared] } } });
       const run = await mintFor(a, { userId: a.user.id });
       const llm = vi.fn();
       const deps: RunExecutionDeps = { ...makeProdRunDeps(db), llm, llmWithTools: vi.fn(), writeOutput: vi.fn(async () => null) } as never;
@@ -356,18 +361,37 @@ describe('#5077 acceptance 8: organization-only tools', () => {
       expect(llm).not.toHaveBeenCalled();
       const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
       expect(after.status).toBe('FAILED');
-      expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining(`Tool(s) not available to an App a person owns: ${tool}.`) });
+      expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining(`Tool(s) not available to an App a person owns: ${refused}.`) });
     });
   }
 
-  it('a script node naming an organization-only tool fails the same way', async () => {
-    const a = await person('pa5077');
-    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: 'amalit_send_sms', args: {} } } } } });
-    const run = await mintFor(a, { userId: a.user.id });
-    await executeAppRun(db, run.id, { ...makeProdRunDeps(db), writeOutput: vi.fn(async () => null) });
-    const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
-    expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining('Tool(s) not available to an App a person owns: amalit_send_sms.') });
-  });
+  // #8289: a node declaring both names of one tool, in either order, is refused once, under the first name it declared.
+  const declaredBoth: Array<[declared: string[], label: string]> = [ // rename:keep
+    [['hadron_send_sms', 'amalit_send_sms'], 'hadron_send_sms (amalit_send_sms)'], // rename:keep
+    [['amalit_send_sms', 'hadron_send_sms'], 'amalit_send_sms'], // rename:keep
+  ];
+  for (const [declared, label] of declaredBoth) {
+    it(`a node declaring ${declared.join(' then ')} is refused once, labelled by the first`, async () => {
+      const a = await person('pa5077');
+      await db.aiServiceConfig.create({ data: { name: 'default', appId: a.app.id, provider: 'test', model: 'test' } });
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { tools: declared } } });
+      const run = await mintFor(a, { userId: a.user.id });
+      await executeAppRun(db, run.id, { ...makeProdRunDeps(db), llm: vi.fn(), llmWithTools: vi.fn(), writeOutput: vi.fn(async () => null) } as never);
+      const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect((after.failure as { message: string }).message).toBe(`Tool(s) not available to an App a person owns: ${label}.`);
+    });
+  }
+
+  for (const [declared, refused] of [['amalit_send_sms', 'amalit_send_sms'] as [string, string], ...formerOrgOnly]) {
+    it(`a script node naming ${declared} fails the same way`, async () => {
+      const a = await person('pa5077');
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: declared, args: {} } } } } });
+      const run = await mintFor(a, { userId: a.user.id });
+      await executeAppRun(db, run.id, { ...makeProdRunDeps(db), writeOutput: vi.fn(async () => null) });
+      const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining(`Tool(s) not available to an App a person owns: ${refused}.`) });
+    });
+  }
 
   const handlers: Array<[RunToolDef, Record<string, unknown>]> = [
     [amalitSendSms, { to: '+15551234567', body: 'hi' }],
@@ -500,7 +524,7 @@ describe('#5077 acceptance 12: an organization\'s App is unchanged', () => {
     const memory = await db.memory.create({ data: { name: 'f', urn: 'org5077.test:flow', class: 'knowledge', organizationId: org.id } });
     await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'ok' } });
     delete process.env[ON];
-    const run = await mintAppRun(db, { owner: { organizationId: org.id }, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:org5077.test:flow:entry', publish: false });
+    const run = await mintAppRun(db, { owner: { organizationId: org.id }, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn: 'ama:node:org5077.test:flow:entry', publish: false });
     expect(run).toMatchObject({ organizationId: org.id, ownerUserId: null });
     expect(billableAccountOfRun(run)).toEqual({ organizationId: org.id });
     expect((await db.quotaCounter.findFirst({ where: { scopeKind: 'org', scopeId: org.id, action: 'run.execute' } }))?.used).toBe(1);

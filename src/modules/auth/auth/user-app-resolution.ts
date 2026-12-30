@@ -155,6 +155,8 @@ export interface ResolvedUserAppWithMeta {
   urn: string;
   name: string;
   organizationId: string | null;
+  /** hadron-internal#202: the App's person owner, so a list can be judged by the App's owner. */
+  ownerUserId: string | null;
   role: string;
 }
 
@@ -174,11 +176,12 @@ export async function resolveUserAppsWithMeta(
       userId,
       app: { is: { deletedAt: null, uninstalledAt: null } },
     },
-    orderBy: { createdAt: 'asc' },
+    // #9340: the App id breaks a tie of the membership date, so a paged walk is stable.
+    orderBy: [{ createdAt: 'asc' }, { appId: 'asc' }],
     select: {
       role: true,
       app: {
-        select: { id: true, urn: true, name: true, organizationId: true },
+        select: { id: true, urn: true, name: true, organizationId: true, ownerUserId: true },
       },
     },
   });
@@ -187,6 +190,7 @@ export async function resolveUserAppsWithMeta(
     urn: m.app.urn,
     name: m.app.name,
     organizationId: m.app.organizationId,
+    ownerUserId: m.app.ownerUserId,
     role: m.role,
   }));
 }
@@ -280,7 +284,7 @@ export async function resolveAppIdentifier(
 
     const active = await db.app.findFirst({
       where: { urn: bare, uninstalledAt: null, deletedAt: null },
-      select: { id: true, urn: true, name: true, organizationId: true },
+      select: { id: true, urn: true, name: true, organizationId: true, ownerUserId: true },
     });
     if (active) {
       const member = await db.appMember.findUnique({
@@ -295,6 +299,7 @@ export async function resolveAppIdentifier(
           urn: active.urn,
           name: active.name,
           organizationId: active.organizationId,
+          ownerUserId: active.ownerUserId,
           role: member.role,
         },
       };

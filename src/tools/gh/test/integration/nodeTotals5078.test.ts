@@ -76,7 +76,7 @@ afterEach(() => { vi.unstubAllEnvs(); reloadOwnerDefaultLimitsForTests({ OWNER_D
 describe('#5078 every kind of write keeps the figure equal to a recount', () => {
   it('a node created through GraphQL and through MCP', async () => {
     await moves(A(), 1n, () => M.createNode({}, { input: { memoryRef: a1.id, loc: 'g', name: 'g', content: 'x' } }, ctx()));
-    const mcp = createTestableMcpServer({ userId: admin, roles: [], clientId: `user:${admin}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin, roles: [], clientId: `user:${admin}` });
     await moves(A(), 1n, () => mcp.callToolText('amalit_create_node', { urn: `hrn:node:${a1.urn}:m`, name: 'm', content: 'x' }));
   });
 

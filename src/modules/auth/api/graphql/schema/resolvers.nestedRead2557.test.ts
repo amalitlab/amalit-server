@@ -18,7 +18,7 @@ let publicSubscription: string;
 let app: string;
 
 function ctx(principal: Principal): Context {
-  return { db, userId: users[principal], roles: principal === 'platformAdmin' ? ['ADMIN'] : ['READER'] };
+  return { workerCredential: null, db, userId: users[principal], roles: principal === 'platformAdmin' ? ['ADMIN'] : ['READER'] };
 }
 
 async function query(principal: Principal, source: string, variables: Record<string, unknown> = {}) {

@@ -307,7 +307,7 @@ export async function recordLlmUsage(
     // counts for a live owned session, and a pure App key's own lapsed
     // worker session resumes through the locked verdict (DY-1).
     const countsAsActivity = await attributedRequestActivity(
-      db, { userId: params.userId ?? null, appId: params.appId ?? null }, params.sessionId, { at },
+      db, { workerCredential: null, userId: params.userId ?? null, appId: params.appId ?? null }, params.sessionId, { at },
     );
     const data = {
         id: generateId(),

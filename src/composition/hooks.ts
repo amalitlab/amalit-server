@@ -19,10 +19,11 @@
  * |---|---|
  * | `refuseReservedHandle` | `platform` (the team tag prefix) |
  * | `organizationsOnceNamed` | `core` (the alias map) |
+ * | Asking the registry: `registryMode`, `reserveRoot`, `confirmRootInTx`, `reportRoot`, `releaseRoot`, `rootHolderServer`, `registryFeedSilent`, `accountLinkedServers`, and `erasePersonRegistryRows` (required) | `fed` (from its own `fill.ts`) |
  * | Deleting an owner, all required, in the order of a person's erasure: | |
  * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
- * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
+ * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `removeOrganizationAgentMemoryLinks` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
  * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
  * | Is a worker session's credential live, required: `checkWorkerSessionCredential` | `platform` (the switch, the first switch-on, the session and its hold) |
@@ -31,6 +32,8 @@
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
+ * | `afterMemorySoftDeleted` (required, #8736) | `platform` (the Agents' links to a soft-deleted memory are removed in the delete's transaction) |
+ * | `channelsOfMemory` (required, #8892) | `platform` (a memory's Channels: soft-deleted with it, moved by a merge, kept by a transfer, copied by a clone) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
  * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse, leave out of a copy, or leave out of a merge's fold; each family makes only some of these claims) |
  * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
@@ -51,6 +54,7 @@
  * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
  * | `agentListsTask` (an answer, required) | `platform` (whether an Agent's task list holds the task a worker's write names) |
  * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
+ * | `actorGates` (a record, optional) | `platform` (whether a caller may read the worker or the session a projection names: the worker's profile read and the session read; without it a worker and a session are left out of every projection that names one) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
  * | `clientErrorMappings`, `toolRefusal` (answers, required) | the composition (`api/graphql/clientErrorMappings.ts`: the ordered classes of error that are a caller's refusal, whose classes every module raises; `mcp/toolRefusals.ts`: the MCP refusals `platform` and `fed` build) |
  *
@@ -160,6 +164,7 @@ import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.
 import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
 import { agentListsTask } from '../modules/platform/lib/agentListsTask.js';
 import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
+import { platformActorGates } from '../modules/platform/lib/actorGates.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart, recordedKeyCall, runAsSelfRecordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
@@ -172,6 +177,8 @@ import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRu
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
 import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
 import { moduleToolRefusal } from './mcp/toolRefusals.js';
+import { removeAgentLinksOfMemory, removeAgentLinksOfOrganization } from '../modules/platform/lib/agentMemoryLinkCascade.js';
+import { platformChannelsOfMemory } from '../modules/platform/lib/channelsOfMemory.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
@@ -180,6 +187,7 @@ import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departur
 import { acceptWorkerSessionCredential, workerSessionCredentialLiveInTx, personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { fillCore, fillCoreAuthNeeds, fillCoreDbClientNeeds } from '../modules/core/fill.js';
+import { fillFedSlots } from '../modules/fed/fill.js';
 import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
@@ -222,6 +230,7 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('detachOwnerFromLedger', 'billing', detachOwnerFromLedger);
   authNeeds.provide('endPersonGrants', 'platform', endPersonGrants);
   authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
+  authNeeds.provide('removeOrganizationAgentMemoryLinks', 'platform', async (tx, organizationId) => { await removeAgentLinksOfOrganization(tx, organizationId); });
   // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
   authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
   // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
@@ -229,6 +238,8 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('checkWorkerSessionCredential', 'platform', acceptWorkerSessionCredential);
   // #7701 item 2: the same credential judged again inside an authorized transaction (`liveTxContext`).
   authNeeds.provide('workerSessionCredentialLiveInTx', 'platform', workerSessionCredentialLiveInTx);
+  // `fed`'s registry slots, from its own `fill.ts` (amalit-server#8921).
+  fillFedSlots();
 }
 
 /**
@@ -256,6 +267,9 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('memoryNodeEncrypted', 'platform', chatOfNodeEncrypted);
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await removeAgentLinksOfMemory(tx, memoryId); });
+  // #8892: a memory's Channels go with the memory's delete, merge, transfer and clone (required).
+  coreNeeds.provide('channelsOfMemory', 'platform', () => platformChannelsOfMemory);
   coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
   // Who acts on an `app` row's App for the asset link switch, its locks, and the record of an instructed act (required).
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
@@ -276,6 +290,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('agentListsTask', 'platform', agentListsTask);
   // Where a write that names an App's install memory runs (optional; without it such a write is refused).
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
+  coreNeeds.provide('actorGates', 'platform', () => platformActorGates);
 }
 
 // The records below are frozen: every caller of a slot is handed the same object, and none may change it.
@@ -422,12 +437,12 @@ export function provideDbClientNeeds(): void {
  * the module's jobs, routes and resolvers. `src/composition/test/moduleFills6896.test.ts` keeps this list and the
  * manifests' `fill` in step.
  */
-export const moduleFills: Readonly<Record<string, () => void>> = { core: fillCore };
+export const moduleFills: Readonly<Record<string, () => void>> = { core: fillCore, fed: fillFedSlots };
 
 /**
  * Fills every register, in this order: the composition's fills of `auth`, `core`, `platform`, `analytics`, `proj` and
  * the database client, then each module's own fill in list order. `provideAuthNeeds()` and `provideDbClientNeeds()`
- * also ask `core` for its part, so a test that empties one of those registers and calls the function gets the whole
+ * also ask `core` (and `provideAuthNeeds()` also `fed`) for its part, so a test that empties one of those registers and calls the function gets the whole
  * register back; at start that part is filled twice, and the second fill replaces each function with itself
  * (`provide` keeps a provider's place). Exported for the pin of the fill order (`moduleFills6896.test.ts`).
  */

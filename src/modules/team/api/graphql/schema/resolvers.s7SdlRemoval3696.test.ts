@@ -12,7 +12,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = (resolvers as any).WorkerWakeSettings;
 let appId: string, targetId: string, adminId: string, holderId: string, memberId: string;
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 beforeEach(async () => {
  await cleanDb(db);
  const org = await db.organization.create({ data: { name: 'Retirement', urn: 'retirement3606.test' } });

@@ -89,8 +89,8 @@ describe('User Story 1 — personal-memory isolation', () => {
     expect(aliceMem.id).not.toBe(bobMem.id);
 
     // Alice cannot read Bob's memory; Bob cannot read Alice's
-    const aliceCtx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.org.id };
-    const bobCtx: AuthContext = { appId: f.app.id, userId: f.bob.id, organizationId: f.org.id };
+    const aliceCtx: AuthContext = { workerCredential: null, appId: f.app.id, userId: f.alice.id, organizationId: f.org.id };
+    const bobCtx: AuthContext = { workerCredential: null, appId: f.app.id, userId: f.bob.id, organizationId: f.org.id };
     expect(await canReadMemory(db, aliceCtx, bobMem.id)).toBe(false);
     expect(await canReadMemory(db, bobCtx, aliceMem.id)).toBe(false);
   });
@@ -105,6 +105,7 @@ describe('User Story 1 — personal-memory isolation', () => {
 
     // Org ADMIN context (no appId — JWT-style auth)
     const adminCtx: AuthContext = {
+      workerCredential: null,
       userId: f.admin.id,
       organizationId: f.org.id,
       roles: ['ADMIN'],
@@ -113,6 +114,7 @@ describe('User Story 1 — personal-memory isolation', () => {
 
     // Even platform OWNER cannot read PERSONAL
     const ownerCtx: AuthContext = {
+      workerCredential: null,
       userId: f.admin.id,
       roles: ['OWNER'],
     };
@@ -129,7 +131,7 @@ describe('User Story 1 — personal-memory isolation', () => {
     });
 
     // Active sub → write succeeds
-    const ctx: AuthContext = { appId: f.app.id, userId: f.alice.id, organizationId: f.org.id, signInCredential: true };
+    const ctx: AuthContext = { workerCredential: null, appId: f.app.id, userId: f.alice.id, organizationId: f.org.id, signInCredential: true };
     expect(await canWriteToMemory(db, ctx, aliceMem.id)).toBe(true);
 
     // Revocation does not remove direct owner access (#5669).

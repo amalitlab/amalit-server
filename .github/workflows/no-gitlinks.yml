@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   no-gitlinks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: No gitlink in the tree

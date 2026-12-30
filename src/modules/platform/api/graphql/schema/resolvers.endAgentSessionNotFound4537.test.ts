@@ -21,7 +21,7 @@ import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 const M = resolvers.Mutation as any;
 let appA: { id: string };
 let appB: { id: string };
-const appCtx = (appId: string): Context => ({ db, appId, roles: [] });
+const appCtx = (appId: string): Context => ({ workerCredential: null, db, appId, roles: [] });
 const openSession = (appId: string, over: Record<string, unknown> = {}) =>
   db.session.create({ data: { id: generateId(), type: 'CHATBOT', appId, createdBy: appId, ...over } });
 
@@ -87,8 +87,8 @@ describe('endAgentSession typed not-found #4537', () => {
     const memB = `mem-${generateId()}`;
     const deleted = await openSession(appA.id, { deletedAt: new Date() });
     const foreign = await openSession(appB.id);
-    sessionKeyCache.set(deleted.id, memA, generateDataKey());
-    sessionKeyCache.set(foreign.id, memB, generateDataKey());
+    sessionKeyCache.set(deleted.id, memA, generateDataKey(), { memoryClass: 'private' });
+    sessionKeyCache.set(foreign.id, memB, generateDataKey(), { memoryClass: 'private' });
     try {
       expect((await wireRefusal(deleted.id, appA.id)).wire.extensions?.code).toBe('SESSION_NOT_FOUND');
       expect(sessionKeyCache.hasForSession(memA, deleted.id)).toBe(false);

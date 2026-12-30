@@ -35,7 +35,7 @@ let manyMentions: string;
 let oneMention: string;
 let savedUrl: string | undefined;
 
-const ctx = (): Context => ({ db, userId: reader, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: [] });
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, args, ctx());
 const ids = (r: { hits: { node: { id: string } }[] }) => r.hits.map((h) => h.node.id);
 

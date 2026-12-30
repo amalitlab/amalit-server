@@ -16,6 +16,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { amalitListEstimator, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
+import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 const schema = buildSchema(typeDefs);
 let appId: string, nodeId: string, key: string;
@@ -102,7 +103,7 @@ it.each(['omitted', 'null'])('legacy appNodes %s limit reads exactly its real de
   expect(r.body.data!.appNodes).toHaveLength(20);
 });
 
-const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES), simpleEstimator({ defaultComplexity: 1 })] });
 it('legacy appNodes omitted/null costs its real 20 default, but stated sizes remain raw', () => {
   expect(cost('{ appNodes(appRef:"a") { id } }')).toBe(21);
   expect(cost('{ appNodes(appRef:"a", limit:null) { id } }')).toBe(21);
@@ -154,7 +155,7 @@ it('current Query/AgentTask/AgentTaskResult direct or local-helper pageArgs reso
 it.each([...PAGE_ARGS_FIELDS])('%s cost follows the shared pageTake for every stated edge', key => {
   const [typeName, name] = key.split('.');
   const field = (schema.getType(typeName) as any).getFields()[name];
-  const estimator = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
+  const estimator = amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES);
   for (const limit of [undefined, null, -5, 0, 1, 20, 200, 201, 1000, 1000000]) {
     // A non-list Page wrapper scales its children; a bare list (#2817: Query.usageEvents) is charged per row read.
     // Actual schema types/args are used, with fixed child cost 11.

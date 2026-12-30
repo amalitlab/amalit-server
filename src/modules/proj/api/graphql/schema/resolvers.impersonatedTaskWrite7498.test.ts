@@ -40,6 +40,8 @@ beforeEach(async () => {
   [owner, manager, support] = await Promise.all(['owner', 'manager', 'support'].map((handle) => db.user.create({ data: { handle } })));
   app = await db.app.create({ data: { organizationId: org.id, name: 'Imp', urn: `${org.urn}:imp` } });
   await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'owner' } });
   // A write itself; if it ever failed, every test here would fail on it, so the first one to read is this line's error.
   task = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Own', assignee: { user: owner.id } } }, ctx(owner.id));
@@ -65,7 +67,7 @@ describe('#7498 an impersonated session writes no task', () => {
     expect(names).toEqual(expect.arrayContaining(['createAgentTask', 'startAgentTask', 'updateAgentTask', 'cancelAgentTask', 'recordAppAction']));
   });
   it.each(names)('%s refuses FORBIDDEN and changes no task', async (name) => {
-    const args = { appRef: app.id, taskRef: task.id, blockerTaskRef: task.id, code: 'x', priority: 1, until: null, instruction: null, input: { appRef: app.id, title: 'T' }, tasks: [{ title: 'T' }], reason: { code: 'REFUSED', text: 'x' }, result: { outcome: 'succeeded' },
+    const args = { appRef: app.id, taskRef: task.id, blockerTaskRef: task.id, code: 'x', priority: 1, until: null, instruction: null, input: { appRef: app.id, title: 'T' }, tasks: [{ title: 'T' }], reason: { code: 'REFUSED', text: 'x' }, result: { outcome: 'succeeded' }, weight: 1,
       ...(name === 'setAgentTaskWaiting' ? { reason: 'waiting on a gate' } : {}) };
     const snapshot = async () => JSON.stringify(await db.agentTask.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } }), (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
     const before = await snapshot();

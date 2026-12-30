@@ -10,7 +10,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 let userId: string, mem: string;
 const urn = (loc: string) => `hrn:node:sd6635m:m:${loc}`;
 const call = (name: string, args: Record<string, unknown>): Promise<string> =>
-  createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText(name, args);
+  createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` }).callToolText(name, args);
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -380,12 +380,6 @@ type InheritedEdgeArgs = {
   endpointMetadataOnly?: boolean;
   /** Called when admitted results exceed the shared edge budget. */
   onLimit?: () => never;
-  /**
-   * #2854 opt-in: judge the concealment the read projection applies (cor:api:140:03) BEFORE an edge counts toward
-   * `maxResults`: an edge is kept only when its holding memory and its resolved end's memory are `nodeMemoryId` or
-   * readable (`canReadMemory`). Without it the walk counts every edge its own gates admit, and the caller conceals afterwards.
-   */
-  concealFrom?: { nodeMemoryId: string };
 } & (
   // Only the bounded hydration path selects identity-only endpoint rows;
   // maxResults bounds retained authorized results and pages raw edge metadata.
@@ -442,16 +436,6 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       ? db.node.findUnique({ where: { id }, select: endpointMetadata })
       : db.node.findUnique({ where: { id } });
   const out: Array<ResolvedInheritedEdge<EdgeRow, EndpointRow>> = [];
-  const nodeMemoryId = args.concealFrom?.nodeMemoryId;
-  const readable = new Map<string, Promise<boolean>>();
-  const concealOk = async (memoryId: string): Promise<boolean> => {
-    if (memoryId === nodeMemoryId) return true;
-    let known = readable.get(memoryId);
-    if (!known) { known = args.canReadMemory(memoryId); readable.set(memoryId, known); }
-    return known;
-  };
-  const shown = async (edge: { memoryId: string }, endpoint: { memoryId: string }) =>
-    nodeMemoryId === undefined || ((await concealOk(edge.memoryId)) && (await concealOk(endpoint.memoryId)));
   const checkLimit = () => {
     if (args.maxResults === undefined || out.length <= args.maxResults) return;
     if (args.onLimit) args.onLimit();
@@ -468,7 +452,7 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       if (!inChain.has(endpoint.memoryId)) {
         if (await args.canReadMemory(endpoint.memoryId)) {
           const row = bounded ? await readEndpoint(endpoint.id) : endpoint;
-          if (row && row.memoryId === endpoint.memoryId && row.loc === endpoint.loc && !row.deletedAt && await shown(edge, row)) out.push({ edge, endpoint: row });
+          if (row && row.memoryId === endpoint.memoryId && row.loc === endpoint.loc && !row.deletedAt) out.push({ edge, endpoint: row });
         }
         checkLimit();
         continue;
@@ -477,7 +461,6 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       if (!effective) continue;
       const row = effective.id === endpoint.id && !bounded ? endpoint : await readEndpoint(effective.id);
       if (!row || !(await servedEndpointInEffect(db as Db, args.via, endpoint.loc, effective, row))) continue;
-      if (!(await shown(edge, row))) continue;
       out.push({ edge, endpoint: effective.inheritedFrom ? { ...row, inheritedFrom: effective.inheritedFrom } : row });
       checkLimit();
     }

@@ -68,7 +68,7 @@ for (const op of ['addMemoryToAgent', 'updateAgentMemoryRole']) {
 it('unactivated and unlicensed subscription counts exactly like read (0089)', async () => {
   await subscribe('CONTRIBUTOR', { activated: false });
   await db.memory.update({ where: { id: memory }, data: { requiresLicense: true } });
-  expect(await getOrgReadableMemoryIds(db, reader, memory)).toContain(memory);
+  expect(await getOrgReadableMemoryIds(db, reader, { onlyMemoryId: memory })).toContain(memory);
   expect(await outcome(link('read-write'))).toEqual({ code: 'ADMITTED', reason: undefined });
 });
 
@@ -85,7 +85,7 @@ for (const bad of ['deleted', 'other-org', 'caller-org-only', 'org-less-agent', 
       ...(['other-org', 'caller-org-only'].includes(bad) ? { organizationId: c } : {}),
     });
     expect(await refusal(link())).toBe(baseline);
-    if (bad !== 'org-less-agent') expect(await getOrgReadableMemoryIds(db, reader, memory)).not.toContain(memory);
+    if (bad !== 'org-less-agent') expect(await getOrgReadableMemoryIds(db, reader, { onlyMemoryId: memory })).not.toContain(memory);
     expect(await item()).toBeNull();
   });
 }
@@ -107,13 +107,18 @@ for (const kind of ['personal', 'private', 'group', 'system', 'app', 'app-scoped
     await db.user.update({ where: { id: caller }, data: { roles: ['ADMIN'] } });
     const admin = ctx(caller, ['ADMIN']);
     const baseline = await refusal(link('read', 'addMemoryToAgent', admin));
-    const expected = ['personal', 'private', 'app'].includes(kind) ? 'UNSUPPORTED_MEMORY_CLASS'
-      : kind === 'system' ? 'BAD_USER_INPUT' : 'FORBIDDEN';
-    expect(JSON.parse(baseline).extensions.code).toBe(expected);
+    // hadron-internal#32: this `system` row names no live Agent, so the record gate does not open it for the platform
+    // admin; the link answers as for a memory that does not exist, not as a class that cannot be linked.
+    if (kind === 'system') {
+      expect(baseline).toContain('MEMORY_NOT_FOUND');
+    } else {
+      const expected = ['personal', 'private', 'app'].includes(kind) ? 'UNSUPPORTED_MEMORY_CLASS' : 'FORBIDDEN';
+      expect(JSON.parse(baseline).extensions.code).toBe(expected);
+    }
     if (kind === 'app-scoped') expect(JSON.parse(baseline).extensions.reason).toBe('APP_SCOPED_ATTACH');
     await subscribe('CONTRIBUTOR');
     expect(await refusal(link('read', 'addMemoryToAgent', admin))).toBe(baseline);
-    expect(await getOrgReadableMemoryIds(db, reader, memory)).not.toContain(memory);
+    expect(await getOrgReadableMemoryIds(db, reader, { onlyMemoryId: memory })).not.toContain(memory);
     expect(await item()).toBeNull();
   });
 }

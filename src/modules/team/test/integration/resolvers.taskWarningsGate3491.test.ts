@@ -18,7 +18,7 @@ import { emitTaskWarnings, resolveRegisters, type TaskWarningCode } from '../../
 const M = resolvers.Mutation as any;
 const CODE: TaskWarningCode = 'task.finish.open-children';
 let org: any, admin: any, member: any, app: any, team: any, role: any, worker: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asCaller = <T>(fn: () => Promise<T>) => runAsActor({ workerId: worker.id, agentId: role.id }, fn);
 const register = async (c = ctx(member.id)) => (await asCaller(() => resolveRegisters(c, app.id, [CODE]))).get(CODE);
 const node = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>

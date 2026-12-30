@@ -28,7 +28,7 @@ let memAlpha: { id: string; urn: string };
 let memBeta: { id: string };
 
 function adminCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: adminId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId };
 }
 
 beforeEach(async () => {

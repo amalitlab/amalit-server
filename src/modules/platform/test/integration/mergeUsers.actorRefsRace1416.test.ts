@@ -10,6 +10,7 @@ import { approvedMergeProof } from '../../../auth/test/mergeConsent.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { mergeUsers } from '../../../auth/controller/operations/mergeUsers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { addInstallWorker } from '../installWorker.js';
 
 let org: { id: string; urn: string };
 let source: { id: string };
@@ -103,7 +104,7 @@ describe('expiry crossing while the merge waits', () => {
 });
 
 describe('actor-only writers around a merge', () => {
-  const asSource = (): Context => ({ db, userId: source.id, roles: [] });
+  const asSource = (): Context => ({ workerCredential: null, db, userId: source.id, roles: [] });
   const thirdPartySession = async () => {
     await db.orgMember.create({ data: { organizationId: org.id, userId: source.id, role: 'ADMIN' } });
     return db.impersonationSession.create({ data: {
@@ -145,7 +146,7 @@ describe('actor-only writers around a merge', () => {
   it('self-stop, a different stopper and an idempotent re-stop are unchanged', async () => {
     const s = await thirdPartySession();
     await db.orgMember.create({ data: { organizationId: org.id, userId: other.id, role: 'ADMIN' } });
-    const byOther: Context = { db, userId: other.id, roles: [] };
+    const byOther: Context = { workerCredential: null, db, userId: other.id, roles: [] };
     await resolvers.Mutation.stopImpersonation(null, { id: s.id }, byOther);
     await resolvers.Mutation.stopImpersonation(null, { id: s.id }, asSource());
     expect((await rowOf(s.id)).endedBy).toBe(other.id);
@@ -182,6 +183,8 @@ describe('retirement around a merge', () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'A', urn: `${org.urn}:a` } });
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'T', urn: `${org.urn}:t`, visibility: 'ORGANIZATION' } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, agent.id);
     await db.orgMember.create({ data: { organizationId: org.id, userId: source.id, role: 'ADMIN' } });
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Wy', slug: 'wy' } });
     return worker;

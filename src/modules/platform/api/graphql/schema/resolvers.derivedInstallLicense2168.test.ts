@@ -26,7 +26,7 @@ const M = resolvers.Mutation as any;
 const org = (name: string) => db.organization.create({ data: { name, urn: `license-${generateId().toLowerCase()}.example` } });
 const user = () => db.user.create({ data: { handle: `license-${generateId()}`, roles: ['READER'] } });
 let holder: {id:string}, owner: {id:string}, target: {id:string}, app: {id:string}, admin: {id:string}, stranger: {id:string}, entry: string;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['READER'] });
 beforeEach(async () => {
   await cleanDb(db);
   const importerOrg = await org('Importer');
@@ -51,7 +51,7 @@ beforeEach(async () => {
   expect(await isAgentInstalledAndLicensed(db,app.id,target.id)).toBe(false);
 });
 const mint = () => mintAppRun(db,{owner:{organizationId:holder.id},appId:app.id,agentId:target.id,triggerKind:'MANUAL',entryNodeUrn:entry,publish:false});
-const session = () => M.startAgentSession({}, {agentRef:target.id,externalUserId:'synthetic'}, {db,appId:app.id,organizationId:holder.id,roles:[]} as Context);
+const session = () => M.startAgentSession({}, {agentRef:target.id,externalUserId:'synthetic'}, { workerCredential: null,db,appId:app.id,organizationId:holder.id,roles:[]} as Context);
 it('mint refuses an unlicensed derived Agent before a run or served prompt is written',async()=>{
   const prompts = await db.servedPrompt.count();
   await expect(mint()).rejects.toMatchObject({code:'AGENT_NOT_INSTALLED'});
@@ -178,7 +178,7 @@ it('legacy personal memory read, write and batch gates reject unlicensed derived
   await createDbAgentSubscription(db,stranger.id,target.id);
   const memory = await db.memory.create({data:{name:'Legacy',urn:`${generateId().toLowerCase()}:legacy`,class:'personal',
     userId:stranger.id,userMemoryOfAgentId:target.id,organizationId:owner.id}});
-  const auth = {userId:stranger.id,appId:app.id,roles:['READER' as const]};
+  const auth = { workerCredential: null,userId:stranger.id,appId:app.id,roles:['READER' as const]};
   const check = async (allowed:boolean) => {
     expect(await canReadMemory(db,auth,memory.id)).toBe(allowed);
     expect(await canWriteToMemory(db,auth,memory.id)).toBe(allowed);
@@ -217,7 +217,7 @@ it('retained own-org derived grants control memory folds, carrier reach and both
     organizationId:holder.id,visibility:'ORGANIZATION'}});
   await db.agentMemoryItem.create({data:{agentId:own.id,memoryId:memory.id,role:'read'}});
   const scope = await db.scope.create({data:{name:'own-scope',agentId:own.id}});
-  const keyCtx = {db,appId:app.id,organizationId:holder.id,roles:[]} as Context;
+  const keyCtx = { workerCredential: null,db,appId:app.id,organizationId:holder.id,roles:[]} as Context;
   const ownRow = await db.agent.findUniqueOrThrow({where:{id:own.id}});
   const check = async (allowed:boolean) => {
     expect((await getAppMemoryAccess(db,app.id,{allAgents:true,includeTeamSpace:false,credentialOnly:true})).has(ownRow.systemMemoryId!)).toBe(allowed);

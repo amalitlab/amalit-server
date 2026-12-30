@@ -28,7 +28,7 @@ let orgB: { id: string; urn: string };
 let target: { id: string };
 let stranger: { id: string };
 
-const userCtx = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const userCtx = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const impCtx = (u: { id: string }, org: string): Context =>
   ({ db, userId: u.id, roles: ['READER'], impersonation: { sessionId: 's', actorUserId: 'adm', orgId: org, expiresAt: new Date(Date.now() + 3600e3) } }) as any;
 const search = (ctx: Context, query: string) => Q.globalSearch({}, { query, entityTypes: ['agentTask'] }, ctx);

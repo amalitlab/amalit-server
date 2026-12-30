@@ -58,7 +58,7 @@ describe('U+2028 and U+2029 on a fence line (hadron-internal#159)', () => {
 describe('Query.specDocument with such a body, written through the write path', () => {
   let admin: { id: string };
   let draft: { id: string };
-  const asAdmin = (): Context => ({ db, userId: admin.id, roles: [] });
+  const asAdmin = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
   const M = resolvers.Mutation as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<{ id: string }>>;
   const read = (loc: string) =>
     (resolvers.Query as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<{ markdown: string; entries: { loc: string; content: string | null }[] }>>)

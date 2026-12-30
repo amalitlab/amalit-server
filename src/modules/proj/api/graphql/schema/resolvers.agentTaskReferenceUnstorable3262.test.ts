@@ -13,7 +13,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { normalizeTaskReferences } from '../../../../platform/lib/agentTasks/references.js';
 const M = resolvers.Mutation as any;
 let appId: string, userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const good = { kind: 'URL', target: 'https://example.com/keep', label: 'keep' };
 const create = (references: unknown) => M.createAgentTask({}, { input: { appRef: appId, title: 'Keep', references } }, ctx());
 beforeEach(async () => {

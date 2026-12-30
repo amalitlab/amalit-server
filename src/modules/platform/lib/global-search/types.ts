@@ -7,6 +7,8 @@
  * `SearchPrincipal` with its own access gate, then hands it to `globalSearch`.
  */
 
+import type { CredentialAppOwnerWhere } from '../auth/sessionCredentialReach.js';
+
 /** Entity types v1 global search can return. */
 export const ALL_ENTITY_TYPES = [
   'organization',
@@ -107,8 +109,8 @@ export interface SearchPrincipal {
   orgScopeId?: string | null;
   /**
    * #470 (cor:api:100:01): the memories a search that names no memory leaves out (PUBLIC ones the caller has no tie to),
-   * as a Memory `where`; the Memory + Node slices AND `NOT` of it onto the scope. A predicate, not an id list, because
-   * the MCP admin path holds `accessibleMemoryIds: null` and only the engine can filter it. Unset ⇒ nothing is left out
+   * as a Memory `where`; the Memory + Node slices AND `NOT` of it onto the scope. A predicate, not an id list, so the PUBLIC set
+   * is never enumerated: the query filters it, beside the caller's `accessibleMemoryIds`. Unset ⇒ nothing is left out
    * (a search that names its memories, or a caller outside the feature).
    */
   leaveOutWhere?: Record<string, unknown> | null;
@@ -131,6 +133,13 @@ export interface SearchPrincipal {
    * enter it, whatever their number. Unset ⇒ no narrowing (a platform admin); `{ id: { in: [] } }` ⇒ nothing.
    */
   taskAppScope?: Record<string, unknown>;
+  /**
+   * hadron-internal#207 (cor:dmo:050:12): set for a worker session's credential, the owner of its own App (an organization,
+   * or a person with no organization), as `sessionCredentialAppWhere` answers it. Every kind then keeps only what belongs
+   * to that owner, AND-ed onto its own scope so it only narrows (`entities.ts` says how, kind by kind). `null`: a
+   * credential that reaches no owner, which finds nothing. Unset ⇒ not a credential; nothing changes.
+   */
+  credentialOwner?: CredentialAppOwnerWhere | null;
 }
 
 /** Keep only valid `SearchEntityType` values (defensive: MCP bypasses zod). */

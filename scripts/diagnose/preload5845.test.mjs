@@ -2,7 +2,7 @@
 // below the root), not only from scripts/diagnose/ (preload6160.test.mjs). #6160's two-level path missed in a stack, so every
 // stack sample read 'not sampled'. Here the preload and its sampler are copied three levels down, as run.sh does.
 import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,8 +20,8 @@ test('from the staged depth the preload samples the registry and the sessionless
     const entry = join(dir, 'index.ts');
     writeFileSync(entry, 'setTimeout(() => {}, 6000);\n');
     const samples = join(dir, 'samples.jsonl');
-    const r = spawnSync(process.execPath, ['--import', 'tsx', '--import', join(staged, 'preload.mjs'), entry], {
-      cwd: repo, encoding: 'utf8', timeout: 60_000,
+    const r = boundedSpawnSync(process.execPath, ['--import', 'tsx', '--import', join(staged, 'preload.mjs'), entry], {
+      cwd: repo, timeout: 60_000,
       env: { ...process.env, DIAG_SAMPLES_PATH: samples, DIAG_SAMPLE_MS: '200', AMALIT_DIAG_KEY: 'synthetic-not-a-key' },
     });
     expect(r.status, r.stderr).toBe(0);

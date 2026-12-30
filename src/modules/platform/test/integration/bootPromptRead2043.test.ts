@@ -24,8 +24,8 @@ async function run(query: string, ctx: Context, variables?: Record<string, unkno
 let memoryId: string;
 let memoryUrn: string;
 let admin: { id: string };
-const gql = (): Context => ({ db, userId: admin.id, roles: [] });
-const mcp = () => createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+const gql = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });

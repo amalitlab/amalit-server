@@ -8,7 +8,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let admin: { id: string }, org: { id: string }, app: { id: string }, agent: { id: string };
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['READER'] });
 const cast = (context = ctx()) => M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'RolePin' }, context);
 
 // Every table below lives in the test worker's private DB; no real team worker/session is touched.

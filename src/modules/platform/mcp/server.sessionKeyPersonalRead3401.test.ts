@@ -198,7 +198,7 @@ describe('#3401 D1: a retained transport loses the read the moment its session i
     expect(await db.usageEvent.count({ where: { sessionId: s.id, countsAsActivity: true } })).toBeGreaterThan(0);
     await db.usageEvent.deleteMany({ where: { sessionId: s.id } });
     await db.session.update({ where: { id: s.id }, data: { startedAt: old, updatedAt: old, expiresAt: null } });
-    expect(await validateSessionBinding(db, { appId }, s.id)).toBeNull();
+    expect(await validateSessionBinding(db, { workerCredential: null, appId }, s.id)).toBeNull();
     const after = await getNode(t, n.nodeUrn);
     expect(after).not.toContain(n.marker);
     expect(after).toBe(await unknownAnswer(t, n.urn));
@@ -209,7 +209,7 @@ describe('#3401 D1: a retained transport loses the read the moment its session i
     await drainNodeUsage(db);
     expect(await db.usageEvent.count({ where: { sessionId: s.id, countsAsActivity: true } })).toBe(0);
     expect((await db.session.findUniqueOrThrow({ where: { id: s.id } })).updatedAt).toEqual(old);
-    expect(await validateSessionBinding(db, { appId }, s.id)).toBeNull();
+    expect(await validateSessionBinding(db, { workerCredential: null, appId }, s.id)).toBeNull();
     expect(await getNode(t, n.nodeUrn)).toBe(await unknownAnswer(t, n.urn));
   });
 

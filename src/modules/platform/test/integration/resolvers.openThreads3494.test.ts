@@ -14,7 +14,7 @@ import { openThreadCounts } from '../../../core/lib/comments/summary.js';
 import { testRunAgentId } from '../runAgent.js';
 const Q = resolvers.Query as any, M = resolvers.Mutation as any;
 let userId: string, otherId: string, memoryId: string;
-const ctx = (id = userId): Context => ({ db, userId: id, roles: [] });
+const ctx = (id = userId): Context => ({ workerCredential: null, db, userId: id, roles: [] });
 const create = (loc: string) => db.node.create({ data: { id: generateId(), memoryId, loc, name: `groommarker ${loc}`, content: 'groommarker', properties: { selected: true } } });
 const comment = (targetRef: string, id = userId) => M.createComment(null, { targetRef, body: 'groommarker' }, ctx(id));
 let nodes: Record<string, any>;

@@ -55,8 +55,8 @@ beforeEach(async () => {
 
 describe('the App-key arm of accountUsageAccounts survives a slow read (#3884)', () => {
   it('answers the key exactly as it answers a participant when the validation reads outlast the default 5 s transaction cap', async () => {
-    const keyCtx: Context = { db: slowDb, appId, appKeyId: keyId, roles: [] };
-    const memberCtx: Context = { db: slowDb, userId: memberId, roles: ['READER'] };
+    const keyCtx: Context = { workerCredential: null, db: slowDb, appId, appKeyId: keyId, roles: [] };
+    const memberCtx: Context = { workerCredential: null, db: slowDb, userId: memberId, roles: ['READER'] };
     const asMember = await Q.accountUsageAccounts({}, { appRef: appId }, memberCtx);
     // the fixture is real: the participant arm walks the whole bound and reports the search cut
     expect(asMember).toMatchObject({ accounts: [], complete: false });

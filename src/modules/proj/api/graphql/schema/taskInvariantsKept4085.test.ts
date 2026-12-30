@@ -14,8 +14,8 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let app: any, member: any, anne: any, key: any, taskId: string;
-const userCtx = (): Context => ({ db, userId: member.id, roles: ['READER'] });
-const keyCtx = (): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [] });
+const userCtx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
+const keyCtx = (): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] });
 const refusal = async (p: Promise<unknown>) => {
   try { await p; } catch (e: any) { return e; }
   throw new Error('expected a refusal');

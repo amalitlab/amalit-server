@@ -63,7 +63,7 @@ describe('#2258 pool-exhaustion residual (analysis; red = the proposal)', () => 
   it('P1: the owner read (before any gate) hitting a pool timeout answers the sanitized CONFLICT, not a raw error', async () => {
     const f = await fixture();
     const before = await snapshot();
-    const ctx = { db: poolFailing('agent', 'findUnique'), userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` } as Context;
+    const ctx = { workerCredential: null, db: poolFailing('agent', 'findUnique'), userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` } as Context;
     const r = await outcome(compileBootPrompt(ctx, { kind: 'AGENT', agentId: f.agent.id }, { budgetMs: 2000 }));
     expect(r.code).toBe('CONFLICT');
     expect(r.message).not.toMatch(/pool|P2024|connection/i);
@@ -73,7 +73,7 @@ describe('#2258 pool-exhaustion residual (analysis; red = the proposal)', () => 
   it('P2: the pre-fence gate read hitting a pool timeout answers CONFLICT (a pool fault must not read as a refusal or as INTERNAL)', async () => {
     const f = await fixture();
     const before = await snapshot();
-    const ctx = { db: poolFailing('orgMember', 'findFirst'), userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` } as Context;
+    const ctx = { workerCredential: null, db: poolFailing('orgMember', 'findFirst'), userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` } as Context;
     const r = await outcome(compileBootPrompt(ctx, { kind: 'AGENT', agentId: f.agent.id }, { budgetMs: 2000 }));
     expect(`${r.code}:${r.message}`).toMatch(/^CONFLICT/);
     expect(await snapshot()).toEqual(before);
@@ -82,6 +82,7 @@ describe('#2258 pool-exhaustion residual (analysis; red = the proposal)', () => 
   it('P3 (control): an unrelated raw error is still not swallowed into CONFLICT', async () => {
     const f = await fixture();
     const ctx = {
+      workerCredential: null,
       db: new Proxy(db, { get: (t, p, r) => (p === 'agent' ? { findUnique: () => Promise.reject(new Error('boom')) } : Reflect.get(t, p, r)) }) as Context['db'],
       userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}`,
     } as Context;

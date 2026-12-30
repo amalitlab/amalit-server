@@ -59,7 +59,7 @@ const gql = async (userId: string, memoryId: string, withApp: boolean) =>
     .then(() => true, () => false);
 
 const mcpCreate = async (userId: string, key: string, withApp: boolean) => {
-  const server = createTestableMcpServer({ userId, roles: ['READER'], ...(withApp ? { appId } : {}) });
+  const server = createTestableMcpServer({ userId, roles: ['READER'], ...(withApp ? { appId } : {}), workerCredential: null });
   return server.callToolText('amalit_create_node', { urn: `hrn:node:${mem[key].urn}:probe:${generateId().slice(0, 6)}`, name: 'probe' });
 };
 
@@ -83,7 +83,7 @@ describe.each([[false], [true]])('#1640 both surfaces agree (active App: %s)', (
   });
 
   it('amalit_list_memories labels the memory read-write exactly when writes are allowed', async () => {
-    const server = createTestableMcpServer({ userId: users.contrib, roles: ['READER'], ...(withApp ? { appId } : {}) });
+    const server = createTestableMcpServer({ userId: users.contrib, roles: ['READER'], ...(withApp ? { appId } : {}), workerCredential: null });
     const text = await server.callToolText('amalit_list_memories', {});
     expect(text).toMatch(new RegExp(`${mem.km.urn}[^\\n]*read-write`));
   });

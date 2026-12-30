@@ -22,7 +22,7 @@ vi.mock('../../../lib/agentTasks/events.js', async importOriginal => {
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, admin: any, outsider: any, base: any, main: any, libA: any, libB: any, worker: any;
-const ctx = (u = admin): Context => ({ db, userId: u.id, roles: ['READER'] });
+const ctx = (u = admin): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const change = (agent = main) => M.changeWorkerAgent({}, { workerRef: worker.id, agentRef: agent.id }, ctx());
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 const grant = (agentId: string) => db.agentOrgGrant.findUnique({ where: { orgId_agentId: { orgId: org.id, agentId } } });

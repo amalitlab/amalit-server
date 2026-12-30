@@ -34,7 +34,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let admin: { id: string };

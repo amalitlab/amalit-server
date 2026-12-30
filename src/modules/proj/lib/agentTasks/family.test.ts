@@ -72,7 +72,7 @@ describe('startSession family, and Worker.family following the binding', () => {
   let mia: { id: string };
   let worker: { id: string; appId: string };
 
-  const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+  const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
   const familyOf = () => WorkerField.family(worker, {}, ctx(mia.id), { operation: { operation: 'mutation' } });
 
   beforeEach(async () => {

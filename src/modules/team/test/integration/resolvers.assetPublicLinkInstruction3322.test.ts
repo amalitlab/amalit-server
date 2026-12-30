@@ -21,7 +21,7 @@ const M = resolvers.Mutation as any;
 const AppFields = resolvers.App as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-17' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const answer = async (p: Promise<unknown>) => { try { await p; return { code: 'RESOLVED' }; } catch (e: any) { return { code: e.code ?? e.extensions?.code, message: e.message }; } };
 const call = (instruction: unknown, c: Context, enabled: boolean) =>
@@ -114,7 +114,7 @@ describe('#3322 asset public link on an instruction', () => {
       if (kind === 'retired-worker') await db.worker.update({ where: { id: f.worker.id }, data: { retiredAt: new Date() } });
       if (kind === 'plain-member') await db.appMember.update({ where: { appId_userId: { appId: f.app.id, userId: f.holder.id } }, data: { role: 'member' } });
       if (kind === 'impersonation') c = bound({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as any);
-      if (kind === 'app-key') c = { db, appId: f.app.id, roles: [] } as Context;
+      if (kind === 'app-key') c = { workerCredential: null, db, appId: f.app.id, roles: [] } as Context;
       if (kind === 'refused-binding') c = bound({ sessionBindingRefused: true });
       const before = await snapshot();
       const invoke = () => (kind === 'ambiguous' ? call(claim, c, true) : toggle(claim, c));

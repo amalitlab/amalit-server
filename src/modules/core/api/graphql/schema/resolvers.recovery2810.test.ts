@@ -106,7 +106,7 @@ async function seedScale(orgId: string, memoryId: string, opts: { nodes: number;
 describe('recoveryEdges bounded work (#2810)', () => {
   let memoryId: string, writerId: string, ctx: Context, batchIds: string[];
   /** A per-REQUEST context: every portal batch request pays the authz caches cold. */
-  const freshCtx = (): Context => ({ db, userId: writerId, roles: [] });
+  const freshCtx = (): Context => ({ workerCredential: null, db, userId: writerId, roles: [] });
   beforeAll(async () => {
     const seedT0 = Date.now();
     const t = (label: string) => console.log(`[seed2810] ${label} +${Date.now() - seedT0}ms`);
@@ -115,7 +115,7 @@ describe('recoveryEdges bounded work (#2810)', () => {
     writerId = (await db.user.create({ data: { handle: 'scale2810-writer' } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: writerId, role: 'CONTRIBUTOR' } });
     memoryId = (await db.memory.create({ data: { organizationId: org.id, class: 'knowledge', name: 'Scale', urn: 'scale2810.example:corpus' } })).id;
-    ctx = { db, userId: writerId, roles: [] };
+    ctx = { workerCredential: null, db, userId: writerId, roles: [] };
     await seedScale(org.id, memoryId, { nodes: 20_000, edges: 40_000, fanout: 150 }, t);
     // A fresh clone inherits the template's empty-table statistics, and the
     // planner then picks catastrophic plans for any real fixture (measured: a
@@ -178,7 +178,7 @@ describe('recoveryEdges bounded work (#2810)', () => {
 
 describe('recoveryEdges masking stays exact (#2810)', () => {
   let memoryId: string, writerId: string;
-  const ctx = (userId = writerId): Context => ({ db, userId, roles: [] });
+  const ctx = (userId = writerId): Context => ({ workerCredential: null, db, userId, roles: [] });
   beforeEach(async () => {
     await cleanDb(db);
     const org = await db.organization.create({ data: { name: 'Exact2810', urn: 'exact2810.example' } });
@@ -245,7 +245,7 @@ describe('recoveryEdges masking stays exact (#2810)', () => {
 
 describe('recoveryEdges answers ONE snapshot (#3454 review P1s)', () => {
   let memoryId: string, writerId: string;
-  const ctx = (): Context => ({ db, userId: writerId, roles: [] });
+  const ctx = (): Context => ({ workerCredential: null, db, userId: writerId, roles: [] });
   beforeEach(async () => {
     await cleanDb(db);
     const org = await db.organization.create({ data: { name: 'Snap2810', urn: 'snap2810.example' } });
@@ -362,7 +362,7 @@ describe('recoveryEdges answers ONE snapshot (#3454 review P1s)', () => {
     url.searchParams.set('pool_timeout', '5');
     const one = new PrismaClient({ datasourceUrl: url.toString() });
     try {
-      const page = await Q.recoveryEdges({}, { memoryRef: memoryId, limit: 200 }, { db: one as unknown as Context['db'], userId: writerId, roles: [] });
+      const page = await Q.recoveryEdges({}, { memoryRef: memoryId, limit: 200 }, { workerCredential: null, db: one as unknown as Context['db'], userId: writerId, roles: [] });
       // The tombstoned endpoint is listed (deleted branch; the fan-out armed and ran).
       expect(page.total).toBe(2);
       expect(page.items.map((item: any) => item.id).sort()).toEqual([eKept.id, hidden.id].sort());

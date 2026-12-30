@@ -16,12 +16,13 @@
  * above `core` in `fillAboveCore.ts` (still one file; it splits module by module in the slices that follow). Which of
  * them a test gets is `fillerLevel.ts`: every module by default, `auth` and `core` alone with `AMALIT_TEST_FILLERS` set,
  * which only the auth+core CI lane does. At that level the slots a module above `core` would fill are answered by the
- * memory-only fillers (`fillMemoryOnly.ts`), or stay empty and fail loudly when read.
+ * memory-only server's answers (`fillMemoryOnly.ts`); since #6899 none is left empty.
  */
-import { expect } from 'vitest';
+import { beforeAll, expect } from 'vitest';
 import { fillCoreForTests } from '../../modules/core/test/fill.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
-import { fillMemoryOnlyForTests } from './fillMemoryOnly.js';
+import { fillMemoryOnlyForTests, loadMemoryOnlyLists } from './fillMemoryOnly.js';
+import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
 import { fillerLevelOf } from './fillerLevel.js';
 
 fillCoreForTests();
@@ -30,6 +31,7 @@ if (fillerLevelOf(process.env.AMALIT_TEST_FILLERS, expect.getState().testPath) =
   await import('./fillAboveCore.js');
 } else {
   fillMemoryOnlyForTests();
+  beforeAll(loadMemoryOnlyLists, COLD_IMPORT_HOOK_TIMEOUT_MS);
 }
 
 // The setup stands in for the composition, so it also says the registers are filled (`shared/lib/needs.ts`).

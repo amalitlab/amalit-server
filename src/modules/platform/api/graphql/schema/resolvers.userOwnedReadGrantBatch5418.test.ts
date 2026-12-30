@@ -21,7 +21,7 @@ import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 
 /** Memory ids the judge is made to name on top of what it really finds (the ordering pins); empty means the real judge. */
 const injected = new Set<string>();
@@ -49,8 +49,8 @@ let admin: string;
 let app: { id: string; urn: string };
 let keyId: string;
 
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
-const runAuth = (): AuthContext => ({ appId: app.id, roles: [], clientId: `run:r5418b-${generateId().slice(-8)}` } as AuthContext);
+const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const runAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, roles: [], clientId: `run:r5418b-${generateId().slice(-8)}` } as AuthContext);
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 
 async function gql(auth: AuthContext, query: string, variables: Record<string, unknown> = {}) {

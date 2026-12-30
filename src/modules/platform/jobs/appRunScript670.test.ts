@@ -272,7 +272,7 @@ describe('script node (#670, cor:agt:010:04)', () => {
       const { userId } = await createDbRunConsentPrincipal(db, orgId, appId);
       await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId } }, data: { role: 'ADMIN' } });
       const secret = await resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: appId, name: 'token', kind: 'webfetch-auth',
-        metadata: { type: 'bearer', urlPrefix: 'https://api.example.test/v1' }, value: { type: 'bearer', token: CANARY } }, { db, userId, roles: [] } as Context);
+        metadata: { type: 'bearer', urlPrefix: 'https://api.example.test/v1' }, value: { type: 'bearer', token: CANARY } }, { workerCredential: null, db, userId, roles: [] } as Context);
       const grantId = generateId(); const clientId = generateId();
       await db.$executeRaw`INSERT INTO grants (id, app_id, grantee_app_id, action, action_values, reason, max_uses, created_at, updated_at)
         VALUES (${grantId}, ${appId}, ${appId}, 'secret.use', ${JSON.stringify({ secret: secret.id, 'auto-delete': 'keep', 'binding-prefix': 'https://api.example.test/v1', 'binding-header': 'Authorization' })}::jsonb, 'test', 5, now(), now())`;

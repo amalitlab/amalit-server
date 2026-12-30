@@ -27,6 +27,7 @@ import { collectRegisterRows, initializeNewRegisterHeads, parseRunRegisterSnapsh
 import { ensureInstallRegisterRows } from './registerInstall.js';
 import { mintAppRun } from '../jobs/appRuns.js';
 import { serveAgentBootPrompt, serveEveryAgent } from '../test/servedBootPrompt.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -68,18 +69,18 @@ beforeEach(async () => {
   worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris', heldByUserId: admin.id } });
   channel = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id })).channel;
   const node = await db.node.create({ data: { id: generateId(), memoryId: appMem.id, loc: 'tasks:go', name: 'go', nodeType: 'task', content: 'go', isRunnable: true } });
-  entry = `hrn:node:${appMem.urn}:${node.loc}`;
+  entry = `ama:node:${appMem.urn}:${node.loc}`;
   await serveEveryAgent(db); // #2712: binds and runs need a served prompt
 });
 
 describe('resolveRegister', () => {
   it('the install default applies to the Worker through its Agent; standing is the actor\'s', async () => {
     const asAdmin = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) });
-    expect(asAdmin?.attendeeUrn).toBe(`hrn:worker:${org.urn}:team:iris`);
+    expect(asAdmin?.attendeeUrn).toBe(`ama:worker:${org.urn}:team:iris`);
     expect(asAdmin?.rows).toHaveLength(1);
     expect(asAdmin?.rows[0]).toMatchObject({
       entry: { namedBy: 'AGENT', installDefault: true, role: 'BOTH' },
-      channel: { id: channel.id, loc: 'chats:team', hostMemoryUrn: `hrn:mem:${appMem.urn}`, lastSeq: 0 },
+      channel: { id: channel.id, loc: 'chats:team', hostMemoryUrn: `ama:mem:${appMem.urn}`, lastSeq: 0 },
       canRead: true, canPost: true, disclosure: null,
     });
     const asReader = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(reader.id) });
@@ -95,7 +96,7 @@ describe('resolveRegister', () => {
     });
     expect(subjectDenied?.rows[0]).toMatchObject({
       canRead: false, canPost: false, disclosure: 'HOST_MEMORY_NOT_READABLE',
-      channel: { hostMemoryId: appMem.id, hostMemoryUrn: `hrn:mem:${appMem.urn}` },
+      channel: { hostMemoryId: appMem.id, hostMemoryUrn: `ama:mem:${appMem.urn}` },
     });
 
     const viewerDenied = await resolveRegister(db, {
@@ -114,10 +115,10 @@ describe('resolveRegister', () => {
     await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: release.id, attendeeRef: worker.id, role: 'POST', mentionOnly: true } }, ctx(admin.id));
     const iris = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) });
     const irisRelease = iris!.rows.find((r) => r.channel.id === release.id)!;
-    expect(irisRelease.entry).toMatchObject({ namedBy: 'WORKER', ownerType: 'APP', role: 'POST', mentionOnly: true });
-    // The bare Agent-in-App attendee does not inherit Iris's row: the org's everyone row stands.
+    expect(irisRelease.entry).toMatchObject({ namedBy: 'WORKER', ownerType: 'APP', role: 'POST' });
+    // #8887: the Agent-in-App attendee reads its first Worker's member rows (the home of its cursor, #8886), so it shows what Iris holds.
     const agentView = await resolveRegister(db, { attendee: { agentId: agent.id, appId: app.id }, actor: ctx(admin.id) });
-    expect(agentView!.rows.find((r) => r.channel.id === release.id)!.entry).toMatchObject({ namedBy: 'EVERYONE', ownerType: 'ORGANIZATION', role: 'WATCH', mentionOnly: false });
+    expect(agentView!.rows.find((r) => r.channel.id === release.id)!.entry).toMatchObject({ role: 'POST' });
     expect(agentView!.rows).toHaveLength(2);
   });
 
@@ -144,7 +145,7 @@ describe('resolveRegister', () => {
     const prompt = await W.prompt(w, {}, ctx(admin.id));
     expect(prompt).toContain('You are Iris, the engineer.');
     expect(prompt).toContain('## Channels (register)');
-    expect(prompt).toContain(`- team — hrn:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
+    expect(prompt).toContain(`- team — ama:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
     expect(renderDerivedBlocks(null)).toBe('');
     await db.registerEntry.updateMany({ where: { appId: app.id }, data: { deletedAt: new Date() } });
     // #1620: the briefing always ends with the worker's own working-memory line; the register block adds nothing for no rows.
@@ -195,7 +196,7 @@ describe('resolveRegister', () => {
   it('#5236 a plain row is byte-for-byte what it was: the exact block', async () => {
     await db.registerEntry.updateMany({ where: { appId: app.id }, data: { description: 'watch the team channel' } });
     const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) }));
-    expect(block).toBe(`## Channels (register)\n- team \u2014 hrn:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet\n  watch the team channel`);
+    expect(block).toBe(`## Channels (register)\n- team \u2014 ama:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet\n  watch the team channel`);
   });
 
   it('#5236 collapsing adds no cut: a long name and description render whole, and a plain row is unchanged', async () => {
@@ -286,7 +287,7 @@ describe('resolveRegister', () => {
 
   it('channelReadState returns the attendee cursor without evaluating the viewer\'s access', async () => {
     const state = await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(admin.id));
-    expect(state).toMatchObject({ attendeeUrn: `hrn:worker:${org.urn}:team:iris`, channelId: channel.id, lastSeenSeq: 0 });
+    expect(state).toMatchObject({ attendeeUrn: `ama:worker:${org.urn}:team:iris`, channelId: channel.id, lastSeenSeq: 0 });
     expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(stranger.id))).toBeNull();
   });
 });
@@ -358,6 +359,8 @@ describe('#6398 new worker channel positions', () => {
   it('initializes an existing worker when its install default first starts attendance', async () => {
     await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
     await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { workerId: worker.id, channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
     await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
     expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: channel.id } })).lastSeenSeq).toBe(11);
@@ -392,15 +395,15 @@ describe('#6398 new worker channel positions', () => {
     }
   });
 
-  it('preserves a legacy worker-specific row selected by the register even if its owner differs', async () => {
+  it('a worker-specific rule of ANOTHER App does not make the Worker a member (the reader no longer follows a rule whose owner differs)', async () => {
     const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'other', urn: `${org.urn}:other-owner` } });
     const ch = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:worker-owner-parity', name: 'parity', createdBy: admin.id })).channel;
     await db.channel.update({ where: { id: ch.id }, data: { lastSeq: 17 } });
-    // The Worker-specific arm of collectRegisterRows does not constrain the row's owner.
+    // #8887: the Worker-specific arm of the old reader did not constrain the row's owner; a member row is made from a rule of the Worker's own App or organization.
     await db.registerEntry.create({ data: { id: generateId(), appId: otherApp.id, channelId: ch.id, attendeeWorkerId: worker.id } });
-    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(true);
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(false);
     await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: ch.id, attendeeRef: worker.id } }, ctx(admin.id));
-    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: ch.id } })).toBeNull();
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(true);
   });
 
   it('initializes all affected workers but does not advance one already attending through another row', async () => {
@@ -475,12 +478,11 @@ describe('#6398 new worker channel positions', () => {
   });
 
   // Without the early return the empty channel list reaches `Prisma.join([])`, which throws, so the cast would fail.
-  it('P2: a cast with no inherited channel succeeds and writes no read state', async () => {
+  it('P2: a cast joins the App\'s default Channel even when no rule names it, and only that Channel', async () => {
     await db.registerEntry.deleteMany({ where: { appId: app.id } });
-    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows).toEqual([]);
     const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Bare' }, ctx(admin.id));
     expect(await db.worker.findUnique({ where: { id: cast.id } })).not.toBeNull();
-    expect(await db.channelReadState.count({ where: { workerId: cast.id } })).toBe(0);
+    expect((await db.channelMember.findMany({ where: { workerId: cast.id } })).map((m) => [m.channelId, m.active, m.removedAt])).toEqual([[channel.id, true, null]]);
   });
 
   it('P3: a post uncommitted when a cast starts: the cast waits for it, and the seeded head includes that message', async () => {
@@ -518,6 +520,8 @@ describe('#6398 new worker channel positions', () => {
     const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: otherAgent.id, name: 'Other', slug: 'other-p5' } });
     await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
     await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
     // Every worker of the App, so a third one cannot slip past: the seeded set is exactly the set the register says attends.

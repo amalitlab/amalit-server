@@ -227,7 +227,7 @@ describe('#419 auth-route admission', () => {
 
   it('does not add a shared charge to the already limited email/code/DCR routes or discovery', async () => {
     for (const [method, path] of [['POST', '/auth/email'], ['POST', '/oauth/authorize/email'],
-      ['POST', '/oauth/authorize/email/code'], ['POST', '/oauth/register'], ['GET', '/.well-known/oauth-authorization-server']]) {
+      ['POST', '/oauth/authorize/email/code'], ['POST', '/auth/email/code'], ['POST', '/oauth/register'], ['GET', '/.well-known/oauth-authorization-server']]) {
       await request(method, path);
     }
     expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);

@@ -25,7 +25,7 @@ let admin: { id: string; handle: string | null };
 let memory: { id: string; urn: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: admin.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {
@@ -444,20 +444,20 @@ describe('editedByUser resolution (#619/#620)', () => {
   it('resolves editedBy as a User PK first', async () => {
     expect(await resolve({ editedBy: admin.id })).toEqual({
       handle: 'nv620-admin',
-      urn: 'hrn:user:nv620-admin',
+      urn: 'ama:user:nv620-admin',
     });
   });
 
   it('falls back to createdBy when editedBy does not resolve (#619)', async () => {
     expect(
       await resolve({ editedBy: null, createdBy: admin.id, editedByInfo: 'github:nv620-admin' }),
-    ).toEqual({ handle: 'nv620-admin', urn: 'hrn:user:nv620-admin' });
+    ).toEqual({ handle: 'nv620-admin', urn: 'ama:user:nv620-admin' });
   });
 
   it("resolves a 'github:<login>' editedByInfo via githubUsername, case-insensitively (#619)", async () => {
     expect(await resolve({ editedByInfo: 'github:NV620-Admin' })).toEqual({
       handle: 'nv620-admin',
-      urn: 'hrn:user:nv620-admin',
+      urn: 'ama:user:nv620-admin',
     });
   });
 
@@ -467,7 +467,7 @@ describe('editedByUser resolution (#619/#620)', () => {
     });
     expect(await resolve({ editedByInfo: 'email:NV620@example.com' })).toEqual({
       handle: 'nv620-mail',
-      urn: 'hrn:user:nv620-mail',
+      urn: 'ama:user:nv620-mail',
     });
     void mailUser;
   });
@@ -484,7 +484,7 @@ describe('editedByUser resolution (#619/#620)', () => {
   it("resolves a 'user:<id>' editedByInfo by PK", async () => {
     expect(await resolve({ editedByInfo: `user:${admin.id}` })).toEqual({
       handle: 'nv620-admin',
-      urn: 'hrn:user:nv620-admin',
+      urn: 'ama:user:nv620-admin',
     });
   });
 

@@ -88,7 +88,7 @@ describe('#6349 review findings', () => {
 
 describe('#6205 the posted notice (add and remove)', () => {
   const M = resolvers.Mutation as any;
-  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
   let admin: Context;
   let agentId: string;
   beforeEach(async () => {

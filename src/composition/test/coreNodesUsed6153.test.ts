@@ -104,11 +104,11 @@ describe('the reader', () => {
   it('passes one node as a list of one, and announces nothing for no node', () => {
     const seen: Call[] = [];
     fillNodesUsed(['recorder', recorder(seen)]);
-    nodesUsed({} as never, 'write', ref, {});
-    nodesUsed({} as never, 'write', null, {});
-    nodesUsed({} as never, 'write', undefined, {});
+    nodesUsed({} as never, 'write', ref, { workerCredential: null });
+    nodesUsed({} as never, 'write', null, { workerCredential: null });
+    nodesUsed({} as never, 'write', undefined, { workerCredential: null });
     expect(seen.map((c) => c.nodes)).toEqual([[ref]]);
-    nodesUsed({} as never, 'write', [], {});
+    nodesUsed({} as never, 'write', [], { workerCredential: null });
     expect(seen.map((c) => c.nodes)).toEqual([[ref], []]);
   });
 
@@ -147,13 +147,13 @@ describe('the reader', () => {
 
   it('adds no error handling: a filler that throws reaches the caller, as the direct call did', () => {
     fillNodesUsed(['thrower', () => { throw new Error('filler threw'); }]);
-    expect(() => nodesUsed({} as never, 'read', ref, {})).toThrow('filler threw');
+    expect(() => nodesUsed({} as never, 'read', ref, { workerCredential: null })).toThrow('filler threw');
   });
 
   it('is read only in a process that loaded the composition', () => {
     const recompose = uncomposeNeedsForTests();
     try {
-      expect(() => nodesUsed({} as never, 'read', ref, {})).toThrow(NeedsNotComposedError);
+      expect(() => nodesUsed({} as never, 'read', ref, { workerCredential: null })).toThrow(NeedsNotComposedError);
     } finally {
       recompose();
     }

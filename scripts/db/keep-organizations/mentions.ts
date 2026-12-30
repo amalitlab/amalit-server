@@ -58,7 +58,16 @@ export const ENCRYPTED_NODE_TABLES: readonly string[] = ['nodes', 'node_revision
 export const ENCRYPTED_NODE_COLUMNS: readonly string[] = ['abstract', 'content', 'data'];
 
 /** The class of a column for the rename: what a mention in it does. `key` is any primary or foreign key column. */
-export type MentionClass = 'rewrite' | 'signed' | 'secret' | 'key' | 'derived';
+export type MentionClass = 'rewrite' | 'signed' | 'secret' | 'key' | 'derived' | 'dropped';
+
+/**
+ * Text a vector was computed from (column -> the column naming its node). A rewrite in place would leave the vector of
+ * the old text, so it is never rewritten: a row that names a moved URN is deleted with every vector of its node, and
+ * the node is asked to embed again, as a rewritten node is (rename.ts; #8266, Otto #202419, Peter #202430).
+ */
+export const DROPPED_COLUMNS: Readonly<Record<string, string>> = {
+  'node_embeddings.chunk_text': 'node_id',
+};
 
 /**
  * Columns the database rebuilds from a rewritten column, by a trigger `REWRITE_TRIGGERS` runs (column -> trigger). The
@@ -73,6 +82,7 @@ export const DERIVED_COLUMNS: Readonly<Record<string, string>> = {
 export function mentionClass(table: string, column: string, isKey: boolean): MentionClass {
   const name = `${table}.${column}`;
   if (IDENTITY_COLUMNS.includes(name)) return 'rewrite';
+  if (DROPPED_COLUMNS[name]) return 'dropped';
   if (DERIVED_COLUMNS[name]) return 'derived';
   if (SIGNED_TABLES.includes(table) || SIGNED_COLUMN.test(column)) return 'signed';
   if (SECRET_COLUMNS.includes(name) || SECRET_COLUMN.test(column)) return 'secret';

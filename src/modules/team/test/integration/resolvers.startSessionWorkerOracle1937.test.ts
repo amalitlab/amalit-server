@@ -145,7 +145,7 @@ describe('an outsider cannot tell a foreign worker from an absent one', () => {
   });
 
   it('MCP amalit_start_session, which binds workers again (#7430): a real worker and a guessed one read identically to an outsider', async () => {
-    const srv = createTestableMcpServer({ userId: outsider, roles: ['READER'], clientId: `user:${outsider}` });
+    const srv = createTestableMcpServer({ workerCredential: null, userId: outsider, roles: ['READER'], clientId: `user:${outsider}` });
     const guessed = composeWorkerUrn(app.urn, 'nobody');
     const real = await srv.callToolText('amalit_start_session', { description: 'probe', workerRef: ada.urn });
     const fake = await srv.callToolText('amalit_start_session', { description: 'probe', workerRef: guessed });

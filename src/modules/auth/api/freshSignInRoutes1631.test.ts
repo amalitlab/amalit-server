@@ -220,7 +220,9 @@ describe('GitHub leg', () => {
       body: '',
     });
     expect(ok.status).toBe(200);
-    expect(ok.headers.getSetCookie().map((c) => c.split('=')[0]).sort()).toEqual(['amalit_ceremony_leg', 'hadron_ceremony_leg']);
+    // amalit-server#8429: Confirm also renews the browser binding (and its former name is expired with it), and the next page.
+    expect(ok.headers.getSetCookie().map((c) => c.split('=')[0]).sort()).toEqual(
+      ['amalit_ceremony_browser', 'amalit_ceremony_leg', 'amalit_ceremony_next', 'hadron_ceremony_browser', 'hadron_ceremony_leg', 'hadron_ceremony_next']);
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).confirmedAt).not.toBeNull();
   });
 

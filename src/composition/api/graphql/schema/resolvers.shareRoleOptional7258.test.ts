@@ -19,7 +19,7 @@ let ben: { id: string };
 let cat: { id: string };
 let P: { id: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const hours = (n: number) => new Date(Date.now() + n * 3_600_000);
 const row = () => db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: P.id, granteeId: ben.id } } });
 const update = (args: Record<string, unknown>, who = ada.id) =>

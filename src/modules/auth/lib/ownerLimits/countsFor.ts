@@ -22,7 +22,8 @@
  *   only where its count uses the SQL form here (today `nodes` and `assetBytes`); `agents` and `apps` are not memory contents and keep
  *   the stored owner.
  */
-import { Prisma } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
 import { ownerRefOf, type OwnerRef } from '../owner.js';
 
 /**
@@ -59,8 +60,8 @@ export function countsForOwnerOf(m: CountsForRow): OwnerRef | null {
  * `org-xor-owner-null-comparison-bypass`). The columns are constants; the ids are bound.
  */
 export function countedFor(owner: OwnerRef): Prisma.Sql {
-  const perUserAgent = Prisma.sql`(o.user_memory_of_agent_id IS NOT NULL AND o.user_id IS NOT NULL)`;
+  const perUserAgent = prismaRuntime.sql`(o.user_memory_of_agent_id IS NOT NULL AND o.user_id IS NOT NULL)`;
   return 'organizationId' in owner
-    ? Prisma.sql`(o.organization_id = ${owner.organizationId} AND NOT ${perUserAgent})`
-    : Prisma.sql`((o.owner_user_id = ${owner.userId} AND NOT ${perUserAgent}) OR (${perUserAgent} AND o.user_id = ${owner.userId}))`;
+    ? prismaRuntime.sql`(o.organization_id = ${owner.organizationId} AND NOT ${perUserAgent})`
+    : prismaRuntime.sql`((o.owner_user_id = ${owner.userId} AND NOT ${perUserAgent}) OR (${perUserAgent} AND o.user_id = ${owner.userId}))`;
 }

@@ -23,7 +23,7 @@ beforeEach(async () => {
   await db.memory.create({ data: { id: generateId(), urn: 'sync1789.example:mem', name: 'mem', class: 'knowledge', organizationId: org.id, source: 'https://github.com/example/repo' } });
 });
 
-const sync = async () => (await createTestableMcpServer({ userId, roles: ['READER'] })
+const sync = async () => (await createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'] })
   .callTool('amalit_sync_graph', { memoryUrn: 'hrn:mem:sync1789.example:mem' })) as { isError?: boolean; content: { text: string }[] };
 
 describe('amalit_sync_graph failure classification (#1789)', () => {

@@ -33,6 +33,12 @@ import {
   legacyMemoryUrnToCanonical,
 } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { refusalText } from '../../../../../shared/lib/refEcho.js';
+import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
+import { canLoadFlowNode } from '../../../lib/runner/loadFlowNode.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AppRunNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -53,7 +59,7 @@ import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.j
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
-import { type OwnerRef, isOwnedBy, personalAppRunsEnabled } from '../../../../auth/lib/owner.js';
+import { type OwnerRef, isOwnedBy, personalAppRunsEnabled, orgIdOf } from '../../../../auth/lib/owner.js';
 
 /** Orderable columns on the appRuns list (#833). Mirrors the SDL enum. */
 export type AppRunSortField = 'createdAt' | 'startedAt' | 'finishedAt' | 'status' | 'duration';
@@ -386,6 +392,15 @@ export async function mayReadAppRunWithoutOrgRole(
   ctx: Context,
   run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
 ): Promise<boolean> {
+  // hadron-internal#191: the exported arm asks the bound itself, so it never admits on its own.
+  return (await credentialReachesRunApp(ctx, run)) && ownRunArm(ctx, run);
+}
+
+/** The own-run arm of {@link mayReadAppRunWithoutOrgRole}, without the bound: for `canReadAppRun`, which has asked it. */
+async function ownRunArm(
+  ctx: Context,
+  run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
+): Promise<boolean> {
   // #5077 (F3a-2; cor:dmo:050:12): a run of an App a person owns (no organization) is read by the App's own key and by a
   // user for their own run (the arms below), never by a platform admin and never by an impersonated session, a run
   // principal or an ambiguous actor. The person-run branch comes first, so no organization arm sees a null id.
@@ -412,7 +427,10 @@ export async function canReadAppRun(
   ctx: Context,
   run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
 ): Promise<boolean> {
-  if (await mayReadAppRunWithoutOrgRole(ctx, run)) return true;
+  // hadron-internal#191 (cor:dmo:050:12): before both arms, so neither the own-run arm nor the organization
+  // READER arm admits a worker session's credential to a run of another owner's App.
+  if (!(await credentialReachesRunApp(ctx, run))) return false;
+  if (await ownRunArm(ctx, run)) return true;
   // #5077 (F3a-2): a run of an App a person owns has no organization READER to fall back to; whoever manages that App (its
   // owner, an owner-role member) reads every run of it. Never `requireOrgRole` with a null id.
   if (run.organizationId === null) return managesPersonalAppOf(ctx, run.appId);
@@ -423,6 +441,19 @@ export async function canReadAppRun(
     if (err instanceof GraphQLError && err.extensions?.code === 'FORBIDDEN') return false;
     throw err;
   }
+}
+
+/**
+ * hadron-internal#191 (cor:dmo:050:12): a worker session's credential reads the runs of Apps of its own App's owner
+ * only, whatever its holder may read; another owner's run is as no run. True for every caller without a credential, so
+ * it only takes away. The owner is the run's organization, or for a run with none the App's owning person.
+ */
+async function credentialReachesRunApp(ctx: Context, run: { appId: string; organizationId: string | null }): Promise<boolean> {
+  if (!ctx.workerCredential) return true;
+  const owner = run.organizationId !== null
+    ? { organizationId: run.organizationId, ownerUserId: null }
+    : await ctx.db.app.findUnique({ where: { id: run.appId }, select: { organizationId: true, ownerUserId: true } });
+  return !!owner && sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, owner);
 }
 
 /**
@@ -543,6 +574,47 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
     });
   }
   return { id: app.id, owner: { organizationId: app.organizationId } as OwnerRef };
+}
+
+/**
+ * cor:api:140:03 at the manual-launch doors, with the one exception Holger ruled for them (QAEY, answer A,
+ * hadron-internal#223): an entry the launched run can read still launches, though its caller cannot read it. When
+ * neither can, the door answers `notFound()`, its own missing-node answer. A caller the launch door refuses has no run,
+ * so only their own read counts. Call it before anything is judged on the node or written.
+ */
+export async function assertLaunchEntryVisible(
+  ctx: Context,
+  input: { appRef: string; entryNodeUrn: string; runAsSelf?: boolean | null },
+  notFound: () => Error,
+): Promise<void> {
+  try {
+    await resolveNodeRefForCaller(ctx, input.entryNodeUrn);
+    return;
+  } catch (e) {
+    if (!(e instanceof NodeNotFoundError)) throw e;
+  }
+  if (!(await launchedRunCanLoad(ctx, input))) throw notFound();
+}
+
+/** The launch refusals that mean "this caller gets no run here"; anything else propagates. */
+const NO_RUN_CODES = new Set(['FORBIDDEN', 'NOT_FOUND', 'BAD_USER_INPUT', 'UNAUTHENTICATED']);
+
+async function launchedRunCanLoad(
+  ctx: Context,
+  input: { appRef: string; entryNodeUrn: string; runAsSelf?: boolean | null },
+): Promise<boolean> {
+  let app: { id: string; owner: OwnerRef };
+  let userId: string | null;
+  try {
+    app = await requireManualRunAccess(ctx, input.appRef);
+    userId = resolveRunAsSelf(ctx, input.runAsSelf);
+  } catch (e) {
+    if (isAppRefResolutionFailure(e) || isAuthorizationDenial(e)
+      || (e instanceof GraphQLError && NO_RUN_CODES.has(String(e.extensions?.code)))) return false;
+    throw e;
+  }
+  const principal = runAuthContext({ id: 'preflight', appId: app.id, userId, organizationId: orgIdOf(app.owner) ?? null });
+  return canLoadFlowNode(ctx.db, input.entryNodeUrn, app.owner, principal);
 }
 
 /**
@@ -781,6 +853,8 @@ export const appRunMutations = {
       });
     }
     assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy }); // #5733: after the admin gate, before any write
+    // #8856: a stored eventData's top-level `__` keys are the platform's, as on a manual run; `__proto__` is judged first.
+    assertNoReservedRunKey('eventData', input.eventData);
     // Spec 049 Phase 3b: the trigger's scope — readable by the caller and owned
     // by this App's context; snapshotted onto each run at mint.
     const scopeId = input.scopeRef?.trim() ? await resolveScopeForTrigger(ctx, app.id, input.scopeRef) : null;
@@ -924,6 +998,8 @@ export const appRunMutations = {
         }
         // #5733: judged inside the transaction after the gates were re-run, before the consent capture and the update.
         assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy });
+        // #8856: only an eventData the update sends is judged; a row stored before this check keeps its keys and fires.
+        assertNoReservedRunKey('eventData', input.eventData);
         // Spec 049: a ref sets the scope, an empty string clears it (⇒ `app`),
         // omitted leaves it — the agentRef convention above.
         const scopeId =
@@ -1007,7 +1083,14 @@ export const appRunMutations = {
       };
     },
     ctx: Context,
-  ) => triggerManualRun(ctx, input),
+  ) => {
+    // The launch door first, as before, so a caller it refuses is answered without any node lookup.
+    await requireManualRunAccess(ctx, input.appRef);
+    assertFullyQualifiedUrn(input.entryNodeUrn, 'node');
+    await assertLaunchEntryVisible(ctx, input, () =>
+      new GraphQLError(refusalText(new NodeNotFoundError(input.entryNodeUrn)), { extensions: { code: 'NOT_FOUND' } }));
+    return triggerManualRun(ctx, input);
+  },
 
   /** The kill switch's manual handle (cor:agt:010:02). */
   cancelAppRun: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
@@ -1100,6 +1183,7 @@ export const appRunMutations = {
     }
     // #5733: after the admin gate, before the transaction writes anything.
     assertNoReservedJsonKey({ argsSchema: input.argsSchema, eventData: input.eventData, policy: input.policy });
+    assertNoReservedRunKey('eventData', input.eventData); // #8856, as on a schedule
     const webhook = await withAuthorizedTx(
       ctx,
       [{ kind: 'org', id: app.organizationId }, { kind: 'app', id: app.id },
@@ -1459,6 +1543,11 @@ export const appRunQueries = {
     if (!organizationId) {
       throw new GraphQLError('Provide appRef or orgRef.', { extensions: { code: 'BAD_USER_INPUT' } });
     }
+    // hadron-internal#191: a worker session's credential lists the runs of its own App's owner only; another
+    // organization answers as a missing App, the same as the READER gate's denial below.
+    if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, { organizationId, ownerUserId: null }))) {
+      throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
+    }
     if (!isPlatformAdmin(ctx)) {
       try {
         await requireOrgRole(ctx, organizationId, 'READER');
@@ -1583,6 +1672,9 @@ export const appRunQueries = {
       if (!(await managesPersonalAppOf(ctx, app.id))) {
         throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
       }
+    } else if (!(await credentialReachesRunApp(ctx, { appId: app.id, organizationId: app.organizationId }))) {
+      // hadron-internal#191: an organization's App outside the credential's owner reads as a missing App.
+      throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
     } else if (!isPlatformAdmin(ctx)) {
       try {
         // Owner-or-org READER — App may be org-owned or user-owned (spec 047).

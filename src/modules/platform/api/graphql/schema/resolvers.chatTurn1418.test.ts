@@ -130,7 +130,7 @@ let agent: { id: string; systemMemoryId: string };
 let app: { id: string };
 let config: { id: string };
 
-const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ db, roles: roles as never, userId });
+const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ workerCredential: null, db, roles: roles as never, userId });
 
 async function seedScript(systemMemoryId: string) {
   const nodes: Array<{ loc: string; data?: unknown; content?: string }> = [
@@ -349,9 +349,9 @@ describe('#1418 A4 — who may spend: one refusal, byte-identical to a missing c
     expect(missing?.extensions?.code).toBe('CHAT_NOT_FOUND');
     const callers: Array<[string, Context]> = [
       ['outsider', ctxFor(outsider.id)],
-      ['app key', { db, roles: ['READER'] as never, appId: app.id, appKeyId: 'appkey-1418' }],
-      ['impersonated', { db, roles: [] as never, userId: alice.id, impersonation: { actorUserId: admin.id, orgId: org.id } as never }],
-      ['anonymous', { db, roles: [] as never }],
+      ['app key', { workerCredential: null, db, roles: ['READER'] as never, appId: app.id, appKeyId: 'appkey-1418' }],
+      ['impersonated', { workerCredential: null, db, roles: [] as never, userId: alice.id, impersonation: { actorUserId: admin.id, orgId: org.id } as never }],
+      ['anonymous', { workerCredential: null, db, roles: [] as never }],
     ];
     for (const [label, ctx] of callers) {
       const e = await refusal(() => turn(ctx, chatId, 'Hi', `k-${label}`));
@@ -723,7 +723,7 @@ describe('#1418 A5 — encrypting a memory leaves no plaintext stored answer beh
     const plain = await row(root.id, 'plain', PLAIN);
     // The completion pass that follows the promotion would clear it too: stub it, so only the promotion's own commit counts.
     const completion = vi.spyOn(memoryMutations, 'encryptMemory').mockResolvedValue(undefined as never);
-    await withTestOperationKey(key.raw.toString('base64'), anonApp.id, () => resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memory.id, externalUserId: 'promo-1418' } as never, { db, appId: anonApp.id, roles: [] } as Context));
+    await withTestOperationKey(key.raw.toString('base64'), anonApp.id, () => resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memory.id, externalUserId: 'promo-1418' } as never, { workerCredential: null, db, appId: anonApp.id, roles: [] } as Context));
     expect(completion).toHaveBeenCalled();
     expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).isEncrypted).toBe(true);
     expect((await db.chatTurn.findUniqueOrThrow({ where: { id: plain.id } })).result).toBeNull();

@@ -38,7 +38,7 @@ let granteeOwned: { id: string }; // grantee's OWN personal (not shared to them)
 let orgKnowledge: { id: string }; // org-owned knowledge memory
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 /** A free-standing (org-less) personal memory owned by `ownerId`. */
 async function freeStandingPersonal(ownerId: string, name: string): Promise<{ id: string }> {
@@ -182,7 +182,7 @@ describe('Query.memories(filter: { sharedWithMe: true }) — #778', () => {
       .toEqual({ items: [], total: 0 });
     expect(await Q.memories(null, { filter: { sharedWithMe: true } }, ctx(stranger.id)))
       .toEqual({ items: [], total: 0 });
-    const appCtx: Context = { db, appId: generateId(), roles: ['READER'] };
+    const appCtx: Context = { workerCredential: null, db, appId: generateId(), roles: ['READER'] };
     expect(await Q.memories(null, { filter: { sharedWithMe: true } }, appCtx))
       .toEqual({ items: [], total: 0 });
   });
@@ -275,7 +275,7 @@ describe('Memory.myShare — #778', () => {
   it('is null for the owner, a non-grantee, and an App-key caller', async () => {
     expect(await Mem.myShare({ id: freeShared.id }, {}, ctx(owner.id))).toBeNull();
     expect(await Mem.myShare({ id: freeShared.id }, {}, ctx(stranger.id))).toBeNull();
-    const appCtx: Context = { db, appId: generateId(), roles: ['READER'] };
+    const appCtx: Context = { workerCredential: null, db, appId: generateId(), roles: ['READER'] };
     expect(await Mem.myShare({ id: freeShared.id }, {}, appCtx)).toBeNull();
   });
 

@@ -29,7 +29,7 @@ function adminCtx(): Context {
   // userId is required for the PR-348 createEdge write gate's JWT path; the
   // global ADMIN role then bypasses per-org membership for non-personal
   // memories (requireMemoryWriteAccess) and read (canReadMemory).
-  return { db, roles: ['ADMIN'], userId: 'admin-263' };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: 'admin-263' };
 }
 
 beforeEach(async () => {
@@ -96,7 +96,7 @@ describe('createEdge endpoint refs accept PK or URN (#322)', () => {
     // created the edge anyway. Since #1300 (PR #1307) such a caller, who cannot
     // even READ the source's memory, is told NODE_NOT_FOUND — the same answer a
     // missing ref gets — so the refusal is not a cross-tenant existence oracle.
-    const outsider: Context = { db, roles: ['CONTRIBUTOR'], userId: 'outsider-263' };
+    const outsider: Context = { workerCredential: null, db, roles: ['CONTRIBUTOR'], userId: 'outsider-263' };
     await expect(
       resolvers.Mutation.createEdge(
         {},
@@ -208,7 +208,7 @@ describe('updateEdge/deleteEdge accept an edge PK or URN (#542 Tier 2)', () => {
     // Passes the global CONTRIBUTOR role gate but is NOT a member of the edge's
     // org/memory (CONTRIBUTOR is not an ADMIN/OWNER bypass role), so the new
     // requireMemoryWriteAccess check must reject.
-    const outsider: Context = { db, roles: ['CONTRIBUTOR'], userId: 'contrib-outsider-263' };
+    const outsider: Context = { workerCredential: null, db, roles: ['CONTRIBUTOR'], userId: 'contrib-outsider-263' };
     await expect(
       resolvers.Mutation.updateEdge({}, { edgeRef: edgeUrn, description: 'hijack' }, outsider),
     ).rejects.toThrow();

@@ -68,8 +68,6 @@ export function resetCreditGateMemoForTests(): void {
   positiveUntil.clear();
 }
 
-/** Whether `db` is an interactive transaction client (it carries no `$transaction`): the gate then writes nothing. */
-
 /**
  * Refuse (throw {@link CreditsExhaustedError}) when `owner`'s balance is zero or below. A null owner (work with no billable
  * account) always passes. The balance is what a read of the account computes: the stored sum less what is left of expired,
@@ -82,9 +80,10 @@ export function resetCreditGateMemoForTests(): void {
  */
 export async function requireCreditHeadroom(db: DbClient, owner: OwnerRef | null): Promise<void> {
   if (owner == null) return;
-  const tx = !isClient(db);
+  // True inside a caller's transaction (no `$transaction` on the client): the gate then writes nothing.
+  const inTx = !isClient(db);
   // The memo is consulted only outside a caller's transaction, and only for an unexpired positive entry.
-  if (!tx) {
+  if (!inTx) {
     const until = positiveUntil.get(memoKey(owner));
     if (until !== undefined) {
       if (until > Date.now()) return;
@@ -92,8 +91,8 @@ export async function requireCreditHeadroom(db: DbClient, owner: OwnerRef | null
     }
   }
   const now = await databaseNow(db);
-  if (!tx) await ensurePeriodGrant(db, owner, now);
-  const balance = tx
+  if (!inTx) await ensurePeriodGrant(db, owner, now);
+  const balance = inTx
     ? (await creditBalance(db, owner)) - (await settleAndMeasure(db, owner, now, { write: false })).unsettled + (await periodGrantDue(db, owner, now))
     : await db.$transaction(
         async (client) => {
@@ -106,7 +105,7 @@ export async function requireCreditHeadroom(db: DbClient, owner: OwnerRef | null
     positiveUntil.delete(memoKey(owner)); // a zero or negative balance is never memoised
     throw new CreditsExhaustedError();
   }
-  if (!tx) memoRemember(owner);
+  if (!inTx) memoRemember(owner);
 }
 
 /**

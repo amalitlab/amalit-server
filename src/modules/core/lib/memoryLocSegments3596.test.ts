@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
-import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../shared/test/teamEventHorizon.js';
 import { readLocSegments, decodeLocSegmentsCursor } from './memoryLocSegments.js';
 
 let memoryId: string;
@@ -82,6 +81,12 @@ const skipOnly = {
     return db.$queryRawUnsafe(sql.text.replace('NOT EXISTS (', 'false AND NOT EXISTS ('), ...sql.values);
   },
 } as unknown as PrismaClient;
+/** The rows the plan's `CTE walk` recursive union produced. A plan with no such node is refused, not counted as 0 rows (#8284). */
+function walkRows(plan: any): number {
+  const walk = nodes(plan.Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk');
+  expect(walk.length).toBeGreaterThan(0);
+  return walk.reduce((sum, n) => sum + n['Actual Rows'], 0);
+}
 function expectFlat(plan: any) {
   const all = nodes(plan.Plan);
   const walk = all.filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk');
@@ -100,15 +105,41 @@ const observed = {
 const wideExclusions = ['shadow3596', 'wide-shadow3596'];
 const read = (parent: string) => readLocSegments(observed, { memoryIds: [memoryId], excludeNodeIds: wideExclusions, parent, limit: 20, after: null });
 
-// #6101: the 100k-row insert holds one transaction open for about 30 s, which stalls every horizon wait on the
-// instance, so it runs under the horizon gate. A hook that times out while waiting leaves the queue at afterAll.
-const setupAbort = new AbortController();
+// #8075: two indexes can serve the flat scan: the whole-table one and the all-types partial one (it leaves out only comments and
+// deleted rows, and the 100k fixture has none of either in `wide`). Their costs are a near-tie that the indexes' physical size
+// decides, and that size varies with how a database was filled, so a test must not pin the name the planner happens to pick.
+const WHOLE_TABLE_INDEX = 'nodes_memory_segment_key_idx';
+const ALL_TYPES_INDEX = 'nodes_memory_segment_key_all_types_idx';
+const SEGMENT_KEY_INDEXES = new RegExp(`^(?:${WHOLE_TABLE_INDEX}|${ALL_TYPES_INDEX})$`);
+class RolledBack extends Error {}
+/**
+ * Runs `body` in a transaction that is always rolled back, so a DDL change made for it (a hidden index) is never seen by another test.
+ * A `DROP INDEX` holds an ACCESS EXCLUSIVE lock on `nodes` until the rollback: harmless here because each test worker has its own
+ * database, but do not copy the pattern into a test that shares one.
+ */
+async function rolledBack(body: (tx: Prisma.TransactionClient) => Promise<void>): Promise<void> {
+  try {
+    await db.$transaction(async tx => {
+      await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '60s'");
+      await body(tx);
+      throw new RolledBack();
+    }, { timeout: 120_000 });
+  } catch (error) { if (!(error instanceof RolledBack)) throw error; }
+}
+const readWide = (tx: Prisma.TransactionClient, generic: boolean) => {
+  const client = observe(tx, generic);
+  return readLocSegments(client, { memoryIds: [memoryId], excludeNodeIds: wideExclusions, parent: 'wide', limit: 20, after: null });
+};
+const wideFlatScans = () => nodes(plans.at(-1).Plan).filter(n => /^flat_node(?:_\d+)?$/.test(n.Alias ?? ''));
+
+// The 100k-row insert holds one transaction open for about 30 s. #8569: that no longer holds another database's
+// horizon, so it no longer runs under the #6101 gate (retired); the hook's timeout keeps the gate's former 120 s.
 beforeAll(async () => {
   await cleanDb(db);
   memoryId = (await createDbOrgAndGraph(db, { orgName: 'hybrid3596', graphName: 'hybrid3596' })).graph.id;
-  await withLongTransactionGate(() => db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, seq, created_at, updated_at)
+  await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, seq, created_at, updated_at)
     SELECT 'flat3596-' || i, ${memoryId}, 'wide:n' || lpad(i::text, 6, '0'), 'flat', 'info', CASE WHEN i = 99999 THEN -10 END, now(), now()
-    FROM generate_series(1, 100000) AS i`, setupAbort.signal);
+    FROM generate_series(1, 100000) AS i`;
   await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, created_at, updated_at)
     SELECT 'deep3596-' || branch || '-' || i, ${memoryId}, 'deep:' || branch || ':leaf' || i, 'deep', 'info', now(), now()
     FROM unnest(ARRAY['alpha','beta']) AS branch CROSS JOIN generate_series(1, 8000) AS i`;
@@ -136,8 +167,8 @@ beforeAll(async () => {
   await db.node.create({ data:{ id:'foreign3596', memoryId:other.id, loc:'filtered:foreign', name:'foreign' } });
   await db.node.create({ data:{ id:'wide-foreign3596', memoryId:other.id, loc:'wide:n000500-foreign', name:'foreign', seq:-20 } });
   await db.$executeRaw`ANALYZE nodes`;
-}, LONG_TRANSACTION_GATE_WAIT_MS + 120_000);
-afterAll(async () => { setupAbort.abort(); await cleanDb(db); }, 120_000);
+}, 120_000 + 120_000); // #8569: the #6101 horizon gate is retired (the horizon is this database's); 120_000 is its former wait, kept so the timeout is unchanged.
+afterAll(async () => { await cleanDb(db); }, 120_000);
 
 describe('#3596 sibling-bounded hybrid', () => {
   it('counts repeated filtered and index-rechecked tuple visits, including zero-loop nodes', () => {
@@ -210,12 +241,13 @@ describe('#3596 sibling-bounded hybrid', () => {
     expect(page.items.every(row => row.hasNode && row.memoryId === memoryId)).toBe(true);
     expect(page.hasMore).toBe(true);
     const plan = plans.at(-1);
-    const recursiveRows = nodes(plan.Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk').reduce((sum,n) => sum+n['Actual Rows'],0);
-    expect(recursiveRows).toBe(0);
+    expect(walkRows(plan)).toBe(0);
     const flatScans = nodes(plan.Plan).filter(n => /^flat_node(?:_\d+)?$/.test(n.Alias ?? ''));
     expect(flatScans.length).toBeGreaterThan(0);
     for (const scan of flatScans) {
-      expect(scan['Index Name']).toBe('nodes_memory_segment_key_all_types_idx');
+      // #8075: which of the two indexes that can serve this scan the planner takes is a near-tie decided by their physical size,
+      // not a contract (see the pins below), so the contract here is the work: bounded, whichever one it takes.
+      expect(scan['Index Name']).toMatch(SEGMENT_KEY_INDEXES);
       // Per-loop bounds alone would hide work repeated across every block.
       expect(tupleVisits(scan)).toBeLessThanOrEqual(110_000);
     }
@@ -223,6 +255,33 @@ describe('#3596 sibling-bounded hybrid', () => {
     const blocks = nodes(plan.Plan).find(n => n['Subplan Name'] === 'CTE flat_blocks');
     expect(blocks?.['Actual Rows']).toBeGreaterThan(0);
     expect(blocks?.['Actual Rows']).toBeLessThan(5000);
+  }, 120_000);
+
+  // #8075: the contract the old name pin stood for, made deterministic: the index is judged where only it can serve the scan.
+  it.each([false, true])('the flat scan is served by the all-types index, within the work bound, when the whole-table index is not there (generic %s)', async generic => {
+    await rolledBack(async tx => {
+      await tx.$executeRawUnsafe(`DROP INDEX ${WHOLE_TABLE_INDEX}`);
+      if (generic) await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
+      await readWide(tx, generic);
+      const scans = wideFlatScans();
+      expect(scans.length).toBeGreaterThan(0);
+      for (const scan of scans) expect(scan['Index Name']).toBe(ALL_TYPES_INDEX);
+      expect(scans.reduce((sum, scan) => sum + tupleVisits(scan), 0)).toBeLessThanOrEqual(110_000);
+    });
+  }, 120_000);
+
+  it('the work bound holds whichever of the two indexes serves the scan: with the all-types index not there, the whole-table one does', async () => {
+    await rolledBack(async tx => {
+      // The index the planner took on the shard when it was the cheaper of the two, made the only one: nothing here depends on how the
+      // planner costs the pair, so it cannot flip with their physical sizes (#8075).
+      await tx.$executeRawUnsafe(`DROP INDEX ${ALL_TYPES_INDEX}`);
+      await readWide(tx, false);
+      const scans = wideFlatScans();
+      expect(scans.length).toBeGreaterThan(0);
+      for (const scan of scans) expect(scan['Index Name']).toBe(WHOLE_TABLE_INDEX);
+      expect(scans.reduce((sum, scan) => sum + tupleVisits(scan), 0)).toBeLessThanOrEqual(110_000);
+      expect(walkRows(plans.at(-1))).toBe(0);
+    });
   }, 120_000);
 
   it('two deep segments do not scan their 16k descendants or unrelated wide siblings', async () => {
@@ -379,10 +438,33 @@ describe('#3596 sibling-bounded hybrid', () => {
     }
   });
 
+  // #3636: the chooser's `OFFSET 0` fence. Removing it does not change the node types, the index or the tuples visited, but the planner then
+  // pushes the outer `strpos(...) > 0` descendant test down into the ordered probe (`probe_node`) instead of leaving it on the subquery's
+  // output (`ordered_nodes`). With the fence the probe returns rows in key order and the descendant test runs above it, which is what
+  // bounds the chooser by siblings. This pins where the filter sits, not which index or scan the planner picks.
+  const hasStrpos = (n: any) => ['Filter', 'Index Cond', 'Recheck Cond'].some(key => /strpos/.test(n[key] ?? ''));
+  it.each(['deep', 'wide'])('the descendant test stays above the chooser\'s ordered probe, behind the OFFSET 0 fence (parent %s)', async parent => {
+    await read(parent);
+    const all = nodes(plans.at(-1).Plan);
+    expect(all.filter(n => /^ordered_nodes(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(true);
+    expect(all.filter(n => /^probe_node(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(false);
+  }, 120_000);
+
   it('the database refuses a second node at the same memory and loc', async () => {
     await expect(db.node.create({ data: { id: 'duplicate3596', memoryId, loc: 'filtered:live', name: 'duplicate' } }))
       .rejects.toMatchObject({ code: 'P2002' });
     expect(await db.node.count({ where: { memoryId, loc: 'filtered:live' } })).toBe(1);
   });
 
+});
+
+// #8284: a "no recursive rows" check that sums over the walk nodes passes with 0 when the plan has none, so it must refuse that.
+describe('#8284 walkRows is not vacuous', () => {
+  it('refuses a plan with no CTE walk node instead of reporting 0 rows', () => {
+    expect(() => walkRows({ Plan: { 'Node Type': 'Result', Plans: [{ 'Node Type': 'Seq Scan', 'Actual Rows': 5 }] } })).toThrow();
+  });
+  it('sums the rows of the walk nodes it finds', () => {
+    const walk = (rows: number) => ({ 'Node Type': 'Recursive Union', 'Subplan Name': 'CTE walk', 'Actual Rows': rows });
+    expect(walkRows({ Plan: { 'Node Type': 'Result', Plans: [walk(0), walk(3)] } })).toBe(3);
+  });
 });

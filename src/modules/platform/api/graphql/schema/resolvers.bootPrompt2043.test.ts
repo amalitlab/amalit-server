@@ -36,7 +36,7 @@ let orgId: string;
 let memory: { id: string; urn: string };
 let workerId: string;
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId, agentId: null }, fn);
-const ctx = (): Context => ({ db, userId: admin.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) {
     return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;
@@ -118,7 +118,7 @@ describe('guard A: a generic write never touches a compiled node (#2043)', () =>
 
   it('MCP amalit_update_node and amalit_delete_node on a compiled node are refused', async () => {
     const c = await compiled();
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = `hrn:node:${memory.urn}:boot:compiled`;
     const upd = await mcp.callToolText('amalit_update_node', { urn, content: 'edited' }).catch((e: Error) => e.message);
     expect(String(upd)).toContain('BOOT_PROMPT_COMPILED_WRITE');
@@ -210,7 +210,7 @@ describe('merge and MCP twins (#2043)', () => {
 
   it('a worker session over MCP: create, update and delete of a boot prompt are admitted (#5453 Ask 5; refused before)', async () => {
     const s = await source();
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = `hrn:node:${memory.urn}:boot:source`;
     const call = (tool: string, args: Record<string, unknown>) =>
       asWorker(() => mcp.callToolText(tool, args).catch((e: Error) => `ERROR ${e.message}`));

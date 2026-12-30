@@ -25,7 +25,7 @@ const RP = 'example.test';
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, worker: any, signerId: string, memoryId: string;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], workerCredential: null, ...extra });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 const bind = () => M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: worker.id, force: true, llmModel: 'm-1' } }, ctx());
 const records = () => db.servedPrompt.findMany({ orderBy: { servedAt: 'asc' } });
@@ -54,7 +54,7 @@ async function sign(nodeId: string) {
   await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId, signerId, credentialId: key.credentialId,
     assertion: key.assert({
-      payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
+      payload: signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
       origin: ORIGIN, rpId: RP,
     }),
     mayWrite: async () => true,

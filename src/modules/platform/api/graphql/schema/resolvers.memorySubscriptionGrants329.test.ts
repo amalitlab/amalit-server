@@ -29,7 +29,7 @@ import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMe
 import { computeEffectiveAccess } from '../../../lib/auth/effectiveAccess.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides };
+  return { db, workerCredential: null, ...overrides };
 }
 
 const call = (user: string, resource: string, caller: Context) =>
@@ -377,7 +377,7 @@ describe('#329 parity with the enforced gates (item 6)', () => {
   async function assertParity(subjectId: string, memoryId: string, memoryUrn: string) {
     const res = await call(subjectId, `hrn:memory:${memoryUrn}`, asAdmin());
     const gateRead = (
-      await getOrgReadableMemoryIds(db, subjectId, memoryId)
+      await getOrgReadableMemoryIds(db, subjectId, { onlyMemoryId: memoryId })
     ).includes(memoryId);
     let gateWrite = false;
     try {
@@ -551,7 +551,7 @@ describe('#329 parity with the enforced gates (item 6)', () => {
     // effectiveAccess: a platform admin gets the missing answer. The enforced gates the audit mirrors still refuse that
     // member both ways, which is what this case pinned.
     await expect(call(contribB.id, `hrn:memory:${mem.urn}`, asAdmin())).rejects.toThrow('Resource not found');
-    expect((await getOrgReadableMemoryIds(db, contribB.id, mem.id)).includes(mem.id)).toBe(false);
+    expect((await getOrgReadableMemoryIds(db, contribB.id, { onlyMemoryId: mem.id })).includes(mem.id)).toBe(false);
     await expect(requireMemoryWriteAccess(ctx({ userId: contribB.id, roles: ['READER'] }), mem.id))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });

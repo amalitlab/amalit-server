@@ -14,8 +14,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# #8236: the default local database URL is the unix socket where there is one (`holger` is admitted by `peer` on it), else TCP as before.
+local_db_url() {
+  if [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+    echo "postgresql://holger@localhost/$1?host=/var/run/postgresql"
+  else
+    echo "postgresql://holger@localhost:5432/$1"
+  fi
+}
+
 if [[ "${1:-}" != "" ]]; then
-  export DATABASE_URL="postgresql://holger@localhost:5432/$1"
+  export DATABASE_URL="$(local_db_url "$1")"
 fi
 
 # Pick up DATABASE_URL from .env if not already in the environment.

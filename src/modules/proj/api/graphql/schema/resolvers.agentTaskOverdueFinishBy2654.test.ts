@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { isTaskOverdue } from './resolvers.agentTask.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 let appId: string, otherAppId: string, userId: string, now: Date;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const list = (args = {}, app = appId) => (resolvers.Query as any).agentTasks(null, { appRef: app, limit: 200, ...args }, ctx());
 const titles = (rows: any[]) => rows.map((r) => r.title).sort();
 const at = (ms: number) => new Date(now.getTime() + ms);

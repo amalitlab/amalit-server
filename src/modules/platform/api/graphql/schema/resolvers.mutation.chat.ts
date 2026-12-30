@@ -3,7 +3,10 @@ import { personalOrgAgentLicenseHolds, personalOrgAgentServeAllowed } from '../.
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { ENGINE_KEYS, engineState, readTurnNames } from '../../../lib/chatRootEngineState.js';
+import { channelOfChatRoot, openChatChannel, seatedWorkerId } from '../../../lib/chatChannel.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
+import { canonicalChatAgent } from '../../../lib/auth/canonicalChatAgent.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { assertAuthoring, attestedAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
@@ -33,7 +36,6 @@ import {
   withChatRootLock,
   type ChatTxRunner,
 } from '../../../lib/chatRoot.js';
-import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
 import {
@@ -46,6 +48,7 @@ import {
   agentSlugFromUrn,
 } from '../../../../../shared/lib/urn.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
+import { isIncludeLiteralNode } from '../../../../core/lib/includes/spliceIncludes.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { noWorkerVariables } from '../../../lib/bootPrompt/variables.js';
@@ -120,6 +123,27 @@ import { refusedAppUserMemoryPrincipal } from './appUserMemoryEligibility.js';
 import { loadChatScript, type ChatScript, type ScriptRule } from '../../../lib/chatScript.js';
 import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+
+type PromptNode = { content?: string | null; nodeType?: string | null; data?: unknown };
+
+/**
+ * The text of a stage's prompt: the node `promptRef` names, else the stage's own content. #9101 (#9015 applied to the prompt itself,
+ * approved as QAND): a prompt that is a literal node (`record`, `chat-message`, run-written) is placed as stored, never compiled as a
+ * template. The nodes come from the chat script (`ScriptNode`: `nodeType`, `content` and `data` are selected). The script read does not
+ * decrypt, so a prompt node whose `data` is sealed reads as non-literal and compiles as a template, as it always did.
+ */
+async function loadStagePrompt(
+  findSystemNode: (loc: string) => Promise<PromptNode | null>,
+  stageNode: PromptNode | null,
+  promptRef: string | undefined,
+): Promise<{ content: string; isLiteral: boolean }> {
+  if (promptRef) {
+    const promptNode = await findSystemNode(promptRef);
+    return { content: promptNode?.content ?? '', isLiteral: promptNode ? isIncludeLiteralNode(promptNode) : false };
+  }
+  if (stageNode?.content) return { content: stageNode.content, isLiteral: isIncludeLiteralNode(stageNode) };
+  return { content: '', isLiteral: false };
+}
 
 /**
  * How many of a chat's most recent messages `sendChatMessage` hands the model.
@@ -361,6 +385,12 @@ export const chatMutations = {
       // not by a role, so the role check applies to user principals only.
       const pureAppKey = Boolean(ctx.appId && !ctx.userId);
       if (!pureAppKey) requireRole(ctx, 'READER');
+      // #7706 (cor:dmo:050:10, QUF A): the chat's AI config choice is a person's; a key may not set it, here as in
+      // `sendChatMessage`. Refused before the id is validated, so "default" and an id that does not exist answer alike and a
+      // key cannot probe the App's config ids; nothing is written. A person in the chat stores the choice as before.
+      if (pureAppKey && aiConfigChoice != null) {
+        throw new GraphQLError('An App key cannot set a chat\'s AI config choice; the chat\'s stored choice applies.', { extensions: { code: 'BAD_USER_INPUT', field: 'aiConfigChoice' } });
+      }
       // Validate before provisioning memory, nodes or a subscription. This input grants nothing.
       const reportedModel = clientReportedChatModel(llmModel);
 
@@ -453,7 +483,6 @@ export const chatMutations = {
       // Load agent with system memory
       const agent = await ctx.db.agent.findUniqueOrThrow({
         where: { id: resolvedAgentId },
-        include: { memoryItems: { include: { memory: true } } },
       });
 
       const systemMemoryId = (agent as any).systemMemoryId as string | null;
@@ -638,6 +667,7 @@ export const chatMutations = {
         // never lands in it. Refused through the same null as any unreadable target, so nothing is disclosed.
         // (#3301 moved this check below the branch chain so every branch shares it.)
       } else if (ctx.userId) {
+        {
         // #5380 (cor:cht:010:02): createMemoryInApp stamps the Agent on a person's private memory too (#5183), and a
         // private memory is never a chat home (validateChatScopeInvariants refuses it at the first send), so the lookup
         // never selects one: with no other row it takes the no-home path below. Personal first, then any other stamped
@@ -645,11 +675,23 @@ export const chatMutations = {
         // never depends on row order.
         // #5394: only a home of the identified App is reused. Another App's home, and the no-App knowledge home the
         // retired manager route wrote (app_id null), are never picked.
-        const userHomeWhere = { userMemoryOfAgentId: resolvedAgentId, createdBy: ctx.userId, appId: chatAppId, deletedAt: null };
-        const userHomeOrder = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
+        // internal#5: the home is the member's canonical holding in the identified App (one per App and user); a
+        // retained per-Agent home is never adopted (below), the offline split makes it one.
         const existing =
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: 'personal' }, select: { id: true }, orderBy: userHomeOrder }) ??
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: { not: 'private' } }, select: { id: true }, orderBy: userHomeOrder });
+          await ctx.db.memory.findFirst({
+            where: { appId: chatAppId, userId: ctx.userId, appMemberHolding: true, deletedAt: null }, select: { id: true },
+          }) ??
+          // Held unchanged (QAIR, main's pick): the session memory the caller created for this Agent in the identified App.
+          // It takes no `personal`, `private`, `knowledge` or `group` row (a group is read through its members; a personal
+          // or private one is the holding's or another's), so what is left is that session memory and an Agent's system
+          // memory, which the #3301 check below still refuses. Only when the caller has no holding yet.
+          await ctx.db.memory.findFirst({
+            where: {
+              userMemoryOfAgentId: resolvedAgentId, appId: chatAppId, deletedAt: null, createdBy: ctx.userId,
+              class: { notIn: ['personal', 'private', 'knowledge', 'group'] }, appMemberHolding: false,
+            },
+            select: { id: true }, orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+          });
         if (existing) {
           targetMemoryId = existing.id;
         } else {
@@ -669,45 +711,24 @@ export const chatMutations = {
             && await personalOrgAgentServeAllowed(ctx.db, app, resolvedAgentId, ctx.userId);
           if (!app || !usable) throw new AgentNotFoundError(agentRef);
           prospectiveAppId = app.id;
+          // An unmarked App-scoped legacy home refuses provisioning until the offline split has run (internal#5): read-only,
+          // after the gate above, so a caller who may not use the App still sees an unknown Agent, and before any write.
+          if (await ctx.db.memory.findFirst({ where: {
+            appMemberHolding: false, userId: ctx.userId, userMemoryOfAgentId: { not: null }, appId: { not: null },
+            class: { in: ['personal', 'private'] }, deletedAt: null,
+          }, select: { id: true } })) {
+            throw new GraphQLError('The member holding requires an operator-reviewed split before use.', { extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+          }
           const homeUserId = ctx.userId;
           // #4039/#4046: writes remain deferred until admission and entry selection pass.
           ensureTarget = async (client) => {
             if (!agent.organizationId) {
               throw new GraphQLError('Lazy per-user memory provisioning is not supported for a user-owned Agent yet.', { extensions: { code: 'BAD_USER_INPUT' } });
             }
-            const org = await client.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
-            });
-            const opaqueId = generateId();
-            const agentSlug = agentSlugFromUrn(agent.urn);
-            // #697 Stage 3: flat single-atom v2 urn (`<org>:<opaqueId>`). The
-            // per-user `app-user` scope lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path. Fresh opaque id ⇒ no
-            // collision, stored unaliased.
-            const memoryUrn = await mintMemoryUrnV2(client, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlug,
-            });
-
-            const created = await client.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `${agent.name} — ${homeUserId}`,
-                // 005-agent-subscription: personal-class memory; userId owner-pivot is required by the bidirectional
-                // CHECK constraint (class IN (personal,private) ⇔ userId NOT NULL). 035-visibility-enum-cleanup: a
-                // personal memory has NULL visibility (class-driven privacy).
-                userId: homeUserId,
-                class: 'personal',
-                visibility: null,
-                userMemoryOfAgentId: resolvedAgentId,
-                appId: app.id,
-                createdBy: homeUserId,
-              },
-            });
-            return created.id;
+            // The canonical holding (internal#5), found or created under its locks; it refuses a legacy home again here.
+            return (await findOrCreateAppMemberHolding(client, { appId: app.id, userId: homeUserId, agentId: resolvedAgentId })).id;
           };
+        }
         }
       } else {
         // #5394: a userless principal outside a session has no chat home. (The legacy "first writable attached memory"
@@ -842,7 +863,7 @@ export const chatMutations = {
               throw new UserNotFoundError(actingUserId);
             }
           }, async (tx, txCtx) => {
-            const agent = await txCtx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: { memoryItems: { include: { memory: true } } } });
+            const agent = await txCtx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId } });
             if (agent.systemMemoryId !== systemMemoryId) throw new AgentNotFoundError(agentRef);
             // #3957/#3960: validate the prospective App choice before reads or provisioning.
             const chatAppId = target.appId;
@@ -970,13 +991,7 @@ export const chatMutations = {
 
             // Load the prompt
             const promptRef = stageData.promptRef as string | undefined;
-            let promptContent = '';
-            if (promptRef) {
-              const promptNode = await findSystemNode(promptRef);
-              promptContent = promptNode?.content ?? '';
-            } else if (stageNode?.content) {
-              promptContent = stageNode.content;
-            }
+            const { content: promptContent, isLiteral: promptIsLiteral } = await loadStagePrompt(findSystemNode, stageNode, promptRef);
 
             let targetMemoryId = target.targetMemoryId;
             const sharedAppId = target.sharedAppId;
@@ -1006,7 +1021,7 @@ export const chatMutations = {
             const actualHome = await txCtx.db.memory.findUnique({ where: { id: targetMemoryId }, select: { appId: true } });
             if (!actualHome || actualHome.appId !== chatAppId) throw new AgentNotFoundError(agentRef);
             let systemMessage = promptContent;
-            if (promptContent.includes('{{')) {
+            if (promptContent.includes('{{') && !promptIsLiteral) {
               const access =
                 chatScope === 'shared' && sharedAppId && txCtx.userId
                   ? chatScopeAccessFilter(
@@ -1087,8 +1102,11 @@ export const chatMutations = {
             // private, app for shared); data.scope is the denormalization
             // that lets chat-list endpoints surface the tier without joining
             // Memory.class per row (data-model.md §2).
+            const targetHolding = await tx.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { appId: true } });
             const initialChatData: Record<string, unknown> = {
               ...(startAiConfigChoice ? { aiConfigChoice: startAiConfigChoice } : {}),
+              appId: targetHolding.appId,
+              agentId: resolvedAgentId,
               scope: chatScope,
               conversationName: convName,
               stageName: firstStage,
@@ -1170,6 +1188,23 @@ export const chatMutations = {
                 name: 'messages', nodeType: 'record',
                 createdBy: txCtx.userId ?? null,
               },
+            });
+            // #8890 (#6382 C6a, plan 5.2): the chat is a Channel, opened with its root (cor:dmo:090:01), with its members:
+            // the person it is started for (none for a visitor with no account, Q14) and the seated Worker, the Agent's
+            // first non-retired Worker in the chat's App, which carries the chat's script state (B1: the engine row above
+            // is its twin until C8). An installed Agent always has one (W3 to W5). A pair with none (data the Worker
+            // reconcile has not reached) still starts: membership grants nothing before C5 (#8889), which decides whether a
+            // seat is required to take a turn; the gap is logged, and the chat's state stays on the engine row.
+            const seatedWorker = chatAppId ? await seatedWorkerId(tx, resolvedAgentId, chatAppId) : null;
+            if (chatAppId && !seatedWorker) {
+              console.error('[chat-start] the Agent has no Worker in the chat\'s App; the chat seats none', { agentId: resolvedAgentId, appId: chatAppId });
+            }
+            await openChatChannel(tx, {
+              rootId: chatNodeId, memoryId: targetMemoryId, loc: chatLoc, createdBy: txCtx.userId ?? null, lastSeq: 0,
+              personUserId: effectiveUserId !== 'anonymous' ? effectiveUserId : null,
+              workerId: seatedWorker,
+              scriptState: storedState.data as InputJsonValue,
+              addedBy: txCtx.userId ?? null,
             });
             return { chatId: chatLoc, systemMessage: chatServed.text + '\n\n' + systemMessage, tools, conversationName: convName, stageName: firstStage };
 
@@ -1256,8 +1291,9 @@ export const chatMutations = {
       // has an explicit scope and the legacy path falls cold.
       const chatScopeCheckMemory = await ctx.db.memory.findUniqueOrThrow({
         where: { id: chatNode.memoryId },
-        select: { class: true },
+        select: { class: true, appMemberHolding: true, appId: true },
       });
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData, chatNode.id);
       validateChatScopeInvariants({
         scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,
@@ -1279,7 +1315,10 @@ export const chatMutations = {
         : await normalizeChatAiConfigChoice(ctx.db, memory.appId ?? null, aiConfigChoice).catch(rethrowAiConfigTyped);
       // #4076: one shared lookup (resolve, deleted = none, licence). Personal/legacy turns already refused a
       // deleted Agent through the serve gate before any write (#3654); keep that refusal. App-class chats retain their empty result.
-      const { agent, deletedAgentId } = await resolveChatHomeAgent(ctx.db, memory, undefined, chatNode.id);
+      // An App member holding names no Agent pointer: its Agent is the chat's own, judged against the App's install.
+      const { agent, deletedAgentId } = memory.appMemberHolding
+        ? { agent: await canonicalChatAgent(ctx.db, memory, chatData, chatNode.id), deletedAgentId: null }
+        : await resolveChatHomeAgent(ctx.db, memory, undefined, chatNode.id);
       if (memory.class !== 'app' && deletedAgentId) throw new AgentNotFoundError(deletedAgentId);
       // #4070: an App-less home the caller can no longer reach is refused here, before the pinned revision is read.
       await refuseUnreachableChatHomeAgent(ctx.db, memory, agent, ctx);
@@ -1380,13 +1419,7 @@ export const chatMutations = {
 
           // Load prompt
           const promptRef = stageData.promptRef as string | undefined;
-          let promptContent = '';
-          if (promptRef) {
-            const promptNode = await findSystemNode(promptRef);
-            promptContent = promptNode?.content ?? '';
-          } else if (stageNode?.content) {
-            promptContent = stageNode.content;
-          }
+          const { content: promptContent, isLiteral: promptIsLiteral } = await loadStagePrompt(findSystemNode, stageNode, promptRef);
 
           // Compile with data.
           //
@@ -1419,7 +1452,7 @@ export const chatMutations = {
           } else {
             access = await memoryAccessFilter(ctx);
           }
-          if (promptContent.includes('{{')) {
+          if (promptContent.includes('{{') && !promptIsLiteral) {
             // #910: the sender's own extracted values, never another participant's
             // (the same identity the user message is attributed to, #914).
             // #40: a served resolved read, so it counts toward the request's aggregate like any other.
@@ -1808,8 +1841,9 @@ export const chatMutations = {
       // belongs here.
       const chatScopeCheckMemory = await ctx.db.memory.findUniqueOrThrow({
         where: { id: chatNode.memoryId },
-        select: { class: true },
+        select: { class: true, appMemberHolding: true, appId: true },
       });
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData, chatNode.id);
       validateChatScopeInvariants({
         scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,
@@ -2172,7 +2206,8 @@ export const chatMutations = {
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
       // #3501/0208: no-op is checked under the same root lock, before any maintenance.
       await inTx(async tx => {
-        await lockPathForCreateUnder(tx, chatNode.memoryId, `${chatNode.loc}:messages`);
+        // #8890: the chat's own Channel is this surface's; no other Channel on the path is.
+        await lockPathForCreateUnder(tx, chatNode.memoryId, `${chatNode.loc}:messages`, { ownsChannelRoot: chatNode.id });
         await tx.$queryRaw`SELECT id FROM nodes WHERE id=${chatNode.id} FOR UPDATE`;
         const locked = await tx.node.findUniqueOrThrow({ where: { id: chatNode.id } });
         if (locked.memoryId !== chatNode.memoryId || locked.loc !== chatNode.loc) throw new GraphQLError('Chat authority changed.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
@@ -2231,7 +2266,7 @@ export const chatMutations = {
       // comment, governed or protected row in scope.
       const messages = `${chatNode.loc}:messages`;
       await inTx(async (tx) => {
-        const rows = (await tx.node.findMany({
+        const readScope = async () => (await tx.node.findMany({
           where: {
             memoryId: chatNode.memoryId,
             deletedAt: null,
@@ -2243,18 +2278,37 @@ export const chatMutations = {
           },
           select: { id: true, loc: true, role: true, isRunnable: true },
         })).filter((n) => n.id === chatNode.id || n.loc === messages || n.loc.startsWith(`${messages}:`));
+        const rows = await readScope();
         const scope = rows.map((n) => n.id);
         // #1641 — a chat root is never a question or a log (chatLocFilter), but
         // the subtree it takes may hold a log beneath it; withdrawn, never
         // deleted. Checked before the general governed-kind gate below, which
         // also refuses it, so the caller gets the specific reason.
         await refuseQuestionFamily(tx, scope, 'deleteChat');
-        await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding');
+        // #8890 (#6382 C6a): the chat's own Channel is deleted with it, so its address does not refuse its own rows; any
+        // other Channel still does. The gate (the host memory's write access, above) is unchanged.
+        const own = await channelOfChatRoot(tx, chatNode.id);
+        await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding', own ? { movingChannelId: own.id } : {});
+        // A turn in flight holds the chat-root lock; the delete waits for it, and a later turn finds the Channel deleted.
+        await lockPathForCreateUnder(tx, chatNode.memoryId, messages, { ownsChannelRoot: chatNode.id, op: 'delete' });
+        // #9308 (security N1): the scope above was read BEFORE this lock, and the gates above judged exactly those rows. A turn that held
+        // the lock while this waited may have committed another message under the chat (READ COMMITTED: the next statement sees it), which
+        // the delete would leave live under a deleted chat. Read it again now that no turn can add one; a scope that is not the one the
+        // gates judged fails closed and deletes nothing (the caller deletes again, and the gates run over the new scope).
+        // #9348: the gates judged each row's role and isRunnable too, so a row that changed either is not the row they judged.
+        const key = (n: { id: string; role: string | null; isRunnable: boolean | null }) => JSON.stringify([n.id, n.role, n.isRunnable]);
+        const lockedRows = await readScope();
+        const locked = new Set(lockedRows.map(key));
+        if (locked.size !== rows.length || lockedRows.length !== rows.length || rows.some((n) => !locked.has(key(n)))) {
+          throw new GraphQLError('This chat changed while it was being deleted; delete it again.', { extensions: { code: 'CHAT_TURN_BUSY', retryable: true } });
+        }
 
+        const at = new Date();
         await tx.node.updateMany({
           where: { id: { in: scope }, deletedAt: null },
-          data: { deletedAt: new Date(), deletedBy: ctx.userId },
+          data: { deletedAt: at, deletedBy: ctx.userId },
         });
+        if (own) await tx.channel.updateMany({ where: { id: own.id, deletedAt: null }, data: { deletedAt: at, deletedBy: ctx.userId } });
       });
       return true;
     },

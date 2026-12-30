@@ -22,7 +22,7 @@ beforeEach(async () => {
 });
 
 const call = async (tool: string, args: Record<string, unknown>) =>
-  (await createTestableMcpServer({ userId, roles: ['READER'] }).callTool(tool, args)) as { isError?: boolean; content: { text: string }[] };
+  (await createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'] }).callTool(tool, args)) as { isError?: boolean; content: { text: string }[] };
 
 describe('amalit_get_node on a federated URN (#700)', () => {
   it.each([

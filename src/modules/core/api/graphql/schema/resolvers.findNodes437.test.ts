@@ -35,7 +35,7 @@ const stubClient: EmbeddingClient = {
 
 let admin: { id: string };
 let memory: { id: string; urn: string };
-const as = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, args, as());
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const N = 205; // one past the 200 cap, in every mode's pin
@@ -162,7 +162,7 @@ describe('#437 access filtering before paging (guard, green by design)', () => {
     });
     const member = await db.user.create({ data: { id: generateId(), handle: 'member437', roles: [] } });
     await db.orgMember.create({ data: { organizationId: (await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).organizationId!, userId: member.id, role: 'READER' } });
-    const scoped: Context = { db, userId: member.id, roles: [] };
+    const scoped: Context = { workerCredential: null, db, userId: member.id, roles: [] };
     const res = await (resolvers.Query as any).findNodes(null, { includeTotal: true, filter: { locPrefix: 'mix:' }, sort: 'loc', limit: 2, offset: 0 }, scoped);
     expect(res.hits.map((h: any) => h.node.loc)).toEqual(['mix:0000', 'mix:0002']);
     const next = await (resolvers.Query as any).findNodes(null, { includeTotal: true, filter: { locPrefix: 'mix:' }, sort: 'loc', limit: 2, offset: 2 }, scoped);

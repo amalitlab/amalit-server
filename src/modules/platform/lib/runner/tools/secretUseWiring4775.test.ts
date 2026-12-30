@@ -63,14 +63,14 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { name: 'S5W', urn: `s5w-${generateId()}.test:app`, organizationId: org.id } }); appId = app.id;
   const app2 = await db.app.create({ data: { name: 'S5W2', urn: `s5w2-${generateId()}.test:app`, organizationId: org.id } });
   const agent = await db.agent.create({ data: { name: 'S5W', urn: `s5w-${generateId()}.test:agent`, organizationId: org.id } });
-  const rctx: Context = { db, userId: user.id, roles: [] };
+  const rctx: Context = { workerCredential: null, db, userId: user.id, roles: [] };
   const mk = (a: { id: string }) => resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: a.id, name: 'token', kind: 'webfetch-auth',
     metadata: { type: 'bearer', urlPrefix: 'https://api.example.test/v1' }, value: { type: 'bearer', token: CANARY } }, rctx);
   const s1 = await mk(app); const s2 = await mk(app2);
   const c1 = await makeClient(app, user.id, s1.id); clientId = c1.cid; grantId = c1.gid;
   otherClientId = (await makeClient(app2, user.id, s2.id)).cid;
   const run = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', status: 'RUNNING', budgetActions: 20, entryNodeUrn: 'hrn:node:example.test:flows:start' } });
-  ctx = { db, run, log: vi.fn(), principal: { db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}`, roles: [] } };
+  ctx = { db, run, log: vi.fn(), principal: { workerCredential: null, db, appId: app.id, organizationId: org.id, clientId: `run:${run.id}`, roles: [] } };
   vi.mocked(httpRequest).mockResolvedValue({ method: 'GET', finalUrl: URL_OK, status: 200, headers: {}, contentType: null, body: 'ok', truncated: false } as never);
 });
 

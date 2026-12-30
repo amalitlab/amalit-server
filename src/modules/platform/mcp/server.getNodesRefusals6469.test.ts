@@ -1,14 +1,14 @@
 /**
  * hadron-server#6469: every refusal of `amalit_get_nodes` is a tool error (`isError`), including the three node-cap paths
  * (explicit refs, a prefix over a whole memory, and a prefix read only under a branch grant), and the wrong-type refusal
- * spells the memory kind `hrn:mem:`. A success, even one with an Unavailable list, is not an error.
+ * spells the memory kind `ama:mem:`. A success, even one with an Unavailable list, is not an error.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { BATCH_READ_MAX_NODES } from '../../core/lib/batchRead.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -33,20 +33,20 @@ async function overCap(grant: { branch?: string }) {
     data: Array.from({ length: BATCH_READ_MAX_NODES + 1 }, (_, i) => ({ id: generateId(), memoryId: memory.id, loc: `docs:n${i}`, name: `n${i}` })),
   });
   await activeGrant({ memory: memory.id, ...grant });
-  return `hrn:mem:${memory.urn}`;
+  return `ama:mem:${memory.urn}`;
 }
 
 describe('#6469: amalit_get_nodes refusals are tool errors', () => {
   it.each<[string, Record<string, unknown>]>([
     ['neither form', {}],
     ['an empty refs list', { refs: [] }],
-    ['both forms', { refs: ['hrn:node:a:b:c'], memoryUrn: 'hrn:mem:a:b', locPrefix: '' }],
+    ['both forms', { refs: ['ama:node:a:b:c'], memoryUrn: 'ama:mem:a:b', locPrefix: '' }],
   ])('%s', async (_label, args) => {
     await refused(args, 'provide EITHER');
   });
 
   it('over the node cap: explicit refs', async () => {
-    const refs = Array.from({ length: BATCH_READ_MAX_NODES + 1 }, (_, i) => `hrn:node:a:b:c${i}`);
+    const refs = Array.from({ length: BATCH_READ_MAX_NODES + 1 }, (_, i) => `ama:node:a:b:c${i}`);
     await refused({ refs }, `${BATCH_READ_MAX_NODES + 1} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap`);
   });
 
@@ -60,10 +60,10 @@ describe('#6469: amalit_get_nodes refusals are tool errors', () => {
     await refused({ memoryUrn, locPrefix: 'docs' }, `matches more than the ${BATCH_READ_MAX_NODES}-node cap`);
   });
 
-  it('a wrong-type ref is named hrn:mem:, not hrn:memory:', async () => {
-    const result = await call({ refs: ['hrn:mem:a:b'] });
+  it('a wrong-type ref is named ama:mem:, not ama:memory:', async () => {
+    const result = await call({ refs: ['ama:mem:a:b'] });
     expect(result.content[0]).toMatchObject({
-      text: 'amalit_get_nodes: Expected node URN (hrn:node:...), got hrn:mem:... (the ref at index 0)',
+      text: 'amalit_get_nodes: Expected node URN (ama:node:...), got ama:mem:... (the ref at index 0)',
     });
     expect(result.isError).toBe(true);
   });

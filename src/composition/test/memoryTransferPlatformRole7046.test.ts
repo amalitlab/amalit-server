@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 // #7046 (cor:acl:010:01, QLY = A): when the platform role is the caller's only claim to move a memory, transferMemoryOwnership
 // refuses a move that would let the caller in: to themselves, to an organization they are a member of, or as a group memory.
 type Role = NonNullable<Context['roles']>[number];
-const as = (id: string, roles: Role[] = []): Context => ({ db, userId: id, roles, clientId: `github:${id}` });
+const as = (id: string, roles: Role[] = []): Context => ({ workerCredential: null, db, userId: id, roles, clientId: `github:${id}` });
 let acme: { id: string }, beta: { id: string }, gamma: { id: string };
 let pat: { id: string }, lee: { id: string }, raj: { id: string }, ana: { id: string };
 let k: { id: string }, l: { id: string };

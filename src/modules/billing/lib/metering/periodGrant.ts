@@ -165,14 +165,16 @@ async function ownerDeleted(db: DbClient, owner: OwnerRef): Promise<boolean> {
  * keeps the first grant; cor:dmo:170:03) logs `period_grant.conflict` once and is not retried this month; any other failure
  * logs `period_grant.failed` with the owner id and error code only, and the next call tries again (cor:dmo:170:09).
  *
- * Call it OUTSIDE any transaction of the caller's (A3: before the gate's own transaction): a concurrent writer of the same
+ * It takes a full {@link PrismaClient}, never a transaction client (#7856 item 4; cor:dmo:170:12: a grant that cannot be
+ * written is recorded and the read goes on): the compiler refuses a transaction handed to it. Call it OUTSIDE any
+ * transaction of the caller's (A3: before the gate's own transaction): a concurrent writer of the same
  * grant makes the insert raise a unique violation, which would abort the caller's transaction even though the replay that
  * follows succeeds. Inside one, use {@link periodGrantDue} instead.
  *
  * Whoever may read the owner's balance may cause the write; the entry is recorded as {@link PERIOD_GRANT_ACTOR}, never the
  * reader. The caller must not call it for an impersonated (read-only) session (cor:dmo:170:12 S4).
  */
-export async function ensurePeriodGrant(db: DbClient, owner: OwnerRef, now: Date): Promise<void> {
+export async function ensurePeriodGrant(db: PrismaClient, owner: OwnerRef, now: Date): Promise<void> {
   const amount = amountFor(owner);
   if (amount <= 0n) return;
   const key = doneKey(owner, utcMonth(now));

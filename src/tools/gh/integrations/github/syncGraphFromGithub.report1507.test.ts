@@ -154,7 +154,7 @@ describe('#1507 persisted sync outcome', () => {
       await resolvers.Mutation.syncMemory({}, { ref: graph.id }, { db, userId: owner.id, roles: ['READER'] });
     } else if (door === 'MCP') {
       const { createTestableMcpServer } = await import('../../../../composition/mcp/server.js');
-      const server = createTestableMcpServer({ userId: owner.id, roles: ['READER'], clientId: `user:${owner.id}` });
+      const server = createTestableMcpServer({ workerCredential: null, userId: owner.id, roles: ['READER'], clientId: `user:${owner.id}` });
       const text = await server.callToolText('amalit_sync_graph', { memoryUrn: `hrn:mem:${graph.urn}` });
       expect(text).not.toContain('Sync failed');
     } else if (door === 'startup') {

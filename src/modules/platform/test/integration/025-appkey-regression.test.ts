@@ -77,7 +77,7 @@ function appKeyCtx(): Context {
   // What the middleware produces for AppKey: appId + organizationId
   // set, userId / clientId deliberately absent. Matches the shape
   // observed in middleware/auth.ts:resolveAppKey.
-  return { db, appId: app.id, organizationId: org.id, roles: [] };
+  return { workerCredential: null, db, appId: app.id, organizationId: org.id, roles: [] };
 }
 
 // ── Cross-surface invariants ──────────────────────────────────────────

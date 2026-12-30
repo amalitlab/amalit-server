@@ -24,8 +24,9 @@ const SITES: Record<string, Verdict> = {
   'src/modules/platform/api/graphql/schema/chatHome.ts': { n: 1, kind: 'free', because: 'startChat\'s own personal or private memory in the App (#5027 Ask 3, app_id set) is not in the `memories` count' },
   'src/modules/platform/api/graphql/schema/chat-scope.ts': { n: 1, kind: 'free', because: 'the shared App-class memory (class app) is not in the `memories` count' },
   'src/modules/platform/api/graphql/schema/resolvers.worker.ts': { n: 1, kind: 'free', because: 'a worker memory is App-class and not in the `memories` count' },
-  'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts': { n: 2, kind: 'free', because: 'startAgentSession memories carry app_id (class app/personal inside an App) and are never refused' },
-  'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': { n: 1, kind: 'counts-not-refused', because: 'startChat with no matching App creates a counted knowledge memory for the Agent\'s organization; chat is never refused (gate ruling 2)' },
+  'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts': { n: 1, kind: 'free', because: 'startAgentSession memories carry app_id (class app inside an App) and are never refused; the member holding is provisioned through core/lib/appMemberHolding.ts' },
+  'src/modules/core/lib/appMemberHolding.ts': { n: 1, kind: 'free', because: 'the canonical member holding (internal#5) carries app_id and is not in the `memories` count; startChat and startAgentSession provision it here' },
+  'src/modules/platform/admin/appMemberSplitExecutor.ts': { n: 1, kind: 'free', because: 'the offline split\'s destination holding carries app_id and is not in the `memories` count; never a request path' },
 };
 /**
  * Writes that change what an owner holds WITHOUT an insert (a restore, a class change, an owner move, a re-parent). Each names the file
@@ -282,6 +283,7 @@ describe('#5015/#5016 a door that needs several owner-limit keys takes them in o
 const CONTENT_WRITES: Record<string, { n: number; checks: number; calls?: number; because: string }> = {
   'src/modules/platform/api/graphql/schema/resolvers.channel.ts': { n: 1, checks: 0, because: 'a channel operation: no caller body through this write' },
   'src/modules/core/api/graphql/schema/resolvers.comments.ts': { n: 3, checks: 0, because: 'comments have their own cap, COMMENT_BODY_MAX (gate, section 11 ruling 5)' },
+  'src/modules/platform/admin/appMemberSplitExecutor.ts': { n: 3, checks: 0, because: 'the offline member split re-homes and re-stamps existing nodes and their history inside one proof-bound transaction: no new content, and the proof binds every row (internal#5)' },
   'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': { n: 10, checks: 0, because: 'chat roots, messages, replies and summaries: conversation the platform writes (plan decision k)' },
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': { n: 3, checks: 0, because: 'memory-level operations (soft delete, re-encryption of stored rows): no new content' },
   'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': { n: 11, checks: 7, calls: 5, because: 'the core writer (create, revive, update: its five writes), searchReplaceInNodes and mergeNodes check; restoreNodeRevision does NOT check (cor:dmo:060:19, Holger answer A: a restore is byte-identical to the revision it restores and adds nothing new, so history stays recoverable over a lowered ceiling; every other write to the node is still checked); the rest are placeholder fill, revSeq, deletes' },
@@ -301,6 +303,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; calls?: number
   'src/modules/platform/lib/agentSkeleton.ts': { n: 1, checks: 0, because: 'an Agent\'s skeleton parents, composed by the platform' },
   'src/modules/chatbot/lib/chatbotAncestors.ts': { n: 1, checks: 0, because: '#5390: empty container parents (a name and a fixed description), composed by the platform' },
   'src/modules/platform/lib/channels.ts': { n: 10, checks: 0, because: 'channel roots and their revival or deletion, composed by the platform' },
+  'src/modules/core/api/graphql/schema/memoryDelete.ts': { n: 1, checks: 0, because: '#8892: a deleted memory\'s channel roots tombstoned with it: no content, nothing counted' },
   'src/modules/platform/lib/chatRoot.ts': { n: 3, checks: 0, because: 'a chat\'s engine state, written by the platform' },
   'src/modules/core/lib/comments/lifecycle.ts': { n: 2, checks: 0, because: 'comment thread deletion and restore: no content' },
   'src/modules/core/lib/comments/merge.ts': { n: 1, checks: 0, because: 'comment threads carried by a merge: no new content' },

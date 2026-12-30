@@ -337,19 +337,19 @@ describe('recordUsage — session attribution ownership', () => {
     const s = await makeSession();
     const impersonation = { sessionId: generateId(), actorUserId: userOther.id,
       orgId: orgA.id, expiresAt: new Date(Date.now() + 60000) };
-    expect(await validateSessionBinding(db, { userId: userMember.id }, s.id))
+    expect(await validateSessionBinding(db, { workerCredential: null, userId: userMember.id }, s.id))
       .toMatchObject({ sessionId: s.id });
-    expect(await validateSessionBinding(db, { userId: userMember.id, impersonation }, s.id)).toBeNull();
+    expect(await validateSessionBinding(db, { workerCredential: null, userId: userMember.id, impersonation }, s.id)).toBeNull();
     // This shape cannot be emitted by auth, but the shared helper hardens it.
-    expect(await validateSessionBinding(db, { appId: appKeyApp.id, impersonation }, s.id)).toBeNull();
+    expect(await validateSessionBinding(db, { workerCredential: null, appId: appKeyApp.id, impersonation }, s.id)).toBeNull();
   });
 
   it('binding keeps pure App-key ownership including end-user sessions', async () => {
     for (const userId of [userMember.id, null]) {
       const s = await makeSession({ userId });
-      expect(await validateSessionBinding(db, { appId: appKeyApp.id }, s.id))
+      expect(await validateSessionBinding(db, { workerCredential: null, appId: appKeyApp.id }, s.id))
         .toMatchObject({ sessionId: s.id });
-      expect(await validateSessionBinding(db, { appId: generateId() }, s.id)).toBeNull();
+      expect(await validateSessionBinding(db, { workerCredential: null, appId: generateId() }, s.id)).toBeNull();
     }
   });
 

@@ -31,7 +31,7 @@ let appPersonal: string;
 let orgAppPersonal: string;
 let freePersonal: string;
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const user = async (h: string) => (await db.user.create({ data: { id: generateId(), handle: `${h}-${generateId().slice(-6)}` } })).id;
 const share = (memoryId: string, granteeId: string, role: 'reader' | 'writer') =>
   db.memoryShare.create({ data: { memoryId, granteeId, grantorId: owner, role } });
@@ -164,7 +164,7 @@ describe('#5389: still refused', () => {
   });
 
   it('an App key gets no share reach: the sharedWithMe slice is empty and the record is concealed', async () => {
-    const key: Context = { db, appId, roles: ['READER'] };
+    const key: Context = { workerCredential: null, db, appId, roles: ['READER'] };
     expect((await Q.memories(null, { filter: { sharedWithMe: true } }, key)).items).toEqual([]);
     await expect(Q.memory(null, { ref: appPersonal }, key)).resolves.toBeNull();
   });

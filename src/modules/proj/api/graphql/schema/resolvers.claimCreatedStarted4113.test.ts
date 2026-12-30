@@ -13,7 +13,7 @@ import { taskMatcherTick } from '../../../jobs/taskMatcher.js';
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, me: any, other: any;
-const ctx = (userId: string = me.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string = me.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const X = 'https://github.com/amalitlab/hadron-server/issues/4113';
 const create = (input: Record<string, unknown>, userId: string = me.id) =>
   M.createAgentTask({}, { input: { appRef: app.id, title: 'T', ...input } }, ctx(userId));

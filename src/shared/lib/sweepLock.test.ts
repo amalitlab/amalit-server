@@ -16,6 +16,7 @@ import { db } from '../integrations/db/client.js';
 import { sweepLockKey, withSweepLock } from './sweepLock.js';
 import { newWorkScope, runInWorkScope } from './telemetry/workScope.js';
 import { runAnonymousCleanupTick } from '../../modules/core/jobs/cleanupAnonymousMemories.js';
+import { scratchDbName } from '../test/dbWorkers.js';
 
 function deferred() {
   let resolve!: () => void;
@@ -115,7 +116,7 @@ describe('withSweepLock (#445)', () => {
 
   it('counts only this database: the same name held in another database is neither counted nor a candidate to terminate', async () => {
     const key = sweepLockKey('test-other-database');
-    const other = `hadron_sweeplock445_${process.pid}_${Date.now()}`;
+    const other = scratchDbName('sweeplock');
     await db.$executeRawUnsafe(`CREATE DATABASE "${other}"`);
     const url = new URL(process.env.DATABASE_URL!);
     url.pathname = `/${other}`;

@@ -117,7 +117,7 @@ describe('nodeRevisions access control (#602)', () => {
 
   it('a caller with no role is rejected by the READER gate', async () => {
     await expect(
-      resolvers.Query.nodeRevisions(null, { nodeRef: node.id }, { db, roles: [] } as Context),
+      resolvers.Query.nodeRevisions(null, { nodeRef: node.id }, { workerCredential: null, db, roles: [] } as Context),
     ).rejects.toThrow('Forbidden');
   });
 

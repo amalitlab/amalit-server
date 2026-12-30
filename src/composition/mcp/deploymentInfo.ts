@@ -1,5 +1,6 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
+import { loadServerVersion } from './versionNotes.js';
 
 /**
  * Server-identity / deployment-info surface — answers "which hadron-server
@@ -19,10 +20,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
- * Bump when the MCP/API surface changes in a way callers should be
+ * Moves when the MCP/API surface changes in a way callers should be
  * able to detect: new tool/query added, tool removed or renamed, response-
  * shape break, semantics change that would surprise a previously-
- * working caller.
+ * working caller. A change that does so ADDS one note file under
+ * `version-notes/` (see versionNotes.ts); nobody edits the number.
  *
  * Intentionally NOT tied to `package.json`'s version — that tracks the
  * repo's release identity (deploy / npm-publish cadence), and the two
@@ -136,8 +138,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 //  Naming rule (#4357 P3-B, in the words of cor:api:140:01 and the ref-param-naming
 //  convention): `ref` when the field names one entity and it is obvious which,
 //  `<entity>Ref` otherwise, so `deleteMemory(ref)` beside `encryptMemory(memoryRef)`
-//  is within the rule. For codegen users (P3-D): `userRef: ID!` takes an id, an
-//  email, a handle or an hrn:user URN.
+//  is within the rule.
+//  Migrating a client: an argument named `id` is now `ref`, and one named `…Id` is now `<entity>Ref` (`orgId` →
+//  `orgRef`, `memoryId` → `memoryRef`, `userId` → `userRef`), on the mutations listed above.
+//  For codegen users (P3-D): on the org-member mutations (`addOrgMember`, `updateOrgMember`, `removeOrgMember`) and the
+//  memory-member mutations (`addMemoryMember`, `updateMemoryMemberRole`, `removeMemoryMember`) `userRef: ID!` takes an id,
+//  an email, a handle or an hrn:user URN, so the `ID` scalar there carries email and handle values, not only ids.
+//  `removeAppMember`, `ensureAppMember` and `revokeAgentSubscription` take an id, a handle or an hrn:user URN and refuse an
+//  email with URN_NOT_QUALIFIED. On the S6 fields `orgRef` also takes a slug.
 // `replaceSubtree.memoryId` is DELIBERATELY unchanged (legacy `String!`): the
 // field exists only so legacy callers reach REPLACE_SUBTREE_RETIRED instead
 // of an unknown-argument error (#4219 blind P2-A).
@@ -726,7 +734,53 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // it. A client that names the TYPE in a variable declaration or a fragment (`$role: AppMembershipRole`) now gets a GraphQL validation error; one that only selects fields is
 // unaffected. The type is gone from `composition/index.d.ts` too. Client snapshots of the schema that list it: the CLI's schema/schema.graphql and its app_role_removed_2515 test,
 // the GraphQL reference in the docs, and the portal (companion issues amalit-cli#4396, amalit-docs#1249, hadron-portal-private#4). No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.126.0';
+// 0.127.0 — BEHAVIOUR (GraphQL; no SDL shape change) (cor:api:120:03): `Organization.members` is an empty list for an App key and for a caller with no user id. The organization row and its
+// other fields are as before. A person who is a member, and a platform admin, read the roster. No migration, no MCP change.
+// 0.128.0 — ADDITIVE (GraphQL) (#8375, #2213 S4, cor:api:120:04): `Query.resolveAiServiceConfigsPage(appRef, agentRef, limit, offset): AiServiceConfigPage!` (`items`, `total`, `hasMore`), the page sibling of
+// `resolveAiServiceConfigs`. The same read gate, refusals and per-row masking; the rows are the deduped set in `name` order; offset only, no cursor. `resolveAiServiceConfigs` is unchanged and still returns every row. No migration, no MCP change.
+// 0.129.0 — ADDITIVE (GraphQL) (#8376, #2212 A4, cor:api:120:04): `chatHistoryPage(chatId, limit, beforeSeq): ChatMessagePage`
+// (`items`, `total`, `hasMore`), the paged sibling of `chatHistory`: the same gate, window, order, messages, read records and
+// SESSION_EXPIRED (raised only when a message is returned: a count-only or empty page answers its counts and raises none, as
+// `chatHistory(limit: 0)` raises none; #8409). Two legacy messages sharing a seq (#992) can be split by paging; the skipped one stays readable through
+// `chatHistory`. `total` counts the whole chat, whatever `beforeSeq`; `hasMore` is true only if the page's lowest seq as
+// `beforeSeq` would return a message it did not, so it is false on a page that reaches the messages with no seq. Capped by the
+// shared page bounds (default 20, over 200 served as 200, 0 count-only), where `chatHistory` stays uncapped and unchanged.
+// No migration, no MCP change.
+// 0.130.0 — ADDITIVE (GraphQL) (#8378, #2213 S5, cor:api:120:04): `exchangeFoldersPage(connectionId, limit, offset): ExchangeFolderPage!`, `calendarsPage(connectionRef, limit, offset): CalendarInfoPage!` and
+// `mcpServerToolsPage(ref, limit, offset): McpServerToolPage`, each `{ items, total, hasMore }`, offset only. The same gates and refusals as `exchangeFolders`, `calendars` and `mcpServerTools`. Folders and
+// calendars are ordered by `id`, tools by `name` (a duplicate upstream name keeps the first); `total` counts what the provider tool returned for the request (for MCP, the admissible tools only), and each page request
+// calls the tool once. The three old fields are unchanged and still unpaged, in the tool's own order. No migration, no MCP change.
+// 0.132.0 — ANSWER CHANGE (GraphQL) (hadron-internal#29, cor:aut:020:03, QXD = A): `deleteUser`, on the self path and the admin-names-another
+// path, is called only by a person on a fresh portal sign-in (the portal's sign-in JWT on /graphql, signed in by an identity provider or an
+// email link no more than ten minutes ago, cor:aut:040:09's window). Every other caller with a user gets the new code FRESH_SIGN_IN_REQUIRED
+// and nothing changes: an hdr_user key (OAuth-issued and key-minted included), a session-bound or worker credential, an App, a run,
+// a sign-in JWT outside the portal or with no sign-in time, and an older sign-in (an impersonated session keeps IMPERSONATION_READ_ONLY,
+// answered before any mutation runs). It is judged first, before the userRef, the
+// target and SOLE_ORG_OWNER, so those callers no longer see BAD_USER_INPUT, SOLE_ORG_OWNER, PASSKEY_CONFIRMATION_REQUIRED or
+// PASSKEY_CONFIRMATION_UNAVAILABLE here. A caller with no user keeps UNAUTHENTICATED. The passkey confirmation of 0.100.0 still follows for a
+// person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.
+// 0.134.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#38, QZE = B): in the unfiltered `aiServiceConfigs` list (platform staff, the cross-owner view), a row owned by a personal Agent answers
+// `hasApiKey` and a null `apiKeyPreview`, as `Agent.aiApiKeyPreview` and `aiServiceConfig(ref)` do. Rows of every other owner class, the filtered form and the owner's own reads are as before. No migration, no MCP change.
+// 0.137.0 — ANSWER CHANGE (GraphQL) (hadron-internal#127, cor:dmo:050:12; QABC, QABM): `createUserApiKey` and `revokeUserApiKey`
+// are person-only acts, as `deleteUserApiKey` already is. A worker session (a published worker actor, a worker session row, an
+// ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
+// where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
+// acting as themselves is unchanged. No migration, no MCP change.
+// 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
+// alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
+// 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
+// 0.143.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
+/**
+ * The server version, `0.<142 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
+ */
+export const HADRON_SERVER_VERSION = loadServerVersion();
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

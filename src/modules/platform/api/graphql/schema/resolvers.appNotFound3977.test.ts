@@ -21,7 +21,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 /** The refusal as the wire shows it: the error is run through the server's own formatter. */
 async function wire(p: Promise<unknown>): Promise<unknown> {
@@ -66,7 +66,7 @@ const ABSENT = 'nf-org.com:nope';
 const OUTSIDERS: Array<[string, () => Context]> = [
   ['a signed-in user with no membership', () => ctx(outsider.id)],
   ["another org's CONTRIBUTOR", () => ctx(foreigner.id)],
-  ["another App's key", () => ({ db, roles: [], appId: foreignApp.id } as Context)],
+  ["another App's key", () => ({ workerCredential: null, db, roles: [], appId: foreignApp.id } as Context)],
   ['a userless run of another App without a snapshot grant', () => ({ db, ...runAuthContext({ id: generateId(), appId: foreignApp.id, userId: null, organizationId: otherOrg.id }) } as Context)],
   ['an impersonation session outside the App\'s org', () => ctx(admin.id, { impersonation: { orgId: otherOrg.id } as any })],
 ];
@@ -103,7 +103,7 @@ describe('#3977 a participant who lacks the role keeps FORBIDDEN', () => {
     expect(await wire(SURFACES[1][1](ctx(admin.id, { impersonation: { orgId: org.id } as any }), app.urn))).toMatchObject({ code: 'FORBIDDEN' });
   });
   it('createTeamChatMessage: the App\'s own key (reads, never posts)', async () => {
-    expect(await wire(SURFACES[1][1]({ db, roles: [], appId: app.id } as Context, app.urn))).toMatchObject({ code: 'FORBIDDEN' });
+    expect(await wire(SURFACES[1][1]({ workerCredential: null, db, roles: [], appId: app.id } as Context, app.urn))).toMatchObject({ code: 'FORBIDDEN' });
   });
 });
 
@@ -121,7 +121,7 @@ describe('#3977 review fixes (blind seat, ffcddde45)', () => {
   const CHAT = [SURFACES[0][1], SURFACES[1][1]];
   it('a soft-deleted App, by id, is not reachable on team chat even to a member, an org ADMIN or its own key', async () => {
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
-    const callers = [ctx(member.id), ctx(admin.id), { db, roles: [], appId: app.id } as Context];
+    const callers = [ctx(member.id), ctx(admin.id), { workerCredential: null, db, roles: [], appId: app.id } as Context];
     for (const call of CHAT) for (const c of callers) expect(await wire(call(c, app.id))).toEqual(NOT_FOUND);
   });
   it('an ambiguous legacy URN answers exactly what an absent ref answers', async () => {

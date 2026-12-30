@@ -25,14 +25,14 @@ let org: { id: string };
 let memory: { id: string; urn: string };
 let node: { id: string };
 let app: { id: string };
-const asAdmin = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+const asAdmin = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}`, workerCredential: null });
 
 beforeEach(async () => {
   await cleanDb(db);
   admin = await db.user.create({ data: { githubId: 8229, githubUsername: 'root-move-admin', roles: ['ADMIN'] } });
   org = await db.organization.create({ data: { id: generateId(), name: NEW, urn: NEW } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id, workerCredential: null };
   const created = (await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'Dev' }, ctx)) as { id: string };
   memory = await db.memory.findUniqueOrThrow({ where: { id: created.id }, select: { id: true, urn: true } });
   node = await db.node.create({

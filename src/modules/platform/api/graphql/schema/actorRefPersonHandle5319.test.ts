@@ -25,7 +25,7 @@ import { teamChatMutations } from './resolvers.teamChat.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let n: number;
 let org: { id: string; urn: string };
@@ -82,14 +82,14 @@ describe('#5319 Ticker.owner names a person by handle and URN', () => {
     const t = await mkTicker('Person-owned', ctx(admin.id));
     const r = await run(OWNER, ctx(admin.id), { r: t.id });
     expect(r.errors).toBeUndefined();
-    expect((r.data as any).ticker.owner).toEqual({ id: admin.id, name: 'Ada Admin', handle: `ar-admin-${n}`, urn: `hrn:user:ar-admin-${n}` });
+    expect((r.data as any).ticker.owner).toEqual({ id: admin.id, name: 'Ada Admin', handle: `ar-admin-${n}`, urn: `ama:user:ar-admin-${n}` });
   });
 
   it('pin 2: a worker owner is unchanged: handle null, urn the hrn:worker: URN', async () => {
     const t = await runAsActor({ workerId: ada.id, agentId }, () => mkTicker('Worker-owned', ctx(admin.id)));
     const r = await run(OWNER, ctx(admin.id), { r: t.id });
     expect(r.errors).toBeUndefined();
-    expect((r.data as any).ticker.owner).toEqual({ id: ada.id, name: 'Ada', handle: null, urn: `hrn:worker:${org.urn}:a:ada` });
+    expect((r.data as any).ticker.owner).toEqual({ id: ada.id, name: 'Ada', handle: null, urn: `ama:worker:${org.urn}:a:ada` });
   });
 
   it('pin 3a: a person owner whose handle is not URN-legal keeps the handle and reads urn null, never a URN that does not resolve', async () => {
@@ -112,7 +112,7 @@ describe('#5319 Ticker.owner names a person by handle and URN', () => {
     await M.subscribeWorker({}, { tickerRef: t.id, workerRef: ada.id }, ctx(admin.id));
     const r = await run(`query($r:String!){ ticker(ref:$r){ subscribers { items { createdBy { id handle urn } } } } }`, ctx(admin.id), { r: t.id });
     expect(r.errors).toBeUndefined();
-    expect((r.data as any).ticker.subscribers.items).toEqual([{ createdBy: { id: admin.id, handle: `ar-admin-${n}`, urn: `hrn:user:ar-admin-${n}` } }]);
+    expect((r.data as any).ticker.subscribers.items).toEqual([{ createdBy: { id: admin.id, handle: `ar-admin-${n}`, urn: `ama:user:ar-admin-${n}` } }]);
   });
 
   it('pin 5: the read gate is unchanged: an outsider who may not read the ticker gets no owner, handle or URN', async () => {

@@ -29,7 +29,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
   query: {
     ...listed(`
       __typename __schema __type authContext authenticationStatus serverInfo me
-      resolveUrn effectiveAccess node findNodes object findObjects globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport
+      resolveUrn effectiveAccess effectiveAccesses node findNodes object findObjects globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport
       nodeUsage nodeRevisions nodeRevisionsPage nodeRevision nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode
       validateMemory checkNodeSchema specBacklinksPage specDocument specUnresolvedReferencesPage teamSpecSchema
       memory memories installMemory memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig memoryUsageSummary usageActivity
@@ -58,11 +58,11 @@ export const WORKER_CREDENTIAL_SURFACE = {
       __typename
       setReviewSchedule freezePullRequestHead assignReviewSeat recordReviewVerdict withdrawReviewVerdict recordReadyCall linkDefectToPullRequest
       createAgentTask createAgentTasks setAgentTaskPriority addAgentTaskBlocker removeAgentTaskBlocker updateAgentTask assignAgentTask
-      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
+      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWeight setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
       cancelAgentTask releaseAgentTaskExternalId handBackAgentTask rejectAgentTask parkAgentTask cloneAgentTask makeAgentTaskReady
       acknowledgeAlarm setAgentTaskStallSchedule setSaturationAlarmWakeRoles reportExternalTasks setAppRoleList recordAppAction
       createTicker updateTicker deleteTicker subscribeWorker unsubscribeWorker applyAgentTickerTemplates setAppTickerSettings setAppDeliverySettings
-      setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setWorkerLifecycle setAppProperties
+      setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setWorkerLifecycle setWorkerOpenTaskLimit setAppProperties
       setTeamStopSignal liftTeamStopSignal setWorkerAvailability setModelFamilyAvailability setAppModelGroup deleteAppModelGroup
       assignHostWorker unassignHostWorker updateAgentTeamHost setHostSetupSource issueHostOperation
       castWorker retireWorker updateWorker renameWorker changeWorkerAgent deleteWorker setWorkerReportsTo

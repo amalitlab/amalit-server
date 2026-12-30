@@ -13,7 +13,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { formatFindingLine } from '../../../lib/memoryValidation.js';
 
 const Q = resolvers.Query as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let org: { id: string; urn: string };
 let member: { id: string };

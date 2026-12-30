@@ -61,7 +61,7 @@ describe('#455 createMany through the extension', () => {
     const org = await db.organization.create({ data: { id: generateId(), name: 'Ids Org', urn: 'ids.example' } });
     user = await db.user.create({ data: { githubId: 455001, githubUsername: 'ids-user', handle: 'ids-user', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-    const ctx: Context = { db, userId: user.id, roles: [] };
+    const ctx: Context = { workerCredential: null, db, userId: user.id, roles: [] };
     memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'ids' }, ctx);
     agent = await db.agent.create({ data: { id: generateId(), urn: 'ids.example:server-engineer', name: 'server-engineer', organizationId: org.id } });
     app = await db.app.create({ data: { id: generateId(), name: 'Team', urn: 'ids.example:team', organizationId: org.id } });

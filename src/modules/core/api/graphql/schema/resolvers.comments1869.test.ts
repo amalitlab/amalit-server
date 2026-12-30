@@ -25,7 +25,7 @@ const INVARIANTS = read('../../../../../../prisma/comment-invariants.sql');
 let admin: { id: string };
 let orgId: string;
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 const memoryNamed = (name: string) => M.createMemory(null, { orgRef: orgId, name }, as()) as Promise<{ id: string }>;

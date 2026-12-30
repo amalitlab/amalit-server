@@ -32,9 +32,9 @@ let backend: { id: string; mem: string; memUrn: string };
 const ids: Record<string, string> = {};
 const comments: Record<string, string> = {};
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const mcp = (userId: string, tool: string, params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText(tool, params);
+  createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText(tool, params);
 const hitIds = (res: { hits: Array<{ node: { id: string } }> }) => res.hits.map((h) => h.node.id);
 const nodeUrn = (memUrn: string, loc: string) => `hrn:node:${memUrn}:${loc}`;
 

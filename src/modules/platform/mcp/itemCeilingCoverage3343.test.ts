@@ -48,7 +48,7 @@ it('#3343 rejects ordinary item-only knowledge before any system-candidate looku
   const appLookup = vi.spyOn(db.app, 'findMany');
   const agentLookup = vi.spyOn(db.agent, 'findFirst');
   try {
-    const principal = { userId: f.user.id, roles: ['READER'] };
+    const principal = { workerCredential: null, userId: f.user.id, roles: ['READER'] };
     expect(await systemMemoryReadGrants(db, principal, f.knowledge.id)).toEqual([]);
     expect(agentLookup).not.toHaveBeenCalled(); // Stored class is checked before even resolving a definition pointer.
     expect(appLookup).not.toHaveBeenCalled(); // In particular, no trusted candidate/provenance fold.

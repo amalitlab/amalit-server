@@ -28,12 +28,12 @@ let topLevel: { id: string; loc: string };
 let nested: { id: string; loc: string };
 
 function ctx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 /** ADMIN bypasses the per-memory access map, so the fixture memory is readable. */
 function adminAuth(): AuthContext {
-  return { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
+  return { workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
 }
 
 beforeEach(async () => {
@@ -332,7 +332,7 @@ describe('resolveEdgeRefs — foreign-memory target gate (#755)', () => {
     const outsider = await db.user.create({
       data: { id: generateId(), githubId: 9402, githubUsername: 'roe-outsider', roles: ['READER'] },
     });
-    outsiderAuth = { userId: outsider.id, roles: ['READER'], clientId: `user:${outsider.id}` };
+    outsiderAuth = { workerCredential: null, userId: outsider.id, roles: ['READER'], clientId: `user:${outsider.id}` };
   });
 
   it('refuses a target in a memory the caller cannot read', async () => {

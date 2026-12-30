@@ -34,12 +34,12 @@ let beaOrg: { id: string; urn: string };
 let outsider: { id: string };
 
 function adminCtx(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId, ...overrides };
+  return { db, roles: ['ADMIN'], userId, workerCredential: null, ...overrides };
 }
 
 // Context for a non-admin caller: org-membership is the only authority gate.
 function userCtx(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, roles: [], userId, ...overrides };
+  return { db, roles: [], userId, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

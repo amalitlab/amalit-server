@@ -1,0 +1,22 @@
+/**
+ * amalit-server#8921 — `fed` fills the slots `auth` asks it through (`auth/needs.ts`, "Asking the registry"). This file
+ * is the first import of every stand-alone script (through `composition/hooks.ts`), so it loads no client, job or
+ * resolver.
+ *
+ * The later slices of the registry epic (amalitlab/amalit-registry#1, Part C) replace the answers that are still an island's.
+ */
+import { authNeeds } from '../auth/needs.js';
+import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
+import { provideRootClaimSlots } from './lib/rootClaims.js';
+
+export function fillFedSlots(): void {
+  authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
+  // Does not look at the settings: a server that lost them still holds what it recorded while it had them.
+  authNeeds.provide('erasePersonRegistryRows', 'fed', async () => {});
+  // amalit-server#8924: the four slots through which a sign-up claims its name. Each does nothing for a null reservation, and `auth`
+  // asks `reserveRoot` only when `registryMode` answers registry.
+  provideRootClaimSlots();
+  authNeeds.provide('rootHolderServer', 'fed', async () => null);
+  authNeeds.provide('registryFeedSilent', 'fed', async () => false);
+  authNeeds.provide('accountLinkedServers', 'fed', async () => []);
+}

@@ -14,12 +14,12 @@
  *
  * **Locator metadata** lives in CHARACTERS, not tokens (FR-016). The
  * tokenization that drives embedding chunking is an internal detail of
- * the platform-fixed model; character offsets are stable across model
+ * the configured model; character offsets are stable across model
  * changes and round-trip cleanly through any text-rendering pipeline.
  * Tokens are approximated as 4 chars/token (rough average for English
  * + markdown; the embedding models in use tokenize with a BPE close
- * to this ratio, and the model is configuration, not fixed here). Exact token boundaries are NOT part of the
- * retrieval contract — only the character span is.
+ * to this ratio). Exact token boundaries are NOT part of the retrieval
+ * contract — only the character span is.
  */
 
 /**

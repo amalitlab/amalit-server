@@ -31,6 +31,7 @@
  * carries, stores or returns one: an operation names a worktree and a family.
  */
 
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../platform/lib/agentTasks/runSettings.js';
@@ -356,7 +357,7 @@ export async function launchForAssignment(
       });
     });
   } catch (err) {
-    console.error('[host-launch] launching an assigned worker failed:', a, err);
+    console.error('[host-launch] launching an assigned worker failed:', a.appId, a.taskId, a.workerId, ...hostKeyErrorDiagnostic(err));
     return null;
   }
 }
@@ -395,7 +396,7 @@ export async function launchAfterTeamResume(db: PrismaClient, appId: string, pau
     }
     return issued;
   } catch (err) {
-    console.error('[host-launch] starting workers after a team pause was lifted failed:', appId, err);
+    console.error('[host-launch] starting workers after a team pause was lifted failed:', appId, ...hostKeyErrorDiagnostic(err));
     return [];
   }
 }
@@ -462,6 +463,63 @@ export async function mintLaunchGrants(
 }
 
 /**
+ * amalit-server#8997 (S6 of #1880, delta 1): at collection, a fresh single-use grant for each `worker.relaunch`
+ * collected, bound to its session and its host, for the session's holder. As a start's: a used grant mints nothing (the
+ * relaunch is delivered without one, so a restarted host can report it), a live one holds the relaunch back
+ * (`withheld`), an expired one is revoked and replaced. A relaunch whose session has ended, or whose worker retired or is
+ * no longer held by the session's holder, fails here instead, with the reason; the redemption judges the rest (the
+ * permission, the credential, dormancy) under its locks.
+ */
+export async function mintRelaunchGrants(
+  tx: Prisma.TransactionClient,
+  ops: { id: string; appId: string; hostId: string; workerId: string; args: Prisma.JsonValue }[],
+  now: Date,
+): Promise<{ grants: Map<string, string | null>; withheld: Set<string> }> {
+  const out = new Map<string, string | null>();
+  const withheld = new Set<string>();
+  for (const op of ops) {
+    if (await tx.launchGrant.findFirst({ where: { operationId: op.id, consumedAt: { not: null } }, select: { id: true } })) {
+      out.set(op.id, null);
+      continue;
+    }
+    const { sessionId } = op.args as { sessionId: string };
+    const [w] = await tx.$queryRaw<{ heldByUserId: string | null; retiredAt: Date | null }[]>`
+      SELECT held_by_user_id AS "heldByUserId", retired_at AS "retiredAt" FROM workers WHERE id = ${op.workerId} FOR SHARE`;
+    const [se] = await tx.$queryRaw<{ userId: string | null; workerId: string | null; endedAt: Date | null; deletedAt: Date | null; launchHostId: string | null }[]>`
+      SELECT user_id AS "userId", worker_id AS "workerId", ended_at AS "endedAt", deleted_at AS "deletedAt", launch_host_id AS "launchHostId"
+      FROM sessions WHERE id = ${sessionId} FOR SHARE`;
+    const fit = !!w && !w.retiredAt && !!se && se.workerId === op.workerId && !se.endedAt && !se.deletedAt
+      && se.launchHostId === op.hostId && !!se.userId && w.heldByUserId === se.userId;
+    const live = await tx.launchGrant.findFirst({
+      where: { operationId: op.id, consumedAt: null, revokedAt: null, expiresAt: { gt: now } },
+      select: { id: true },
+    });
+    if (live && fit) {
+      withheld.add(op.id);
+      continue;
+    }
+    await tx.launchGrant.updateMany({ where: { operationId: op.id, consumedAt: null, revokedAt: null }, data: { revokedAt: now } });
+    if (!fit) {
+      const reason = !w || w.retiredAt ? 'The worker was retired before its relaunch was collected.'
+        : !se || se.endedAt || se.deletedAt ? 'The session ended before its relaunch was collected.'
+          : 'The hold changed after this relaunch was issued.';
+      await failOperation(tx, op.id, now, reason);
+      continue;
+    }
+    const raw = LAUNCH_GRANT_PREFIX + randomBytes(32).toString('hex');
+    await tx.launchGrant.create({
+      data: {
+        id: generateId(), appId: op.appId, operationId: op.id, workerId: op.workerId, hostId: op.hostId,
+        taskId: null, holderUserId: se!.userId!, tokenHash: hashLaunchGrant(raw),
+        issuedAt: now, expiresAt: new Date(now.getTime() + LAUNCH_GRANT_TTL_MS),
+      },
+    });
+    out.set(op.id, raw);
+  }
+  return { grants: out, withheld };
+}
+
+/**
  * Fail a collected operation with the platform's reason, and the outcome event
  * (#1709: a refused bind fails its start, Holger via Vera #10775). A no-op
  * unless it is still collected.
@@ -488,11 +546,26 @@ export type LoadedGrant = Prisma.LaunchGrantGetPayload<Record<string, never>>;
  * expired, or its operation no longer collected all read the same (no oracle).
  */
 export async function loadLiveGrant(db: Db, raw: string, now: Date): Promise<LoadedGrant | null> {
+  return loadLiveGrantOf(db, raw, now, 'worker.start');
+}
+
+/**
+ * amalit-server#8997: the live grant of a collected `worker.relaunch`, with the session it is bound to, or null, read the
+ * same way. A start's grant is never a relaunch's, nor the reverse.
+ */
+export async function loadLiveRelaunchGrant(db: Db, raw: string, now: Date): Promise<(LoadedGrant & { relaunchSessionId: string }) | null> {
+  const g = await loadLiveGrantOf(db, raw, now, 'worker.relaunch');
+  if (!g) return null;
+  const op = await db.hostOperation.findUniqueOrThrow({ where: { id: g.operationId }, select: { args: true } });
+  return { ...g, relaunchSessionId: (op.args as { sessionId: string }).sessionId };
+}
+
+async function loadLiveGrantOf(db: Db, raw: string, now: Date, type: 'worker.start' | 'worker.relaunch'): Promise<LoadedGrant | null> {
   if (typeof raw !== 'string' || !raw.startsWith(LAUNCH_GRANT_PREFIX)) return null;
   const g = await db.launchGrant.findUnique({ where: { tokenHash: hashLaunchGrant(raw) } });
   if (!g || g.consumedAt || g.revokedAt || g.expiresAt.getTime() <= now.getTime()) return null;
   const op = await db.hostOperation.findUnique({ where: { id: g.operationId }, select: { status: true, type: true } });
-  if (!op || op.status !== 'collected' || op.type !== 'worker.start') return null;
+  if (!op || op.status !== 'collected' || op.type !== type) return null;
   return g;
 }
 

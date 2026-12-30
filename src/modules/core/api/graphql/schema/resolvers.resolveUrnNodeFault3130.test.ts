@@ -87,7 +87,7 @@ beforeAll(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
   await db.orgMember.create({ data: { organizationId: otherOrg.id, userId: outsider.id, role: 'OWNER' } });
 
-  const ownerCtx: Context = { db, userId: owner.id, roles: ['READER'] };
+  const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
   const created = await (resolvers.Mutation as any).createAgent({}, { orgRef: org.id, name: 'Fault Agent' }, ownerCtx);
   const agent = await db.agent.findUniqueOrThrow({ where: { id: created.id } });
   agentUrn = agent.urn;

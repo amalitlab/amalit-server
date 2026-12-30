@@ -21,7 +21,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
-import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../../../platform/test/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { markHostKeyDoorRecorded, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { operationFieldReadCall, settleSigningFieldUse } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
@@ -167,7 +167,7 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
  * records), through the same helpers the field resolvers use, inside one opened request store.
  */
 describe('#5989 the operation\'s one row when no door recorded', () => {
-  const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
+  const ctxFor = (): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
   const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, fn);
 
   it('two field reads and no door leave exactly one read row with no count', async () => {

@@ -29,7 +29,9 @@ import {
   type WorkerCloneName,
 } from './dbWorkers.js';
 import { assertGeneratedPrismaClient } from './generatedClient.js';
-import { prepareRunGraphRoot, removeRunGraphRoot } from './graphRoot.js';
+import { prepareRunGraphRoot, removeRunGraphRoot, runGraphRoot } from './graphRoot.js';
+import { isKeptUnexpired, keepFailedCloneEnabled } from './keepFailedClone.js';
+import { keepFailedClone } from './keepFailedCloneTeardown.js';
 import { assertBaseMatchesSchema, ensureSchemaTemplate } from './schemaTemplate.js';
 import { waitForTestHold } from './testHold.js';
 import { exitIfTrainQuietHold } from './trainQuietGate.js';
@@ -131,6 +133,8 @@ async function provision(admin: Client) {
 
 export async function provisionParallel(admin: Client, base: string, runId: string) {
   const ownToken = runToken(runId);
+  // #8502: captured now, with the token, so a later change of the scope environment cannot move it.
+  const graphRoot = runGraphRoot(runId);
   await dropOrphanWorkerDbs(admin, base, runId);
 
   // Snapshot the shared template into a RUN-SCOPED one, while still holding the
@@ -161,9 +165,14 @@ export async function provisionParallel(admin: Client, base: string, runId: stri
     const a = new Client({ connectionString: maintenanceUrl() });
     await a.connect();
     try {
+      // #8502: with AMALIT_TEST_KEEP_FAILED_CLONE=1 the first failing file's clone is noted as kept and left out of the
+      // drop. Flag unset: nothing is read and every clone of the run is dropped, as before.
+      const kept = keepFailedCloneEnabled()
+        ? await keepFailedClone(a, graphRoot, (n) => parseWorkerDbName(n, base)?.runToken === ownToken)
+        : null;
       // Best-effort: this captured full token only. Future same-scope runs
       // may collect it once its PID is provably dead.
-      await dropWorkerDbs(a, base, (c) => c.runToken === ownToken, { swallow: true });
+      await dropWorkerDbs(a, base, (c) => c.runToken === ownToken && c.datname !== kept, { swallow: true });
     } finally {
       await a.end();
     }
@@ -195,10 +204,15 @@ export async function provisionParallel(admin: Client, base: string, runId: stri
  * exceptions: a clone this sweep cannot prove is dead is left alone.
  */
 export async function dropOrphanWorkerDbs(admin: Client, base: string, runId: string): Promise<void> {
-  const { rows } = await admin.query<{ datname: string }>('SELECT datname FROM pg_database');
+  // #8502: a clone a failing file left behind carries a keep note (keepFailedClone.ts); the sweep reads it with the names.
+  const { rows } = await admin.query<{ datname: string; note?: string | null }>(
+    "SELECT datname, shobj_description(oid, 'pg_database') AS note FROM pg_database",
+  );
   const datnames = rows.map((r) => r.datname);
+  const notes = new Map(rows.map((r) => [r.datname, r.note ?? null]));
 
-  // OUR OWN name, left by a crashed run whose pid the OS has since handed to us.
+  // OUR OWN name, left by a crashed run whose pid the OS has since handed to us. A kept clone (#8502) is dropped here too:
+  // keeping it would let this run adopt it.
   // This one fails LOUD (#1136 review, Codex P2): a swallowed failure here means
   // `perWorkerDb` finds the database already present, skips CREATE, and runs the
   // suite against the CRASHED run's schema — the stale-clone masking that the
@@ -214,7 +228,11 @@ export async function dropOrphanWorkerDbs(admin: Client, base: string, runId: st
   await dropWorkerDbs(
     admin,
     base,
-    (clone) => clone.runToken !== runToken(runId) && isOwnedRunDead(clone.scope, clone.runId),
+    (clone) =>
+      clone.runToken !== runToken(runId) &&
+      isOwnedRunDead(clone.scope, clone.runId) &&
+      // #8502: a kept clone stays until its note's time (24 hours), then is collected like any dead run's clone.
+      !isKeptUnexpired(notes.get(clone.datname), Date.now()),
     { swallow: true },
     datnames,
   );

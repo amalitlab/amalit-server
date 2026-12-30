@@ -2,7 +2,8 @@
  * The caller must already hold the root's advisory path lock for every seed/write.
  * cor:dmo:060:04 excludes operational state; cor:sec:040:03 classification is recorded on #3496.
  */
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 import { decryptNodeFields, encryptNodeFields, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 export interface ChatCounter {
@@ -36,7 +37,7 @@ async function legacyTime(tx: Prisma.TransactionClient, data: unknown): Promise<
     catch (e) {
         await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT chat_counter_time');
         await tx.$executeRawUnsafe('RELEASE SAVEPOINT chat_counter_time');
-        const code = e instanceof Prisma.PrismaClientKnownRequestError ? e.meta?.code : undefined;
+        const code = e instanceof prismaRuntime.PrismaClientKnownRequestError ? e.meta?.code : undefined;
         if (typeof code === 'string' && code.startsWith('22'))
             return null;
         throw e;
@@ -91,7 +92,7 @@ export async function setChatCounterTime(tx: Prisma.TransactionClient, id: strin
  */
 async function counterRows(db: Pick<PrismaClient,'$queryRaw'>, ids:readonly string[]):Promise<(ChatCounter & {chatRootNodeId:string})[]> {
     if(!ids.length)return [];
-    return db.$queryRaw(Prisma.sql`SELECT chat_root_node_id AS "chatRootNodeId",message_count AS "messageCount",
+    return db.$queryRaw(prismaRuntime.sql`SELECT chat_root_node_id AS "chatRootNodeId",message_count AS "messageCount",
       CASE WHEN last_message_at IS NULL THEN NULL ELSE
         to_char(last_message_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ||
         CASE WHEN extract(year FROM last_message_at)<0 THEN ' BC' ELSE '' END END AS "lastMessageAt"

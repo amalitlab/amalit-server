@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, suspendChatSeqUniqueness } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { expectFreshStamp } from '../test/freshSessionStamp.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
@@ -16,6 +17,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { locateTeamChatChannel } from '../api/graphql/schema/resolvers.teamChat.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resumableOwnWorkerIds } from './ownWorkerSessions.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -34,7 +36,7 @@ let otherApp: { id: string; urn: string };
 let agent: { id: string };
 let memory: { id: string; urn: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
-let worker: { id: string; name: string };
+let worker: { id: string; name: string | null };
 let sessionId: string;
 
 
@@ -263,6 +265,8 @@ describe('worker-owned ordinary reads', () => {
     expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });
 
     await db.channelReadState.deleteMany();
+    await db.channelMember.deleteMany(); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     // #1353: the pilot allowlist is gone — the boundary is the caller's OWN
     // live Worker session. A session id that no longer exists captures
     // nothing (the lost-participation shape).
@@ -442,6 +446,8 @@ describe('worker session reads and mark-read (resolver level; was the MCP parity
     expect(await db.channelReadState.findFirst({ where: { workerId: iris.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });
 
     await db.channelReadState.deleteMany();
+    await db.channelMember.deleteMany(); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await Q.teamChatMessages({}, { appRef: app.id, sinceSeq: 0 }, asSession(iris.sessionId));
     expect(await seenSeq(worker.id, channel.id)).toBe(0); // #2138: a read may stamp lastCheckedAt, but moves no read position
     expect(await db.channelReadState.findFirst({ where: { workerId: iris.id, channelId: channel.id } })).toMatchObject({ lastSeenSeq: 1 });
@@ -698,7 +704,8 @@ describe('#1540 — a mark-read through a live session keeps it live', () => {
     // The worker's own mark-read is the act that resumes it.
     await expect(M.markOwnTeamChatRead({}, { appRef: app.urn, sessionRef: sessionId, channelRef: channel.id, seq: 1 }, userCtx()))
       .resolves.toMatchObject({ lastSeenSeq: 1 });
-    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).updatedAt!.getTime()).toBe(Date.now());
+    // #8740: the touch writes the DATABASE clock (only the app clock is faked here).
+    await expectFreshStamp(sessionId);
   });
 
   it('control: a session nobody drove for a whole window still cannot mark read', async () => {

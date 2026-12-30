@@ -54,11 +54,11 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 
 function viewerAuth(): AuthContext {
-  return { userId: fx.viewer.id, roles: [], clientId: `user:${fx.viewer.id}` };
+  return { workerCredential: null, userId: fx.viewer.id, roles: [], clientId: `user:${fx.viewer.id}` };
 }
 
 beforeEach(async () => {

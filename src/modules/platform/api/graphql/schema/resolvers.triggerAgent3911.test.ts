@@ -20,7 +20,7 @@ let agentA: string;
 let agentB: string;
 let foreign: string;
 
-const ctx = (): Context => ({ db, roles: ['READER'], userId: adminId });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: adminId });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 const schedule = (extra: Record<string, unknown> = {}) => M.createAgentSchedule({}, {
   input: { appRef: appId, name: `s-${generateId().slice(-6)}`, cron: '0 6 * * *', entryNodeUrn: 't3911::mem::tasks:go', ...extra },

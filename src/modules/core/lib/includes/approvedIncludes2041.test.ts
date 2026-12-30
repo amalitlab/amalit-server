@@ -21,9 +21,9 @@ vi.mock('../nodeApproval.js', async (importOriginal) => {
 
 let memoryId: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const read = async (loc: string): Promise<string> => {
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
   return (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
 };
 
@@ -155,7 +155,7 @@ describe('`approved` includes (cor:dmo:150:02)', () => {
     const { encryptNodeFields } = await import('../nodeCrypto.js');
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'ap.example' } });
     const enc = await db.memory.create({ data: { name: 'sealed', urn: 'ap.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true } });
-    sessionKeyCache.set('ap-session', enc.id, generateDataKey());
+    sessionKeyCache.set('ap-session', enc.id, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ content: 'SEALED_APPROVED' }, { id: enc.id, isEncrypted: true });
     await db.node.create({ data: { id: generateId(), memoryId: enc.id, loc: 'vault', name: 'vault', content: sealed.content, revSeq: 1, approvedRevNo: 1, approvedBy: reader.id, approvedAt: new Date(), approvalHash: computeApprovalHash({ title: 'vault', abstract: null, content: 'SEALED_APPROVED' }) } });
     await includer(`{{> hrn:node:${enc.urn}:vault approved}}`);
@@ -209,7 +209,7 @@ describe('`approved` includes (cor:dmo:150:02)', () => {
     it('amalit_get_node and nodeExport full:false', async () => {
       await target('t', ['v1', 'v2 draft'], [1]);
       const inc = await includer('x {{> t approved}} y');
-      const mcp = createTestableMcpServer({ userId: reader.id, roles: [], clientId: `user:${reader.id}` });
+      const mcp = createTestableMcpServer({ workerCredential: null, userId: reader.id, roles: [], clientId: `user:${reader.id}` });
       const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn}:inc` });
       expect(text).toContain('x v1 y');
       const exp = await resolvers.Query.nodeExport({}, { ref: inc.id, full: false }, ctx());

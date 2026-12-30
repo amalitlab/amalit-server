@@ -27,7 +27,7 @@ const stubClient: EmbeddingClient = {
 let admin: { id: string };
 let outsider: { id: string };
 let memory: { id: string; urn: string };
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const findNodes = (args: Record<string, unknown>, ctx = as()) => (resolvers.Query as any).findNodes(null, args, ctx);
 const locs = (res: { hits: Array<{ node: { loc: string } }> }) => res.hits.map((h) => h.node.loc).sort();
 
@@ -125,9 +125,11 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
   });
 
   it('the browse total counts what the page can show', async () => {
+    // An info sibling under the same prefix keeps the total discriminating: a count that ignored the default would be 4.
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: `${CHAT_ROOT}-notes`, name: 'Harbor notes', abstract: 'harbor plan' } });
     const res = await findNodes({ filter: { memoryRefs: [memory.id], locPrefix: `${CHAT_ROOT}` }, includeTotal: true, limit: 50 });
-    expect(locs(res)).toEqual([]); // the chat root is not an info node (#5452)
-    expect(res.total).toBe(0);
+    expect(locs(res)).toEqual([`${CHAT_ROOT}-notes`]); // the chat root and its messages are not info nodes (#5452)
+    expect(res.total).toBe(1);
   });
 
   it.each(MODES)('%s: explicit nodeType chat-message returns them', async (_m, args) => {
@@ -171,7 +173,7 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
 
 describe('amalit_find_nodes', () => {
   it('leaves chat messages out unqualified and returns them for nodeType chat-message', async () => {
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`;
     for (const mode of ['keyword', 'regex', 'vector', 'hybrid']) {
       const plain = await mcp.callToolText('amalit_find_nodes', { query: 'harbor', mode, memoryUrn: urn, limit: 50 });

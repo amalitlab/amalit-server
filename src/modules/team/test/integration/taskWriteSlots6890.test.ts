@@ -111,7 +111,6 @@ function recordSlots(): void {
     });
   }
 }
-/** The worker the call under test runs as: its row is the last lock a ticker end takes (after the wake budget). */
 /** Whether another connection can take the worker's row right now: false while the write's transaction holds it FOR SHARE. */
 async function workerRowIsFree(workerId: string): Promise<boolean> {
   try {
@@ -143,7 +142,7 @@ let kit: { id: string };
 let orca1: { id: string };
 
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
   try { await p; } catch (e) { expect(e).toBeInstanceOf(GraphQLError); return e as GraphQLError; }
   throw new Error('expected a refusal');
@@ -308,8 +307,8 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
       expect(await workerRowIsFree(kit.id)).toBe(true);
       // A self-end takes no worker-assignment lock (it names no worker to assign), so the "after the worker locks" half of the
       // order is not this path's to show: it is pinned where the write takes them, in platform's taskWriteTx7497.test.ts.
-      // Stated here so the order stays pinned wherever the write takes the locks: if this path ever takes them, the order must
-      // be pinned here too.
+      // Stated here so the order stays pinned wherever the write takes the wake-budget lock: if this path ever takes the worker
+      // locks, the order must be pinned here too.
       const [{ cls }] = await db.$queryRaw<{ cls: string }[]>`SELECT hashtext('agent-task-matcher:worker')::text AS cls`;
       expect(held.filter((r) => r.what.startsWith(`${cls}:`)), 'a self-end holds no worker-assignment lock').toEqual([]);
     } finally {

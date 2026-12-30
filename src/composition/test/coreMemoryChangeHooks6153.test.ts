@@ -65,7 +65,8 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
     families: coreNeeds.use('ownedNodeFamilies'), rules: coreNeeds.use('memoryAccessRules'),
     acts: coreNeeds.use('appRowActs'), actsProvider: coreNeeds.providers().appRowActs[0]!,
     gitFields: coreNeeds.use('memoryGitFields'), gitFieldsProvider: coreNeeds.providers().memoryGitFields[0]!,
-    agentListsTask: coreNeeds.use('agentListsTask'),
+    agentListsTask: coreNeeds.use('agentListsTask'), softDeleted: coreNeeds.use('afterMemorySoftDeleted'),
+    channels: coreNeeds.use('channelsOfMemory'),
     clientErrors: coreNeeds.use('clientErrorMappings'), clientErrorsProvider: coreNeeds.providers().clientErrorMappings[0]!,
     toolRefusal: coreNeeds.use('toolRefusal'), toolRefusalProvider: coreNeeds.providers().toolRefusal[0]!,
   };
@@ -77,6 +78,8 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
   coreNeeds.provide('appRowActs', others.actsProvider, others.acts);
   coreNeeds.provide('memoryGitFields', others.gitFieldsProvider, others.gitFields);
   coreNeeds.provide('agentListsTask', 'platform', others.agentListsTask);
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', others.softDeleted);
+  coreNeeds.provide('channelsOfMemory', 'platform', others.channels);
   coreNeeds.provide('clientErrorMappings', others.clientErrorsProvider, others.clientErrors);
   coreNeeds.provide('toolRefusal', others.toolRefusalProvider, others.toolRefusal);
   for (const [slot, fn] of Object.entries(fill)) coreNeeds.provide(slot as never, 'filler', fn as never);
@@ -108,7 +111,7 @@ async function privateMemory(opts: { blocked?: boolean } = {}): Promise<void> {
   await chatRoot(OWNER, { createdBy: OWNER });
   if (opts.blocked) await blockedRoot();
 }
-const ownerCtx = (): Context => ({ db, userId: OWNER, roles: [], portalHumanUserId: OWNER } as Context);
+const ownerCtx = (): Context => ({ workerCredential: null, db, userId: OWNER, roles: [], portalHumanUserId: OWNER } as Context);
 const encrypt = () => encryptWithSecret(null, { memoryRef: MEMORY, dataKey: DATA_KEY }, ownerCtx());
 
 async function anonymousMemory(opts: { blocked?: boolean } = {}): Promise<void> {
@@ -119,7 +122,7 @@ async function anonymousMemory(opts: { blocked?: boolean } = {}): Promise<void> 
   await chatRoot(APP_USER);
   if (opts.blocked) await blockedRoot();
 }
-const promote = () => withTestOperationKey(DATA_KEY, APP, () => M.linkMemoryToUser(null, { memoryRef: MEMORY, externalUserId: 'hooks-6153' }, { db, appId: APP, roles: [] } as Context));
+const promote = () => withTestOperationKey(DATA_KEY, APP, () => M.linkMemoryToUser(null, { memoryRef: MEMORY, externalUserId: 'hooks-6153' }, { workerCredential: null, db, appId: APP, roles: [] } as Context));
 
 async function publicKnowledge(opts: { ownPublicAgent?: boolean } = {}): Promise<void> {
   await db.memory.create({ data: { id: MEMORY, organizationId: ORG, urn: 'hooks6153.example:pub', name: 'pub', class: 'knowledge', visibility: 'PUBLIC' } });

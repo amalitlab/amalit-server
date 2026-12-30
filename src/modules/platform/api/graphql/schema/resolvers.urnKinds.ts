@@ -10,6 +10,7 @@
  * acceptance and loads this file when a URN of the kind is resolved, so registering them loads none of the resolver
  * graph below.
  */
+import { platformAdminOpensAppMetadata } from '../../../lib/auth/platformAdminAppMetadata.js';
 import { GraphQLError } from 'graphql';
 import type { UrnKind } from '../../../../core/needs.js';
 import {
@@ -19,6 +20,7 @@ import {
   loadMemoryUrn,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { credentialReachesAgent } from '../../../../core/lib/auth/credentialReach.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { parseUrnV2, composeUrnV2 } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -35,6 +37,7 @@ import { loadAiConfigOwners, aiConfigOwnerKey } from '../../../lib/aiConfigOwner
 import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { requireWorkerProfileAccess } from './resolvers.worker.js';
+import { isUnlicensedDerivedWorker } from '../../../lib/workerLicenceVisibility.js';
 import { canReadAppRun } from './resolvers.appRun.js';
 import { readAiServiceConfigByUrn, aiConfigOwnerOf } from './resolvers.helpers.aiConfig.js';
 
@@ -52,13 +55,14 @@ export const agentKind: UrnKind = {
     }
     const agent = await ctx.db.agent.findUnique({
       where: { id },
-      select: { organizationId: true, visibility: true, ownerUserId: true },
+      select: { id: true, organizationId: true, visibility: true, ownerUserId: true },
     });
     if (!agent) return null;
     // #551: a PUBLIC agent resolves for any caller (marketplace share
     // links), mirroring the agent(ref:) gate; otherwise fall back to the
-    // owner-or-org-membership check.
-    if (agent.visibility !== 'PUBLIC' && !(await isOwnerOrOrgMember(ctx, agent))) {
+    // owner-or-org-membership check. hadron-internal#203: a worker session's credential, as on agent(ref:), resolves
+    // only an Agent of its own App's owner or installed in a live App of that owner.
+    if (agent.visibility !== 'PUBLIC' && !((await isOwnerOrOrgMember(ctx, agent)) && (await credentialReachesAgent(ctx.db, ctx, agent)))) {
       return null;
     }
     return { kind: 'agent', id };
@@ -172,7 +176,8 @@ export const appKind: UrnKind = {
     // global-admin bypass, the App's owner-user, and the
     // revoked-membership (deletedAt) rule.
     // #2089: plus a current owner-role member of a user-owned App.
-    if (!(await canReadApp(ctx, app))) return null;
+    // #8700: an App a role-only admin opens as its metadata record resolves, as `app(ref)` returns it.
+    if (!(await canReadApp(ctx, app)) && !(await platformAdminOpensAppMetadata(ctx, app))) return null;
     return { kind: 'app', id, organizationId: app.organizationId };
   },
 };
@@ -269,6 +274,8 @@ export const workerKind: UrnKind = {
       if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
       return null;
     }
+    // #8878: the same licence read filter `worker(ref)` applies; resolveUrn is a Worker door too.
+    if (await isUnlicensedDerivedWorker(ctx.db, id)) return null;
     // A RETIRED worker still resolves: retirement never frees the name or
     // slug (cor:agt:020:02), and history — PR trailers, chat archives —
     // must keep resolving.

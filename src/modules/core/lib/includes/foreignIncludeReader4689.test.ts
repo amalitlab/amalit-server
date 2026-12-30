@@ -54,7 +54,7 @@ describe('#4689: the reader of a foreign URN include', () => {
   it('an encrypted memory is never followed by a run, even with its session key cached (adoption refuses it as a partial)', async () => {
     const m = await memory('fi-org:enc', { class: 'group', visibility: 'GROUP', organizationId: orgId, isEncrypted: true });
     const key = generateDataKey();
-    sessionKeyCache.set(generateId(), m.id, key);
+    sessionKeyCache.set(generateId(), m.id, key, { memoryClass: 'private' });
     try {
       const info = { id: m.id, isEncrypted: true };
       await node(m.id, 'snip', encryptNodeFields({ content: 'ENCRYPTED-TEXT' }, info).content as string);

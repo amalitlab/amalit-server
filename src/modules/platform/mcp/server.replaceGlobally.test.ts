@@ -20,13 +20,13 @@ let viewer: { id: string };
 let memory: { id: string; urn: string };
 
 function adminAuth(): AuthContext {
-  return { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
+  return { workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
 }
 function viewerAuth(): AuthContext {
-  return { userId: viewer.id, roles: [], clientId: `user:${viewer.id}` };
+  return { workerCredential: null, userId: viewer.id, roles: [], clientId: `user:${viewer.id}` };
 }
 function adminCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 async function makeNode(loc: string, fields: Record<string, unknown>) {
@@ -66,7 +66,7 @@ describe('amalit_replace_text', () => {
 
     expect(text).toMatch(/Would replace 2 occurrence/i);
     expect(text).toMatch(/dry run/i);
-    expect(text).toMatch(/hrn:node:.*rg-mem:a/); // canonical URN-addressed line
+    expect(text).toMatch(/ama:node:.*rg-mem:a/); // canonical URN-addressed line
     expect((await db.node.findUnique({ where: { id: a.id } }))?.content).toBe('cat cat');
   });
 

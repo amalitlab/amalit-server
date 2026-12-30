@@ -112,7 +112,7 @@ export async function sweepLapsedAgentGrants(
     // leaving it in would re-select the same pair every run.
     const pairs: Array<{ app_id: string; agent_id: string }> = await db.$queryRaw(P.sql`
       SELECT DISTINCT grants.app_id, grants.agent_id FROM grants
-      WHERE grants.agent_id IS NOT NULL AND grants.holder_departed_at IS NULL AND grants.revoked_at IS NULL
+      WHERE grants.agent_id IS NOT NULL AND grants.holder_departed_at IS NULL AND grants.revoked_at IS NULL AND grants.secret_deleted_at IS NULL
         AND NOT ${ALREADY_ENDED}
         AND EXISTS (SELECT 1 FROM apps ap WHERE ap.id = grants.app_id AND ap.deleted_at IS NULL AND ap.uninstalled_at IS NULL)
         ${after}

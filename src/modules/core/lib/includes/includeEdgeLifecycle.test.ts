@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 
 let memoryId: string;
 let admin: { id: string };
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const node = (loc: string) => db.node.create({
   data: { id: generateId(), memoryId, loc, name: loc, abstract: loc, content: `Body ${loc}` },
 });

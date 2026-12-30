@@ -7,7 +7,7 @@
  * The App and the holder are read from the credential's own row, never from the request's App selection or a header
  * (#1880 S4 gate, condition 3).
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AccessOperation } from '../../../core/needs.js';
 
 type Db = Pick<PrismaClient, 'workerSessionCredential' | 'app' | 'memory' | 'worker'>;
@@ -16,7 +16,7 @@ type OwnerDb = Pick<PrismaClient, 'workerSessionCredential' | 'app'>;
 
 type CredentialOwner = {
   credential: { appId: string; holderUserId: string; workerId: string };
-  app: { organizationId: string | null; ownerUserId: string | null };
+  app: { organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null };
 };
 
 /**
@@ -32,7 +32,7 @@ async function credentialOwner(db: OwnerDb, credentialId: string): Promise<Crede
     select: { appId: true, holderUserId: true, workerId: true },
   });
   if (!credential) return null;
-  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
+  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true, deletedAt: true } });
   return app ? { credential, app } : null;
 }
 
@@ -97,6 +97,86 @@ export async function sessionCredentialReachesApp(
   app: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   return (await sessionCredentialAppsReached(db, credentialId, [app])).length === 1;
+}
+
+/**
+ * hadron-internal#202: {@link sessionCredentialAppsReached} as a `where` on `app`, for a list that counts and pages in the
+ * database: the Apps of the owner of the credential's own App. `null` when the credential reaches no App.
+ */
+export async function sessionCredentialAppWhere(
+  db: OwnerDb,
+  credentialId: string,
+): Promise<{ organizationId: string } | { organizationId: null; ownerUserId: string } | null> {
+  const owner = await credentialOwner(db, credentialId);
+  if (!owner) return null;
+  if (owner.app.organizationId) return { organizationId: owner.app.organizationId };
+  return owner.app.ownerUserId ? { organizationId: null, ownerUserId: owner.app.ownerUserId } : null;
+}
+
+/**
+ * hadron-internal#213: the organization that owns a worker session credential's own App, the one organization whose scopes the
+ * credential reads. `null` for a person-owned App (a person's App has no organization, whatever organizations its holder
+ * belongs to) and for a credential or App that is gone.
+ */
+export async function sessionCredentialOrganizationId(db: OwnerDb, credentialId: string): Promise<string | null> {
+  const owner = await credentialOwner(db, credentialId);
+  // A soft-deleted App is gone (cor:dmo:050:12): its credential reads no organization's scopes.
+  return owner && !owner.app.deletedAt ? owner.app.organizationId : null;
+}
+
+/**
+ * hadron-internal#202: may a worker session's credential read this Agent? One of its own App's owner, or one installed in
+ * a live App of that owner (an imported or granted Agent its App runs). A credential it cannot find reaches none.
+ */
+export async function sessionCredentialReachesAgent(
+  db: OwnerDb & Pick<PrismaClient, 'appAgent'>,
+  credentialId: string,
+  agent: { id: string; organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  return (await sessionCredentialAgentsReached(db, credentialId, [agent])).length === 1;
+}
+
+/**
+ * hadron-internal#203: {@link sessionCredentialReachesAgent} for many Agents, the credential's row read once and the
+ * installs in one query: the Agents of `agents` it reaches, in their order. An install counts only in an App that is
+ * neither deleted nor uninstalled.
+ */
+export async function sessionCredentialAgentsReached<A extends { id: string; organizationId: string | null; ownerUserId: string | null }>(
+  db: OwnerDb & Pick<PrismaClient, 'appAgent'>,
+  credentialId: string,
+  agents: readonly A[],
+): Promise<A[]> {
+  if (agents.length === 0) return [];
+  const where = await sessionCredentialAppWhere(db, credentialId);
+  if (!where) return [];
+  const owned = new Set((await sessionCredentialAppsReached(db, credentialId, agents)).map((agent) => agent.id));
+  const rest = agents.filter((agent) => !owned.has(agent.id)).map((agent) => agent.id);
+  const installed = rest.length === 0 ? new Set<string>() : new Set((await db.appAgent.findMany({
+    where: { agentId: { in: rest }, app: { ...where, deletedAt: null, uninstalledAt: null } },
+    select: { agentId: true },
+  })).map((row) => row.agentId));
+  return agents.filter((agent) => owned.has(agent.id) || installed.has(agent.id));
+}
+
+/**
+ * hadron-internal#203: {@link sessionCredentialAgentsReached} as a `where` on `agent`, for a list that counts and pages in
+ * the database: the Agents of the owner of the credential's own App, and those installed in a live App of that owner.
+ * `null` when the credential reaches no Agent.
+ */
+export async function sessionCredentialAgentWhere(db: OwnerDb, credentialId: string): Promise<Prisma.AgentWhereInput | null> {
+  const where = await sessionCredentialAppWhere(db, credentialId);
+  return where ? agentsOfAppOwnerWhere(where) : null;
+}
+
+/** The owner of a worker session credential's own App, as {@link sessionCredentialAppWhere} answers it. */
+export type CredentialAppOwnerWhere = NonNullable<Awaited<ReturnType<typeof sessionCredentialAppWhere>>>;
+
+/**
+ * hadron-internal#207: {@link sessionCredentialAgentWhere} for an owner already read: the Agents of that owner, and those
+ * installed in a live App of it.
+ */
+export function agentsOfAppOwnerWhere(where: CredentialAppOwnerWhere): Prisma.AgentWhereInput {
+  return { OR: [where, { appAgents: { some: { app: { ...where, deletedAt: null, uninstalledAt: null } } } }] };
 }
 
 /** #7970: {@link sessionCredentialReachesApp} for many Apps, the credential's row read once: the Apps of `apps` it reaches. */

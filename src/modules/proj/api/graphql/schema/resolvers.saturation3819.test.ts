@@ -26,7 +26,7 @@ const ago = (h: number) => new Date(Date.now() - h * HOUR);
 /** A DbInstant (naive UTC, microseconds) for `recordMatchOutcome`'s decision time. */
 const inst = (d: Date) => `${d.toISOString().slice(0, 23).replace('T', ' ')}000`;
 let appId: string, agentId: string, memberId: string, adminId: string;
-const ctx = (userId = memberId): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = memberId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function saturation() {
   // Dynamic, so each pin fails on its own assertion on main (the module does not exist there).

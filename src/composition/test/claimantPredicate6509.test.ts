@@ -20,7 +20,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../modules/platform/test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 180_000 });
 

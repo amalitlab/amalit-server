@@ -10,6 +10,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 const anchorRequests = vi.hoisted(() => [] as Array<{ anchors: unknown; mode: string }>);
 vi.mock('../../../../auth/lib/auth/authorityAnchors.js', async importOriginal => {
   const real = await importOriginal<typeof import('../../../../auth/lib/auth/authorityAnchors.js')>();
@@ -23,7 +24,7 @@ const Q = resolvers.Query as any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:preview3608' };
 const passed = (id: string) => ({ workerId: id, attestationRequired: true });
 let f: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const preview = (c: Context = ctx(), workerRef: string = f.target.id, claim?: unknown) => Q.deleteWorkerPreview({}, { workerRef, instruction: claim }, c);
 const remove = (workerRef: string = f.target.id, c: Context = ctx(), claim?: unknown) =>
@@ -186,7 +187,9 @@ describe('#3608 items 1 and 2: the prologue matches the real delete', () => {
     const app = await db.app.create({ data: { ownerUserId: owner.id, name: 'Mine', urn: `${owner.handle}.test:mine` } });
     const agent = await db.agent.create({ data: { ownerUserId: owner.id, name: 'Mine', personaRole: 'server-engineer', urn: `${owner.handle}.test:agent` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-    const c: Context = { db, userId: owner.id, roles: ['READER'] };
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, agent.id);
+    const c: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
     const target = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Miscast' }, c);
     anchorRequests.length = 0;
     expect(await preview(c, target.id)).toEqual(passed(target.id));

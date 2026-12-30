@@ -39,7 +39,7 @@ describe('#5256 item 1: embedding usage attribution of a user-tenant memory in a
     await createDbAppAgent(db, seeded.app.id, agent.id);
     const alice = await db.user.create({ data: { githubId: 11, githubUsername: 'alice', handle: 'alice' } });
     await createDbAppMember(db, seeded.app.id, alice.id, 'eater');
-    const ctx: Context = { db, userId: alice.id, roles: [] };
+    const ctx: Context = { workerCredential: null, db, userId: alice.id, roles: [] };
     const m = await (resolvers.Mutation.createMemoryInApp as any)(null, { appRef: seeded.app.id, agentRef: agent.id, memoryClass: 'private' }, ctx);
     const memory = await db.memory.findUniqueOrThrow({ where: { id: m.id } });
     expect(memory).toMatchObject({ organizationId: null, ownerUserId: alice.id, userId: alice.id, appUserMemory: true, appId: seeded.app.id });

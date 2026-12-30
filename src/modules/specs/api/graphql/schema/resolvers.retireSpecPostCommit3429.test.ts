@@ -26,7 +26,7 @@ vi.mock('../../../../core/lib/events/mirrorEdgeSource.js', async (importOriginal
 
 let admin: { id: string };
 let memoryId: string;
-const ctx = (): Context => ({ db, userId: admin.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const spec = async (loc: string) => (await resolvers.Mutation.createSpecNode(null, { input: {
   memoryRef: memoryId, loc, name: loc, role: 'spec', content: '# T\n\nBody.', abstract: `About ${loc}.`, tags: ['spec'],
 } } as never, ctx())) as { id: string };

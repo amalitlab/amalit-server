@@ -67,7 +67,7 @@ describe('softDeleteAsset', () => {
     await seed();
     const result = await softDeleteAsset(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { assetId },
       isAdminFor,
     );
@@ -96,7 +96,7 @@ describe('softDeleteAsset', () => {
       },
     });
 
-    await expect(softDeleteAsset(raceDb, { userId: user.id }, { assetId }, isAdminFor))
+    await expect(softDeleteAsset(raceDb, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(transferred).toBe(true);
     expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).deletedAt).toBeNull();
@@ -125,7 +125,7 @@ describe('softDeleteAsset', () => {
         return Reflect.get(target, key);
       },
     });
-    const writer = softDeleteAsset(raceDb, { userId: user.id }, { assetId }, isAdminFor);
+    const writer = softDeleteAsset(raceDb, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor);
     await atFinalWrite;
     let transferCommitted = false;
     const transfer = resolvers.Mutation.transferMemoryOwnership(null, {
@@ -164,9 +164,9 @@ describe('softDeleteAsset', () => {
       memoryRef: memory.id, orgRef: nextOrg.id,
     }, { db, userId: admin.id, roles: ['ADMIN'] });
 
-    await expect(softDeleteAsset(db, { userId: formerAdmin.id }, { assetId }, isAdminFor))
+    await expect(softDeleteAsset(db, { workerCredential: null, userId: formerAdmin.id }, { assetId }, isAdminFor))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
-    const result = await softDeleteAsset(db, { userId: receiverAdmin.id }, { assetId }, isAdminFor);
+    const result = await softDeleteAsset(db, { workerCredential: null, userId: receiverAdmin.id }, { assetId }, isAdminFor);
     expect(result.deletedAt).toBeInstanceOf(Date);
   });
 
@@ -174,7 +174,7 @@ describe('softDeleteAsset', () => {
     await seed({ uploadedBy: user.id });
     const result = await softDeleteAsset(
       db,
-      { userId: admin.id },
+      { workerCredential: null, userId: admin.id },
       { assetId },
       isAdminFor,
     );
@@ -186,7 +186,7 @@ describe('softDeleteAsset', () => {
     await expect(
       softDeleteAsset(
         db,
-        { userId: outsider.id },
+        { workerCredential: null, userId: outsider.id },
         { assetId },
         isAdminFor,
       ),
@@ -196,13 +196,13 @@ describe('softDeleteAsset', () => {
   it('rejects already-deleted assets with NOT_FOUND', async () => {
     await seed({ deletedAt: new Date() });
     await expect(
-      softDeleteAsset(db, { userId: user.id }, { assetId }, isAdminFor),
+      softDeleteAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('rejects unknown asset ids with NOT_FOUND', async () => {
     await expect(
-      softDeleteAsset(db, { userId: user.id }, { assetId: 'nope' }, isAdminFor),
+      softDeleteAsset(db, { workerCredential: null, userId: user.id }, { assetId: 'nope' }, isAdminFor),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

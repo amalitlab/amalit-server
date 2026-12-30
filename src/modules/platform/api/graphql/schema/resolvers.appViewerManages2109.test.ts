@@ -101,11 +101,13 @@ describe('App.viewerManages — the shared predicate, read as a caller-scoped fa
     expect(fact(asPlatform, foreignApp)).toBe(true);
   });
 
-  it('a user-owned App is its owner’s alone: platform admin alone never manages it', async () => {
+  it('a user-owned App: the platform admin alone gets only its metadata record, which says they manage it (#1734, #8700)', async () => {
     expect(fact(await gql(LIST, ctxFor(userOwner)), userApp)).toBe(true);
-    const point = await gql('query($r: ID!) { app(ref: $r) { id viewerManages } }', ctxFor(platformAdmin, { roles: ['ADMIN'] }), { r: userApp });
-    // Not readable to a platform admin at all (strict ownership): concealed, not false.
-    expect(point.data?.app ?? null).toBeNull();
+    const point = await gql('query($r: ID!) { app(ref: $r) { id viewerManages description } }', ctxFor(platformAdmin, { roles: ['ADMIN'] }), { r: userApp });
+    // #8700 (QAES = a): before, not readable to a platform admin at all; now the metadata record, whose `viewerManages` is the
+    // role's manage right (#1734's table) and whose other fields answer nothing (platformAdminMetadataRecord8700.test.ts).
+    expect(point.errors).toBeUndefined();
+    expect(point.data?.app).toEqual({ id: userApp, viewerManages: true, description: null });
   });
 
   it('point, list and nested reads agree', async () => {
@@ -233,13 +235,13 @@ describe('the shared fold: managesApp and managesAppBatch agree on every ownersh
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgO, userId: revokedAdmin, role: 'ADMIN', deletedAt: new Date() } });
     const apps = await db.app.findMany({ select: { id: true, organizationId: true, ownerUserId: true } });
     for (const [userId, roles] of [[platformAdmin, ['ADMIN']], [orgAdmin, ['READER']], [appOwnerRole, ['READER']], [guideMember, ['READER']], [revokedAdmin, ['READER']], [userOwner, ['READER']], [stranger, ['READER']]] as const) {
-      const caller = { db, userId, roles };
+      const caller = { workerCredential: null, db, userId, roles };
       const batch = await managesAppBatch(caller, apps);
       for (const app of apps) expect(batch.get(app.id), `${userId} on ${app.id}`).toBe(await managesApp(caller, app));
     }
-    expect((await managesAppBatch({ db, userId: revokedAdmin, roles: ['READER'] }, apps)).get(orgApp)).toBe(false);
+    expect((await managesAppBatch({ workerCredential: null, db, userId: revokedAdmin, roles: ['READER'] }, apps)).get(orgApp)).toBe(false);
     const userOwned = apps.find((a) => a.id === userApp)!;
-    expect(await managesApp({ db, userId: platformAdmin, roles: ['ADMIN'] }, userOwned)).toBe(false);
-    expect((await managesAppBatch({ db, userId: platformAdmin, roles: ['ADMIN'] }, [userOwned])).get(userApp)).toBe(false);
+    expect(await managesApp({ workerCredential: null, db, userId: platformAdmin, roles: ['ADMIN'] }, userOwned)).toBe(false);
+    expect((await managesAppBatch({ workerCredential: null, db, userId: platformAdmin, roles: ['ADMIN'] }, [userOwned])).get(userApp)).toBe(false);
   });
 });

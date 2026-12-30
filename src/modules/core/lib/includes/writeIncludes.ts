@@ -1,3 +1,5 @@
+import type { EncryptionKey } from '../../../../shared/lib/crypto.js';
+import { decryptNodeFieldsWithKey } from '../nodeCrypto.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { includeUrnTarget } from './includeUrnTarget.js';
@@ -5,6 +7,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { IncludeSyntaxError, parseIncludeTags, type IncludeTag } from './parseIncludeTags.js';
+import { isIncludeLiteralNode } from './spliceIncludes.js';
 
 /** The `loc` of every derived include edge: one per (source, target). */
 export const includeEdgeLoc = (sourceId: string, targetId: string) => `includes:${sourceId}:${targetId}`;
@@ -34,11 +37,12 @@ export const prospectiveNodeId = (loc: string) => `new:${loc}`;
 
 type Tx = Prisma.TransactionClient;
 
-interface Resolved { id: string; memoryId: string; loc: string; content: string | null }
+/** `literal`: the live node's body is text, never a template (#9015), so no read follows a tag through it. */
+interface Resolved { id: string; memoryId: string; loc: string; content: string | null; literal: boolean }
 
 /** A tag's target node, or null when absent / unreadable (the two are indistinguishable by design). */
 async function resolveTarget(
-  tx: Tx, tag: IncludeTag, from: IncludeWriteNode, readable: ReadableMemoryIds, overlay?: IncludeOverlay,
+  tx: Tx, tag: IncludeTag, from: IncludeWriteNode, readable: ReadableMemoryIds, overlay?: IncludeOverlay, keys?: ReadonlyMap<string, EncryptionKey>,
 ): Promise<Resolved | null> {
   let memoryId = from.memoryId;
   let loc = tag.target;
@@ -53,19 +57,29 @@ async function resolveTarget(
   if (readable !== null && !readable.includes(memoryId)) return null;
   const node = await tx.node.findFirst({
     where: { ...(targetId ? { id: targetId } : { loc }), memoryId, deletedAt: null, memory: { deletedAt: null } },
-    select: { id: true, memoryId: true, loc: true, content: true, memory: { select: { id: true, isEncrypted: true } } },
+    select: {
+      id: true, memoryId: true, loc: true, content: true, nodeType: true, data: true,
+      memory: { select: { id: true, isEncrypted: true } },
+    },
   });
   if (overlay && memoryId === overlay.memoryId && overlay.contents.has(loc)) {
-    return { id: node?.id ?? prospectiveNodeId(loc), memoryId, loc, content: overlay.contents.get(loc) ?? null };
+    // A batch's prospective text carries no type of its own: walked as a template, the stricter reading.
+    return { id: node?.id ?? prospectiveNodeId(loc), memoryId, loc, content: overlay.contents.get(loc) ?? null, literal: false };
   }
   if (!node) return null;
   let content = node.content;
+  let data = node.data;
   if (node.memory.isEncrypted) {
     // No key, no walk: a ciphertext node cannot be followed, and is not an error.
-    if (!sessionKeyCache.getByMemoryId(node.memory.id)) return null;
-    content = decryptNodeFields({ content }, node.memory).content ?? null;
+    const key = keys?.get(node.memory.id);
+    // #9015: `data` holds the run stamp that makes a node literal, so it is opened with the content.
+    if (key) ({ content = null, data = null } = decryptNodeFieldsWithKey({ content, data: data as never }, key));
+    else {
+      if (!sessionKeyCache.getByMemoryId(node.memory.id)) return null;
+      ({ content = null, data = null } = decryptNodeFields({ content, data: data as never }, node.memory));
+    }
   }
-  return { id: node.id, memoryId: node.memoryId, loc: node.loc, content };
+  return { id: node.id, memoryId: node.memoryId, loc: node.loc, content, literal: isIncludeLiteralNode({ nodeType: node.nodeType, data }) };
 }
 
 export function includeRefusal(code: string, message: string, extra: Record<string, unknown> = {}): GraphQLError {
@@ -83,6 +97,45 @@ export function includeRefusal(code: string, message: string, extra: Record<stri
 export interface IncludeWriteOptions {
   storedPlaintext?: string | null;
   includeSystemWrite?: true;
+  /**
+   * #9105 (QAJG = drop, cor:dmo:150:04): set by a writer that calls AFTER its row is written, in the same transaction. The
+   * node's tags are then judged against the row as STORED (its type and run stamp, never the call's arguments): a literal node
+   * (`isIncludeLiteralNode`) holds its tags as text, so none of the three checks runs and no edge is derived. A caller that
+   * checks BEFORE it writes (git sync, with an overlay) must not set it: the row it would read is the prior one.
+   */
+  rowIsWritten?: true;
+}
+
+/**
+ * #9203 item 7: the options of a caller that checks AFTER its row is written, in the same transaction (see `rowIsWritten`). One place to
+ * say it, so a new post-write caller reaches for this and not for the strict default, which fails closed and silently.
+ */
+export function writtenRowOptions(storedPlaintext?: string | null): IncludeWriteOptions & { rowIsWritten: true } {
+  return { storedPlaintext, rowIsWritten: true };
+}
+
+/**
+ * True when the node's stored row is literal (#9105). Read from the row again, though a caller often holds it: the write has
+ * just changed it, and the judgment must be the STORED one. A literal TYPE needs no key; only the run stamp lives in `data`,
+ * which an encrypted memory keeps sealed. No key, or a `data` that will not open, means the strict reading: not literal.
+ */
+export async function storedRowIsLiteral(tx: Tx, id: string): Promise<boolean> {
+  const row = await tx.node.findUnique({
+    where: { id },
+    select: { nodeType: true, data: true, content: true, memory: { select: { id: true, isEncrypted: true } } },
+  });
+  if (!row) return false;
+  if (isIncludeLiteralNode({ nodeType: row.nodeType })) return true;
+  let data = row.data;
+  if (row.memory.isEncrypted) {
+    if (!sessionKeyCache.getByMemoryId(row.memory.id)) return false;
+    try {
+      ({ data = null } = decryptNodeFields({ content: row.content, data: data as never }, row.memory));
+    } catch {
+      return false;
+    }
+  }
+  return isIncludeLiteralNode({ nodeType: row.nodeType, data });
 }
 
 /**
@@ -148,13 +201,21 @@ async function targetIdOf(
  * nodes the principal can read; an unreadable or missing target ends its
  * branch silently, so a cycle through one cannot be learned from the error. A
  * node already walked is not re-walked (diamonds are fine): everything it
- * reaches was walked with it, and did not reach the writer.
+ * reaches was walked with it, and did not reach the writer. A literal node
+ * (`isIncludeLiteralNode`, judged on its live row, #9015) ends its branch: its
+ * tags are text on every read, so no chain continues through it. Reaching the
+ * writer itself is still a cycle, whatever the writer's type.
+ *
+ * A write whose STORED result is a literal node skips all three checks and returns no tags, so no derived edge follows
+ * (`opts.rowIsWritten`, #9105; the judgment is `storedRowIsLiteral`).
  */
 export async function assertIncludesWritable(
   tx: Tx, node: IncludeWriteNode, plaintextContent: string | null | undefined, readable: ReadableMemoryIds,
   overlay?: IncludeOverlay, opts: IncludeWriteOptions = {},
 ): Promise<IncludeTag[]> {
   if (!plaintextContent || !plaintextContent.includes('{{>')) return [];
+  // #9105: a write whose stored result is a literal node saves its tags as text: not checked, not followed, no edge.
+  if (opts.rowIsWritten && node.id && await storedRowIsLiteral(tx, node.id)) return [];
   let tags: IncludeTag[];
   try {
     tags = parseIncludeTags(plaintextContent);
@@ -174,6 +235,9 @@ export async function assertIncludesWritable(
       }
       if (visited.has(target.id)) continue;
       visited.add(target.id);
+      // #9015 (QAIS = A): a literal node's tags are text wherever it is read, included or not, so no chain
+      // continues through one and it cannot close a cycle. The writer itself is still refused above when reached.
+      if (target.literal) continue;
       let nested: IncludeTag[] = [];
       try {
         nested = target.content ? parseIncludeTags(target.content) : [];
@@ -207,23 +271,34 @@ export async function assertIncludesWritable(
 }
 
 /**
+ * #9105 (BLIND F4): a write that can flip the literal status without new text. A literal node makes no derived edge, so the ones it had as a page go.
+ * It runs a query and an edge sync on every type or data update, flip or not: that is deliberate (#9203 item 5). The caller cannot tell cheaply
+ * whether the STORED row turned literal (the run stamp may be sealed in `data`), so the stored row is judged here, once, and a page's edges stay.
+ */
+export async function dropIncludeEdgesIfLiteral(tx: Tx, node: { id: string; memoryId: string; loc: string }): Promise<void> {
+  if (await storedRowIsLiteral(tx, node.id)) await syncDerivedIncludesEdges(tx, node, [], null);
+}
+
+/**
  * Replace the node's derived INCLUDE edges with exactly the targets its tags
  * name (one edge per distinct, live, readable target). A tag already in
  * `opts.storedPlaintext` keeps its existing edge even when the writer can no
  * longer read its target (R110); no edge is ever created to a target the
  * writer can't read. Idempotent; only INCLUDE rows are touched, so a client's
  * own edges are never disturbed. The caller is the node's content writer,
- * inside its transaction.
+ * inside its transaction. `noNewEdges` (#9109): the write may keep or drop the
+ * node's INCLUDE edges but creates none, for a writer whose authority ends at
+ * the place it writes (a run with no on-behalf-of user, under a write grant).
  */
 export async function syncDerivedIncludesEdges(
   tx: Tx, node: { id: string; memoryId: string; loc: string }, tags: IncludeTag[], readable: ReadableMemoryIds,
-  opts: Pick<IncludeWriteOptions, 'storedPlaintext'> = {},
+  opts: Pick<IncludeWriteOptions, 'storedPlaintext'> & { keys?: ReadonlyMap<string, EncryptionKey>; noNewEdges?: boolean } = {},
 ): Promise<void> {
   const wanted = new Map<string, string>();
   const kept = new Set<string>();
   const stored = storedIncludeKeys(opts.storedPlaintext);
   for (const tag of tags) {
-    const target = await resolveTarget(tx, tag, node, readable);
+    const target = await resolveTarget(tx, tag, node, readable, undefined, opts.keys);
     if (target && target.id !== node.id) {
       wanted.set(target.id, includeEdgeLoc(node.id, target.id));
     } else if (!target && stored.has(includeTagKey(tag))) {
@@ -239,7 +314,7 @@ export async function syncDerivedIncludesEdges(
   if (stale.length) await tx.edge.deleteMany({ where: { id: { in: stale } } });
   const have = new Set(existing.map(e => e.targetId));
   for (const [targetId, loc] of wanted) {
-    if (have.has(targetId)) continue;
+    if (have.has(targetId) || opts.noNewEdges) continue;
     await tx.edge.create({
       data: { id: generateId(), memoryId: node.memoryId, sourceId: node.id, targetId, loc, name: 'includes', governedKind: 'INCLUDE' },
     });
@@ -300,10 +375,11 @@ export async function assertCopiedIncludesWritable(
     select: { id: true, memoryId: true, loc: true, content: true },
     orderBy: { loc: 'asc' },
   });
-  for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination);
+  // #9105: the rows are already inserted, so a literal copy (a record, a run page) keeps its tags as text, as it did at its source.
+  for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination, undefined, writtenRowOptions());
 }
 
-export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[]): Promise<void> {
+export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[], keys?: ReadonlyMap<string, EncryptionKey>): Promise<void> {
   if (nodeIds.length === 0) return;
   const nodes = await tx.node.findMany({
     where: { id: { in: nodeIds }, deletedAt: null },
@@ -312,11 +388,15 @@ export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[]): 
   for (const node of nodes) {
     let content = node.content;
     if (node.memory.isEncrypted) {
-      if (!sessionKeyCache.getByMemoryId(node.memory.id)) continue;
-      content = decryptNodeFields({ content }, node.memory).content ?? null;
+      const key = keys?.get(node.memory.id);
+      if (key) content = decryptNodeFieldsWithKey({ content }, key).content ?? null;
+      else {
+        if (!sessionKeyCache.getByMemoryId(node.memory.id)) continue;
+        content = decryptNodeFields({ content }, node.memory).content ?? null;
+      }
     }
     // No principal is present on a copy / move / merge: derive same-memory targets only,
     // so a tag can never create an edge (existence, id) into a memory nobody checked.
-    await syncDerivedIncludesEdges(tx, node, storedIncludeTags(content), [node.memoryId]);
+    await syncDerivedIncludesEdges(tx, node, storedIncludeTags(content), [node.memoryId], { keys });
   }
 }

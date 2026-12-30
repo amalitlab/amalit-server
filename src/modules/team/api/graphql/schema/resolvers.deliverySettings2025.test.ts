@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const Q = resolvers.Query as any, M = resolvers.Mutation as any;
 let orgId: string, appId: string, foreignAppId: string, agentId: string, workerId: string;
 let manager: { id: string }, owner: { id: string }, member: { id: string }, outsider: { id: string };
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 const get = (c = ctx(manager.id), appRef = appId) => Promise.resolve().then(() => Q.appDeliverySettings({}, { appRef }, c));
 const set = (input: Record<string, unknown>, c = ctx(manager.id), appRef = appId) =>
   Promise.resolve().then(() => M.setAppDeliverySettings({}, { appRef, input }, c));
@@ -31,6 +31,8 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: orgId, userId: manager.id, role: 'ADMIN' } });
   appId = (await db.app.create({ data: { name: 'Team', urn: `${org.urn}:team`, organizationId: orgId } })).id;
   foreignAppId = (await db.app.create({ data: { name: 'Foreign', urn: `foreign-${generateId()}:team`, ownerUserId: outsider.id } })).id;
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: orgId, userId: owner.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId, userId: owner.id, role: 'owner' } });
   await db.appMember.create({ data: { appId, userId: member.id, role: 'member' } });
   agentId = (await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: orgId } })).id;

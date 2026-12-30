@@ -21,11 +21,11 @@ let subscriberB: { id: string };
 let agent: { id: string; urn: string };
 
 function adminCtx(): Context {
-  return { db, userId: adminUser.id, roles: ['READER'] };
+  return { workerCredential: null, db, userId: adminUser.id, roles: ['READER'] };
 }
 
 function outsiderCtx(): Context {
-  return { db, userId: outsider.id, roles: ['READER'] };
+  return { workerCredential: null, db, userId: outsider.id, roles: ['READER'] };
 }
 
 beforeEach(async () => {

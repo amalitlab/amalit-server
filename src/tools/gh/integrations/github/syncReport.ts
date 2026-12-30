@@ -63,10 +63,21 @@ export interface SyncReport {
   invalidSources?: { count: number; items: Array<{ ordinal: number; code: 'INVALID_LOC' }>; omitted: number };
 }
 
+export interface CommittedSyncReportOptions {
+  /** The time the outcome commits (`recordedAt`); the default is the clock at the call. */
+  now?: Date;
+  /** The number of source paths skipped for an invalid loc; see {@link committedSyncReport}. Default 0. */
+  invalidSourceCount?: number;
+  /** True when a source was refused for a reason this report has no entry for: completion is unknown. Default false. */
+  hasOtherUnsupportedSkips?: boolean;
+}
+
 /**
  * #1507 / cor:int:010:01: rebuild only the public projection. Unsupported
  * invalid-loc skips make completion unknown, retaining safe supported entries;
  * only a completion with no skips is clean. Never serialize messages or IDs.
+ *
+ * The options are named, never positional: a trailing boolean is easy to pass in the wrong place.
  *
  * `invalidSourceCount` is the number of source paths skipped for an invalid loc. It is trusted
  * as given: the builder does not validate it, and the caller passes an array length, so it is a
@@ -81,7 +92,10 @@ export interface SyncReport {
  * `version` is derived from `entries` alone, so invalid sources never raise it. The function
  * returns null only when there are no entries and the count is 0.
  */
-export function committedSyncReport(entries: readonly SyncReportEntry[], now = new Date(), invalidSourceCount = 0, hasOtherUnsupportedSkips = false): string | null {
+export function committedSyncReport(
+  entries: readonly SyncReportEntry[],
+  { now = new Date(), invalidSourceCount = 0, hasOtherUnsupportedSkips = false }: CommittedSyncReportOptions = {},
+): string | null {
   if (entries.length === 0 && invalidSourceCount === 0 && !hasOtherUnsupportedSkips) return null;
   const publicEntries = entries.map(e => ({ kind: e.kind, loc: e.loc, ...(e.fromLoc === undefined ? {} : { fromLoc: e.fromLoc }), code: e.code }));
   const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;

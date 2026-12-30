@@ -17,7 +17,7 @@ let orgId: string;
 let memId: string;
 let memUrn: string;
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: adminId } as Context);
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const call = (tool: string, args: Record<string, unknown>): Promise<string> =>
   createTestableMcpServer(adminAuth()).callToolText(tool, args);
 

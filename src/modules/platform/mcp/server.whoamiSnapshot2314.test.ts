@@ -27,7 +27,7 @@ vi.mock('./whoamiSessionFilter.js', async (importOriginal) => {
 let user: { id: string };
 
 function auth(): AuthContext {
-  return { userId: user.id, roles: ['READER'], clientId: `user:${user.id}` };
+  return { workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` };
 }
 
 beforeEach(async () => {

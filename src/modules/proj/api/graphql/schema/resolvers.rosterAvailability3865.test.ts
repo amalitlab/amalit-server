@@ -18,7 +18,7 @@ import { agentTaskMatchingFieldResolvers } from './resolvers.agentTaskMatching.j
 const M = resolvers.Mutation as any;
 const MIN = 60_000;
 const ago = (minutes: number) => new Date(Date.now() - minutes * MIN);
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let agentId: string;

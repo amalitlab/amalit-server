@@ -36,7 +36,7 @@ let orgId: string;
 let userParent: string;
 let userChild: string;
 let orgParent: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function userAgent(ownerUserId: string, slug: string): Promise<string> {
   return (await db.agent.create({ data: { id: generateId(), ownerUserId, name: slug, urn: `hrn:agent:imp7667:${slug}-${generateId().slice(-6)}`, visibility: 'PERSONAL' } })).id;

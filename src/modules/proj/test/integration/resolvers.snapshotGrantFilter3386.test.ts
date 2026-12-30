@@ -16,7 +16,7 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start()); afterAll(() => server.stop());
 let f: any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'synthetic3386:turn' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const list = (args: Record<string, unknown> = {}, c = ctx()) => Q.automationTeamSnapshotGrants({}, { appRef: f.app.id, ...args }, c);
 const refusal = async (p: Promise<unknown>) => { try { await p; return { code: 'RESOLVED', message: '' }; } catch (e: any) { return { code: e.extensions?.code, message: e.message }; } };
 const events = () => db.agentTeamEvent.findMany({ where: { appId: f.app.id } });
@@ -27,6 +27,8 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Filter', urn: 'filter3386.test' } });
   const app = await db.app.create({ data: { name: 'A', urn: org.urn + ':a', organizationId: org.id } });
   const other = await db.app.create({ data: { name: 'B', urn: org.urn + ':b', organizationId: org.id } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: holder.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'owner' } });
   const agent = await db.agent.create({ data: { name: 'Caller', urn: org.urn + ':agent', organizationId: org.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });

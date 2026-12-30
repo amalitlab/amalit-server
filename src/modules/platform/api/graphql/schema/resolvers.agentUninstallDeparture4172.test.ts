@@ -12,11 +12,13 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, TEST_ACTION, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { upsertPlatformActions } from '../../../lib/grants/actions.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, TEST_ACTION, type World } from '../../../test/grantFixtures3668.js';
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../../lib/grants/live.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
 const HOUR_AGO = raw(`${DB_NOW} - interval '1 hour'`);
@@ -43,7 +45,11 @@ const importEdge = async (p: string, c: string) => {
   await license(c);
   return db.agentImport.create({ data: { parentAgentId: p, importedAgentId: c, position: edgePos++, required: true, agentOrgGrantOrgId: w.orgId, agentOrgGrantAgentId: c } });
 };
-const uninstall = (appId: string, agentId: string, op = 'uninstallAgentFromApp') => M[op]({}, { appRef: appId, agentRef: agentId }, ctx());
+// #9011: the subject here is what an uninstall ends, not the main Agent, which is never uninstalled; the App is left with none first.
+const uninstall = async (appId: string, agentId: string, op = 'uninstallAgentFromApp') => {
+  await releaseMainAgent(db, appId, agentId);
+  return M[op]({}, { appRef: appId, agentRef: agentId }, ctx());
+};
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -57,7 +63,7 @@ afterAll(async () => { await cleanDb(db); await dropTestActions(); });
 
 describe('U1/U2: uninstall ends only that App\'s agent grants', () => {
   for (const op of ['uninstallAgentFromApp', 'removeAgentFromApp']) {
-    it(`${op}: live and pending end in this App; the agent's other App, a worker-held and a person-held grant stay`, async () => {
+    it(`${op}: live and pending end in this App; the agent's other App and a person-held grant stay; its Worker's ends (#8876)`, async () => {
       await install(w.appId, w.agentId); await install(w.app2Id, w.agentId);
       const live = await held(w.agentId, w.appId);
       const pending = await held(w.agentId, w.appId, { activated_at: null });
@@ -68,7 +74,10 @@ describe('U1/U2: uninstall ends only that App\'s agent grants', () => {
       expect((await row(live)).departed).toBe(true);
       expect((await row(pending)).departed).toBe(true);
       expect([(await row(live)).cause, (await row(pending)).cause]).toEqual(['AGENT_UNINSTALLED', 'AGENT_UNINSTALLED']); // #4180
-      for (const id of [otherApp, worker, person]) expect((await row(id)).departed, id).toBe(false);
+      for (const id of [otherApp, person]) expect((await row(id)).departed, id).toBe(false);
+      // #8876 (#6382 W3, acceptance 4; cor:acl:140:03): the uninstall retires the Agent's Worker in this App (no witness is
+      // left), so the grant that Worker held ends with it, as a retirement's does. Before W3 the Worker outlived the uninstall.
+      expect(await row(worker)).toMatchObject({ departed: true, cause: 'WORKER_RETIRED' });
     });
   }
 
@@ -142,6 +151,8 @@ describe('D1-D4: the imported agent loses its derived install', () => {
   it('D1: an imported agent also installed by row keeps its grants', async () => {
     await install(w.appId, child.id);
     const id = await held(child.id, w.appId);
+    // #9011: the parent is the App's main Agent and the child has a row of its own, so the child is named first.
+    await M.setAppMainAgent({}, { appRef: w.appId, agentRef: child.id }, ctx());
     await uninstall(w.appId, parent.id);
     expect((await row(id)).departed).toBe(false);
   });
@@ -303,6 +314,9 @@ describe('F1: concurrent removals under different anchors do not deadlock', () =
   it('two different parents uninstalled from one App at once: both succeed and the imported agent ends', async () => {
     const p1 = await db.agent.create({ data: { organizationId: w.orgId, name: 'q1', urn: `${w.orgId}:q1` } });
     const p2 = await db.agent.create({ data: { organizationId: w.orgId, name: 'q2', urn: `${w.orgId}:q2` } });
+    // #9011: a third Agent installed first is the App's main Agent and stays, so neither parent's uninstall is refused.
+    const stays = await db.agent.create({ data: { organizationId: w.orgId, name: 'stays', urn: `${w.orgId}:stays` } });
+    await install(w.appId, stays.id);
     await install(w.appId, p1.id); await install(w.appId, p2.id);
     await importEdge(p1.id, child.id); await importEdge(p2.id, child.id);
     const grant = await held(child.id, w.appId);
@@ -323,12 +337,15 @@ describe('expiry while the door waits on the grant row', () => {
   it('a grant expiring while the uninstall waits on its row is not stamped', async () => {
     await install(w.appId, w.agentId);
     const id = await held(w.agentId, w.appId, { activated_at: raw(`${DB_NOW} - interval '2 hours'`), expires_at: raw(`${DB_NOW} + interval '2 seconds'`) });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    const blocker = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`; locked(); await releaseP; }, { timeout: 20_000 });
-    await lockedP;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
+    const blocker = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`; locked(pid); await releaseP;
+    }, { timeout: 20_000 });
+    const holderPid = await lockedP;
     const p = uninstall(w.appId, w.agentId);
-    try { await waitForLockWaiters(db as any); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db as any, holderPid); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
     await blocker; await p;
     expect((await row(id)).departed).toBe(false);
   }, 30_000);
@@ -340,13 +357,18 @@ describe('expiry while the door waits on the grant row', () => {
 describe('#4210 interleaves: a move racing an uninstall that is in flight', () => {
   /** Start the uninstall and hold it at its grant lock phase. Returns the door's promise and the release. */
   async function uninstallHeldAtGrantLocks(blockerGrantId: string) {
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    const blocker = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerGrantId} FOR UPDATE`; locked(); await releaseP; }, { timeout: 20_000 });
-    await lockedP;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
+    const blocker = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerGrantId} FOR UPDATE`; locked(pid); await releaseP;
+    }, { timeout: 20_000 });
+    const holderPid = await lockedP;
     const door = uninstall(w.appId, w.agentId);
-    await waitForLockWaiters(db as any);
-    return { door, done: async () => { release(); await blocker; return door; } };
+    const done = async () => { release(); await blocker; return door; };
+    // A barrier that fails (a timeout, a database fault) must not leave the blocker holding its row: the afterEach hook would then time out.
+    try { await waitForLockWaitersBlockedBy(db as any, holderPid); } catch (e) { release(); await blocker.catch(() => undefined); await door.catch(() => undefined); throw e; }
+    return { door, blockerPid: holderPid, done };
   }
   const agentGrantsHere = () => db.$queryRaw<Array<{ id: string; departed: boolean }>>(Prisma.sql`
     SELECT id, holder_departed_at IS NOT NULL AS departed FROM grants WHERE app_id = ${w.appId} AND agent_id = ${w.agentId} ORDER BY id`);
@@ -354,10 +376,10 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
   it('ISSUE: a manager\'s new grant for the agent is refused, or ended, when the uninstall commits first; never left live', async () => {
     await install(w.appId, w.agentId);
     const g0 = await held(w.agentId, w.appId);
-    const { done } = await uninstallHeldAtGrantLocks(g0);
+    const { done, blockerPid: holderPid } = await uninstallHeldAtGrantLocks(g0);
     const issue = M.createGrant({}, { input: { appRef: w.appId, action: 'test.s1a.act', values: {}, holderKind: 'AGENT', holderRef: w.agentId, reason: 'race' } }, ctx())
       .then(() => 'issued', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e));
-    await waitForLockWaiters(db as any, 2); // the issue waits behind the door (the App lock), not beside it
+    await waitForLockWaitersBlockedBy(db as any, holderPid, 2); // the issue waits behind the door (the App lock), not beside it
     await done();
     const outcome = await issue;
     expect(outcome).toBe('GRANT_HOLDER_NOT_ALLOWED');
@@ -367,15 +389,16 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
   it('USE: a use that holds the grant row first counts, and the uninstall then ends the grant (no lost use, no live grant)', async () => {
     await install(w.appId, w.agentId);
     const g = await held(w.agentId, w.appId, { max_uses: 3 });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const use = db.$transaction(async (tx) => {
-      const live = await readGrantForUpdate(tx, g); locked(); await releaseP;
+      const pid = await backendPid(tx);
+      const live = await readGrantForUpdate(tx, g); locked(pid); await releaseP;
       return live?.live ? chargeGrantUse(tx, g, w.appId) : false;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const door = uninstall(w.appId, w.agentId);
-    try { await waitForLockWaiters(db as any); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db as any, holderPid); } finally { release(); }
     expect(await use).toBe(true);
     await door;
     const [r] = await db.$queryRaw<Array<{ use_count: number; departed: boolean }>>(Prisma.sql`
@@ -386,9 +409,9 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
   it('USE after the uninstall: a use waiting behind the in-flight uninstall is refused once it commits', async () => {
     await install(w.appId, w.agentId);
     const g = await held(w.agentId, w.appId, { max_uses: 3 });
-    const { done } = await uninstallHeldAtGrantLocks(g);
+    const { done, blockerPid: holderPid } = await uninstallHeldAtGrantLocks(g);
     const use = db.$transaction(async (tx) => { const live = await readGrantForUpdate(tx, g); return live?.live ? chargeGrantUse(tx, g, w.appId) : false; }, { timeout: 20_000 });
-    await waitForLockWaiters(db as any, 2);
+    await waitForLockWaitersBlockedBy(db as any, holderPid, 2);
     await done();
     expect(await use).toBe(false);
     expect(await row(g)).toMatchObject({ departed: true });
@@ -425,7 +448,10 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
     expect(await db.appAgent.count({ where: { appId: w.appId, agentId: w.agentId } })).toBe(1);
     // cor:acl:140:01: a reinstall writes its grant requests as new pending grants. The shipped request door (createGrant,
     // born pending, #3690/#3711) succeeds for the reinstalled agent; the departed row is never revived or re-stamped.
-    await M.createGrant({}, { input: { appRef: w.appId, action: TEST_ACTION, values: {}, holderKind: 'AGENT', holderRef: w.agentId, reason: 'request after reinstall' } }, ctx());
+    // #9262 (cor:acl:140:02): creation reads the code list's definition, so the request names a shipped action (the synthetic test
+    // action is a table row only, which creation now refuses as unknown); workers.staff takes no values, as the test action did.
+    await upsertPlatformActions(db);
+    await M.createGrant({}, { input: { appRef: w.appId, action: 'workers.staff', values: {}, holderKind: 'AGENT', holderRef: w.agentId, reason: 'request after reinstall' } }, ctx());
     const fresh = await db.$queryRaw<Array<{ activated_at: string | null; holder_departed_at: string | null }>>(Prisma.sql`
       SELECT activated_at, holder_departed_at FROM grants WHERE app_id = ${w.appId} AND agent_id = ${w.agentId} AND id <> ${g}`);
     expect(fresh).toHaveLength(1);

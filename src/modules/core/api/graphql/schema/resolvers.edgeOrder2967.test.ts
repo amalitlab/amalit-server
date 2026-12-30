@@ -42,7 +42,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function run(query: string, variables: Record<string, unknown>) {
   const api = new ApolloServer<Context>({ typeDefs, resolvers });
   try {

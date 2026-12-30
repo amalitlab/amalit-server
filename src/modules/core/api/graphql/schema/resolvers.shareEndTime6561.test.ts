@@ -28,7 +28,7 @@ let ada: { id: string };
 let ben: { id: string };
 let P: { id: string; urn: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const hours = (n: number) => new Date(Date.now() + n * 3_600_000);
 
 /** The database clock moves past the share's end: what "after T" means here. No sweep, no job. */

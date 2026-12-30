@@ -16,8 +16,9 @@ let target: { id: string; urn: string };
 let sourceReaderId: string;
 
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn}:${loc}`;
-const ctx = (userId = adminId): Context => ({ db, userId, roles: userId === adminId ? ['ADMIN'] : [] });
+const ctx = (userId = adminId): Context => ({ workerCredential: null, db, userId, roles: userId === adminId ? ['ADMIN'] : [] });
 const mcpAuth = (userId = adminId): AuthContext => ({
+  workerCredential: null,
   userId, roles: userId === adminId ? ['ADMIN'] : [], clientId: `user:${userId}`,
 });
 const makeNode = (memoryId: string, loc: string) => db.node.create({

@@ -11,7 +11,7 @@ import { objectQueries } from '../api/graphql/schema/resolvers.object.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 
-const auth: AuthContext = { userId: 'u5676', roles: ['READER'], clientId: 'user:u5676' };
+const auth: AuthContext = { workerCredential: null, userId: 'u5676', roles: ['READER'], clientId: 'user:u5676' };
 const MEM = 'hrn:mem:fo5676.example:enc';
 
 async function callWith(result: Record<string, unknown>): Promise<string> {

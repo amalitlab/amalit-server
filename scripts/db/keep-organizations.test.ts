@@ -13,7 +13,6 @@
  * server.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,10 +20,12 @@ import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import ts from 'typescript';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withHostOnly } from '../../src/shared/test/dbWorkers.js';
 import {
   apply,
   beginLocked,
   check,
+  clearEveryStamp,
   connected,
   failures,
   type Finding,
@@ -35,10 +36,28 @@ import {
   type Safety,
   type ScanTiming,
 } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, movedDigest, readCatalog, removedDigest } from './keep-organizations/engine.js';
+import {
+  buildKeepSets,
+  inputDigest,
+  type KeepInput,
+  movedDigest,
+  moveToServer,
+  quoteIdent,
+  readCatalog,
+  type Removed,
+  removedDigest,
+  removeTheRest,
+  type Rules,
+  STAMP_GROUP,
+} from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
-import { type Moved, scannable } from './keep-organizations/rename.js';
+import { type Moved, newUrnOf, scannable } from './keep-organizations/rename.js';
 import { RULES } from './keep-organizations/rules.js';
+import { quoteDbIdent, scratchDbName } from '../../src/shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../src/shared/test/schemaTemplate.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 /** `check` with its lines only. Every argument is given: `removed` has no default (#8000 item 1); `null` is no plan. */
 const checked = async (...args: Parameters<typeof check>): Promise<string[]> =>
@@ -55,10 +74,13 @@ const CLI_TIMEOUT = 180_000;
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // vitest.config.ts always sets it, to the test cluster. This file only makes and drops databases of its own there.
 const admin = new URL(process.env.DATABASE_URL!);
-const run = randomBytes(5).toString('hex');
-const TEMPLATE = `keep_orgs_${run}_tpl`;
-const NAME = `keep_orgs_${run}`;
-const at = (db: string) => Object.assign(new URL(admin), { pathname: `/${db}`, search: '' }).toString();
+// Named under the base test database and built from its empty template (#8028: the merge train's role reaches only
+// databases named under its base, and cannot create pgvector itself).
+const TEMPLATE = scratchDbName('keeporgstpl');
+const NAME = scratchDbName('keeporgs');
+// `withHostOnly` keeps `?host=`: on the socket-form test URL (#8236) a bare `localhost` goes over TCP, where the role has
+// no trust line (#8334, train 257).
+const at = (db: string) => withHostOnly(Object.assign(new URL(admin), { pathname: `/${db}` }).toString());
 const url = at(NAME);
 
 async function sql<T = Record<string, unknown>>(to: string, text: string, params: unknown[] = []): Promise<T[]> {
@@ -185,7 +207,7 @@ INSERT INTO credit_ledger_entries (id, organization_id, kind, amount_micro_cents
 `;
 
 beforeAll(async () => {
-  await sql(at('postgres'), `CREATE DATABASE ${TEMPLATE}`);
+  await sql(at('postgres'), `CREATE DATABASE ${TEMPLATE} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
   await sql(at(TEMPLATE), 'CREATE EXTENSION IF NOT EXISTS vector');
   execFileSync(join(ROOT, 'node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], {
     cwd: ROOT,
@@ -343,6 +365,195 @@ describe('keep-organizations: the wipe', () => {
     expect(
       await checked(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, []),
     ).toEqual([]);
+  });
+
+  describe('a ceremony-stamped signature (#8258)', () => {
+    // Two signatures on a kept node: one stamped (its key goes, as every stamp key does: stamp_signing_keys is 'none'),
+    // one not. The stamp is five columns, all set or all NULL (chk_node_signature_stamp).
+    const STAMPED = `BEGIN; SET LOCAL session_replication_role = replica;
+      UPDATE nodes SET approved_rev_no = 1, approved_at = now(), approved_by = 'cara', approval_hash = repeat('a', 64)
+        WHERE id = 'n-k-client';
+      INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label)
+        VALUES ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
+      INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
+        VALUES ('sr-1', 'n-k-client', 1, repeat('a', 64), 'hadron-signature-v3', 'cara', now() + interval '1 day'),
+        ('sr-2', 'n-k-client', 1, repeat('a', 64), 'hadron-signature-v3', 'cara', now() + interval '1 day');
+      INSERT INTO stamp_signing_keys (id, key_material) VALUES (1, 'k1'), (2, 'k2');
+      INSERT INTO node_signatures (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash,
+          payload_version, rp_id, authenticator_data, client_data_json, signature,
+          ceremony_stamp, stamp_key_id, stamp_memory_id, stamp_owner_kind, stamp_owner_id)
+        VALUES
+        ('ns-stamped', 'n-k-client', 'sr-1', 'cara', 'pk-cara', 1, repeat('a', 64), 'hadron-signature-v3', 'x.test',
+          sha256(convert_to('x.test', 'UTF8')) || '\\x0000000000'::bytea, '\\x01', '\\x02',
+          decode(repeat('ab', 32), 'hex'), 2, 'k-client', 'AGENT', 'child'),
+        ('ns-plain', 'n-k-client', 'sr-2', 'cara', 'pk-cara', 1, repeat('a', 64), 'hadron-signature-v3', 'x.test',
+          sha256(convert_to('x.test', 'UTF8')) || '\\x0000000000'::bytea, '\\x03', '\\x04',
+          NULL, NULL, NULL, NULL, NULL);
+      COMMIT`;
+    const stampColumnsSet = `SELECT id, num_nonnulls(${STAMP_GROUP.columns.join(', ')})::text AS set
+      FROM node_signatures ORDER BY id`;
+    const plainRow = `SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`;
+    // The stamped signature's capture memory goes (#8268 item 1); with KEYS_KEPT its key stays.
+    const MEMORY_GONE = `BEGIN; SET LOCAL session_replication_role = replica;
+      UPDATE node_signatures SET stamp_memory_id = 'k-gone' WHERE id = 'ns-stamped';
+      COMMIT`;
+    const KEYS_KEPT = { ...RULES, stamp_signing_keys: 'all' } as const;
+    // Key 2 is kept, key 1 goes: a stamp key rule that keeps some keys, which RULES never is (#8606 items 1-2).
+    const SOME_KEYS_KEPT = { ...RULES, stamp_signing_keys: 'sql t.id = 2' } as const;
+    // ns-plain stamped with key 1 (it goes) and a kept memory. Signatures are append-only: triggers off, as the seed writes.
+    const PLAIN_STAMPED = `BEGIN; SET LOCAL session_replication_role = replica;
+      UPDATE node_signatures SET ceremony_stamp = decode(repeat('cd', 32), 'hex'), stamp_key_id = 1,
+        stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
+      COMMIT`;
+    /** The clean-up as `apply` runs it, rolled back (#8606 item 6): the plan's lost links under `rules`, the user triggers
+     * off, `moveToServer`, then `removeTheRest`. Returns how many stamp columns each signature has set after it. */
+    const afterCleanUp = async (rules: Rules) => {
+      const p = await plan(url, INPUT, SAFE, rules);
+      return connected(url, async (c) => {
+        await c.query('BEGIN');
+        try {
+          const cat = await readCatalog(c, rules);
+          await buildKeepSets(c, cat, INPUT);
+          for (const t of cat.tables) await c.query(`ALTER TABLE ${quoteIdent(t)} DISABLE TRIGGER USER`);
+          await moveToServer(c, INPUT);
+          await removeTheRest(c, cat, p);
+          return (await c.query(stampColumnsSet)).rows;
+        } finally {
+          await c.query('ROLLBACK');
+        }
+      });
+    };
+
+    it('plan passes, and apply clears all five stamp columns and keeps the signature; an unstamped one is untouched', async () => {
+      await sql(url, STAMPED);
+      const plainBefore = await column(plainRow);
+      // Before #8258, plan refused here; say that it passes, not only that it counts (#8268 item 3).
+      const planning = plan(url, INPUT, SAFE);
+      await expect(planning).resolves.toBeDefined();
+      expect((await planning).lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
+      await cutDown();
+      expect(await sql(url, stampColumnsSet)).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+      expect(await column(plainRow)).toEqual(plainBefore);
+    });
+
+    it('plan clears the stamp only where its key goes: a stamp whose key is kept is not a lost link', async () => {
+      await sql(url, STAMPED);
+      // Signatures are append-only: stamp the second one with the triggers off, as the seed writes.
+      await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
+        UPDATE node_signatures SET ceremony_stamp = decode(repeat('cd', 32), 'hex'), stamp_key_id = 1,
+          stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
+        COMMIT`);
+      // Key 2 is kept, key 1 goes: rules passed to this plan only, never the module's RULES (#8268 item 5).
+      const keptKey = await plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'sql t.id = 2' });
+      expect(keptKey.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
+    });
+
+    it('plan clears the whole stamp when a grouped column other than the key is lost: the memory goes, the key stays', async () => {
+      await sql(url, STAMPED);
+      // The stamped signature's capture memory is one that goes; its key is kept (#8268 item 1). Clearing
+      // stamp_memory_id alone would break chk_node_signature_stamp, and plan would refuse.
+      await sql(url, MEMORY_GONE);
+      const planning = plan(url, INPUT, SAFE, KEYS_KEPT);
+      await expect(planning).resolves.toBeDefined();
+      const memoryGone = await planning;
+      expect(memoryGone.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
+      expect(memoryGone.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBeUndefined();
+    });
+
+    it("the clean-up clears all five stamp columns, not only the lost one, when only the stamp's memory goes (#8268 item 1)", async () => {
+      await sql(url, STAMPED);
+      await sql(url, MEMORY_GONE);
+      // Through removeTheRest itself (#8606 item 6): plan alone sees only whether the CHECK breaks, not what is cleared.
+      expect(await afterCleanUp(KEYS_KEPT)).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+    });
+
+    it('with some stamp keys kept, each stamp is cleared whole by whichever of its columns is lost (#8606 items 1-2)', async () => {
+      // ns-stamped keeps its key (2) and loses its memory; ns-plain loses its key (1) and keeps its memory. One condition
+      // for the whole group must be the OR of both: the key's condition alone, or the first lost column's alone, leaves
+      // one of the two stamps whole while a column of it goes, and the CHECK breaks.
+      await sql(url, STAMPED);
+      await sql(url, MEMORY_GONE);
+      await sql(url, PLAIN_STAMPED);
+      const planning = plan(url, INPUT, SAFE, SOME_KEYS_KEPT);
+      await expect(planning).resolves.toBeDefined();
+      const p = await planning;
+      expect(p.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
+      expect(p.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
+      expect(await afterCleanUp(SOME_KEYS_KEPT)).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+    });
+
+    it("apply's own stamp clear empties all five columns of every stamp with a key, and no unstamped signature (#8606 item 3)", async () => {
+      await sql(url, STAMPED);
+      const plainBefore = await column(plainRow);
+      // Called alone: in apply, removeTheRest has already cleared every stamp under RULES, so no apply test reaches it.
+      const after = await connected(url, async (c) => {
+        await c.query('BEGIN');
+        try {
+          await c.query(`ALTER TABLE ${quoteIdent(STAMP_GROUP.table)} DISABLE TRIGGER USER`);
+          await clearEveryStamp(c);
+          return {
+            set: (await c.query(stampColumnsSet)).rows,
+            plain: (await c.query(plainRow)).rows.map((r) => r.v),
+          };
+        } finally {
+          await c.query('ROLLBACK');
+        }
+      });
+      expect(after.set).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+      expect(after.plain).toEqual(plainBefore);
+    });
+
+    it('the plan hash changes with the rules, even where the plan reads the same (#8606 items 4 and 7)', async () => {
+      // No stamp in the database: under RULES and under KEYS_KEPT the plan says the same, and only its rules differ.
+      // A plan made under test rules must never be one that apply (which reads RULES) accepts.
+      const [mine, other] = [await plan(url, INPUT, SAFE), await plan(url, INPUT, SAFE, KEYS_KEPT)];
+      expect({ ...other, hash: '' }).toEqual({ ...mine, hash: '' });
+      expect(other.hash).not.toBe(mine.hash);
+    });
+
+    it('the command names the whole-stamp clear on each lost stamp link, counted per link (#8606 item 5)', async () => {
+      // ns-stamped loses its key (RULES keeps none) and its memory: one signature, on two lines.
+      await sql(url, STAMPED);
+      await sql(url, MEMORY_GONE);
+      const { command, good, safe, done } = cli();
+      try {
+        const run = command(url, 'plan', good, safe);
+        expect(run.stderr).toBe('');
+        expect(run.status).toBe(0);
+        const whole =
+          ' (each of these signatures loses its whole stamp, all 5 columns, and stays;' +
+          ' one that loses more than one stamp column is counted on each of their lines)';
+        const lines = run.stdout.split('\n').filter((l) => l.startsWith('lost link: node_signatures.'));
+        expect(lines.sort()).toEqual([
+          `lost link: node_signatures.stamp_key_id > stamp_signing_keys: 1${whole}`,
+          `lost link: node_signatures.stamp_memory_id > memories: 1${whole}`,
+        ]);
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
+
+    it("stamp keys are never kept, so apply's clear of every stamp with a key stays right (#8268 item 2)", () => {
+      expect(
+        RULES.stamp_signing_keys,
+        'clearEveryStamp in apply.ts clears every stamp WHERE stamp_key_id IS NOT NULL: before keeping any stamp key, make ' +
+          'that clear spare the stamps of kept keys (afterClearing already clears a stamp whole on any lost column)',
+      ).toBe('none');
+      expect(STAMP_GROUP.columns).toContain(STAMP_GROUP.key);
+      expect(STAMP_GROUP.link).toBe(`${STAMP_GROUP.table}.${STAMP_GROUP.key}`);
+    });
   });
 
   it('clears a link to a removed row in a column without a foreign key, and leaves one that was already broken', async () => {
@@ -606,6 +817,37 @@ describe('keep-organizations: the wipe', () => {
   });
 });
 
+/** A scratch directory with the command, a file writer, and the INPUT and SAFE files (hoisted: two describes use it, #8302). */
+function cli() {
+  const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
+  const command = (to: string, ...args: string[]) => {
+    const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: to },
+      encoding: 'utf8',
+    });
+    // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
+    if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
+    return run;
+  };
+  const file = (name: string, value: unknown) => {
+    writeFileSync(join(dir, name), JSON.stringify(value));
+    return join(dir, name);
+  };
+  const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
+  return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
+}
+
+// #8302 item 8: one formula for where a URN goes; a URN with no owner part refuses (`slice(-1)` kept its last character).
+describe('newUrnOf', () => {
+  it('keeps the part from the first colon, and refuses a URN with no owner part', () => {
+    expect(newUrnOf('gone.test:top:sub', 'client.test')).toBe('client.test:top:sub');
+    for (const bad of ['nocolon', ':x', ''])
+      expect(() => newUrnOf(bad, 'client.test')).toThrow('the URN has no owner part to rename');
+    expect(() => newUrnOf('gone.test:', 'client.test')).toThrow('the URN has nothing after its owner part to rename');
+  });
+});
+
 /**
  * #7862: named shared Agents of an organization that is not kept move to the server organization and take its domain.
  * `gone.test:top` extends `gone.test:agent`, whose system memory is `gone.test:agent-sys`; all three move.
@@ -682,7 +924,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       UPDATE nodes SET content = 'a gone.test:agent-sys b hrn:mem:gone.test:agent-sys c hrn:node:gone.test:agent-sys:tasks:x d urn:mem:gone.test:agent-sys e https://hadronmemory.com/app/u/hrn:agent:gone.test:agent f GONE.TEST:Agent-Sys. g gone.test:docs',
         data = '{"ref": "hrn:agent:gone.test:agent", "list": ["gone.test:agent-sys", 7], "gone.test:agent": 1}', tags = ARRAY['gone.test:agent', 'x'] WHERE id = 'n-k-client';
       UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'child';
-      UPDATE workers SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'w-client';
+      UPDATE workers SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot', boot_prompt_source = 'OWN' WHERE id = 'w-client';
       UPDATE agent_schedules SET entry_node_urn = 'gone.test:agent-sys:start' WHERE id = 'sch';
       INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-old', 'n-k-client', 'k-client', 'topic', 'N', 'was gone.test:agent', 1)`);
     // `g gone.test:docs` names a memory that goes, not a moved one: the scan of #7929 reports it, read and accepted here.
@@ -729,6 +971,168 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     expect(await column(`SELECT content AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([
       text.replace('(gone.test:agent)', '(client.test:agent)'),
     ]);
+  });
+
+  describe('a moved Agent whose new URN is taken: the renames map (#8266)', () => {
+    // As in the Micromentor copy: the kept organization's own Agent extends the one that moves, under the same slug, and
+    // its system memory holds the moved system memory's slug too.
+    const CHILD = `INSERT INTO memories (id, name, urn, class, organization_id, updated_at)
+        VALUES ('s-mm', 'c', 'client.test:agent-sys', 'system', 'client', now());
+      INSERT INTO agents (id, urn, name, organization_id, visibility, type, system_memory_id, extends_agent_id)
+        VALUES ('mm', 'client.test:top', 'C', 'client', 'ORGANIZATION', 'ASSISTANT', 's-mm', 'gone-top');
+      UPDATE nodes SET content = 'built on gone.test:top' WHERE id = 'n-k-client'`;
+    const MAP = { 'gone.test:top': 'client.test:top-base', 'gone.test:agent-sys': 'client.test:agent-sys-base' };
+    const MAPPED: KeepInput = { ...SHARED, renames: MAP };
+
+    it('absent or empty, the input and its digest are as before; a map is part of the digest, whatever its key order', () => {
+      expect(inputDigest({ ...SHARED, renames: {} })).toBe(inputDigest(SHARED));
+      expect(inputDigest(MAPPED)).not.toBe(inputDigest(SHARED));
+      const reversed = Object.fromEntries(Object.entries(MAP).reverse());
+      expect(inputDigest({ ...SHARED, renames: reversed })).toBe(inputDigest(MAPPED));
+      expect(inputDigest({ ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:top-old' } })).not.toBe(
+        inputDigest(MAPPED),
+      );
+    });
+
+    it('moves a parent whose URN its child holds to the mapped URN, rewrites every mention to it, and check passes', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(plan(url, SHARED, SAFE)).rejects.toThrow(
+        'agent gone.test:top would become client.test:top, which agent client.test:top holds',
+      );
+      const p = await plan(url, MAPPED, SAFE);
+      expect(p.moved).toEqual([
+        { kind: 'agent', old: 'gone.test:agent', new: 'client.test:agent' },
+        { kind: 'agent', old: 'gone.test:top', new: 'client.test:top-base' },
+        { kind: 'memory', old: 'gone.test:agent-sys', new: 'client.test:agent-sys-base' },
+      ]);
+      expect(p.renamedByMap).toEqual([
+        'agent gone.test:top -> client.test:top-base',
+        'memory gone.test:agent-sys -> client.test:agent-sys-base',
+      ]);
+      expect(p.movedHash).toBe(movedDigest(JSON.parse(JSON.stringify(p)).moved));
+      await markCopy(url, SAFE);
+      await apply(url, MAPPED, p.hash, SAFE);
+      expect(await sql(url, `SELECT id, urn, extends_agent_id FROM agents WHERE id IN ('gone-top', 'mm') ORDER BY id`)).toEqual([
+        { id: 'gone-top', urn: 'client.test:top-base', extends_agent_id: 'gone-agent' },
+        { id: 'mm', urn: 'client.test:top', extends_agent_id: 'gone-top' },
+      ]);
+      expect(await column(`SELECT urn AS v FROM memories WHERE id IN ('s-gone', 's-mm') ORDER BY id`)).toEqual([
+        'client.test:agent-sys-base',
+        'client.test:agent-sys',
+      ]);
+      expect(await column(`SELECT content AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([
+        'built on client.test:top-base',
+      ]);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+    });
+
+    it('check looks for a mapped Agent at its mapped URN, not at the one its child holds (LOCAL F1)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const p = await cutDown(MAPPED);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+      // The moved Agent off its mapped URN: the kept child still holds client.test:top, where the unmapped formula
+      // looked, so check must find the named Agent missing.
+      await sql(url, `UPDATE agents SET urn = 'client.test:elsewhere' WHERE id = 'gone-top'`);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toContain(
+        'named Agents that are not owned by the server organization: 1',
+      );
+    });
+
+    it('refuses a plan made with another map', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const p = await plan(url, MAPPED, SAFE);
+      await markCopy(url, SAFE);
+      const other: KeepInput = { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:top-old' } };
+      await expect(apply(url, other, p.hash, SAFE)).rejects.toThrow('the plan has changed');
+    });
+
+    it('refuses a key that is not a moved row, a key named twice, and a new URN that is not the server organization\'s slug', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const refused = (renames: Record<string, string>) => plan(url, { ...SHARED, renames }, SAFE);
+      await expect(refused({ ...MAP, 'client.test:child': 'client.test:child-2' })).rejects.toThrow(
+        'client.test:child is not an Agent or memory that keepAgents moves',
+      );
+      await expect(refused({ ...MAP, 'GONE.TEST:TOP': 'client.test:top-2' })).rejects.toThrow(
+        'GONE.TEST:TOP is named twice',
+      );
+      for (const to of ['base.test:top-base', 'client.testx:top-base', 'client.test:a:b', 'client.test:', 'top-base'])
+        await expect(refused({ ...MAP, 'gone.test:top': to })).rejects.toThrow(
+          `gone.test:top -> ${to} is not client.test:<slug>`,
+        );
+    });
+
+    it('refuses a new URN that is still taken, in any letter case, and two keys that name one new URN', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:CHILD' } }, SAFE)).rejects.toThrow(
+        'agent gone.test:top would become client.test:CHILD, which agent client.test:child holds',
+      );
+      await expect(
+        plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:agent': 'client.test:top-base' } }, SAFE),
+      ).rejects.toThrow('agent gone.test:agent and agent gone.test:top would both become client.test:top-base');
+    });
+
+    // #8302 items 4 and 5.
+    it('refuses two keys that name one new URN in different letter case, and a mapped URN another moved row would take by default', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(
+        plan(url, { ...SHARED, renames: { 'gone.test:top': 'client.test:Top-Base', 'gone.test:agent-sys': 'client.test:top-base' } }, SAFE),
+      ).rejects.toThrow(/agent gone\.test:top and memory gone\.test:agent-sys would both become client\.test:(Top-Base|top-base)|memory gone\.test:agent-sys and agent gone\.test:top would both become client\.test:(Top-Base|top-base)/i);
+      // gone.test:agent moves to client.test:agent unless named; naming gone.test:top there makes the two clash.
+      await expect(plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:agent' } }, SAFE)).rejects.toThrow(
+        'agent gone.test:agent and agent gone.test:top would both become client.test:agent',
+      );
+    });
+
+    it('refuses two moved rows that share one old URN, since a key could name only one of them (#8302 item 3)', async () => {
+      // The Agent's own system memory takes the Agent's URN in another letter case: both move, and a key names either.
+      await seed(`${TOP}; ${CHILD};
+        INSERT INTO memories (id, name, urn, class, organization_id, updated_at) VALUES ('s-dup', 'd', 'GONE.TEST:top', 'system', 'gone', now());
+        UPDATE agents SET system_memory_id = 's-dup' WHERE id = 'gone-top'`);
+      await expect(plan(url, MAPPED, SAFE)).rejects.toThrow(
+        /moves rows the renames map could not tell apart[^\n]*:\n.*(agent gone\.test:top and memory GONE\.TEST:top|memory GONE\.TEST:top and agent gone\.test:top) share one old URN/,
+      );
+    });
+
+    it('check refuses a plan file whose mapped new URN was edited; an edit to renamedByMap alone changes nothing (#8302 item 1)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const { command, file, safe, done } = cli();
+      try {
+        const p = JSON.parse(JSON.stringify(await plan(url, MAPPED, SAFE)));
+        const input = file('mapped.json', MAPPED);
+        const mappedRow = (row: { old: string }) => row.old === 'gone.test:top';
+        const editedNew = { ...p, moved: p.moved.map((m: Moved) => (mappedRow(m) ? { ...m, new: 'client.test:top-edited' } : m)) };
+        const refused = command(url, 'check', input, safe, file('edited.json', editedNew));
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('moved was edited: make the plan again');
+        // renamedByMap is information only: check answers an edit to that list alone exactly as it answers the plan as written.
+        const asWritten = command(url, 'check', input, safe, file('written.json', p));
+        const listOnly = command(url, 'check', input, safe, file('listonly.json', { ...p, renamedByMap: ['agent gone.test:top -> client.test:other'] }));
+        expect(listOnly.stderr).not.toContain('was edited');
+        expect([listOnly.status, listOnly.stderr]).toEqual([asWritten.status, asWritten.stderr]);
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
+
+    it('a key named twice in input.json is not an error: the last one wins, and renamedByMap shows the result (#8302 item 5)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const { command, dir, safe, done } = cli();
+      try {
+        const doubled = join(dir, 'doubled.json');
+        const text = JSON.stringify(MAPPED).replace(
+          '"gone.test:top":"client.test:top-base"',
+          '"gone.test:top":"client.test:top-old","gone.test:top":"client.test:top-base"',
+        );
+        expect(text).toContain('top-old');
+        writeFileSync(doubled, text);
+        const out = join(dir, 'doubled-plan.json');
+        const run = command(url, 'plan', doubled, safe, out);
+        expect(run.status).toBe(0);
+        expect(JSON.parse(readFileSync(out, 'utf8')).renamedByMap).toContain('agent gone.test:top -> client.test:top-base');
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
   });
 
   it('refuses a new URN that an Agent, memory, App or kept alias holds already, naming both', async () => {
@@ -874,6 +1278,67 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       ),
     ).toEqual([{ pending: true, token: true }]);
     expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+  });
+  it('never rewrites a vector passage that names a moved URN: drops every vector of its node and asks for new ones (Otto #202419)', async () => {
+    // v-k: Otto's case, a rewritten node's passage (it fired node_embedding_no_text_when_encrypted's refusal at plan).
+    // v-s and v-s2: a stale passage of a node the rename does not rewrite, and its sibling that names nothing.
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'cites gone.test:agent-sys' WHERE id = 'n-k-client';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text) VALUES
+        ('v-k', 'n-k-client', 'k-client', 'chunk', 'x', 'y', 768, 0, 'cites gone.test:agent-sys'),
+        ('v-s', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys'),
+        ('v-s2', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 1, 'names nothing')`);
+    expect(mentionClass('node_embeddings', 'chunk_text', false)).toBe('dropped');
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings, p.rewrites['node_embeddings.chunk_text']]).toEqual([
+      3,
+      { before: 3, keep: 0 },
+      undefined,
+    ]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+    // The stale node is embedded again, and nothing else about it changes: its text never named the URN.
+    expect(
+      await sql(
+        url,
+        `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending, embedding_work_token IS NOT NULL AS token FROM nodes WHERE id = 'n-s-child'`,
+      ),
+    ).toEqual([{ rev_seq: 1, pending: true, token: true }]);
+    // #8302 item 6: after the run no vector names a moved URN, and check says so; a passage that does again is reported.
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+    await sql(
+      url,
+      `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text)
+       VALUES ('v-back', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys')`,
+    );
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([
+      expect.stringContaining('node_embeddings.chunk_text'),
+    ]);
+  });
+  // #8302 item 7: the only hit is a stale passage, so no node is rewritten; the node is still embedded again.
+  it('a stale passage alone, with no node rewritten, still drops its node\'s vectors and asks for new ones', async () => {
+    await seed(`${TOP};
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text) VALUES
+        ('v-only', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys'),
+        ('v-only2', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 1, 'names nothing')`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings]).toEqual([2, { before: 2, keep: 0 }]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+    expect(
+      await sql(url, `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending FROM nodes WHERE id = 'n-s-child'`),
+    ).toEqual([{ rev_seq: 1, pending: true }]);
+  });
+  it('keeps the vector of an encrypted memory: it holds no passage, so nothing names a moved URN (#8266 acceptance 7)', async () => {
+    await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_text) VALUES
+        ('v-enc', 'n-k-client', 'k-client', 'chunk', 'x', 'y', 768, NULL)`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings]).toEqual([0, { before: 1, keep: 1 }]);
+    expect(
+      await sql(
+        url,
+        `SELECT e.chunk_text, n.embedding_pending_at IS NOT NULL AS pending FROM node_embeddings e JOIN nodes n ON n.id = e.node_id`,
+      ),
+    ).toEqual([{ chunk_text: null, pending: false }]);
   });
   it('refuses a coverage fingerprint of a source whose text the rename changes', async () => {
     await seed(`${TOP};
@@ -1101,6 +1566,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     expect(plain).toEqual([
       'agent_tasks.result_evidence',
       'agent_tasks.task_references',
+      'chatbot_values.key', // #6332: a field name an author wrote (slug charset, no dot); plain text
       'include_references.reference',
       'owner_limits.key',
       'usage_events.key_owner_type',
@@ -1272,25 +1738,6 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
   /** The command as a process, with a directory of its own for its files; each spawn starts `tsx`, so use few. */
-  function cli() {
-    const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
-    const command = (to: string, ...args: string[]) => {
-      const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
-        cwd: ROOT,
-        env: { ...process.env, DATABASE_URL: to },
-        encoding: 'utf8',
-      });
-      // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
-      if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
-      return run;
-    };
-    const file = (name: string, value: unknown) => {
-      writeFileSync(join(dir, name), JSON.stringify(value));
-      return join(dir, name);
-    };
-    const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
-    return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
-  }
   it('the command checks its files, and hides the text of a database error', () => {
     const { dir, command, file, good, safe, done } = cli();
     try {
@@ -1305,7 +1752,9 @@ describe('keep-organizations: the guards', () => {
       ).toContain('not an https address');
       writeFileSync(join(dir, 'broken.json'), '{');
       expect(command(url, 'plan', join(dir, 'broken.json'), safe).stderr).toContain('broken.json: not valid JSON');
-      const failed = command(at('no_such_database'), 'plan', good, safe);
+      // A name under the base that does not exist: pg_hba admits the train's role only to names under it (#8028), and a
+      // refusal there is not the missing-database error this checks.
+      const failed = command(at(scratchDbName('nosuchdb')), 'plan', good, safe);
       expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([
         1,
         '',
@@ -1454,7 +1903,9 @@ describe('keep-organizations: the guards', () => {
       'agents: 1 row(s) would break chk_agents_boot_prompt_pointer_pair',
     );
   });
-  it('sees a session of another role without being superuser, and runs once per mark', async () => {
+  // #8028: SET ROLE pg_signal_backend needs membership of it, which a superuser has and the merge train's role does not
+  // (it could end other roles' sessions anywhere on the cluster); skips, visibly, there and runs in hosted CI.
+  it.skipIf(!caps.superuser)('sees a session of another role without being superuser, and runs once per mark', async () => {
     const [other, c] = [new Client({ connectionString: url }), new Client({ connectionString: url })];
     await Promise.all([other.connect(), c.connect()]);
     try {
@@ -2070,6 +2521,28 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     await expect(apply(url, input, p.hash, SAFE)).resolves.toMatchObject({ hash: p.hash });
   });
 
+  it('a refused apply names every column over its allowance, and the next round passes on those counts (#8349)', async () => {
+    await sql(
+      url,
+      `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot'
+        , surfaces = ARRAY['web', 'hrn:mem:gone.test:docs'] WHERE id = 'child'`,
+    );
+    const p = await plan(url, INPUT, SAFE);
+    await markCopy(url, SAFE);
+    // Round one: one refusal, both columns, each with its count; nothing is changed.
+    const refused = await apply(url, INPUT, p.hash, SAFE).then(
+      () => '',
+      (e: Error) => e.message,
+    );
+    expect(refused).toContain('nothing was changed');
+    expect(refused).toContain("agents.boot_prompt_urn holds a removed organization's value: 1");
+    expect(refused).toContain("agents.surfaces holds a removed organization's value: 1");
+    // Round two, same database and input, the counts carried into allowReferences: it passes.
+    const input = { ...INPUT, allowReferences: ['agents.boot_prompt_urn:1', 'agents.surfaces:1'] };
+    const again = await plan(url, input, SAFE);
+    await expect(apply(url, input, again.hash, SAFE)).resolves.toMatchObject({ hash: again.hash });
+  });
+
   it('a handle is matched literally: a dot is not a wildcard, and a bracket does not break the scan', async () => {
     await cut();
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
@@ -2119,5 +2592,144 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       /agents\.boot_prompt_urn holds a removed organization's value: 1/,
     );
     expect(await fingerprint()).toBe(before);
+  });
+
+  // #8342 item 1: a removed organization's URN counts only as a URN or address puts a root (Xan's CHECKED gate): a
+  // segment (no atom character of cor:urn:010:01 on either side) that is followed by ':', or follows ':', '/' or '@', or
+  // is the whole value. A bare root like `company` is too often an ordinary word to count anywhere else.
+  describe('a removed organization URN is matched as a URN segment, not as a substring (#8342)', () => {
+    const HITS = ['hrn:node:company:x:y', 'company:mem', 'see company:mem here', 'https://company/x', 'a@company',
+      'company', 'hrn:org:company', 'x/company', 'see hrn:org:company.', 'x/company. Next',
+      'a@company.', 'company.', '{"org":"company"}', '{"org":"company."}',
+      // A JSON key, and a bare root in double quotes in prose: the whole-JSON-string arm (#8359 item 9, an accepted
+      // over-hit).
+      '{"company":"x"}', 'He said "company"'];
+    const MISSES = ['company.example', 'accompany', 'company-x', 'companyname', 'the company is', 'company, Inc.',
+      'Company:mem', 'a_company:mem', 'https://company.example/x', 'x.company:mem',
+      'the company.', 'x/company.example',
+      '{"org":"company-x"}', 'said "the company"',
+      // Given up in the header of keep-organizations.ts (#8359 items 2, 5 and 6, Xan's gate).
+      'acme-sub', 'company/x', 'org=company', "'company'", '[company]', ' company ', 'hrn%3Anode%3Acompany%3Ax'];
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    const q = (v: string) => v.replace(/'/g, "''");
+    // One value in a text column, a text[] element and a JSON string of a kept row, each read by the scan.
+    const seed = (v: string) =>
+      sql(
+        url,
+        `UPDATE agent_schedules SET entry_node_urn = '${q(v)}' WHERE id = 'sch';
+        UPDATE agents SET surfaces = ARRAY['web', '${q(v)}'], chat_turn_limits = jsonb_build_object('v', '${q(v)}')
+          WHERE id = 'child'`,
+      );
+    const COLUMNS = ['agent_schedules.entry_node_urn', 'agents.chat_turn_limits', 'agents.surfaces'];
+    const hits = (found: string[]) =>
+      found.map((f) => f.match(/^(\S+) holds a removed organization's value: (\d+)/)).filter(Boolean)
+        .map((m) => `${m![1]}:${m![2]}`).sort();
+    // The scan of a cut copy for these removed values, by name rather than as `checked`'s seven arguments (#8359
+    // item 5).
+    const scan = async (removed: Removed) =>
+      hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
+    /** Each value seeded on its own: 1 is a hit in all three columns, 0 in none. */
+    const expectHits = async (removed: Removed, cases: readonly (readonly [string, 0 | 1])[]) => {
+      for (const [v, n] of cases) {
+        await seed(v);
+        expect(await scan(removed), v).toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+    };
+
+    it('each hit form is found in text, text[] and jsonb; each other form in none', async () => {
+      const p = await cut();
+      const removed = { ...p.removed, urns: [...p.removed.urns, 'company'] };
+      const seen: Record<string, string[]> = {};
+      for (const v of [...HITS, ...MISSES]) {
+        await seed(v);
+        seen[v] = hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
+      }
+      for (const v of HITS) expect(seen[v], v).toEqual(COLUMNS.map((c) => `${c}:1`));
+      for (const v of MISSES) expect(seen[v], v).toEqual([]);
+    });
+
+    it('a dotted root, and a URN with colons, hit wherever they stand as a segment, prose included', async () => {
+      const p = await cut();
+      // p.removed.urns is ['gone.test']: dotted, as a real root such as baragaun.com (Xan's amendment: the segment bound
+      // alone, so a domain without a scheme in prose is still a hit).
+      for (const [v, n] of [['hrn:mem:gone.test:docs', 1], ['mail@gone.test', 1], ['https://gone.test/x', 1],
+        ['visit gone.test today', 1], ['gone.test, Inc.', 1], ['gone.test', 1], ['visit gone.test.', 1],
+        ['gone.test. Next', 1], ['gone.test...', 1],
+        ['x.gone.test', 1], ['a.b.gone.test', 1], ['srv.gone.test', 1], ['a@mail.gone.test', 1],
+        ['https://srv.gone.test/x', 1],
+        ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['notgone.test', 0], ['gone.test.example', 0],
+        // The `.` of a removed URN is escaped, not a wildcard (#8359 item 7).
+        ['gone.test..x', 0], ['goneXtest:mem', 0], ['goneXtest', 0]] as const) {
+        await seed(v);
+        expect(hits(await checked(url, INPUT, SAFE, broken, undefined, p.removed, [])), v)
+          .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+      // A removed URN that holds colons itself (a former form): any segment bound counts, prose included.
+      const removed = { ...p.removed, urns: ['hrn:org:company'] };
+      // With no `.` in it, a `.` on its left is not a bound (#8359 item 11).
+      for (const [v, n] of [['see hrn:org:company now', 1], ['hrn:org:company:mem', 1], ['hrn:org:companyx', 0],
+        ['xhrn:org:company', 0], ['x.hrn:org:company', 0]] as const) {
+        await seed(v);
+        expect(hits(await checked(url, INPUT, SAFE, broken, undefined, removed, [])), v)
+          .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+    });
+
+    it('a colon-form URN with a dotted root takes the dotted bound; a mixed list keeps both bounds (#8359)', async () => {
+      await cut();
+      // `u.includes('.')` reads the whole URN: the safe side, kept on purpose (Xan's gate on #8359 item 12).
+      await expectHits({ ids: [], urns: ['hrn:org:acme.corp'], handles: [] }, [
+        ['x.hrn:org:acme.corp', 1], ['see hrn:org:acme.corp now', 1], ['xhrn:org:acme.corp', 0],
+        ['hrn:org:acme.corpx', 0],
+      ]);
+      // One removed list with a dotted root and a colon-only former URN: each keeps its own left bound.
+      await expectHits({ ids: [], urns: ['gone.test', 'hrn:org:company'], handles: [] }, [
+        ['srv.gone.test', 1], ['see hrn:org:company now', 1], ['x.hrn:org:company', 0], ['notgone.test', 0],
+      ]);
+      // `+`, `(` and `)` of a removed URN are escaped as `.` is (#8459 item 2): unescaped, `a+b.test` would match
+      // `aab.test` and `a(b).test` would match `ab.test`. Only these four are pinned; `esc` in apply.ts escapes every
+      // other regex metacharacter too.
+      await expectHits({ ids: [], urns: ['a+b.test', 'a(b).test'], handles: [] }, [
+        ['a+b.test', 1], ['see a(b).test now', 1], ['aab.test', 0], ['ab.test', 0],
+      ]);
+    });
+
+    it('a removed list longer than one chunk of 300 is read in full, in each list (#8359 items 5, 8, 11)', async () => {
+      await cut();
+      const n300 = (f: (i: number) => string) => Array.from({ length: 300 }, (_, i) => f(i));
+      // 301 of each kind: the last of the first chunk (299) and the first of the second (the 301st) must both be read.
+      const removed = {
+        ids: [],
+        urns: [...n300((i) => `bare${i}`), 'barelast', ...n300((i) => `dom${i}.test`), 'gone.test',
+          ...n300((i) => `hrn:org:col${i}`), 'hrn:org:collast'],
+        handles: [],
+      };
+      await expectHits(removed, [
+        ['bare299:mem', 1], ['barelast:mem', 1], ['srv.dom299.test', 1], ['srv.gone.test', 1],
+        ['see hrn:org:col299 now', 1], ['see hrn:org:collast now', 1], ['bare300:mem', 0],
+      ]);
+    });
+
+    // #8359 item 3: an empty URN builds `()` patterns that match every value, so every kept row would count as a hit.
+    // `organizations.urn` cannot hold one today; the scan refuses it loudly instead of reading the copy.
+    it('an empty removed URN is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: ['gone.test', ''], handles: [] }, []),
+      ).rejects.toThrow('an empty URN');
+    });
+
+    // #8459 item 3 (Xan's gate): an empty handle builds `^(hrn:[a-z]+:)?():`, which every value starting with `:`
+    // matches, and an empty id matches every empty value or empty JSON string. Neither comes from the engine today; both
+    // are refused loudly, like the empty URN. A whitespace-only value is not guarded: that would change what hits.
+    it('an empty removed handle or id is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['eve', ''] }, []),
+      ).rejects.toThrow('an empty handle');
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: ['org-gone', ''], urns: [], handles: [] }, []),
+      ).rejects.toThrow('an empty id');
+    });
   });
 });

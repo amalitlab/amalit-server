@@ -116,7 +116,7 @@ describe('#5276 1: the owner and the org admin list the links; an App is named o
     const page = r.body.data.memory.appLinksPage;
     expect(page.total).toBe(2);
     const [first, second] = page.items;
-    expect(first).toMatchObject({ app: { id: tutor.id, urn: `hrn:app:${tutor.urn}`, name: tutor.name }, attachedById: ann, attachedByHandle: handleOf.get(ann), active: true });
+    expect(first).toMatchObject({ app: { id: tutor.id, urn: `ama:app:${tutor.urn}`, name: tutor.name }, attachedById: ann, attachedByHandle: handleOf.get(ann), active: true });
     expect(first.createdAt).toBe('2026-12-01T00:00:00.000Z');
     expect(second).toMatchObject({ app: null, attachedById: null, attachedByHandle: null, active: true });
     expect(second.createdAt).toBe('2026-12-02T00:00:00.000Z');
@@ -288,7 +288,7 @@ describe('#5276 5: who may not list', () => {
       expect((await list(ann, own.id)).body.data.memory.appLinksPage.total, klass).toBe(1);
       // Over HTTP the outer read already hides the memory from Dana; the field itself must refuse too, whoever hands it the object.
       const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
-      expect(await field(own, {}, { db, userId: dana, roles: [] } as Context), klass).toBeNull();
+      expect(await field(own, {}, { workerCredential: null, db, userId: dana, roles: [] } as Context), klass).toBeNull();
     }
   });
 
@@ -296,7 +296,7 @@ describe('#5276 5: who may not list', () => {
     const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
     const parent = await db.memory.findUniqueOrThrow({ where: { id: guide.id } });
     await db.memory.update({ where: { id: guide.id }, data: { deletedAt: new Date() } });
-    expect(await field(parent, {}, { db, userId: dana, roles: [] } as Context)).toBeNull();
+    expect(await field(parent, {}, { workerCredential: null, db, userId: dana, roles: [] } as Context)).toBeNull();
   });
 
   it('an App key, a run, a worker session and an impersonation are refused as for detach; a platform admin gets no bypass', async () => {
@@ -360,8 +360,13 @@ describe('#5276 8: paging (cor:api:120:02)', () => {
     expect(all.items).toHaveLength(27);
     const key = (i: any) => `${i.createdAt}|${i.linkHandle}`;
     const keys = all.items.map(key);
-    expect(keys).toEqual([...keys].sort());
+    // #6959: the order is `createdAt`, then the App (in the database), no longer the handle: createdAt never decreases, and the
+    // rows are still all distinct (the equal-createdAt order is pinned in resolvers.memoryAppLinks6959.test.ts).
+    const times = all.items.map((i: any) => i.createdAt as string);
+    expect(times).toEqual([...times].sort());
     expect(new Set(keys).size).toBe(27);
+    const walked = [...(await list(dana, guide.id, { limit: 10 })).body.data.memory.appLinksPage.items, ...(await list(dana, guide.id, { limit: 10, offset: 10 })).body.data.memory.appLinksPage.items, ...(await list(dana, guide.id, { limit: 10, offset: 20 })).body.data.memory.appLinksPage.items];
+    expect(walked.map(key)).toEqual(keys);
     const first = (await list(dana, guide.id)).body.data.memory.appLinksPage;
     expect(first).toMatchObject({ total: 27 });
     expect(first.items).toHaveLength(20);

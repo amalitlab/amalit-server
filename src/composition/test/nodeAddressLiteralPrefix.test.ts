@@ -26,7 +26,7 @@ beforeEach(async () => {
   const own = await createDbOrgAndGraph(db, { orgName: 'lit-own', graphName: 'mem', visibility: 'ORGANIZATION' });
   await db.orgMember.create({ data: { organizationId: own.org.id, userId: user.id, role: 'ADMIN' } });
   memoryId = own.graph.id;
-  ctx = { db, userId: user.id, roles: [] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: [] };
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 

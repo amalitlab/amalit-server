@@ -6,12 +6,13 @@
  * Rows are read straight from `git_mirror_obligations`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inspect, promisify } from 'node:util';
-import { execFile as execFileCb, execFileSync } from 'child_process';
+import { inspect } from 'node:util';
+import { execFileSync } from 'child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { isAbsolute, join } from 'path';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -46,30 +47,23 @@ vi.mock('./execGit.js', () => ({
 }));
 
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
+import { psqlEnvFromUrl } from '../../../../shared/test/dbWorkers.js';
 import { writeNodeToGit } from './writeNodeToGit.js';
 import { settleMirrorObligations, takeAttemptSeq, type MirrorObligationRef } from './mirrorObligations.js';
 
-/** libpq's PG* variables for a postgres URL (#4978). Only the authority, user, password and database are read: the query string never is. */
-function psqlEnvFromUrl(raw: string): Record<string, string> {
-  const u = new URL(raw);
-  const out: Record<string, string> = {};
-  if (u.hostname) out.PGHOST = decodeURIComponent(u.hostname);
-  if (u.port) out.PGPORT = u.port;
-  if (u.username) out.PGUSER = decodeURIComponent(u.username);
-  if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
-  const dbName = decodeURIComponent(u.pathname.replace(/^\//, ''));
-  if (dbName) out.PGDATABASE = dbName;
-  return out;
-}
-
 describe('psqlEnvFromUrl (#4978)', () => {
-  it('moves the credentials into PG* variables and ignores every query parameter', () => {
+  it('moves the credentials into PG* variables and ignores the query parameters Prisma uses, schema and the pool settings (#8372)', () => {
     expect(psqlEnvFromUrl('postgresql://u%40x:p%2Fw%3Ad@db.example:6543/my%20db?schema=public&connection_limit=5&pool_timeout=3')).toEqual({
       PGHOST: 'db.example', PGPORT: '6543', PGUSER: 'u@x', PGPASSWORD: 'p/w:d', PGDATABASE: 'my db',
     });
   });
   it('omits what the URL does not carry', () => {
     expect(psqlEnvFromUrl('postgresql://holger@localhost:5432/hadron')).toEqual({ PGHOST: 'localhost', PGPORT: '5432', PGUSER: 'holger', PGDATABASE: 'hadron' });
+  });
+  // #8334: the one query parameter it reads. On the socket-form URL the host is the socket directory, not `localhost`.
+  it('takes PGHOST from ?host=, the socket directory, and still reads nothing else from the query', () => {
+    expect(psqlEnvFromUrl('postgresql://holger@localhost/hadron_test?host=/var/run/postgresql&connection_limit=5&application_name=t&options=-c%20x%3Dy'))
+      .toEqual({ PGHOST: '/var/run/postgresql', PGUSER: 'holger', PGDATABASE: 'hadron_test' });
   });
 });
 
@@ -145,12 +139,47 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   await cleanDb(db);
 });
-afterEach(() => {
+afterEach(async () => {
+  // #8335: a test vitest abandons (a timeout) must not leave the legacy-shaped CHECK in this worker's clone.
+  await releaseLegacyTable();
   vi.restoreAllMocks();
   rmSync(env.root, { recursive: true, force: true });
   rmSync(env.bare, { recursive: true, force: true });
 });
 
+
+/** #8335: the connection a still-running `landOnLegacyTable` holds its legacy-table transaction on, if any. */
+let legacyClient: pg.Client | null = null;
+/**
+ * #8335: what afterEach runs, also after vitest abandons a test mid-way. If a `landOnLegacyTable` still holds its
+ * connection, terminate that backend (waiting up to 10 s for it to go) so Postgres rolls the transaction back and drops
+ * its locks before the next test's cleanDb. Ending the socket alone is not enough: a backend in the middle of a long
+ * statement keeps its locks until the statement ends.
+ */
+async function releaseLegacyTable(
+  terminate: (pid: number) => Promise<boolean> = async (pid) => {
+    const res = await db.$queryRawUnsafe<{ pg_terminate_backend: boolean }[]>('SELECT pg_terminate_backend($1::int, 10000)', pid);
+    return res[0]?.pg_terminate_backend === true;
+  },
+): Promise<void> {
+  const client = legacyClient;
+  if (!client) return;
+  legacyClient = null;
+  const pid = (client as unknown as { processID?: number }).processID;
+  let gone: boolean;
+  try {
+    // #8472: a client with no process id has no backend we can terminate, so the release cannot say its locks are gone.
+    if (!pid) throw new Error('releaseLegacyTable: the legacy client has no process id, so its backend cannot be terminated');
+    gone = await terminate(pid);
+  } finally {
+    // #8472: also when the terminate itself rejected, so the socket is never left open.
+    await client.end().catch(() => {});
+  }
+  // #8345: false means the backend was still there after the 10 s wait, or that no backend has this pid (pg_terminate_backend
+  // answers false for a pid that no longer exists too); its locks may still be held, so fail here, in afterEach, rather than
+  // let the next test meet the lock.
+  if (!gone) throw new Error(`releaseLegacyTable: pg_terminate_backend(${pid}) did not end the backend within 10 s (or no such backend); its locks may still be held`);
+}
 
 const rows = () => db.gitMirrorObligation.findMany({ where: { memoryId }, orderBy: [{ nodeId: 'asc' }, { kind: 'asc' }, { removeLoc: 'asc' }] });
 const row = (extra: Partial<MirrorObligationRef> = {}) => ({
@@ -426,38 +455,42 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     expect(carriers.length, 'no applied migration ends with the current invariants file — append it verbatim to the migration that changes it').toBeGreaterThan(0);
   });
 
-  // One SQL file through psql the way `prisma migrate deploy` and the globalSetup run it (one file, ON_ERROR_STOP).
-  // The connection goes in PG* environment variables, never in argv: an execFile failure prints the whole command line,
-  // and a URL argument would put the password in the CI log. Query parameters are never read, so Prisma-only ones
-  // (connection_limit, pool_timeout, schema, ...) cannot reach libpq.
-  const runPsqlFile = async (file: string) => {
-    const pg = psqlEnvFromUrl(process.env.DATABASE_URL!); // the per-worker URL — never TEST_DATABASE_URL
-    await promisify(execFileCb)('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-f', file],
-      { cwd: fileURLToPath(new URL('../../../../..', import.meta.url)), maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...pg } });
-  };
-
-  const INVARIANTS_FILE = 'prisma/git-mirror-obligation-invariants.sql';
   const MIGRATION_FILE = 'prisma/migrations/20261122140000_git_mirror_remove_pending/migration.sql';
   const constraintDef = async () =>
     (await db.$queryRawUnsafe<{ d: string }[]>("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'chk_git_mirror_obligation_shape'"))[0]?.d ?? '';
   type LegacyState = 'FAILED' | 'EXHAUSTED' | 'NOT_CLONED' | 'PENDING';
-  const insertObligation = (nodeId: string, state: LegacyState, errorClass: string, extra: Partial<MirrorObligationRef> = {}) =>
-    db.gitMirrorObligation.create({ data: { ...row(extra), nodeId, state, errorClass, attempts: 3, attemptSeq: 1n } as never });
-  const snapshot = async () => (await db.gitMirrorObligation.findMany({ orderBy: [{ nodeId: 'asc' }, { kind: 'asc' }] }))
-    .map((r) => `${r.nodeId}|${r.kind}|${r.removeLoc}|${r.state}|${r.errorClass}`);
 
   /**
-   * Put the table in the shape a pre-#425 database has, seed it, then apply `migrationFile` through psql. The shared
-   * per-worker schema must end with the CURRENT invariants whatever happens (a failed seed, a failed psql step, a failed
-   * assertion), so everything from the first DDL on runs inside the try. Cleanup steps are each attempted and none replaces
-   * the error that came first (an AggregateError carries both).
+   * Put the table in the shape a pre-#425 database has, seed it, then apply `migrationFile` and check what it did, all
+   * on one connection inside one transaction that is always rolled back (#8335). Postgres DDL is transactional, so the
+   * legacy CHECK never exists outside this connection: neither a failed step nor a test vitest abandons on a timeout can
+   * leave it in the shared per-worker clone, where every later file's cleanDb would fail on it (train 256). An
+   * abandoned run is ended by afterEach's {@link releaseLegacyTable}, which terminates the connection's backend, so
+   * Postgres rolls the transaction back and drops its locks.
+   *
+   * The migration file runs as one simple query (it has no psql meta-commands): its `ALTER TYPE ... ADD VALUE IF NOT
+   * EXISTS 'PENDING'` is a no-op on the clone, where the label is already committed, so the file can run inside a
+   * transaction and the label can be used in it. The connection comes from the harness URL through node-postgres, which
+   * honours a `host=` socket parameter (#8236); the psql child this replaced did not, and hung on a password prompt.
    */
-  async function landOnLegacyTable(migrationFile: string): Promise<void> {
+  async function landOnLegacyTable(migrationFile: string, beforeMigration?: () => void): Promise<void> {
     await setup();
-    let failure: unknown;
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); // the per-worker URL — never TEST_DATABASE_URL
+    // A terminated backend (releaseLegacyTable) makes the client emit 'error'; unhandled, that would end the worker.
+    client.on('error', () => {});
+    legacyClient = client;
+    await client.connect();
+    const q = (sql: string, params: unknown[] = []) => client.query(sql, params);
+    const insertObligation = (nodeId: string, state: LegacyState, errorClass: string, extra: Partial<MirrorObligationRef> = {}) =>
+      q(`INSERT INTO git_mirror_obligations (memory_id, node_id, kind, remove_loc, state, error_class, attempts, attempt_seq)
+         VALUES ($1, $2, $3, $4, $5, $6, 3, 1)`, [memoryId, nodeId, extra.kind ?? 'WRITE', extra.removeLoc ?? '', state, errorClass]);
+    const snapshot = async () => (await q('SELECT node_id, kind, remove_loc, state, error_class FROM git_mirror_obligations ORDER BY node_id, kind')).rows
+      .map((r) => `${r.node_id}|${r.kind}|${r.remove_loc}|${r.state}|${r.error_class}`);
+    const count = async () => (await q('SELECT count(*)::int AS n FROM git_mirror_obligations')).rows[0].n as number;
     try {
-      await db.$executeRawUnsafe('ALTER TABLE git_mirror_obligations DROP CONSTRAINT chk_git_mirror_obligation_shape');
-      await db.$executeRawUnsafe(`ALTER TABLE git_mirror_obligations ADD CONSTRAINT chk_git_mirror_obligation_shape CHECK (
+      await q('BEGIN');
+      await q('ALTER TABLE git_mirror_obligations DROP CONSTRAINT chk_git_mirror_obligation_shape');
+      await q(`ALTER TABLE git_mirror_obligations ADD CONSTRAINT chk_git_mirror_obligation_shape CHECK (
         error_class IN ('TOKEN_UNAVAILABLE', 'BRANCH_SETUP', 'TREE_WRITE', 'PUSH_FAILED', 'PUSH_REJECTED', 'LOCK_FAILED', 'NOT_CLONED') AND
         ((state::text = 'NOT_CLONED' AND error_class = 'NOT_CLONED') OR
          (state::text = 'FAILED' AND error_class <> 'NOT_CLONED') OR state::text = 'EXHAUSTED') AND
@@ -473,24 +506,27 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
       await insertObligation('legacy-not-cloned', 'NOT_CLONED', 'NOT_CLONED');
       const before = await snapshot();
       expect(before).toHaveLength(15);
-      // psql, one file, ON_ERROR_STOP: the same runner the test globalSetup uses. It autocommits each statement, which
-      // `prisma migrate deploy` does not, so this proves the file's SQL against the data, not Prisma's transaction handling.
-      await runPsqlFile(migrationFile);
+      beforeMigration?.(); // #8335's pin (n) abandons the test here, with the legacy CHECK in place
+      await q(readFileSync(isAbsolute(migrationFile) ? migrationFile : fileURLToPath(new URL(`../../../../../${migrationFile}`, import.meta.url)), 'utf8'));
       // Every legacy row survived the swap unchanged, and the constraint now in force is the new one.
       expect(await snapshot()).toEqual(before);
+      // A refused insert aborts a transaction, so it gets a savepoint of its own.
+      await q('SAVEPOINT refused');
       await expect(insertObligation('legacy-post-swap', 'EXHAUSTED', 'PENDING')).rejects.toThrow(/chk_git_mirror_obligation_shape/);
+      await q('ROLLBACK TO SAVEPOINT refused');
       // It is the new CHECK that discriminates, not a bare failure: PENDING with PENDING is now legal.
       await insertObligation('legacy-post-swap-ok', 'PENDING', 'PENDING');
-      expect(await db.gitMirrorObligation.count()).toBe(16);
-    } catch (err) {
-      failure = err;
-      throw err;
+      expect(await count()).toBe(16);
+      expect((await q("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'chk_git_mirror_obligation_shape'")).rows[0].d)
+        .toContain('PENDING');
     } finally {
-      // A failing cleanup step must not skip the invariants, nor replace the error that came first.
-      const cleanup: unknown[] = [];
-      try { await db.gitMirrorObligation.deleteMany({}); } catch (err) { cleanup.push(err); }
-      try { await runPsqlFile(INVARIANTS_FILE); } catch (err) { cleanup.push(err); } // the CHECK validates rows, so they went first
-      if (cleanup.length) throw new AggregateError(failure === undefined ? cleanup : [failure, ...cleanup], 'cleanup after the legacy-table test failed');
+      // Released by afterEach already (an abandoned run): its backend is gone, and so is the transaction.
+      if (legacyClient === client) {
+        legacyClient = null;
+        // A rollback that fails (a broken connection) loses nothing: ending the connection rolls back too.
+        await client.query('ROLLBACK').catch(() => {});
+        await client.end().catch(() => {});
+      }
     }
   }
 
@@ -509,5 +545,59 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     await expect(landOnLegacyTable(bad)).rejects.toThrow();
     expect(await constraintDef()).toContain('PENDING'); // the legacy-shaped CHECK is gone
     expect(await db.gitMirrorObligation.count()).toBe(0);
+  });
+
+  it('(n) a test abandoned mid-way (a vitest timeout) leaves the current invariants, and the next cleanDb passes (#8335)', async () => {
+    // Train 256: (l) and (m) hit the 5 s timeout under load while the legacy CHECK was in place, and every later file
+    // in that worker failed at cleanDb. Stall the migration step, abandon the test the way vitest does (afterEach runs,
+    // the test body is left running), then look from another connection, as the next test does.
+    const stall = join(env.root, 'stalling-migration.sql');
+    // The stall outlasts this test's 30 s timeout, so a release that only waited for the step would go red too.
+    writeFileSync(stall, 'SELECT pg_sleep(120);\n');
+    let reached!: () => void;
+    const midway = new Promise<void>((r) => { reached = r; });
+    const abandoned = landOnLegacyTable(stall, () => reached()).then(() => null, (err: unknown) => err);
+    await midway;
+    await new Promise((r) => setTimeout(r, 200)); // let the stalling step start
+    await releaseLegacyTable();
+    expect(await constraintDef()).toContain('PENDING'); // the current CHECK, not the legacy one
+    await cleanDb(db);
+    expect(await db.gitMirrorObligation.count()).toBe(0);
+    expect(await abandoned).toBeInstanceOf(Error); // the abandoned body ends on its released connection
+  }, 30_000);
+
+  it('(o) a backend that survives pg_terminate_backend fails the release loudly, and a gone one does not (#8345)', async () => {
+    // pg_terminate_backend($1, 10000) returns false when the backend is still there after the wait. The release used to
+    // ignore that and let the next test meet the lock. A pid no backend owns makes the real call answer false too.
+    const fake = (ended: { n: number }) => ({ processID: 2147483647, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    const stuckEnds = { n: 0 };
+    legacyClient = fake(stuckEnds);
+    await expect(releaseLegacyTable(async () => false)).rejects.toThrow(/pg_terminate_backend.*2147483647/);
+    expect(stuckEnds.n).toBe(1); // the socket is still ended, and the slot is cleared so afterEach does not fail twice
+    expect(legacyClient).toBeNull();
+    const goneEnds = { n: 0 };
+    legacyClient = fake(goneEnds);
+    await expect(releaseLegacyTable(async () => true)).resolves.toBeUndefined();
+    expect(goneEnds.n).toBe(1);
+    legacyClient = fake({ n: 0 });
+    // The real call, on a pid that is no backend: false, whose message must say it may be no backend at all (#8472).
+    await expect(releaseLegacyTable()).rejects.toThrow(/did not end the backend.*or no such backend/);
+  });
+
+  it('(p) a rejected terminate still ends the client, and a client with no process id is refused, not read as released (#8472)', async () => {
+    const ended = { n: 0 };
+    const client = (pid: number | undefined) => ({ processID: pid, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    // A terminate that rejects (the pooled query failed) must not skip client.end().
+    legacyClient = client(2147483647);
+    await expect(releaseLegacyTable(async () => { throw new Error('terminate transport failure'); })).rejects.toThrow('terminate transport failure');
+    expect(ended.n).toBe(1);
+    expect(legacyClient).toBeNull();
+    // No process id: nothing to terminate, so the release cannot say the backend is gone. It ends the socket and says so.
+    legacyClient = client(undefined);
+    let asked = 0;
+    await expect(releaseLegacyTable(async () => { asked += 1; return true; })).rejects.toThrow(/no process id/);
+    expect(asked).toBe(0);
+    expect(ended.n).toBe(2);
+    expect(legacyClient).toBeNull();
   });
 });

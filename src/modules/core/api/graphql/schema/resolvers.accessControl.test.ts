@@ -31,7 +31,7 @@ let appMember: { id: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
   // #1793: these direct resolver fixtures represent an anonymous/authenticated HTTP caller, not an empty internal context.
-  return { db, limiterIdentity: transportRateIdentity(overrides, '192.0.2.10'), ...overrides };
+  return { db, limiterIdentity: transportRateIdentity({ workerCredential: null, ...overrides }, '192.0.2.10'), workerCredential: null, ...overrides };
 }
 
 // findNodes replaced the deleted Query.nodes. It returns a hit envelope; the

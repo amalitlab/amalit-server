@@ -20,7 +20,7 @@ vi.mock('../../shared/mcp/disabledTools.js', async (original) => {
   };
 });
 
-const auth: AuthContext = { userId: 'user', appId: 'app', roles: ['READER'], clientId: 'user:user' };
+const auth: AuthContext = { workerCredential: null, userId: 'user', appId: 'app', roles: ['READER'], clientId: 'user:user' };
 const handler = (name: string) => {
   createTestableMcpServer(auth);
   const fn = dormantHandlers.get(name);

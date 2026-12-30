@@ -13,7 +13,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 
 const Q = resolvers.Query as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
 let adminId: string;
-const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId });
+const adminCtx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId });
 
 interface Fx {
   memoryId: string;

@@ -32,8 +32,8 @@ function caseFold(name: string): string {
 // vs `Al`, since `AI` → `Al`; `ivy` vs `lvy`) is deliberately accepted.
 // Closing it would make i ≡ l in every name and refuse common pairs such as
 // Ali/All, Nil/Nii and Bill/Biii. A capital I already spelled is still
-// caught (`Iris` blocks `lris`, `AI` blocks `Al`). Casters are trusted App staff and names
-// are permanent, so false refusals cost more than this residual spoofing gap.
+// caught (`Iris` blocks `lris`, `AI` blocks `Al`). Casters are trusted App staff, so false refusals
+// cost more than this residual spoofing gap.
 export function workerNameComparisonKeys(name: string): readonly string[] {
   const skeleton = workerNameSkeleton(name);
   return [...new Set([skeleton, workerNameSkeleton(caseFold(name)), workerNameSkeleton(caseFold(skeleton))])];
@@ -52,17 +52,18 @@ export async function lockWorkerNames(tx: Prisma.TransactionClient, appId: strin
 }
 
 /**
- * Caller must authorize staffing (or the rename) before revealing collision details. Every name a worker of the App ever had
- * counts, so retired workers and names given up in a rename (#1077) do too. `exceptWorkerId` is the worker being renamed:
- * its own names never collide with it.
+ * Caller must authorize staffing (or the rename) before revealing collision details. #8884 (#6382 W10; QAFO = a,
+ * D-2026-12-11-005): only the CURRENT names of LIVE workers count, the names that are taken; a retired worker's name and
+ * a name given up in a rename are free, so they confuse nothing. `exceptWorkerId` is the worker being renamed: its own
+ * name never collides with it.
  */
 export async function assertWorkerNameNotConfusable(
-  db: Pick<Prisma.TransactionClient, 'workerName'>, appId: string, name: string, exceptWorkerId?: string,
+  db: Pick<Prisma.TransactionClient, 'worker'>, appId: string, name: string, exceptWorkerId?: string,
 ): Promise<void> {
-  const held = await db.workerName.findMany({
-    where: { appId, ...(exceptWorkerId ? { workerId: { not: exceptWorkerId } } : {}) },
-    orderBy: [{ workerId: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], select: { workerId: true, name: true },
-  });
+  const held = (await db.worker.findMany({
+    where: { appId, retiredAt: null, name: { not: null }, ...(exceptWorkerId ? { id: { not: exceptWorkerId } } : {}) },
+    orderBy: [{ id: 'asc' }], select: { id: true, name: true },
+  })).map((w) => ({ workerId: w.id, name: w.name! }));
   const collision = findConfusableWorker(name, held);
   if (collision) {
     throw new GraphQLError(`Worker name ${JSON.stringify(name)} is confusable with ${JSON.stringify(collision.name)} in this App. Pick a distinct name.`, {

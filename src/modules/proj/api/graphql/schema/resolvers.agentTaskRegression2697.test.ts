@@ -11,8 +11,8 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 
 let userId: string, outsiderId: string, appId: string, otherAppId: string, keyId: string, otherKeyId: string;
 const at = (day: number) => new Date(`2026-01-${String(day).padStart(2, '0')}T00:00:00Z`);
-const userContext = (): Context => ({ db, userId, roles: ['READER'] });
-const keyAuth = (own = true): AuthContext => ({ appId: own ? appId : otherAppId, appKeyId: own ? keyId : otherKeyId,
+const userContext = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const keyAuth = (own = true): AuthContext => ({ workerCredential: null, appId: own ? appId : otherAppId, appKeyId: own ? keyId : otherKeyId,
   clientId: `app:${own ? appId : otherAppId}`, roles: [] });
 const keyContext = (own = true): Context => ({ db, ...keyAuth(own) });
 const list = (args: Record<string, unknown> = {}, c = userContext()) =>
@@ -76,7 +76,7 @@ it.each(['foreign key', 'revoked key', 'removed member'] as const)('%s conceals 
   expect(ids(await list(compound, keyContext()))).toEqual([own.id]);
   expect(ids(await list({ ...compound, appRef: otherAppId }, keyContext(false)))).toEqual([foreign.id]);
   const auth: AuthContext = mode === 'removed member'
-    ? { userId, clientId: `user:${userId}`, roles: ['READER'] } : keyAuth(mode !== 'foreign key');
+    ? { workerCredential: null, userId, clientId: `user:${userId}`, roles: ['READER'] } : keyAuth(mode !== 'foreign key');
   const admittedRef = mode === 'foreign key' ? otherAppId : appId;
   const admittedId = mode === 'foreign key' ? foreign.id : own.id;
   // The same identity must list its admitted App before its denial can prove concealment.
@@ -148,7 +148,7 @@ it('uses identical positive filter arguments and identities on resolver and Grap
   const foreign = await task('foreign exact match', { appId: otherAppId, source: '', tags: ['red', 'blue'], createdAt: at(3) });
   const args = { ...compound, createdAfter: at(3).toISOString() };
   expect(ids(await list(args))).toEqual([wanted.id]);
-  await surfaces({ userId, roles: ['READER'], clientId: `user:${userId}` }, async api => {
+  await surfaces({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` }, async api => {
     const gql = await api.executeOperation({ query, variables: { app: appId, source: args.source, after: args.createdAfter } }, { contextValue: userContext() });
     expect(gql.body.kind).toBe('single');
     if (gql.body.kind !== 'single') throw new Error('expected single GraphQL response');
@@ -164,7 +164,7 @@ it('characterizes compact offsets and typed date refusals without changing the p
   expect(Number.isFinite(new Date(compact).getTime())).toBe(true); // Conversion alone is insufficient.
   for (const instant of ['2026-01-03T00:00:00Z', '2026-01-03T02:00:00+02:00'])
     expect(ids(await list({ createdAfter: instant, createdBefore: instant }))).toEqual([wanted.id]);
-  await surfaces({ userId, roles: ['READER'], clientId: `user:${userId}` }, async api => {
+  await surfaces({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` }, async api => {
     for (const value of [compact, invalidCalendar, '2026-01-03T00:00:00']) {
       await expect(list({ createdAfter: value })).rejects.toMatchObject({ message: dateMessage, extensions: { code: 'BAD_USER_INPUT' } });
       const gql = await api.executeOperation({ query, variables: { app: appId, after: value } }, { contextValue: userContext() });
@@ -173,7 +173,7 @@ it('characterizes compact offsets and typed date refusals without changing the p
       expect(gql.body.singleResult.errors).toMatchObject([{ message: dateMessage, extensions: { code: 'BAD_USER_INPUT' } }]);
     }
     // This one is rejected by scalar coercion before a resolver can conceal an App.
-    const scalar = await api.executeOperation({ query, variables: { app: generateId(), after: 'not-a-date' } }, { contextValue: { db, userId: outsiderId, roles: [] } });
+    const scalar = await api.executeOperation({ query, variables: { app: generateId(), after: 'not-a-date' } }, { contextValue: { workerCredential: null, db, userId: outsiderId, roles: [] } });
     expect(scalar.body.kind).toBe('single');
     if (scalar.body.kind !== 'single') throw new Error('expected single GraphQL response');
     expect(scalar.body.singleResult.errors).toMatchObject([{ extensions: { code: 'BAD_USER_INPUT' } }]);

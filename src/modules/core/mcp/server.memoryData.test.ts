@@ -34,14 +34,14 @@ let member: { id: string };
 // membership alone confers read over MCP (the onboarding-incident path),
 // so amalit_list_memories surfaces the org's memories.
 function memberAuth(): AuthContext {
-  return { userId: member.id, roles: [], clientId: `user:${member.id}` };
+  return { workerCredential: null, userId: member.id, roles: [], clientId: `user:${member.id}` };
 }
 
 // createMemory / updateMemory authz on the platform/org role, not on the
 // MCP caller. Run the mutations through an ADMIN ctx so they pass; the
 // access under test is the bare org member's read over MCP.
 function gqlCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: member.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: member.id };
 }
 
 // Read the stored bag back so assertions compare against JSONB-normalized

@@ -33,8 +33,8 @@ let restore: (() => void) | null = null;
 afterEach(() => { restore?.(); restore = null; });
 
 const f = {} as { owner: string; outsider: string; agentId: string; agentUrn: string; appId: string; appUrn: string; orgId: string; memUrn: string; memId: string };
-const asOwner = (): Context => ({ db, userId: f.owner, roles: ['READER'] });
-const asOutsider = (): Context => ({ db, userId: f.outsider, roles: ['READER'] });
+const asOwner = (): Context => ({ workerCredential: null, db, userId: f.owner, roles: ['READER'] });
+const asOutsider = (): Context => ({ workerCredential: null, db, userId: f.outsider, roles: ['READER'] });
 
 beforeAll(async () => {
   const s = generateId().toLowerCase().slice(-8);

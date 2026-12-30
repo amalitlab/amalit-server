@@ -15,9 +15,13 @@
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { isHostToken } from '../../../platform/lib/hostToken.js';
 
-/** The closed set (cor:agt:070:03). #2162 adds `worker.reset-context` (cor:agt:050:27), issued only by the platform. */
+/**
+ * The closed set (cor:agt:070:03). #2162 adds `worker.reset-context` (cor:agt:050:27), issued only by the platform.
+ * amalit-server#8997 (S6 of #1880) adds `worker.relaunch`: start an open host-launched session's agent again on its host,
+ * with a single-use grant that issues the session a new credential (cor:agt:020:13).
+ */
 export const HOST_OPERATION_TYPES = [
-  'worktree.create', 'worker.start', 'worker.deliver', 'worker.end', 'worktree.remove', 'worker.reset-context',
+  'worktree.create', 'worker.start', 'worker.deliver', 'worker.end', 'worktree.remove', 'worker.reset-context', 'worker.relaunch',
 ] as const;
 export type HostOperationType = (typeof HOST_OPERATION_TYPES)[number];
 
@@ -28,7 +32,7 @@ export const isHostOperationType = (v: unknown): v is HostOperationType =>
  * #2162 (cor:agt:070:01, Proposed) — the operation types a host must DECLARE in its registration before it is ever
  * issued one. A host that never declared it never receives it; the closed set above stays the guard against any other.
  */
-export const HOST_CAPABILITIES = ['worker.reset-context'] as const;
+export const HOST_CAPABILITIES = ['worker.reset-context', 'worker.relaunch'] as const;
 export type HostCapability = (typeof HOST_CAPABILITIES)[number];
 export const isHostCapability = (v: unknown): v is HostCapability =>
   typeof v === 'string' && (HOST_CAPABILITIES as readonly string[]).includes(v);
@@ -59,6 +63,8 @@ const ARGS: Record<HostOperationType, { required: Record<string, ArgKind>; optio
   'worktree.remove': { required: { workerId: 'id', worktree: 'token' } },
   // #4225: a context-cap reset has no task.
   'worker.reset-context': { required: { workerId: 'id', sessionId: 'id', resetId: 'id' }, optional: { taskId: 'id', cause: 'token' } },
+  // amalit-server#8997: the session is the one the grant is bound to.
+  'worker.relaunch': { required: { workerId: 'id', sessionId: 'id' } },
 };
 
 const FAMILY = /^[a-z0-9][a-z0-9._-]{0,63}$/;

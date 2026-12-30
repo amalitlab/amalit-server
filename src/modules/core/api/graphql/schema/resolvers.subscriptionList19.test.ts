@@ -15,7 +15,7 @@ let otherOrgId: string;
 let userId: string;
 let rows: Record<string, Awaited<ReturnType<typeof db.memory.create>>>;
 
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 async function list(c: Context) {
   return (resolvers.Query as any).memories({}, { limit: 100 }, c, {}) as Promise<{ total: number; items: Array<{ id: string }> }>;

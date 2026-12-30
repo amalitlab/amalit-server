@@ -17,7 +17,7 @@ let adminId: string;
 let memberId: string;
 let platformId: string;
 const ENTRY = 'hrn:node:run-identity:knowledge:tasks:entry';
-const ctx = (userId: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -50,8 +50,8 @@ const principals = () => [
   ['org admin', ctx(adminId), false],
   ['App member/reader', ctx(memberId), false],
   ['platform admin', ctx(platformId, ['ADMIN']), false],
-  ['App key', { db, appId, roles: [] } as Context, false],
-  ['anonymous', { db, roles: [] } as Context, false],
+  ['App key', { workerCredential: null, db, appId, roles: [] } as Context, false],
+  ['anonymous', { workerCredential: null, db, roles: [] } as Context, false],
   ['impersonated owner', { ...ctx(ownerId), impersonation: { sessionId: generateId(), actorUserId: adminId, orgId, expiresAt: new Date(Date.now() + 60000) } }, false],
 ] as const;
 
@@ -100,7 +100,7 @@ describe('#1643 schedule edits', () => {
 
   it('refuses App-key runAsSelf on a no-user row', async () => {
     const row = await schedule(null);
-    await expect(M.updateAgentSchedule({}, { id: row.id, input: { runAsSelf: true } }, { db, appId, roles: [] }))
+    await expect(M.updateAgentSchedule({}, { id: row.id, input: { runAsSelf: true } }, { workerCredential: null, db, appId, roles: [] }))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await db.agentSchedule.findUnique({ where: { id: row.id } })).toEqual(row);
   });

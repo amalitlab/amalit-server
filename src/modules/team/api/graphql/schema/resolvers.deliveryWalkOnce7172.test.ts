@@ -29,6 +29,7 @@ import { batchTiming, loadDeliverySettings } from '../../../lib/tickers/batchTim
 import { batchKeyOf } from '../../../lib/tickers/wakeProof.js';
 import type { AppLike } from '../../../lib/tickers/dueWakes.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
+import { expandRulesToMembers } from '../../../../platform/test/expandRules.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -42,7 +43,7 @@ let hostKey: { id: string };
 
 const userCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const keyCtx = (client: Context['db'] = db): Context =>
-  ({ db: client, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
+  ({ workerCredential: null, db: client, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
 
 type Ch = { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 const base = Date.now() - 3 * 3600_000;
@@ -55,7 +56,9 @@ async function say(ch: Ch, body: string, data: Record<string, unknown>): Promise
   return seq;
 }
 async function worker(name: string) {
-  return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}` }, select: { id: true, name: true } });
+  const made = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}` }, select: { id: true, name: true } });
+  await expandRulesToMembers(db); // #8887: a rule written before the Worker exists names it only once the member rows are made again
+  return made;
 }
 async function register(workers: Array<{ id: string }>) {
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: workers.map((w) => ({ worker: w.id, family: 'claude', worktrees: [] })) } }, keyCtx());

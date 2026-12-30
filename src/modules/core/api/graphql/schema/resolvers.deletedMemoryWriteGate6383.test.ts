@@ -71,61 +71,61 @@ const memory = async (data: Record<string, unknown>) =>
 describe('#6383 person (JWT) path: a soft-deleted memory refuses with memoryWriteForbidden()', () => {
   it('its owner, on a user-owned memory (the ownerUserId arm)', async () => {
     const id = await memory({ class: 'knowledge', ownerUserId: ownerId });
-    await expectDeletedRefused(ctx({ userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('its owner, on a user-owned Agent system memory (the arm the signer check reaches)', async () => {
     const id = await memory({ class: 'system', ownerUserId: ownerId });
     await db.agent.create({ data: { id: generateId(), name: 'A', urn: `a6383:${generateId()}`, ownerUserId: ownerId, systemMemoryId: id } as never });
-    await expectDeletedRefused(ctx({ userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('its owner, on a personal memory (the strict-owner arm)', async () => {
     const id = await memory({ class: 'personal', userId: ownerId, ownerUserId: ownerId });
-    await expectDeletedRefused(ctx({ userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('a platform ADMIN, on an organization memory (the ADMIN/OWNER bypass)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefused(ctx({ userId: adminId, roles: ['ADMIN'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, userId: adminId, roles: ['ADMIN'] }), id);
   });
 
   it('a platform OWNER, on an organization memory (the ADMIN/OWNER bypass)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefused(ctx({ userId: platformOwnerId, roles: ['OWNER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, userId: platformOwnerId, roles: ['OWNER'] }), id);
   });
 
   it('an organization CONTRIBUTOR, on an organization knowledge memory', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefused(ctx({ userId: contributorId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, userId: contributorId, roles: ['READER'] }), id);
   });
 });
 
 describe('#6383 App-keyed path: a soft-deleted memory refuses with memoryWriteForbidden(), as a missing id', () => {
   it('a platform ADMIN under an App (the App-path ADMIN/OWNER shortcut)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefused(ctx({ appId, userId: adminId, roles: ['ADMIN'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, appId, userId: adminId, roles: ['ADMIN'] }), id);
   });
 
   it('a platform OWNER under an App (the App-path ADMIN/OWNER shortcut)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefused(ctx({ appId, userId: platformOwnerId, roles: ['OWNER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, appId, userId: platformOwnerId, roles: ['OWNER'] }), id);
   });
 
   it('an App key acting for the owner of a free-standing personal memory (canWriteToMemory, explicit reference)', async () => {
     const id = await memory({ class: 'personal', userId: ownerId, ownerUserId: ownerId });
-    await expectDeletedRefused(ctx({ appId, userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, appId, userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('an App key acting for the owner of a user-owned memory (canWriteToMemory, the ownerUserId arm)', async () => {
     const id = await memory({ class: 'knowledge', ownerUserId: ownerId });
-    await expectDeletedRefused(ctx({ appId, userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ workerCredential: null, appId, userId: ownerId, roles: ['READER'] }), id);
   });
 });
 
 describe('#6383 the App-keyed answer for a soft-deleted memory is its answer for a missing id', () => {
   it('a missing id under an App answers memoryWriteForbidden()', async () => {
-    expect(await answer(ctx({ appId, userId: adminId, roles: ['ADMIN'] }), generateId())).toEqual(FORBIDDEN);
+    expect(await answer(ctx({ workerCredential: null, appId, userId: adminId, roles: ['ADMIN'] }), generateId())).toEqual(FORBIDDEN);
   });
 });
 
@@ -133,6 +133,6 @@ describe('#6383 acceptance 3: a live memory holding a soft-deleted node is unaff
   it('the owner still passes the gate of a live memory whose node is soft-deleted', async () => {
     const id = await memory({ class: 'knowledge', ownerUserId: ownerId });
     await db.node.create({ data: { id: generateId(), memoryId: id, loc: 'gone', name: 'gone', content: 'x', deletedAt: new Date() } as never });
-    expect(await answer(ctx({ userId: ownerId, roles: ['READER'] }), id)).toBe('ADMITTED');
+    expect(await answer(ctx({ workerCredential: null, userId: ownerId, roles: ['READER'] }), id)).toBe('ADMITTED');
   });
 });

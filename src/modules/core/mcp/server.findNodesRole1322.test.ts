@@ -12,6 +12,7 @@ let memUrn: string;
 let memId: string;
 
 const adminAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: adminId,
   roles: ['ADMIN'],
   clientId: `user:${adminId}`,

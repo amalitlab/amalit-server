@@ -17,7 +17,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import type { Context } from './resolvers.helpers.js';
 import { nodeMutations } from './resolvers.mutation.node.js';
 
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 /** A door's refusal in a comparable shape: its code and message (or OK when it did not refuse). */
 async function doorAnswer(run: () => Promise<unknown>): Promise<unknown> {

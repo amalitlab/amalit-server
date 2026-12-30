@@ -38,7 +38,7 @@ let nodeA: { id: string };
 let nodeA2: { id: string };
 let nodeB: { id: string };
 const edges: Record<string, string> = {};
-const rctx = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
+const rctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] }) as Context;
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -30,7 +30,7 @@ let orgId: string;
 let memory: { id: string; urn: string };
 let workerId: string;
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId, agentId: null }, fn);
-const ctx = (): Context => ({ db, userId: admin.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) {
     return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;
@@ -46,7 +46,7 @@ const snapshot = async (id: string) => ({
   node: await db.node.findUniqueOrThrow({ where: { id } }),
   revisions: await db.nodeRevision.findMany({ where: { nodeId: id }, orderBy: { id: 'asc' } }),
 });
-const mcp = () => createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
 const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
 
 beforeEach(async () => {

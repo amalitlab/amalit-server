@@ -27,7 +27,7 @@ it('#2812 denies a private-bound parent even when its unbound event passes the e
     sessionId: parent.id, memoryId: null, type: 'session-summary', nodeLoc: 'nested-scope-witness',
   } });
   expect(await db.usageEvent.count({ where: { sessionId: parent.id, memoryId: null } })).toBe(1);
-  const context = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const context = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
   const nested = (resolvers.Session as any).events;
   expect(nested).toBeTypeOf('function');
   // Invoke the actual nested resolver directly: no Query.session / Query.sessions

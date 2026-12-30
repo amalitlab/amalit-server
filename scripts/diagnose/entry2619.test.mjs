@@ -1,19 +1,19 @@
 import {test,expect} from 'vitest';
-import {spawnSync} from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import {mkdtempSync,symlinkSync,writeFileSync,readFileSync,mkdirSync,copyFileSync,rmSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {workloadValid} from './load.mjs';
 const here=dirname(fileURLToPath(import.meta.url));
-const shell=(body,dir)=>spawnSync('bash',['-c',`set -euo pipefail; . '${here}/cleanup.sh'; ${body}`],{cwd:dir,encoding:'utf8'});
+const shell=(body,dir)=>boundedSpawnSync('bash',['-c',`set -euo pipefail; . '${here}/cleanup.sh'; ${body}`],{cwd:dir});
 test('validator and driver execute through a spaced symlink path instead of silently returning zero',()=>{
  const dir=mkdtempSync(join(tmpdir(),'diag-entry-'));try{
   const linked=join(dir,'spaced link');symlinkSync(here,linked,'dir');
   const bad=join(dir,'bad');writeFileSync(bad,'{"kind":"abort"}\n');
-  const validator=spawnSync(process.execPath,[join(linked,'validate-samples.mjs'),bad,'1'],{encoding:'utf8'});
+  const validator=boundedSpawnSync(process.execPath,[join(linked,'validate-samples.mjs'),bad,'1']);
   expect(validator.status).not.toBe(0);
-  const driver=spawnSync(process.execPath,[join(linked,'load.mjs'),'http://127.0.0.1:1','idle','0'],{env:{...process.env,AMALIT_DIAG_KEY:''},encoding:'utf8'});
+  const driver=boundedSpawnSync(process.execPath,[join(linked,'load.mjs'),'http://127.0.0.1:1','idle','0'],{env:{...process.env,AMALIT_DIAG_KEY:''}});
   expect(driver.status).toBe(2);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -32,11 +32,11 @@ test('real ownership patch applies and patched up writes receipt and passes run 
   const target=join(dir,'scripts/e2e');mkdirSync(target,{recursive:true});
   copyFileSync(join(here,'../e2e/stack.sh'),join(target,'stack.sh'));
   writeFileSync(join(target,'dns-guard.sh'),'e2e_dns_guard(){ return 0; }\n');
-  const applied=spawnSync('git',['apply',join(here,'ownership.patch')],{cwd:dir,encoding:'utf8'});
+  const applied=boundedSpawnSync('git',['apply',join(here,'ownership.patch')],{cwd:dir});
   expect(applied.status,applied.stderr).toBe(0);
   const bin=join(dir,'bin');mkdirSync(bin);
   writeFileSync(join(bin,'incus'),'#!/bin/sh\nif [ "$1" = launch ]; then printf "%s\\n" "$@" > "$DIAG_LAUNCH_RECORD"; exit 17; fi\nexit 1\n',{mode:0o755});
-  const r=spawnSync('bash',[join(target,'stack.sh'),'up','patch','44101','44102'],{cwd:dir,env:{...process.env,PATH:bin+':'+process.env.PATH,E2E_BACKEND:'incus',XDG_STATE_HOME:join(dir,'state'),DIAG_RUN_TOKEN:'synthetic-run',DIAG_LAUNCH_RECORD:join(dir,'launch')},encoding:'utf8'});
+  const r=boundedSpawnSync('bash',[join(target,'stack.sh'),'up','patch','44101','44102'],{cwd:dir,env:{...process.env,PATH:bin+':'+process.env.PATH,E2E_BACKEND:'incus',XDG_STATE_HOME:join(dir,'state'),DIAG_RUN_TOKEN:'synthetic-run',DIAG_LAUNCH_RECORD:join(dir,'launch')}});
   expect(r.status,r.stderr).toBe(17);
   expect(readFileSync(join(dir,'state/hadron-e2e/hadron-e2e-patch/diagnose-owner'),'utf8')).toBe('synthetic-run\n');
   expect(readFileSync(join(dir,'launch'),'utf8')).toContain('user.hadron-diagnose=synthetic-run');
@@ -53,9 +53,9 @@ test('finish requires an end time and positive validator evidence; a zero-exit n
 test('a sample without numeric at and a validator without an end time are rejected',()=>{
  const dir=mkdtempSync(join(tmpdir(),'diag-clock-'));try{
   const f=join(dir,'sample');writeFileSync(f,'{"kind":"sample"}\n');
-  expect(spawnSync(process.execPath,[join(here,'validate-samples.mjs'),f,'1000']).status).not.toBe(0);
+  expect(boundedSpawnSync(process.execPath,[join(here,'validate-samples.mjs'),f,'1000']).status).not.toBe(0);
   writeFileSync(f,'{"kind":"sample","at":1000}\n');
-  expect(spawnSync(process.execPath,[join(here,'validate-samples.mjs'),f]).status).not.toBe(0);
+  expect(boundedSpawnSync(process.execPath,[join(here,'validate-samples.mjs'),f]).status).not.toBe(0);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 test('closed workloads reject mixed successes and cap refusals or missing closes',()=>{

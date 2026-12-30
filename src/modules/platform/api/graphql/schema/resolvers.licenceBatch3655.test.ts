@@ -81,7 +81,7 @@ async function buildApps(n: number) {
   return { agentId, appIds };
 }
 
-const viewer = (f: Fixture, client: typeof db): Context => ({ db: client, userId: f.viewerId, roles: ['READER'] });
+const viewer = (f: Fixture, client: typeof db): Context => ({ workerCredential: null, db: client, userId: f.viewerId, roles: ['READER'] });
 
 /** Per-row-model reads of `run` at roster sizes 1 and 4; the outcome check proves each run admitted every row. */
 async function costAt(path: (f: Fixture, client: typeof db) => Promise<number>) {

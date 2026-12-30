@@ -226,7 +226,7 @@ describe('#5398 controls (green on main, stay green)', () => {
 
   it('a stranger with the App selected gains nothing', async () => {
     const own = await appMemory(userApp, 'own');
-    const strangerAuth = { userId: stranger.id, appId: userApp.id, roles: [], clientId: `user:${stranger.id}` } as AuthContext;
+    const strangerAuth = { workerCredential: null, userId: stranger.id, appId: userApp.id, roles: [], clientId: `user:${stranger.id}` } as AuthContext;
     await refusedLikeMissing(strangerAuth, own);
     const orgOwn = await appMemory(orgApp, 'orgown');
     await refusedLikeMissing(strangerAuth, orgOwn);
@@ -234,7 +234,7 @@ describe('#5398 controls (green on main, stay green)', () => {
 
   it('the App\'s own owner with the App selected reads their memory in their own right; the arm is not theirs (#5423 F1)', async () => {
     const own = await appMemory(userApp, 'own');
-    const ownerAuth = { userId: otto.id, appId: userApp.id, roles: [], clientId: `user:${otto.id}` } as AuthContext;
+    const ownerAuth = { workerCredential: null, userId: otto.id, appId: userApp.id, roles: [], clientId: `user:${otto.id}` } as AuthContext;
     // the owner's read is the ownerUserId branch's, as on main: the arm adds nothing to a user and answers empty for one
     expect(await ownAppMemoryIds(db as never, ownerAuth)).toEqual(new Set());
     expect(await canReadMemory(db as never, ownerAuth, own.id)).toBe(true);
@@ -265,14 +265,6 @@ describe('#5398 controls (green on main, stay green)', () => {
     expect(await recordRead(auth, own.id)).toBeNull();
     expect(await canReadMemory(db as never, auth, own.id)).toBe(false);
     expect((await getMemoryAccess(db as never, auth)).has(own.id)).toBe(false);
-  }, 30_000);
-
-  it('a userless run of a user-owned App gains nothing (the arm is the key\'s)', async () => {
-    const own = await appMemory(userApp, 'own');
-    const auth = { appId: userApp.id, roles: [], clientId: 'run:r5398' } as AuthContext;
-    expect(await canReadMemory(db as never, auth, own.id)).toBe(false);
-    expect((await getMemoryAccess(db as never, auth)).has(own.id)).toBe(false);
-    expect(await recordRead(auth, own.id)).toBeNull();
   }, 30_000);
 
   it('a deleted or uninstalled App\'s key reads nothing of it', async () => {
@@ -335,7 +327,23 @@ describe('#5398 controls (green on main, stay green)', () => {
     // the node resolves and its content field is the `enc:v1:` envelope; the issue's SESSION_EXPIRED / MEMORY_ENCRYPTED guess is not what runs)
     expect(uncached).toEqual(expect.stringMatching(/^enc:v1:/));
     expect(uncached).not.toContain('secret enc');
-    sessionKeyCache.set('s5398', enc.id, key);
+    sessionKeyCache.set('s5398', enc.id, key, { memoryClass: 'private' });
     expect((await Q.node({}, { ref: nodeUrn(enc) }, ctxOf(auth)))?.content).toBe('secret enc');
+  }, 30_000);
+});
+
+// #8810: red on main, deliberately changes #5398's earlier control that a userless run gains nothing.
+describe('#8810 a userless run takes the own-App arm on a person\'s App only', () => {
+  it('a userless run of a user-owned App takes the arm (#8810: it acts as the App\'s key); a run of an organization\'s App gains nothing here', async () => {
+    const own = await appMemory(userApp, 'own');
+    const auth = { workerCredential: null, appId: userApp.id, roles: [], clientId: 'run:r5398' } as AuthContext;
+    expect(await canReadMemory(db as never, auth, own.id)).toBe(true);
+    expect((await getMemoryAccess(db as never, auth)).has(own.id)).toBe(true);
+    expect(await recordRead(auth, own.id)).not.toBeNull();
+    // the arm stays the key's for an organization's App: its run is not given the own-App set
+    const orgRun = { workerCredential: null, appId: orgApp.id, roles: [], clientId: 'run:r5398o' } as AuthContext;
+    const orgOwn = await appMemory(orgApp, 'own');
+    expect(await ownAppMemoryIds(db as never, orgRun)).toEqual(new Set());
+    expect((await ownAppMemoryIds(db as never, keyAuth(orgApp.id))).has(orgOwn.id)).toBe(true); // the key itself still has it
   }, 30_000);
 });

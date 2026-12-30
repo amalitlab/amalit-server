@@ -39,12 +39,12 @@ async function runOf(triggerId: string, forApp = appId): Promise<AppRun> {
 }
 async function grant(triggerId: string, forApp = appId) {
   const out = await wire('mutation($a:ID!,$t:ID!){setAutomationTeamSnapshotGrant(appRef:$a,triggerKind:"SCHEDULE",triggerId:$t){id revokedAt}}',
-    { a: forApp, t: triggerId }, { db, userId: manager, roles: ['READER'] });
+    { a: forApp, t: triggerId }, { workerCredential: null, db, userId: manager, roles: ['READER'] });
   expect(out.errors).toBeUndefined();
   return out.data.setAutomationTeamSnapshotGrant.id as string;
 }
 const asRun = (run: AppRun): Context => runContext(db, run) as Context;
-const asKey = (): Context => ({ db, appId, appKeyId: keyId, roles: [] } as Context);
+const asKey = (): Context => ({ workerCredential: null, db, appId, appKeyId: keyId, roles: [] } as Context);
 
 const WORKERS = 'query($a:ID!){workers(appRef:$a){items{id name} total}}';
 const WORKER = 'query($r:ID!){worker(ref:$r){id name}}';

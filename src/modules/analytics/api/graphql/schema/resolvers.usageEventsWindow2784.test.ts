@@ -26,7 +26,7 @@ beforeEach(async () => {
   foreignId = (await db.memory.create({ data: {
     id: generateId(), name: 'Foreign', urn: 'window2784.example:foreign', class: 'private', userId: other.id, ownerUserId: other.id,
   } })).id;
-  principal = { db, userId: user.id, roles: ['READER'] };
+  principal = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
   eventIds = times.map(() => generateId());
   await db.usageEvent.createMany({ data: times.map((createdAt, i) => ({
     id: eventIds[i], type: 'read', memoryId, userId: user.id, nodeLoc: 'same:loc', createdAt: new Date(createdAt),
@@ -99,7 +99,7 @@ it.each(['usageEvents', 'usageEventsPage'])('%s never exposes unreadable-memory 
 
 it.each(['usageEvents', 'usageEventsPage'])('%s preserves missing/unreadable-memory refusals and the App key\'s empty result with a window', async field => {
   // An hdr_app_ key context carries the key's own id (middleware/auth.ts resolveAppKey; #2817).
-  const appKey: Context = { db, appId: generateId(), appKeyId: generateId(), roles: [] };
+  const appKey: Context = { workerCredential: null, db, appId: generateId(), appKeyId: generateId(), roles: [] };
   for (const [resource, ctx] of [
     [{ memoryRef: foreignId }, principal],
     [{ memoryRef: generateId() }, principal],

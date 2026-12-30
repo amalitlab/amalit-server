@@ -28,7 +28,7 @@ let teamAgent: { id: string };
 let anne: { id: string };
 let liam: { id: string };
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asWorker = (w: { id: string }, fn: () => Promise<any>) => runAsActor({ workerId: w.id, agentId: teamAgent.id }, fn);
 const create = (c: Context, input: Record<string, unknown> = {}) =>
   M.createAgentTask({}, { input: { appRef: app.id, title: 'Fix the widget', ...input } }, c);

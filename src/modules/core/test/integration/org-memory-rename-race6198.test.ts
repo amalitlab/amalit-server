@@ -23,7 +23,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: orgId, userId: user.id, role: 'ADMIN' } });
   const memory = await db.memory.create({ data: { organizationId: orgId, urn: `${OLD}:notes`, name: 'Notes', class: 'knowledge' } });
   memoryId = memory.id;
-  ctx = { db, userId: user.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
 });
 afterEach(() => { pause?.release(); pause?.restore(); pause = undefined; });
 const renameOrg = () => M.updateOrganization({}, { ref: orgId, urn: NEW }, ctx);

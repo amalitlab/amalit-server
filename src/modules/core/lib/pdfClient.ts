@@ -93,23 +93,24 @@ function parseJson(text: string): unknown {
   }
 }
 
-function isHtmlTooDeepAnswer(body: string): boolean {
-  const parsed = parseJson(body) as { code?: unknown } | null;
-  return parsed !== null && typeof parsed === 'object' && parsed.code === 'HTML_TOO_DEEP';
+/** The converter's depth refusal, `{ code: 'HTML_TOO_DEEP', max }`, read once: its usable limit, or null for any other body. */
+function htmlTooDeepAnswer(body: string): { max: number } | null {
+  const parsed = parseJson(body) as { code?: unknown; max?: unknown } | null;
+  if (parsed === null || typeof parsed !== 'object' || parsed.code !== 'HTML_TOO_DEEP') return null;
+  const { max } = parsed;
+  return { max: typeof max === 'number' && Number.isInteger(max) && max > 0 ? max : MAX_HTML_DEPTH };
 }
 
 /**
  * The typed refusal of a page nested too deeply for the converter. It carries the code, the limit and a fixed text,
- * never the converter's own message. The reason sits in the SDL: past this depth the converter cannot convert the
- * page, so the platform refuses it with a typed error instead of failing; the limit leaves a margin. Nothing is
- * stored: conversion runs before the write.
+ * never the converter's own message. The reason sits in the SDL: the converter cannot convert a page past this depth,
+ * so the platform refuses it with a typed error instead of failing; the limit leaves a margin. The text says nothing
+ * about storage, which this helper cannot know; the SDL of each write does.
  */
-function htmlTooDeepError(body: string): GraphQLError {
-  const { max } = parseJson(body) as { max?: unknown };
-  const limit = typeof max === 'number' && Number.isInteger(max) && max > 0 ? max : MAX_HTML_DEPTH;
+function htmlTooDeepError(max: number): GraphQLError {
   return new GraphQLError(
-    `The HTML is nested more than ${limit} elements deep, which is more than can be converted; nothing was stored.`,
-    { extensions: { code: 'HTML_TOO_DEEP', max: limit } },
+    `The HTML is nested more than ${max} elements deep, which is more than can be converted.`,
+    { extensions: { code: 'HTML_TOO_DEEP', max } },
   );
 }
 
@@ -190,8 +191,9 @@ export async function convertHtmlToMarkdown(
     // /convert/html-to-markdown route (#476) or PDF_SERVICE_URL is misconfigured.
     // The converter refuses a page nested too deeply with 422 { code: 'HTML_TOO_DEEP', max } (hadron-internal#164).
     // Only the code and the limit are taken from it; any other converter failure stays PDF_SERVICE_ERROR.
-    if (res.status === 422 && isHtmlTooDeepAnswer(detail)) {
-      throw htmlTooDeepError(detail);
+    const tooDeep = res.status === 422 ? htmlTooDeepAnswer(detail) : null;
+    if (tooDeep) {
+      throw htmlTooDeepError(tooDeep.max);
     }
     throw new GraphQLError(`Content conversion service error (${res.status}).`, {
       extensions: { code: 'PDF_SERVICE_ERROR', status: res.status, detail: detail.slice(0, 500) },

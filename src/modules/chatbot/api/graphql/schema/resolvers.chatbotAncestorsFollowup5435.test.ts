@@ -20,7 +20,7 @@ vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(a
 const ORG = 'org-5435';
 let orgId: string;
 let userId: string;
-const mcp = () => createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const liveLocs = async (memoryId: string) =>
   (await db.node.findMany({ where: { memoryId, deletedAt: null }, select: { loc: true } })).map((n) => n.loc).sort();
 

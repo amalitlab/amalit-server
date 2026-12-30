@@ -18,9 +18,12 @@ type Workflow = { on: Record<string, { types?: string[] } | null>; jobs: Record<
 const load = (f: string) => parse(readFileSync(join(process.cwd(), '.github', 'workflows', f), 'utf8')) as Workflow;
 
 const NOT_A_DRAFT_PR = "github.event_name != 'pull_request' || github.event.pull_request.draft != true";
-const THREE: Record<string, { job: string; events: string[]; types: string[] }> = {
+// hadron-internal#264: restore-private-cluster is also skipped on a private copy (its runner has no sudo for apt-get), so
+// its guard is exactly the draft guard AND that skip, nothing else.
+const SKIPPED_ON_PRIVATE = (guard: string) => `(${guard}) && !github.event.repository.private`;
+const THREE: Record<string, { job: string; events: string[]; types: string[]; guard?: string }> = {
   'tsc.yml': { job: 'tsc', events: ['merge_group', 'pull_request', 'push'], types: ['opened', 'ready_for_review', 'reopened', 'synchronize'] },
-  'restore-private-cluster.yml': { job: 'restore-private-cluster', events: ['pull_request', 'push'], types: ['opened', 'ready_for_review', 'reopened', 'synchronize'] },
+  'restore-private-cluster.yml': { job: 'restore-private-cluster', events: ['pull_request', 'push'], types: ['opened', 'ready_for_review', 'reopened', 'synchronize'], guard: SKIPPED_ON_PRIVATE(NOT_A_DRAFT_PR) },
   'graphql-breaking-report.yml': { job: 'graphql-breaking-report', events: ['pull_request'], types: ['edited', 'opened', 'ready_for_review', 'reopened', 'synchronize'] },
 };
 
@@ -29,7 +32,7 @@ describe.each(Object.entries(THREE))('%s skips a draft pull request (#7859)', (f
   it('has exactly the one job, under its own name, with exactly the draft guard', () => {
     expect(Object.keys(wf.jobs)).toEqual([want.job]);
     expect(wf.jobs[want.job].name, 'the job name is the check context').toBeUndefined();
-    expect(wf.jobs[want.job].if).toBe(NOT_A_DRAFT_PR);
+    expect(wf.jobs[want.job].if).toBe(want.guard ?? NOT_A_DRAFT_PR);
   });
   it('listens to ready_for_review with the default types kept, and to the same events as before', () => {
     expect(Object.keys(wf.on).sort()).toEqual(want.events);

@@ -36,7 +36,7 @@ import {
 } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { writeNodeCore, nodeMutations } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
-import { type Context, requireMemoryWriteAccess, requireAgentAccess, requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, requireOwnerOrOrgRole, agentRowReadable } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
@@ -104,13 +104,11 @@ async function buildTeamRole(
     // The agent OBJECT runs Query.agent's own read gate, masked to null on
     // deny — the same #552 posture as Worker.agent: a nested Agent hands the
     // caller its field resolvers (its definition included).
+    // hadron-internal#203: the shared predicate (PUBLIC, else READER, then a worker session credential's owner bound).
     const agent = await ctx.db.agent.findUnique({where:{id:entry.agent.id as string}});
-    if (agent?.visibility === 'PUBLIC') {
-      roleAgent = agent;
-    } else if (agent) {
+    if (agent) {
       try {
-        await requireAgentAccess(ctx, agent, 'READER');
-        roleAgent = agent;
+        roleAgent = (await agentRowReadable(ctx, agent)) ? agent : null;
       } catch {
         roleAgent = null;
       }

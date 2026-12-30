@@ -27,6 +27,7 @@ import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import type { AssertionParts } from '../signing/verify.js';
 import { verifyCeremonyAssertion, type VerifiedAssertion } from './ceremony.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
+import { isStrongMethod } from '../signIns/strong.js';
 import { issueCancelToken } from './cancel.js';
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -58,11 +59,18 @@ export interface RegistrationBinding {
   excludeCredentialIds: Buffer[];
 }
 
+/**
+ * amalit-server#8429: a first-passkey bind refused because the person this browser's ONE live confirmation proved
+ * already holds an unrevoked passkey. Told to that person only (their confirmation proved them to this browser), so
+ * the page can lead them to the later-passkey path; the confirmation stays unspent. Every other refusal is null.
+ */
+export const HAS_PASSKEY = 'has-passkey' as const;
+
 /** Bind a REGISTER ceremony to a first passkey for the one fresh sign-in on this browser. */
 export async function bindFirstRegistration(
   db: PrismaClient,
   input: { ceremonyId: string; ceremonyNonceHash: string; signInBrowserHash: string },
-): Promise<RegistrationBinding | null> {
+): Promise<RegistrationBinding | typeof HAS_PASSKEY | null> {
   if (!HEX64.test(input.ceremonyNonceHash) || !HEX64.test(input.signInBrowserHash)) return null;
   // The identity source is the browser's fresh sign-in and nothing else. Exactly one row may qualify (Rook Q2.1).
   const qualifying = (tx: Pick<PrismaClient, '$queryRaw'>) => tx.$queryRaw<Array<{ user_id: string }>>`
@@ -75,15 +83,20 @@ export async function bindFirstRegistration(
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
     const user = await liveUser(tx, userId);
-    if (!user || (await unrevokedCredentialIds(tx, userId)).length > 0) return null;
+    if (!user) return null;
     if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash))) return null;
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId) return null;
+    // Last, after every other gate held (amalit-server#8429): only then is the reason told apart.
+    if ((await unrevokedCredentialIds(tx, userId)).length > 0) return HAS_PASSKEY;
     // Nothing is written before this point, so every refusal above leaves the sign-in unspent.
     const spent = await consumeFreshSignIn(tx, { browserNonceHash: input.signInBrowserHash, actingUserId: userId, purpose: 'register' });
     if (!spent) throw new RegistrationRefused();
+    // #9067 (decided, D-2026-12-27-001 point 4): a first passkey registered with a provider sign-in that is not strong is recorded as
+    // registered by an emailed link, so an emailed link cannot end its waiting period either.
+    const registeredBy = spent.method === 'email' || (await isStrongMethod(tx, userId, spent.method)) ? spent.method : 'email';
     const userHandle = randomBytes(32);
-    await tx.$executeRaw`UPDATE passkey_ceremonies SET user_id = ${userId}, kind = 'first', registration_method = ${spent.method},
+    await tx.$executeRaw`UPDATE passkey_ceremonies SET user_id = ${userId}, kind = 'first', registration_method = ${registeredBy},
         sign_in_browser_hash = ${input.signInBrowserHash}, user_handle = ${userHandle}
       WHERE id = ${input.ceremonyId}`;
     return { userId, handle: user.handle, userHandle, excludeCredentialIds: [] };

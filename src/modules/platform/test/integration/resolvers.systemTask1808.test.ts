@@ -12,7 +12,7 @@ const Q = resolvers.Query;
 const M = resolvers.Mutation;
 let orgId: string, foreignOrgId: string, memoryId: string, agentId: string, appId: string;
 const users: Record<string, string> = {};
-const context = (who: string): Context => ({ db, userId: users[who], roles: ['READER'] });
+const context = (who: string): Context => ({ workerCredential: null, db, userId: users[who], roles: ['READER'] });
 const search = (ctx: Context, ids = [memoryId]) => Q.findNodes({}, { filter: { memoryRefs: ids, isRunnable: true } }, ctx);
 const scope = (ctx: Context, ref = memoryId) => M.createScope({}, { input: { name: 'export-tasks', organizationRef: orgId, memoryRefs: [ref] } }, ctx);
 
@@ -101,7 +101,7 @@ describe('#1808 ruled system task audience', () => {
     expect(exported.entries.map(entry => entry.urn)).toEqual([expect.stringContaining('tasks:run')]);
     expect(exported.entries[0].renderedBody).toContain('Run me');
     expect(exported.entries[0].exportPlan).not.toBeNull();
-    expect(await canReadMemory(db, { userId: users[who], roles: ['READER'] }, memoryId)).toBe(true);
+    expect(await canReadMemory(db, { workerCredential: null, userId: users[who], roles: ['READER'] }, memoryId)).toBe(true);
     expect((await search(ctx, ['task1808.example:system'])).hits).toHaveLength(1);
     // A stored scope never grants its hidden memory to another org member.
     const hidden = await Q.scopeExplain({}, { scopeRef: created.id }, context('contributor'));
@@ -112,7 +112,7 @@ describe('#1808 ruled system task audience', () => {
   it.each(['contributor', 'reader', 'foreign'])('%s sees the same empty search for denied and missing ids', async (who) => {
     expect((await search(context(who))).hits).toEqual([]);
     expect((await search(context(who), [generateId()])).hits).toEqual([]);
-    expect(await canReadMemory(db, { userId: users[who], roles: ['READER'] }, memoryId)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, userId: users[who], roles: ['READER'] }, memoryId)).toBe(false);
   });
 
   it('scope memoryRefs conceal a denied system memory exactly like a missing memory', async () => {
@@ -147,7 +147,7 @@ describe('#1808 ruled system task audience', () => {
   });
 
   it('an installed foreign App needs a live license, and loses access when it is revoked', async () => {
-    const appContext = (): Context => ({ db, appId });
+    const appContext = (): Context => ({ workerCredential: null, db, appId });
     expect((await search(appContext())).hits).toEqual([]);
     await db.agentOrgGrant.create({ data: { orgId: foreignOrgId, agentId, activatedAt: new Date() } });
     expect((await search(appContext())).hits).toHaveLength(1);

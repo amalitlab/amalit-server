@@ -11,7 +11,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../middleware/auth.js';
 
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 let me: { id: string; handle: string; email: string | null };
 let stranger: { id: string; handle: string };
@@ -77,7 +77,7 @@ describe('#4290 — amalit_whoami principal line', () => {
     const mine = await org('refd', 'Refd Org');
     await db.orgMember.create({ data: { id: generateId(), organizationId: mine.id, userId: me.id, role: 'READER' } });
     const out = await createTestableMcpServer(auth(me.id)).callToolText('amalit_whoami', {});
-    expect(out).toContain(`hrn:org:${mine.urn} (Refd Org)`);
+    expect(out).toContain(`ama:org:${mine.urn} (Refd Org)`);
   });
 
   it('says how many orgs the 50-org cut left out (QA F3)', async () => {

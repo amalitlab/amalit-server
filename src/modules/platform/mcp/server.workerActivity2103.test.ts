@@ -30,7 +30,7 @@ beforeEach(async () => {
     ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name: 'History', slug: 'history', role: 'engineer', heldByUserId: userId,
   } });
   workerId = worker.id;
-  auth = { userId, appId, roles: ['READER'], clientId: `user:${userId}` };
+  auth = { workerCredential: null, userId, appId, roles: ['READER'], clientId: `user:${userId}` };
 });
 afterEach(() => vi.unstubAllEnvs());
 

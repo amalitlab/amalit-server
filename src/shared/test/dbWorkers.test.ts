@@ -29,6 +29,7 @@ import {
   PARALLEL_DBS,
   WORKER_CONNECTION_LIMIT,
   testMaxWorkers,
+  scratchDbName,
 } from './dbWorkers.js';
 
 const ORIGINAL = process.env.TEST_DATABASE_URL;
@@ -383,7 +384,7 @@ describe.skipIf(!PARALLEL_DBS)('createDatabaseFromTemplate (live pg)', () => {
   //
   // Sourced from THIS RUN's template, and named outside the worker-clone shape
   // so no orphan sweep can claim it.
-  const template = `hadron_test_probesrc_${process.pid}`;
+  const template = scratchDbName('probesrc');
 
   beforeAll(async () => {
     const c = new PgClient({ connectionString: url });
@@ -405,7 +406,7 @@ describe.skipIf(!PARALLEL_DBS)('createDatabaseFromTemplate (live pg)', () => {
   }, 60_000);
 
   it('clones a free template, and reports a second call as EXISTS rather than created', async () => {
-    const name = `hadron_test_probe_${process.pid}`;
+    const name = scratchDbName('probe');
     made.push(name);
     await admin!.query(`DROP DATABASE IF EXISTS ${quoteDbIdent(name)} WITH (FORCE)`);
 
@@ -420,7 +421,7 @@ describe.skipIf(!PARALLEL_DBS)('createDatabaseFromTemplate (live pg)', () => {
     const holder = new PgClient({ connectionString: withDbNameForTest(url, template) });
     await holder.connect();
     try {
-      const name = `hadron_test_probe_busy_${process.pid}`;
+      const name = scratchDbName('probebusy');
       made.push(name);
       const started = Date.now();
       // timeoutMs 0 — give up on the FIRST refusal, so the test does not pay

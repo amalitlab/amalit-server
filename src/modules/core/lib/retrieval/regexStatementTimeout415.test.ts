@@ -207,7 +207,7 @@ describe('#415 through GraphQL findNodes and delegated MCP amalit_find_nodes (no
   const findNodes = (args: Record<string, unknown>, userId = adminId) =>
     (resolvers.Query as any).findNodes(null, args, ctxOf(userId));
   const mcpServer = (userId = adminId) =>
-    createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+    createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
   const mcp = (args: Record<string, unknown>, userId = adminId) =>
     mcpServer(userId).callToolText('amalit_find_nodes', args);
   const leak = /57014|statement_timeout|statement timeout|prisma|~\*/i;

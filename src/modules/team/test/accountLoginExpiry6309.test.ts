@@ -251,7 +251,7 @@ describe('#6309 the two writes: who may call them', () => {
     await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
     return { hostKey, plain: await mk('plain') };
   }
-  const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+  const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 
   it('a host key may not report, even after its host:operate was revoked', async () => {
     await seedChat();

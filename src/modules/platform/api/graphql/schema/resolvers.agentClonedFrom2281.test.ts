@@ -16,7 +16,7 @@ const M = resolvers.Mutation as any;
 const field = (parent: unknown, c: Context): Promise<string | null> => A.clonedFromAgentRef(parent, {}, c);
 /** The source as `Agent.urn` emits it: the form the field must return. */
 const emit = (a: { urn: string }) => A.urn(a, {}, { db, roles: ['READER'] } as Context);
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let orgA: { id: string; urn: string };
 let orgB: { id: string; urn: string };
@@ -155,7 +155,7 @@ describe('Agent.clonedFromAgentRef', () => {
     const pub = await source('p2', 'PUBLIC');
     const priv = await source('q2', 'ORGANIZATION');
     const { app } = await createDbAppWithKey(db, `cf-app-${n}`, orgB.id);
-    const ctx: Context = { db, appId: app.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, appId: app.id, roles: ['READER'] };
     expect(await field(await cloneRow(pub.urn, pub), ctx)).toBe(await emit(pub));
     expect(await field(await cloneRow(priv.urn, priv), ctx)).toBeNull();
   });
@@ -164,7 +164,7 @@ describe('Agent.clonedFromAgentRef', () => {
     const priv = await source('inst', 'ORGANIZATION');
     const { app } = await createDbAppWithKey(db, `cf-inst-${n}`, orgA.id);
     await createDbAppAgent(db, app.id, priv.id);
-    const ctx: Context = { db, appId: app.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, appId: app.id, roles: ['READER'] };
     expect(await field(await cloneRow(priv.urn, priv), ctx)).toBe(await emit(priv));
   });
 
@@ -174,10 +174,10 @@ describe('Agent.clonedFromAgentRef', () => {
     const c = await cloneRow(personal.urn, personal);
     const admin = await db.user.create({ data: { id: generateId(), name: 'adm', handle: `adm-${n}`, email: `adm-${n}@x.test`, roles: ['ADMIN'] } });
     const imp = { orgId: orgB.id, adminUserId: admin.id } as never;
-    expect(await field(c, { db, userId: stranger, roles: ['ADMIN'], impersonation: imp })).toBeNull();
+    expect(await field(c, { workerCredential: null, db, userId: stranger, roles: ['ADMIN'], impersonation: imp })).toBeNull();
     const { app } = await createDbAppWithKey(db, `cf-imp-${n}`, orgA.id);
     await createDbAppAgent(db, app.id, personal.id);
-    expect(await field(c, { db, appId: app.id, userId: stranger, roles: ['READER'], impersonation: imp })).toBeNull();
+    expect(await field(c, { workerCredential: null, db, appId: app.id, userId: stranger, roles: ['READER'], impersonation: imp })).toBeNull();
   });
 
   it('issues one SQL statement that groups and limits the audit identities in PostgreSQL', async () => {
@@ -188,7 +188,7 @@ describe('Agent.clonedFromAgentRef', () => {
     const sqls: string[] = [];
     (logged as any).$on('query', (e: { query: string }) => sqls.push(e.query));
     try {
-      const out = await field(c, { db: logged as never, userId: adminB, roles: ['READER'] });
+      const out = await field(c, { workerCredential: null, db: logged as never, userId: adminB, roles: ['READER'] });
       expect(out).toBe(await emit(a));
     } finally {
       await logged.$disconnect();

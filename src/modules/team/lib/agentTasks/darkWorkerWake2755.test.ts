@@ -190,7 +190,7 @@ describe('#2755 the evaluator\'s read of the due wakes writes nothing', () => {
 });
 
 describe('#2755 an exemption ended on purpose, or by isolation expiring, restarts the wake\'s age', () => {
-  const holderCtx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+  const holderCtx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
   const M = resolvers.Mutation as any;
 
   it('clearPause on a running pause: the age runs from the clear, not from the old message', async () => {

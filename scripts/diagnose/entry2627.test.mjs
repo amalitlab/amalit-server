@@ -6,7 +6,7 @@
 // argv[1], without the CLI ever succeeding silently; pins for default, symlink/spaced path, preserve-symlinks-main
 // and the no-op output refusal (the last in runner4448.test.mjs, beside the runner fixture it needs).
 import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const env = { ...process.env, AMALIT_DIAG_KEY: 'synthetic-not-a-key' };
 const drive = (nodeArgs, script) =>
-  spawnSync(process.execPath, [...nodeArgs, script, 'http://127.0.0.1:1', 'idle', '0'], { env, encoding: 'utf8', timeout: 20_000 });
+  boundedSpawnSync(process.execPath, [...nodeArgs, script, 'http://127.0.0.1:1', 'idle', '0'], { env, timeout: 20_000 });
 const withLink = (fn) => {
   const dir = mkdtempSync(join(tmpdir(), 'diag-2627-'));
   try { const linked = join(dir, 'spaced link'); symlinkSync(here, linked, 'dir'); return fn(linked); }
@@ -40,11 +40,11 @@ test('under --preserve-symlinks with --preserve-symlinks-main it still runs the 
   withLink((linked) => ranOnce(drive(['--preserve-symlinks', '--preserve-symlinks-main'], join(linked, 'load.mjs')))));
 
 /** Import load.mjs from a module whose argv[1] is `argv1` (or absent), printing a marker after the import. */
-const importWith = (argv1) => spawnSync(process.execPath, [
+const importWith = (argv1) => boundedSpawnSync(process.execPath, [
   '--input-type=module', '-e',
   `await import(${JSON.stringify(pathToFileURL(join(here, 'load.mjs')).href)}); console.log('imported');`,
   ...(argv1 === undefined ? [] : [argv1]),
-], { env, encoding: 'utf8', timeout: 20_000 });
+], { env, timeout: 20_000 });
 
 test('an import with no argv[1] neither runs the driver nor throws', () => {
   const r = importWith(undefined);
@@ -129,13 +129,13 @@ test('with import.meta.main undefined, a direct run and an import both refuse wi
     expect(src.split('(import.meta.main)').length - 1).toBe(2);
     writeFileSync(join(dir, 'load.mjs'), src.split('(import.meta.main)').join('(undefined)'));
     copyFileSync(join(here, 'sampler.mjs'), join(dir, 'sampler.mjs'));
-    const direct = spawnSync(process.execPath, [join(dir, 'load.mjs'), 'http://127.0.0.1:1', 'idle', '0'], { env, encoding: 'utf8', timeout: 20_000 });
+    const direct = boundedSpawnSync(process.execPath, [join(dir, 'load.mjs'), 'http://127.0.0.1:1', 'idle', '0'], { env, timeout: 20_000 });
     expect(direct.status).not.toBe(0);
     expect(direct.stdout).toBe('');
     expect(direct.stderr).toContain(UNSUPPORTED_NODE);
-    const imported = spawnSync(process.execPath, ['--input-type=module', '-e',
+    const imported = boundedSpawnSync(process.execPath, ['--input-type=module', '-e',
       `try { await import(${JSON.stringify(pathToFileURL(join(dir, 'load.mjs')).href)}); console.log('imported'); } catch (e) { console.error(String(e.message)); process.exit(4); }`],
-    { env, encoding: 'utf8', timeout: 20_000 });
+    { env, timeout: 20_000 });
     expect(imported.status).toBe(4);
     expect(imported.stdout).toBe('');
     expect(imported.stderr).toContain(UNSUPPORTED_NODE);

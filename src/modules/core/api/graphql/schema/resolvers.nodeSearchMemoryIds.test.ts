@@ -21,7 +21,7 @@ let orgId: string;
 let adminId: string;
 
 function adminCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: adminId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId };
 }
 
 interface Seeded {

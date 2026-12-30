@@ -39,7 +39,7 @@ beforeEach(async () => {
   hiddenMemoryId = hidden.id;
 });
 
-const auth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const mcp = (refs: string[]) => createTestableMcpServer(auth()).callToolText('amalit_get_nodes', { refs });
 type ToolResult = { isError?: boolean; content: Array<{ text?: string }> };
 const mcpRaw = (refs: string[]) =>

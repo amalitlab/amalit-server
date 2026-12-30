@@ -16,7 +16,7 @@ const Q = resolvers.Query as any;
 let reader: { id: string };
 let sys: { id: string };
 let know: { id: string };
-const as = (): Context => ({ db, userId: reader.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const findNodes = (args: Record<string, unknown>) => Q.findNodes(null, args, as());
 const locs = (res: { hits: Array<{ node: { loc: string } }> }) => res.hits.map((h) => h.node.loc).sort();
 

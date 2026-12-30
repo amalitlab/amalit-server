@@ -9,7 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-3456' } as Context);
-const stranger = (): Context => ({ db, roles: [], userId: 'leo-3456' } as Context);
+const stranger = (): Context => ({ workerCredential: null, db, roles: [], userId: 'leo-3456' } as Context);
 const segs = (args: Record<string, unknown>, ctx: Context = admin()) =>
   (resolvers.Query as any).memoryLocSegments(null, args, ctx);
 const findNodes = (args: Record<string, unknown>, ctx: Context = admin()) => (resolvers.Query as any).findNodes(null, args, ctx);

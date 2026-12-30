@@ -15,7 +15,7 @@ import { generateId } from '../../../shared/lib/id.js';
 let adminId: string;
 let memUrn: string;
 let memId: string;
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('amalit_find_nodes', args);
 
 beforeEach(async () => {

@@ -11,8 +11,8 @@ import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { maintenanceUrl, withDbName } from '../../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName, quoteDbIdent } from '../../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../../shared/test/schemaTemplate.js';
 
 const OLD = readFileSync(new URL('../../../../../prisma/migrations/20261103170000_coordinator_cadence_alarm/migration.sql', import.meta.url), 'utf8');
 const NEW = readFileSync(new URL('../../../../../prisma/migrations/20261123020000_lead_cadence_rename/migration.sql', import.meta.url), 'utf8');
@@ -26,12 +26,12 @@ const PREREQ = `
   CREATE FUNCTION worker_reference_fence_1162() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;`;
 
 async function inThrowawayDb(body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `lc4375_${generateId().toLowerCase()}`;
+  const name = scratchDbName('lc4375');
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let pg: Client | undefined;
   try {
-    await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE "${name}" TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
     await pg.connect();
     await pg.query(PREREQ);

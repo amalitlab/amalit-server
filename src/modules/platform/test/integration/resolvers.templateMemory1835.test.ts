@@ -26,7 +26,7 @@ beforeEach(async () => {
   parent = (await createDbNode(db, { memoryId: alpha, loc: 'qa', name: 'Parent' })).id;
   including = (await createDbNode(db, { memoryId: alpha, loc: 'qa:include', name: 'Including', content: template })).id;
 });
-const context = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const context = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function addLocal() {
   await db.node.create({ data: { memoryId: alpha, loc: 'chipcross', name: 'Local', content: 'LOCAL_PARTIAL_SENTINEL', data: { field: 'LOCAL_DATA_SENTINEL' } } });
   await db.node.create({ data: { memoryId: alpha, loc: 'data', name: 'Local defaults', data: { defaultField: 'LOCAL_DEFAULT_SENTINEL' } } });

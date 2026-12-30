@@ -21,7 +21,7 @@ let reader: { id: string };
 let outsider: { id: string };
 let app: { id: string };
 
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const getRun = (userId: string, ref: string) =>
   createTestableMcpServer(auth(userId)).callToolText('amalit_get_run', { ref });
 
@@ -122,13 +122,13 @@ describe('#1565 review — run starters read their own run; foreign runs stay ma
     // any-key-reads-anything gate must fail here.
     const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
     const r = await run({ createdBy: null });
-    const foreignKey = createTestableMcpServer({ appId: otherApp.id, roles: [], clientId: `app:${otherApp.id}` } as AuthContext);
+    const foreignKey = createTestableMcpServer({ workerCredential: null, appId: otherApp.id, roles: [], clientId: `app:${otherApp.id}` } as AuthContext);
     expect(await foreignKey.callToolText('amalit_get_run', { ref: r.id })).toBe('Run not found.');
   });
 
   it("a pure App key reads its own App's run; a user's App SELECTION is not that credential", async () => {
     const r = await run({ createdBy: null });
-    const appKey = createTestableMcpServer({ appId: app.id, roles: [], clientId: `app:${app.id}` } as AuthContext);
+    const appKey = createTestableMcpServer({ workerCredential: null, appId: app.id, roles: [], clientId: `app:${app.id}` } as AuthContext);
     expect(await appKey.callToolText('amalit_get_run', { ref: r.id })).toContain(`Run ${r.id}`);
     const selecting = createTestableMcpServer({ userId: outsider.id, appId: app.id, roles: ['READER'], clientId: `user:${outsider.id}` } as AuthContext);
     expect(await selecting.callToolText('amalit_get_run', { ref: r.id })).toBe('Run not found.');

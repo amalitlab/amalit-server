@@ -13,7 +13,7 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 const q = [1, ...new Array(767).fill(0)];
 let source: { id: string }; let target: { id: string }; let actorId: string; let readerId: string;
 const oldStamp = new Date('2026-01-01T00:00:00.000Z');
-const ctx = (): Context => ({ db, userId: actorId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: actorId, roles: ['ADMIN'] });
 async function seed(loc = 'relocate', nodeType = 'info') {
   const comment = nodeType === 'comment' ? await resolvers.Mutation.createComment({}, { targetRef: (await db.node.create({ data: { id: generateId(), memoryId: source.id, loc: 'comment-target', name: 'target' } })).id, body: 'old comment' }, ctx()) : null;
   const data = { memoryId: source.id, loc: comment?.loc ?? loc, name: loc, nodeType,
@@ -71,7 +71,7 @@ describe('#409 merge vector isolation', () => {
     expect(await embedNode(db, node.id)).toBe('embedded');
     const rows = await db.nodeEmbedding.findMany({ where: { nodeId: node.id }, select: { memoryId: true, kind: true } });
     expect(rows).toEqual([{ memoryId: target.id, kind: 'abstract' }]);
-    const reader: Context = { db, userId: readerId, roles: ['READER'] };
+    const reader: Context = { workerCredential: null, db, userId: readerId, roles: ['READER'] };
     for (const mode of ['vector', 'hybrid'] as const) {
       const out = await resolvers.Query.findNodes({}, { query: 'payload', mode, filter: { memoryRefs: [source.id] } }, reader);
       expect(out.hits).toEqual([]);

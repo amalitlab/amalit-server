@@ -16,7 +16,7 @@ const Q = resolvers.Query as any;
 afterAll(async () => { await cleanDb(db); });
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let teamMemoryId: string;

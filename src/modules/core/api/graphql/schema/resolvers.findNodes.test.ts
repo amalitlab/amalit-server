@@ -5,7 +5,7 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 // Admin context → getAccessibleMemoryIds returns null (all memories accessible).
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-fn' });
 
@@ -359,7 +359,11 @@ describe('findNodes — memoryClasses (cor:api:090:02)', () => {
   });
 
   it('includes SYSTEM when explicitly requested via memoryClasses (explicit wins)', async () => {
-    const res = await findNodes({ query: 'banana', mode: 'keyword', filter: { memoryClasses: ['system'] } });
+    // hadron-internal#32: a system memory is read through its Agent, so the caller manages one that points at it.
+    const manager = await db.user.create({ data: { githubId: 6199, githubUsername: 'fn-manager', roles: ['ADMIN'] } });
+    await db.orgMember.create({ data: { organizationId: orgA.id, userId: manager.id, role: 'ADMIN' } });
+    await db.agent.create({ data: { id: generateId(), organizationId: orgA.id, name: 'fn-agent', urn: 'fn-org:fn-agent', visibility: 'ORGANIZATION', systemMemoryId: sysMem.id } });
+    const res = await findNodes({ query: 'banana', mode: 'keyword', filter: { memoryClasses: ['system'] } }, ctx({ roles: ['ADMIN'], userId: manager.id }));
     expect(res.hits.map((h: any) => h.node.loc)).toEqual(['s.node']);
   });
 });

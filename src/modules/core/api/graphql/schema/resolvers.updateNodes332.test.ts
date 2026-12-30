@@ -52,6 +52,7 @@ const stampOf = async (id: string) => {
 const errorOf = async (p: Promise<unknown>) => p.then(() => { throw new Error('expected a refusal'); }, (e) => e);
 /** A client whose every database call throws: proves a refusal is judged before any read. */
 const poisoned = (): Context => ({
+  workerCredential: null,
   userId: writerId, roles: ['CONTRIBUTOR'],
   db: new Proxy({}, { get: () => { throw new Error('a database read happened'); } }) as never,
 } as Context);
@@ -171,7 +172,7 @@ describe('#332 acceptance 1: every single-update gate applies per node, beside a
     const enc = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'upd332:enc2', name: 'enc2', class: 'knowledge', isEncrypted: true, vectorIndexEnabled: false } });
     const key = parseDataKey(Buffer.alloc(32, 9).toString('base64'));
     const n = await db.node.create({ data: { id: generateId(), memoryId: enc.id, loc: 'e:1', name: 'Title e:1', nodeType: 'note', ...encryptNodeFieldsWithKey({ content: 'Body' }, key) } as never });
-    sessionKeyCache.set('upd332-session', enc.id, key);
+    sessionKeyCache.set('upd332-session', enc.id, key, { memoryClass: 'private' });
     try {
       const out = await batch({ nodes: [n.id], patch: { nodeType: 'info' } }, { ...writer(), sessionId: 'upd332-session' } as Context);
       expect(out.results[0].status).toBe('UPDATED');
@@ -364,7 +365,7 @@ describe('#332 a writer who may not read the content learns nothing from the out
   it('a platform admin on a user-owned Agent\'s system memory: a matching and a differing value answer alike, real run and dry run', async () => {
     const admin = await db.user.create({ data: { handle: 'upd332-padmin', email: 'upd332-padmin@example.test', roles: ['ADMIN'] } });
     const owner = await db.user.create({ data: { handle: 'upd332-aowner', email: 'upd332-aowner@example.test' } });
-    const agent = await M.createAgent({}, { name: 'Personal 332' }, { db, userId: owner.id, roles: [] } as Context);
+    const agent = await M.createAgent({}, { name: 'Personal 332' }, { workerCredential: null, db, userId: owner.id, roles: [] } as Context);
     const sys = agent.systemMemoryId as string;
     const same = await makeNode('same', { nodeType: 'info', tags: ['x'] }, sys);
     const differs = await makeNode('differs', { nodeType: 'note', tags: ['y'] }, sys);

@@ -3,7 +3,7 @@
  * judged (`access.ts`) and input is already checked (`input.ts`). No write sets `recordedAt`: the database does.
  */
 import type { Prisma, PiiAccessRecord } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { userUrn } from '../../../auth/lib/userHandle.js';
 import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { canSeeUserPersonalFieldsMany } from '../../../auth/lib/auth/userVisibility.js';
@@ -93,7 +93,7 @@ export async function readDeletedApps(db: Db, userId: string, orgIds: string[], 
  * The names of these people as this reader may see them (cor:acl:070:01). Null is the one answer for a name the reader may
  * not see and for a person without one: the handle never stands in, so the two read alike.
  */
-export async function visibleNames(ctx: Context, people: ReadonlyArray<{ id: string; name: string | null }>): Promise<Map<string, string | null>> {
+export async function visibleNames(ctx: ContextBase, people: ReadonlyArray<{ id: string; name: string | null }>): Promise<Map<string, string | null>> {
   const visible = await canSeeUserPersonalFieldsMany(ctx, people.map((p) => p.id));
   return new Map(people.map((p) => [p.id, visible.has(p.id) ? p.name || null : null]));
 }

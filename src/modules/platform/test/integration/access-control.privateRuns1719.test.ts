@@ -30,7 +30,7 @@ async function fixture(cls: 'private' | 'personal', scoped: boolean) {
   const memory = await db.memory.create({ data: { name: cls, urn: `r5.test:${cls}`, class: cls,
     organizationId: org.id, userId: owner.id, ...(scoped ? { appId: app.id, userMemoryOfAgentId: agent.id } : {}) } });
   const node = await db.node.create({ data: { memoryId: memory.id, loc: 'secret', name: 'Secret', content: 'unchanged' } });
-  const auth: AuthContext = { userId: owner.id, appId: app.id, clientId: 'run:test' };
+  const auth: AuthContext = { workerCredential: null, userId: owner.id, appId: app.id, clientId: 'run:test' };
   return { owner, org, agent, app, memory, node, auth };
 }
 

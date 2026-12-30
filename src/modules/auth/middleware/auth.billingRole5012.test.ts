@@ -52,9 +52,9 @@ describe('R3: the middleware carries BILLING', () => {
   });
 
   it('through getCurrentUserRoles (the MCP per-request refresh), and a demotion takes effect', async () => {
-    expect(await auth.getCurrentUserRoles(db, { userId: billingUser })).toEqual(['BILLING']);
+    expect(await auth.getCurrentUserRoles(db, { workerCredential: null, userId: billingUser })).toEqual(['BILLING']);
     await db.user.update({ where: { id: billingUser }, data: { roles: [] } });
-    expect(await auth.getCurrentUserRoles(db, { userId: billingUser })).toEqual([]);
+    expect(await auth.getCurrentUserRoles(db, { workerCredential: null, userId: billingUser })).toEqual([]);
   });
 
   it('the allowed set is exactly the generated Role enum', () => {

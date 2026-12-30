@@ -33,6 +33,7 @@ import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
 } from '../../../lib/signing/grantRequests.js';
 import { effectiveRequestState, type SigningRequester } from '../../../../core/lib/signing/requests.js';
+import { gatedRequester } from '../../../../core/api/graphql/schema/actorRefGate.js';
 import { grantSigningCeremonyUrl, grantSelectionSigningCeremonyUrl } from '../../../../auth/lib/signing/ceremonyUrl.js';
 import {
   createGrantSelectionInTransaction, normalizeSelectionRefs, withdrawGrantSelectionInTransaction,
@@ -298,7 +299,7 @@ export const grantSigningFieldResolvers = {
   GrantSigningRequest: {
     state: (r: GrantSigningRequestRow) => effectiveState(r).toUpperCase(),
     endedAt: (r: GrantSigningRequestRow) => (effectiveState(r) === 'expired' && r.state === 'open' ? r.expiresAt : r.endedAt),
-    requestedBy: (r: GrantSigningRequestRow) => ({
+    requestedBy: (r: GrantSigningRequestRow, _: unknown, ctx: Context) => gatedRequester(ctx, {
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
     // An item of a selection signs on its selection's page, never on a one-grant page of its own.
@@ -307,7 +308,7 @@ export const grantSigningFieldResolvers = {
   GrantSigningSelection: {
     state: (r: GrantSigningSelectionRow) => selectionEffectiveState(r).toUpperCase(),
     endedAt: (r: GrantSigningSelectionRow) => (selectionEffectiveState(r) === 'expired' && r.state === 'open' ? r.expiresAt : r.endedAt),
-    requestedBy: (r: GrantSigningSelectionRow) => ({
+    requestedBy: (r: GrantSigningSelectionRow, _: unknown, ctx: Context) => gatedRequester(ctx, {
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
     ceremonyUrl: (r: GrantSigningSelectionRow) => grantSelectionSigningCeremonyUrl(r.id),

@@ -160,7 +160,7 @@ async function setupFixture(): Promise<Fixture> {
 }
 
 function userCtx(userId: string): Context {
-  return { db, userId };
+  return { workerCredential: null, db, userId };
 }
 
 async function authorize(memoryId: string, userId: string, op: 'read' | 'write' = 'read') {

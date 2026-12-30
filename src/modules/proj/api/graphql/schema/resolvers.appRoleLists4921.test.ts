@@ -23,8 +23,8 @@ const ago = (h: number) => new Date(Date.now() - h * HOUR);
 let appId: string, otherAppId: string, agentId: string, orgId: string;
 let ownerId: string, orgAdminId: string, orgOwnerId: string, platformAdminId: string, memberId: string, outsiderId: string;
 let keyId: string;
-const ctx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
-const keyCtx = (): Context => ({ db, appId, appKeyId: keyId, roles: [] });
+const ctx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
+const keyCtx = (): Context => ({ workerCredential: null, db, appId, appKeyId: keyId, roles: [] });
 
 const failure = async (p: Promise<unknown>) => {
   try { await p; return null; } catch (e) {
@@ -58,6 +58,8 @@ beforeEach(async () => {
   await db.orgMember.createMany({ data: [
     { organizationId: org.id, userId: orgAdminId, role: 'ADMIN' },
     { organizationId: org.id, userId: orgOwnerId, role: 'OWNER' },
+    // hadron-internal#125: an owner of an org App is a live member of it
+    { organizationId: org.id, userId: ownerId, role: 'CONTRIBUTOR' },
   ] });
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Wake Agent' }, ctx(orgAdminId))).id;
   appId = (await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `wr-${n}.test:team` } })).id;
@@ -135,6 +137,7 @@ describe('#4921 slice A: the App role lists, one per purpose, empty by default, 
 
     it('a bound worker adding its own role is refused, even when its holder manages the App, without an instruction', async () => {
       const w = await worker('triager');
+      await db.orgMember.create({ data: { organizationId: orgId, userId: memberId, role: 'CONTRIBUTOR' } });
       await db.appMember.update({ where: { appId_userId: { appId, userId: memberId } }, data: { role: 'owner' } });
       const s = await db.session.findFirstOrThrow({ where: { workerId: w } });
       const bound = ctx(memberId, { sessionId: s.id });

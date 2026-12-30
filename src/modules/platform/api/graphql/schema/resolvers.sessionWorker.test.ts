@@ -38,7 +38,7 @@ let member: { id: string };
 let platformAdmin: { id: string };
 let agent: { id: string };
 let app: { id: string; urn: string };
-let worker: { id: string; name: string };
+let worker: { id: string; name: string | null };
 let session: { id: string };
 
 beforeEach(async () => {

@@ -4,8 +4,9 @@ import { decryptBytesAad, encryptBytesAad } from './tokenCrypto.js';
 
 export interface ListPageArgs { first?: number | null; after?: string | null; offset?: number | null }
 export interface ListPage<T> { items: T[]; total: number; hasMore: boolean; nextCursor: string | null }
-export interface ListPosition { id: string; createdAt?: string }
-type ListOrder = 'id-asc' | 'createdAt-desc-id-desc';
+export interface ListPosition { id: string; createdAt?: string; loc?: string }
+/** `loc-asc-id-asc` is the graph view's order (#471): `loc` is unique per memory, the id comes last so the order is total. */
+export type ListOrder = 'id-asc' | 'createdAt-desc-id-desc' | 'loc-asc-id-asc';
 export interface ListWindow { take: number; offset: number; after: ListPosition | null; scope: string; order: ListOrder }
 const MAX_CURSOR_LENGTH = 16_384;
 const invalid = () => new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
@@ -45,8 +46,10 @@ export function listPageArgs(args: ListPageArgs, scope: string, order: ListOrder
     const last = cursor.last;
     if (cursor.v !== 1 || typeof last?.id !== 'string' || last.id.length === 0) throw invalid();
     if (order === 'createdAt-desc-id-desc') {
-      if (typeof last.createdAt !== 'string' || new Date(last.createdAt).toISOString() !== last.createdAt) throw invalid();
-    } else if (last.createdAt !== undefined) throw invalid();
+      if (typeof last.createdAt !== 'string' || new Date(last.createdAt).toISOString() !== last.createdAt || last.loc !== undefined) throw invalid();
+    } else if (order === 'loc-asc-id-asc') {
+      if (typeof last.loc !== 'string' || last.loc.length === 0 || last.createdAt !== undefined) throw invalid();
+    } else if (last.createdAt !== undefined || last.loc !== undefined) throw invalid();
     return { take, offset: 0, after: last, scope, order };
   } catch { throw invalid(); }
 }

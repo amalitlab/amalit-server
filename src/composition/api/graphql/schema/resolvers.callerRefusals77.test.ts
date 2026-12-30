@@ -123,7 +123,7 @@ beforeAll(async () => {
   agentId = (await db.agent.create({ data: { name: 'A', urn: 'ref77:agent', organizationId: org.id } })).id;
   appId = (await db.app.create({ data: { name: 'App', urn: 'ref77:app', organizationId: org.id } })).id;
   foreignAppId = (await db.app.create({ data: { name: 'Else', urn: 'ref77-other:app', organizationId: other.id } })).id;
-  const octx: Context = { db, userId: ownerId, roles: ['ADMIN'], clientId: `user:${ownerId}` };
+  const octx: Context = { workerCredential: null, db, userId: ownerId, roles: ['ADMIN'], clientId: `user:${ownerId}` };
   const run = async (name: string, args: unknown) => (await mutations[name]!({}, args, octx)) as any;
   const node = (loc: string) => run('createNode', { input: { memoryRef: mem.id, loc, name: loc, content: 'c' } });
   const a = await node('a');
@@ -159,7 +159,7 @@ async function answer(name: string, target: Target, args: Args, ctx: Context) {
 
 const userOnly = new Set(['createChannel', 'createNodeRoleRule', 'createMemoryShare', 'updateMemoryShareRole', 'deleteMemoryShare', 'attachMemoryToApp']);
 const resolverName = (label: string) => label.replace(/\(.*/, '');
-const signedOut = (): Context => ({ db, roles: [], clientId: 'anonymous' });
+const signedOut = (): Context => ({ workerCredential: null, db, roles: [], clientId: 'anonymous' });
 
 describe('write door target refusals', () => {
   describe.each(doors)('%s (%s)', (name, _spelling, args) => {
@@ -181,8 +181,8 @@ describe('write door target refusals', () => {
 
   describe.each(doors.filter(([, spelling]) => spelling !== 'install'))('%s (%s), signed in', (name, _spelling, args) => {
     it.each([
-      ['another user', (): Context => ({ db, userId: outsiderId, roles: ['READER'], clientId: `user:${outsiderId}` })],
-      ["another organization's App key", (): Context => ({ db, appId: foreignAppId, roles: [], clientId: `app:${foreignAppId}` })],
+      ['another user', (): Context => ({ workerCredential: null, db, userId: outsiderId, roles: ['READER'], clientId: `user:${outsiderId}` })],
+      ["another organization's App key", (): Context => ({ workerCredential: null, db, appId: foreignAppId, roles: [], clientId: `app:${foreignAppId}` })],
     ])('does not treat %s as signed out', async (_caller, ctx) => {
       // These doors need a user by their own rule, so an App key is UNAUTHENTICATED there either way.
       if (!ctx().userId && userOnly.has(resolverName(name))) return;

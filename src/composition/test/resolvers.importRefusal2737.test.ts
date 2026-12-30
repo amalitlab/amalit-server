@@ -21,7 +21,7 @@ beforeEach(async () => {
   const org = await db.organization.create({data:{name:'Import refusal',urn:'import2737.test'}});
   const user = await db.user.create({data:{githubId:273701,githubUsername:'import2737-admin',roles:['ADMIN']}});
   await db.orgMember.create({data:{organizationId:org.id,userId:user.id,role:'ADMIN'}});
-  ctx={db,userId:user.id,roles:['ADMIN'],clientId:`user:${user.id}`};
+  ctx={ workerCredential: null,db,userId:user.id,roles:['ADMIN'],clientId:`user:${user.id}`};
   const memory=await db.memory.create({data:{name:'Imports',urn:'import2737.test:imports',organizationId:org.id,class:'knowledge'}});
   memoryId=memory.id;
   const app=await db.app.create({data:{name:'Import App',urn:'import2737.test:app',organizationId:org.id}});
@@ -72,7 +72,7 @@ describe('#2737 importNode run refusal',()=>{
     const result=await resolvers.Mutation.importNode({}, {input:{...input(),taskArgs:{tone:'brief'}}},ctx);
     expect(result.status).toBe('FETCH_PENDING');
     const run=await db.appRun.findUniqueOrThrow({where:{id:result.jobId!}});
-    expect(run).toMatchObject({appId,triggerKind:'MANUAL',status:'PENDING',eventData:{tone:'brief',importedNodeUrn:'hrn:node:import2737.test:imports:clips:refused'}});
+    expect(run).toMatchObject({appId,triggerKind:'MANUAL',status:'PENDING',eventData:{tone:'brief',importedNodeUrn:'ama:node:import2737.test:imports:clips:refused'}});
     expect(result.node.content).toBe('# Imported');
     // Positive control for the zero-count rollback assertions below.
     const quotaWhere={scopeKind:'app',scopeId:appId,action:'run.execute'};
@@ -196,7 +196,7 @@ describe('#2737 importNode run refusal',()=>{
   it('a non-import manual run still publishes its wake by default',async()=>{
     const observed:string[]=[];
     vi.spyOn(busClient,'getBusClient').mockResolvedValue({publish:async(subject:string)=>{observed.push(subject);}} as never);
-    const run=await manualRun.triggerManualRun(ctx,{appRef:appId,entryNodeUrn:'hrn:node:import2737.test:imports:tasks:import'});
+    const run=await manualRun.triggerManualRun(ctx,{appRef:appId,entryNodeUrn:'ama:node:import2737.test:imports:tasks:import'});
     expect(observed.filter(s=>s===runKernel.RUN_REQUESTED_SUBJECT)).toHaveLength(1);
     expect((await db.appRun.findUniqueOrThrow({where:{id:run.id}})).publishedAt).not.toBeNull();
   });

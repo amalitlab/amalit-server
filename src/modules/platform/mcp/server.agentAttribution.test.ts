@@ -40,7 +40,7 @@ beforeEach(async () => {
   const user = await db.user.create({ data: { githubId: 161101, githubUsername: 'attr-http', handle: 'attr-http', roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   userId = user.id;
-  const ctx: Context = { db, userId: user.id, roles: [] };
+  const ctx: Context = { workerCredential: null, db, userId: user.id, roles: [] };
   memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'attr-http' }, ctx);
   agent = await db.agent.create({ data: { id: generateId(), urn: 'attrhttp.example:server-engineer', name: 'server-engineer', organizationId: org.id } });
   const app = await db.app.create({ data: { id: generateId(), name: 'Team', urn: 'attrhttp.example:team', organizationId: org.id } });

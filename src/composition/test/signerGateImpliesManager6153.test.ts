@@ -193,7 +193,7 @@ async function oldManagerGrade(userId: string, memoryId: string): Promise<{ owne
     const owner = await bootPromptOwnerOfMemory(tx, memoryId);
     if (!owner) return { owner: null, manager: false };
     const [u] = await tx.$queryRaw<Array<{ roles: Role[] }>>`SELECT roles FROM users WHERE id = ${userId}`;
-    const ctx = { db: tx, userId, roles: u?.roles ?? [] };
+    const ctx = { workerCredential: null, db: tx, userId, roles: u?.roles ?? [] };
     const manager = owner.kind === 'APP' ? await managesApp(ctx, owner) : await managesAgent(ctx, owner);
     return { owner: { kind: owner.kind, id: owner.id }, manager };
   });
@@ -224,7 +224,7 @@ async function signReal(nodeId: string, signerId: string): Promise<{ ok: true; s
     await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
       memoryId, signerId, credentialId: key.credentialId,
       assertion: key.assert({
-        payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
+        payload: signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
         origin: ORIGIN, rpId: RP,
       }),
       mayWrite: realMayWrite(tx),
@@ -553,7 +553,7 @@ describe('#6153 the signer check waits for a demotion that holds its locks', () 
       memoryId, requester: { userId: signerId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
     }));
     const assertion = key.assert({
-      payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
+      payload: signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id }),
       origin: ORIGIN, rpId: RP,
     });
     /** The real completion with the real signer check; resolves 'signed' or the refusal code. */

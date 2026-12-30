@@ -119,7 +119,7 @@ const as = (who: Who): Context => ({ db, userId: users[who].id, roles: [], clien
 
 /** The ref a case names, by its placeholder. */
 function refOf(ref: string): string {
-  return ref === 'AGENT' ? agent.id : ref === 'URN' ? `hrn:agent:${agent.urn}` : ref === 'UNKNOWN' ? UNKNOWN_AGENT : ref === 'HIDDEN' ? hiddenAgentId : ref;
+  return ref === 'AGENT' ? agent.id : ref === 'URN' ? `ama:agent:${agent.urn}` : ref === 'UNKNOWN' ? UNKNOWN_AGENT : ref === 'HIDDEN' ? hiddenAgentId : ref;
 }
 const UNKNOWN_AGENT = generateId();
 
@@ -175,12 +175,12 @@ async function graphql(c: Case, loc: string): Promise<unknown> {
 
 async function mcp(c: Case, loc: string): Promise<unknown> {
   const mem = mems[c.mem ?? 'sys'];
-  const params: Record<string, unknown> = { urn: `hrn:node:${mem.urn}:${loc}`, name: loc, content: 'steps', ...(c.extra?.() ?? {}) };
+  const params: Record<string, unknown> = { urn: `ama:node:${mem.urn}:${loc}`, name: loc, content: 'steps', ...(c.extra?.() ?? {}) };
   if (c.index) Object.assign(params, { agent: refOf(c.index.agent), trigger: c.index.trigger });
   if (c.skill !== undefined) params.skill = c.skill;
   const u = users[c.who ?? 'admin'];
   const before = await totals();
-  const text = await createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText('amalit_create_task', params);
+  const text = await createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText('amalit_create_task', params);
   // The tool answers in text either way: it wrote when the counts moved (a node already at the loc is not its write).
   const after = await totals();
   if (after.nodes !== before.nodes || after.edges !== before.edges) return { wrote: await written(mem.id, loc) };

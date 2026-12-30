@@ -34,7 +34,7 @@ beforeEach(async () => {
   const users = await Promise.all(Array.from({ length: 4 }, () => db.user.create({
     data: { email: `${generateId()}@requester-cap.test` },
   })));
-  [manager, member, other, fourth] = users.map(user => ({ db, userId: user.id, roles: [] }));
+  [manager, member, other, fourth] = users.map(user => ({ workerCredential: null, db, userId: user.id, roles: [] }));
   appId = (await db.app.create({ data: {
     ownerUserId: manager.userId!, name: 'requester cap', urn: `${generateId().toLowerCase()}:cap`,
   } })).id;

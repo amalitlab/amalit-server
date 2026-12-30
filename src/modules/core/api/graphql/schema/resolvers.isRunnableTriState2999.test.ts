@@ -16,7 +16,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { postgresRetrievalProvider as provider } from '../../../lib/retrieval/postgres.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-tristate' });
+const admin = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: 'admin-tristate' });
 const Q = resolvers.Query as any;
 
 let memoryId: string;

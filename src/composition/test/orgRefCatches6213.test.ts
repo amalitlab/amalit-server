@@ -160,7 +160,7 @@ describe('#6213 site 6: the register owner (resolveRegisterOwnerForWrite)', () =
 });
 
 describe('#6213 site 7: MCP amalit_set_active_org', () => {
-  const auth = (): AuthContext => ({ userId: user.id, roles: [], clientId: `user:${user.id}` });
+  const auth = (): AuthContext => ({ workerCredential: null, userId: user.id, roles: [], clientId: `user:${user.id}` });
   const call = (ref: string) => createTestableMcpServer(auth()).callToolText('amalit_set_active_org', { org: ref });
   it('the four reference failures and a foreign org answer the one org_not_found text', async () => {
     const answers: Array<[string, string]> = [];

@@ -44,7 +44,7 @@ beforeEach(async () => {
   });
   parent = await createDbNode(db, { loc: 'parent', memoryId: mem.id });
   child = await createDbNode(db, { loc: 'child', memoryId: mem.id });
-  ctx = { db, userId: member.id, roles: ['READER'] }; // can read `mem`
+  ctx = { workerCredential: null, db, userId: member.id, roles: ['READER'] }; // can read `mem`
 });
 
 afterEach(() => vi.restoreAllMocks());

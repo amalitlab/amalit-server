@@ -9,7 +9,7 @@ import { credentialContextOf } from '../../../test/credentialContext.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const authenticate = (rawKey: string) => credentialContextOf({
   headers: { authorization: `Bearer ${rawKey}` },
 } as Request, db);

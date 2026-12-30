@@ -11,6 +11,7 @@ import { db } from '../integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from './helpers.js';
 import {
   type LockWaiter,
+  backendPid,
   isWaitingBehind,
   lockWaitersBehind,
   waitForLockWaitersBlockedBy,
@@ -155,6 +156,8 @@ describe('#8213 a poll inside a transaction sees a waiter that started after its
   });
 
   it('through a Prisma transaction client (the holder polls in its own transaction)', async () => {
+    // #8219: the waiter's query lives outside the transaction callback, so the test awaits it once the holder has ended.
+    let blocked: Promise<unknown> | undefined;
     await db.$transaction(async (tx) => {
       const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${nodeId} FOR UPDATE`;
@@ -162,13 +165,16 @@ describe('#8213 a poll inside a transaction sees a waiter that started after its
       expect((await lockWaitersBehind(tx, holderPid)).size).toBe(0);
       // The waiter's backend starts only now, after that snapshot (its wait event is read live, its row is not).
       const waiter = await connect();
-      const blocked = waiter.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]).catch(() => undefined);
+      blocked = waiter.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]);
+      // Handled here too, so a failed assertion below (afterEach then ends the client) leaves no unhandled rejection.
+      blocked.catch(() => undefined);
       await waiting(waiter.pid);
       expect([...(await lockWaitersBehind(tx, holderPid)).keys()]).toEqual([waiter.pid]);
       expect(await isWaitingBehind(tx, holderPid, waiter.pid)).toBe(true);
       await expect(waitForLockWaitersBlockedBy(tx, holderPid, 1, 1_000)).resolves.toBeUndefined();
-      void blocked;
     }, { timeout: 20_000 });
+    // The holder committed, so the waiter takes the row: its query ends, and ends without an error.
+    await expect(blocked).resolves.toMatchObject({ rowCount: 1 });
   }, 30_000);
 
   it('through a raw pg client inside BEGIN', async () => {
@@ -183,4 +189,38 @@ describe('#8213 a poll inside a transaction sees a waiter that started after its
     await holder.c.query('ROLLBACK');
     await blocked;
   }, 30_000);
+});
+
+describe('#8575 backendPid: the pid of the connection a transaction or a client runs on', () => {
+  it('names the backend that holds the transaction, the same on every read inside it', async () => {
+    const seen = await db.$transaction(async (tx) => {
+      const first = await backendPid(tx);
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      expect(await backendPid(tx)).toBe(first);
+      return { first, pid };
+    });
+    expect(seen.first).toBe(seen.pid);
+    expect(Number.isInteger(seen.first) && seen.first > 0).toBe(true);
+  });
+
+  it('names a raw pg client\'s backend, and two held transactions have different pids', async () => {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    try {
+      const mine = await backendPid(c);
+      const { rows: [{ pid }] } = await c.query<{ pid: number }>('SELECT pg_backend_pid()::int AS pid');
+      expect(mine).toBe(pid);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      let held!: (pid: number) => void;
+      const holding = new Promise<number>((r) => { held = r; });
+      const other = db.$transaction(async (tx) => { held(await backendPid(tx)); await gate; });
+      const otherPid = await holding;
+      release();
+      await other;
+      expect(otherPid).not.toBe(mine);
+    } finally {
+      await c.end();
+    }
+  });
 });

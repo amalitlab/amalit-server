@@ -75,7 +75,10 @@ describe('#3457 previewAgentSchedule: what the schedule will do, with no row', (
 
   it('Acc.3: the same inputs the pin depends on give the same hash (runAsSelf false, AI-config name)', async () => {
     const f = await fixture();
-    for (const extra of [{ aiConfigName: 'nope' }, { eventData: { __aiConfigName: 'x' } }, { enabled: false, budgetTokens: 1000 }]) {
+    // #8856: a top-level `__aiConfigName` in eventData is refused at create (the name comes from `aiConfigName`), so the
+    // eventData case is a nested key, which stays data.
+    await expect(create(f, { ...f.input, eventData: { __aiConfigName: 'x' } })).rejects.toMatchObject({ extensions: { code: 'RUN_INPUT_KEY_RESERVED' } });
+    for (const extra of [{ aiConfigName: 'nope' }, { eventData: { nested: { __aiConfigName: 'x' } } }, { enabled: false, budgetTokens: 1000 }]) {
       const input = { ...f.input, ...extra };
       const out = await preview({}, { input }, f.ctx);
       const schedule = await create(f, input);

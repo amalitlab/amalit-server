@@ -11,8 +11,8 @@ vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({ mirr
 let userId: string;
 let mem: { id: string };
 let other: { id: string };
-const gql = (): Context => ({ db, userId, roles: [] });
-const mcp = () => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+const gql = (): Context => ({ workerCredential: null, db, userId, roles: [] });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 const spec = async (loc: string, memoryId = mem.id) => (await resolvers.Mutation.createSpecNode(null, { input: {
   memoryRef: memoryId, loc, name: `Spec ${loc}`, role: 'spec', content: `# T ${loc}\n\nBody.`, abstract: `About ${loc}.`, tags: ['spec'],
 } } as never, gql())) as { id: string };

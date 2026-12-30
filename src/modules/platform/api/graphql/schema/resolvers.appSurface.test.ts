@@ -40,11 +40,11 @@ let secondAgentId: string;
 let user: { id: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides };
+  return { db, workerCredential: null, ...overrides };
 }
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: user.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: user.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {
@@ -1662,6 +1662,8 @@ describe('007-entity-id-or-urn — App ops accept ID or URN', () => {
       where: { id: agentId },
       select: { urn: true },
     });
+    // #9011: the first Agent is the App's main Agent, so the second is named first.
+    await resolvers.Mutation.setAppMainAgent({}, { appRef: created.id, agentRef: secondAgentId }, adminCtx());
     await resolvers.Mutation.removeAgentFromApp(
       {},
       { appRef: appStored.urn, agentRef: agentStored.urn },

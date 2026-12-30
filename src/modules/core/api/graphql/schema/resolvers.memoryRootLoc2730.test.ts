@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, outsider: any;
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 /** Assert a refused create leaves no memory and no node. */
 async function refusedWithoutResidue(create: () => Promise<unknown>) {
@@ -105,7 +105,7 @@ for (const door of ['createMemory', 'createAppMemory', 'createMemoryInApp']) {
 }
 
 describe('#2730 MCP delegates', () => {
-  const auth = () => ({ userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` });
+  const auth = () => ({ workerCredential: null, userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` });
   // #5203 S3: a name with no slug now creates (fallback base); a blank name is the input refusal, typed (#5197 F5).
   it('amalit_create_memory refuses a blank name with the input message', async () => {
     const text = await createTestableMcpServer(auth()).callToolText('amalit_create_memory', { name: '   ', org: org.id });

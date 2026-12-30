@@ -22,7 +22,7 @@ const Q = resolvers.Query as any;
 const F = resolvers as any;
 
 function ctx(userId?: string, extra: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['READER'], ...extra };
+  return { db, userId, roles: ['READER'], workerCredential: null, ...extra };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -369,6 +369,9 @@ describe('reading availability and stall windows (the App\'s task audience)', ()
   });
 
   it('#1731 (#7790): an owner-role AppMember sets the stall windows; demoted to member, it is refused', async () => {
+    // hadron-internal#125: an owner of an org App is a live member of it
+    const { organizationId } = await db.app.findUniqueOrThrow({ where: { id: app.id }, select: { organizationId: true } });
+    await db.orgMember.create({ data: { organizationId: organizationId!, userId: member.id, role: 'CONTRIBUTOR' } });
     await db.appMember.upsert({
       where: { appId_userId: { appId: app.id, userId: member.id } },
       create: { appId: app.id, userId: member.id, role: 'owner' }, update: { role: 'owner' },

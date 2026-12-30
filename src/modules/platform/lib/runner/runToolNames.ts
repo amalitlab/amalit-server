@@ -16,10 +16,11 @@
  * Quotas and ActionTickets count by their own action (`sms.send`, `email.send`, `comm.outbound`), never by tool name, and
  * a call is admitted once under its current name, so a call counts once under either name.
  *
- * The table is closed: a run tool added after the rename has no former name. `runToolRename4534.test.ts` holds it against
- * the registry, and fails if a registered run tool still has a `hadron_*` name.
+ * The table is closed: a run tool added after the rename has no former name. `src/composition/test/runToolRename4534.test.ts` holds it
+ * against the registry, and fails if a registered run tool still has a `hadron_*` name; `src/modules/platform/jobs/runToolRename4534.test.ts`
+ * holds the policy and the load; `runToolPolicyChain8160.test.ts` here holds the chain against the package.
  */
-import { allows, type PolicyAction, type PolicyLayerVerdict, type PolicyLink } from '@hadron-memory/access-control';
+import { allows, evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLayerVerdict, type PolicyLink } from '@hadron-memory/access-control';
 
 /** The run tools that had a `hadron_*` name, without their prefix. */
 const RENAMED_RUN_TOOLS = [
@@ -52,17 +53,21 @@ export function runToolPolicyActions(action: PolicyAction): PolicyAction[] {
   return former ? [current, `tool.${former}`] : [current];
 }
 
-/** Whether one present link allows `action` under any of its names. */
-function linkAllows(link: PolicyLink, action: PolicyAction): boolean {
-  return runToolPolicyActions(action).some((name) => allows(link, name));
+/** The former name of a renamed run-tool action (`tool.hadron_x` for `tool.amalit_x`), else undefined. */
+function formerAction(action: PolicyAction): PolicyAction | undefined {
+  return runToolPolicyActions(action)[1];
 }
 
 /**
  * `evaluatePolicyChain` with the former run-tool names: every present link must allow the action under one of its names.
- * Absent links restrict nothing. For any action that is not a renamed run tool this is `evaluatePolicyChain` itself.
+ * Absent links restrict nothing. For any action that is not a renamed run tool this IS `evaluatePolicyChain` (#8160: one
+ * copy of the chain, the package's); the copy below is for a renamed tool only.
  */
 export function runToolPolicyAllows(action: PolicyAction, links: ReadonlyArray<PolicyLink | null | undefined>): boolean {
-  return links.every((link) => link == null || linkAllows(link, action));
+  const current = currentAction(action);
+  const former = formerAction(current);
+  if (!former) return evaluatePolicyChain(current, [...links]);
+  return links.every((link) => link == null || allows(link, current) || allows(link, former));
 }
 
 /** `explainPolicyChain` with the same reading as {@link runToolPolicyAllows}, for the `effectiveActionPolicy` query. */
@@ -70,10 +75,13 @@ export function explainRunToolPolicy(
   action: PolicyAction,
   layers: ReadonlyArray<{ layer: string; link: PolicyLink | null | undefined }>,
 ): { allowed: boolean; layers: PolicyLayerVerdict[] } {
+  const current = currentAction(action);
+  const former = formerAction(current);
+  if (!former) return explainPolicyChain(current, [...layers]);
   const verdicts = layers.map(({ layer, link }): PolicyLayerVerdict => ({
     layer,
     present: link != null,
-    allowed: link == null || linkAllows(link, action),
+    allowed: link == null || allows(link, current) || allows(link, former),
     allow: link?.allow ?? null,
   }));
   return { allowed: verdicts.every((v) => v.allowed), layers: verdicts };

@@ -34,7 +34,7 @@ vi.mock('../../../core/lib/urnAlias.js', async (importOriginal) => {
 
 let source: { id: string };
 let target: { id: string };
-const ctxFor = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctxFor = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const S = 'merge-source', T = 'merge-target';
 
 async function agentOf(owner: { id: string }, name: string) {

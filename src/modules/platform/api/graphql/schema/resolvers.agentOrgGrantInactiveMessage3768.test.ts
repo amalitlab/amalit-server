@@ -20,7 +20,7 @@ let subscriberOrg: { id: string; urn: string };
 let publicAgent: { id: string };
 let subscriberAdmin: { id: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

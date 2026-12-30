@@ -31,7 +31,7 @@ let enc: { id: string; urn: string };
 let plain: { id: string; urn: string };
 const ctx = (uid = userId): Context => ({ db, userId: uid, roles: ['READER'] } as Context);
 const find = (memoryRef: string, input: Record<string, unknown>, c: Context = ctx()) => Q().findObjects(null, { memoryRef, type: 'rec', ...input }, c);
-const auth = (uid = userId): AuthContext => ({ userId: uid, roles: ['READER'], clientId: `user:${uid}` });
+const auth = (uid = userId): AuthContext => ({ workerCredential: null, userId: uid, roles: ['READER'], clientId: `user:${uid}` });
 /** #5676 item 4: the tool's text read as JSON; a non-JSON answer (a refusal) fails naming that text, not a bare JSON.parse throw. */
 const parseToolJson = (text: string): any => {
   try {

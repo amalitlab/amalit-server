@@ -17,7 +17,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let appId: string; let otherAppId: string; let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 type Page = { items: Array<{ id: string; handle?: string | null }>; total: number; hasMore: boolean; nextCursor: string | null };
 const page = (args: Record<string, unknown> = {}, app = appId): Promise<Page> =>
   (resolvers.Query as any).agentTasksPage(null, { appRef: app, ...args }, ctx());

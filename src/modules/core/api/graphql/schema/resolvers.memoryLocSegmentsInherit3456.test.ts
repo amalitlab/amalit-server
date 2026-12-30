@@ -14,7 +14,7 @@ let reader: string;
 let engineer: { id: string; mem: string };
 let backend: { id: string; mem: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function agent(slug: string, base?: { id: string }) {
   const mem = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: `${slug} system`, urn: `${org.urn}:${slug}-system` } });
   const a = await db.agent.create({

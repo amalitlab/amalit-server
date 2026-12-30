@@ -13,7 +13,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 
 async function code(p: Promise<unknown>): Promise<{ code: unknown; message: string }> {
   try {

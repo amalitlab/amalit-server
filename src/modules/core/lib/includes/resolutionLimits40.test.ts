@@ -36,7 +36,7 @@ let memoryUrn: string;
 let foreignMemoryId: string;
 let foreignUrn: string;
 let reader: { id: string };
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [] });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });

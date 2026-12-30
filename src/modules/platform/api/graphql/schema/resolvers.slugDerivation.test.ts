@@ -22,7 +22,7 @@ beforeEach(async () => {
     data: { id: generateId(), name: 'slug-org', urn: 'slug-org' },
   });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  ctx = { db, roles: ['ADMIN'], userId: user.id };
+  ctx = { workerCredential: null, db, roles: ['ADMIN'], userId: user.id };
 });
 
 describe('#574 — display name → slug at create', () => {
