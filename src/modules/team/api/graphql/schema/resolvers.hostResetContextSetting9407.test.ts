@@ -203,3 +203,17 @@ describe('#9407 "off" is ordered with the issue decision: the App\'s stop fence 
     expect((await stored()).resetContextEnabled).toBe(true);
   });
 });
+
+describe('#9407 (Victor\'s FIT) removed and joined again starts OFF; a host that only lapsed keeps its setting', () => {
+  it('removing the host clears the opt-in, so a machine that joins under the same id is never issued a reset nobody turned on for it', async () => {
+    expect((await stored()).resetContextEnabled).toBe(true);
+    await H.removeAgentTeamHost({}, { input: { appRef: f.app.id, hostId: 'orca1', force: true } }, ctx(f.manager.id));
+    expect((await stored()).resetContextEnabled).toBe(false);
+    await H.joinAgentTeamHost({}, { input: { appRef: f.app.id, hostId: 'orca1', label: 'New machine' } }, ctx(f.manager.id));
+    expect((await stored()).resetContextEnabled).toBe(false);
+  });
+  it('a host that only lapsed (lost, not removed) keeps its opt-in', async () => {
+    await db.hostRegistration.updateMany({ where: { hostId: 'orca1' }, data: { lostAt: new Date() } });
+    expect((await stored()).resetContextEnabled).toBe(true);
+  });
+});
