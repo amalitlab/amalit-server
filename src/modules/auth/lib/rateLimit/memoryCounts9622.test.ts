@@ -198,6 +198,40 @@ describe('#9622 the mode flip under load (condition 2)', { timeout: RATE_WINDOW_
     await expect(admitRate(db, 'WRITES', who)).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
   });
 
+  it('an exact call made while the flip write is in flight waits for it, and is refused on the written count (Gaby F1)', async () => {
+    await withinOneRateWindow(db, 'WRITES');
+    const real = rateMemoryStore(db);
+    let gate: Promise<void> | null = null;
+    let open!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>(r => { writing = r; });
+    const store: RateMemoryStore = {
+      readPolicies: () => real.readPolicies(),
+      write: async (batch, policies) => { if (gate) { writing(); await gate; } return real.write(batch, policies); },
+    };
+    const h = await start({ store });
+    for (let i = 0; i < 3; i++) await admitRate(db, 'WRITES', who);
+    await setPolicy('WRITES', { enforcementMode: 'ENFORCING', principalLimit: 3 });
+    gate = new Promise<void>(r => { open = r; });
+    const flip = h.flushNow();
+    await writeStarted;
+    // The view says ENFORCING and the 3 counts are not written yet: without the wait this call would be admitted on 0.
+    expect(h.counter.modeOf('WRITES')).toBe('ENFORCING');
+    let settled = false;
+    const call = admitRate(db, 'WRITES', who).finally(() => { settled = true; });
+    call.catch(() => undefined);
+    try {
+      await new Promise(r => setTimeout(r, 200));
+      expect(settled).toBe(false);
+    } finally {
+      // Released on a failure too, so a red case cannot hold the next test's write.
+      open();
+      await flip;
+    }
+    await expect(call).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'WRITES' } });
+    expect(await usedBy('WRITES')).toEqual({ principal: 3, key: 3, ip: 3 });
+  });
+
   it('calls arriving across both flips are all counted once, none skipped', async () => {
     await withinOneRateWindow(db, 'OTHER_READS');
     const h = await start();
@@ -287,6 +321,21 @@ describe('#9622 the store, the bound and the timer (acceptance 4, conditions 4 a
     expect(JSON.stringify(warn.mock.calls)).not.toContain('USER:');
   });
 
+  it('two intervals asked for at once run as one: one policy read and one write (Gaby F2)', async () => {
+    const real = rateMemoryStore(db);
+    let reads = 0;
+    let writes = 0;
+    const store: RateMemoryStore = {
+      readPolicies: async () => { reads += 1; return real.readPolicies(); },
+      write: async (batch, policies) => { writes += 1; return real.write(batch, policies); },
+    };
+    const h = await start({ store });
+    reads = 0;
+    await admitRate(db, 'OTHER_READS', who);
+    const [a, b] = await Promise.all([h.flushNow(), h.counter.tick()]);
+    expect([reads, writes, a, b]).toEqual([1, 1, 3, 3]);
+  });
+
   it('a failed interval is reported and the next one runs', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const real = rateMemoryStore(db);
@@ -335,7 +384,9 @@ describe('#9622 acceptance 7: the batch takes its locks in today\'s order', { ti
       await counter.tick();
       capture = false;
       const lastIndex = (list: typeof statements, re: RegExp) => list.reduce((at, st, i) => (re.test(st.query) ? i : at), -1);
-      const write = statements.slice(lastIndex(statements, /pg_advisory_xact_lock_shared/));
+      // The write's own transaction: from the BEGIN before its INSERT (Riana F1: not the policy read's fence).
+      const insertAt = lastIndex(statements, /INSERT INTO rate_limit_buckets/);
+      const write = statements.slice(lastIndex(statements.slice(0, insertAt), /^BEGIN/) + 1, insertAt + 1);
       expect(write[0]!.query).toMatch(/pg_advisory_xact_lock_shared\(1793, 0\)/);
       const locks = write.filter(s => /SELECT pg_advisory_xact_lock\(\$1::bigint\)/.test(s.query)).map(s => BigInt((JSON.parse(s.params) as Array<string | number>)[0]!));
       expect(locks).toHaveLength(4); // three principals and one shared address

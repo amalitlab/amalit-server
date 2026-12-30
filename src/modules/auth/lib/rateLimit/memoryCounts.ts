@@ -7,7 +7,8 @@
  * - A class that is not LOG_ONLY here (ENFORCING), or whose policy this process has not read, is counted exactly as before, call by
  *   call (`admitRateInTx`): nothing that can be enforced is lost. CREDENTIALS and OUTBOUND never come here.
  * - A changed mode takes effect at the next interval, and what memory holds for that class is written first: an exact call of a class
- *   that has just turned ENFORCING waits for that write ({@link RateMemoryCounter.settled}).
+ *   that has just turned ENFORCING waits for that write ({@link RateMemoryCounter.settled}). So a process starts enforcing up to one
+ *   interval after the change; until then it counts the class in memory and refuses nothing.
  * - A count keeps one alias per key of this process's keyring, never the subject itself, and the batch picks the aliases of the
  *   manifest it reads under the fence: a key rotation between two writes loses no count and counts none twice.
  * - The window is the one the call was made in, on the database's clock (an offset measured on every policy read).
