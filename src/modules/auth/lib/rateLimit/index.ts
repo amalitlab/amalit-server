@@ -160,8 +160,17 @@ export const PII_ACCESS_APPENDS_PER_DAY = 20_000;
 export const GRAPH_VIEW_CLASS = 'GRAPH_VIEW' as const;
 export const GRAPH_VIEW_PER_WINDOW = 60;
 export const GRAPH_VIEW_WINDOW_SECONDS = 60;
+/**
+ * The three forms that need no sign-in, each with a small fixed limit of its own in the same
+ * constant-window buckets (no policy row), counted by the address the server sees. The numbers are configuration.
+ */
+export const CONTACT_FORM_CLASS = 'CONTACT_FORM' as const;
+export const CONTACT_FORM_ALL_CLASS = 'CONTACT_FORM_ALL' as const;
+export const WAITING_LIST_FORM_CLASS = 'WAITING_LIST_FORM' as const;
+export const INVITATION_LOOKUP_CLASS = 'INVITATION_LOOKUP' as const;
 type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS | typeof PII_ACCESS_APPEND_CLASS
-  | typeof PII_ACCESS_APPEND_DAY_CLASS | typeof GRAPH_VIEW_CLASS;
+  | typeof PII_ACCESS_APPEND_DAY_CLASS | typeof GRAPH_VIEW_CLASS | typeof CONTACT_FORM_CLASS | typeof CONTACT_FORM_ALL_CLASS
+  | typeof WAITING_LIST_FORM_CLASS | typeof INVITATION_LOOKUP_CLASS;
 export type EnforcedClass = FieldClass | ConstantWindowClass;
 export const REGEX_SEARCH_WINDOW_SECONDS = 60;
 export const REGEX_SEARCH_PER_WINDOW = 10;
@@ -343,8 +352,42 @@ export async function admitPiiAccessAppendRate(db: PrismaClient, actor: string):
   await admitConstantWindow(db, PII_ACCESS_APPEND_DAY_CLASS, PII_ACCESS_APPENDS_PER_DAY, 86_400, { principal: actor, internal: false });
 }
 
-/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. */
-async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity): Promise<void> {
+const positiveInt = (raw: string | undefined, fallback: number): number => {
+  const n = raw === undefined || !/^\d{1,9}$/.test(raw.trim()) ? NaN : Number(raw.trim());
+  return Number.isSafeInteger(n) && n >= 1 ? n : fallback;
+};
+/** The limits of the three public forms, read per call from the environment; a value that is not a whole number from 1 is ignored. */
+export function publicFormLimits(env: Record<string, string | undefined> = process.env) {
+  return {
+    contact: { perAddress: positiveInt(env.PUBLIC_FORM_CONTACT_PER_ADDRESS, 5), windowSeconds: 3600 },
+    contactAll: { perWindow: positiveInt(env.PUBLIC_FORM_CONTACT_PER_DAY, 100), windowSeconds: 86_400 },
+    waitingList: { perAddress: positiveInt(env.PUBLIC_FORM_WAITLIST_PER_ADDRESS, 10), windowSeconds: 3600 },
+    invitation: { perAddress: positiveInt(env.PUBLIC_FORM_INVITATION_PER_ADDRESS, 60), windowSeconds: 900 },
+  };
+}
+/** The caller of a public form is its address; a call with none the server could read shares one name, never skips the limit. */
+function addressIdentity(identity: RateIdentity | undefined): RateIdentity {
+  return identity?.ip ? { ip: identity.ip, internal: false } : { principal: 'ADDRESS:UNKNOWN', internal: false };
+}
+/** one contact-form send. Refused beyond the address's hourly limit, then beyond the daily cap all addresses share; an unreadable store refuses. */
+export async function admitContactFormRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
+  const l = publicFormLimits(env);
+  await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(identity), true);
+  await admitConstantWindow(db, CONTACT_FORM_ALL_CLASS, l.contactAll.perWindow, l.contactAll.windowSeconds, { principal: 'ALL', internal: false }, true);
+}
+/** one waiting-list write. An unreadable store serves it (a write class, as WRITES). */
+export async function admitWaitingListRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
+  const l = publicFormLimits(env);
+  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, l.waitingList.perAddress, l.waitingList.windowSeconds, addressIdentity(identity));
+}
+/** one invitation-code lookup (a credential-like read). An unreadable store refuses, as CREDENTIALS. */
+export async function admitInvitationLookupRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
+  const l = publicFormLimits(env);
+  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, l.invitation.perAddress, l.invitation.windowSeconds, addressIdentity(identity), true);
+}
+
+/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. */
+async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
   readRateKeys();
   validateIdentity(identity);
   const dim = identity.principal ? 'principal' as const : 'ip' as const;
@@ -372,6 +415,7 @@ async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowC
   } catch (error) {
     if (error instanceof RateLimited || error instanceof RateConfigurationError || !storeUnavailable(error)) throw error;
     observe(fieldClass, 'store', 'ENFORCING');
+    if (failClosed) throw new RateLimited(fieldClass, windowSeconds);
   }
 }
 

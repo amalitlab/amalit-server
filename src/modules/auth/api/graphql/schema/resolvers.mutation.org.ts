@@ -1,5 +1,5 @@
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
-import { admitRate } from '../../../lib/rateLimit/index.js';
+import { admitRate, admitContactFormRate, admitWaitingListRate } from '../../../lib/rateLimit/index.js';
 // orgMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -1213,8 +1213,12 @@ export const orgMutations = {
       { email, requestedFeatures }: { email: string; requestedFeatures?: string },
       ctx: AuthRequest,
     ) => {
+      await admitWaitingListRate(ctx.db, ctx.limiterIdentity);
+      const address = email.trim().toLowerCase();
+      // A repeated address adds no row ; the answer is the same.
+      if (await ctx.db.waitingListItem.findFirst({ where: { email: address }, select: { id: true } })) return true;
       await ctx.db.waitingListItem.create({
-        data: { email: email.trim().toLowerCase(), requestedFeatures: requestedFeatures ?? null },
+        data: { email: address, requestedFeatures: requestedFeatures ?? null },
       });
       return true;
     },
@@ -1222,10 +1226,12 @@ export const orgMutations = {
     sendContactMessage: async (
       _: unknown,
       { name, email, message }: { name: string; email: string; message: string },
+      ctx: AuthRequest,
     ) => {
       const contactEmail = process.env.CONTACT_EMAIL?.trim();
       if (!isEmailSenderConfigured() || !contactEmail) throw new Error('Email service not configured');
       // #7110 (Joran, #7153): through the shared sender, so a message the provider refuses is an error, not `true`.
+      await admitContactFormRate(ctx.db, ctx.limiterIdentity);
       await sendContactFormMessage(contactEmail, { name, email, message });
       return true;
     },
