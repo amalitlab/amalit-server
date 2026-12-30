@@ -67,6 +67,7 @@ const UNDERLINES: Array<[string, string]> = [
   ['a paragraph of two lines', 'p\nq\n==='],
   ['a paragraph in a quote in an item', '- a\n  > q\n  > ==='],
   ['a paragraph in an item in a quote', '> - a\n>   ==='],
+  ['a paragraph in a quote that opens the item', '- > q\n  > ==='],
 ];
 const withTail = (above: string, eq: string) => `${above === '' ? '' : `${above}\n`}${eq}\n</x>\n${FENCE}`;
 

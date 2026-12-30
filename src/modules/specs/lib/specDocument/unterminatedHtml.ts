@@ -1562,7 +1562,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           const lead = paraSeq.replace(/-+$/, '');
           // A quote opened inside the item, at its content (the item is still open): the walk does not follow its paragraph, so the old reading stays.
           if (lineSeq !== lead && lineSeq.startsWith(lead) && /^>+$/.test(lineSeq.slice(lead.length))) return listCol > 0;
-          return lineSeq === lead && depth === listDepth && listCol > 0 && lineCols >= listCol;
+          return depth === listDepth && listCol > 0 && lineCols >= listCol;
         };
         prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
