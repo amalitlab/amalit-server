@@ -1,7 +1,7 @@
 /**
  * amalit-server#8929 (S9, item 6) — what a suspension does here: on a server whose policy is `block`, an account the registry suspended
- * cannot start a new sign-in. It deletes nothing and ends no session: sessions that exist keep working, and the liveness re-read of a
- * session is not a place for this gate.
+ * cannot start a new sign-in. It deletes nothing and ends no session. A session, key or other credential that already exists is refused
+ * by its own check where it is resolved (amalit-server#9623, `credentialSuspension.ts`), not here.
  *
  * It makes no registry call. It reads the one column the feed set (`users.registry_suspended_at`), and, for an account that is not
  * flagged, asks the slot `registryFeedSilent` only to say in the log that the check ran on old word.

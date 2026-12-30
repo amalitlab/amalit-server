@@ -54,7 +54,7 @@ import {
   closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync,
   statSync, writeFileSync, appendFileSync,
 } from 'node:fs';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
@@ -410,8 +410,11 @@ function readBack(path, nowMs) {
 /**
  * Resolve and vet the transcript path, and say WHY a refusal (#9474). Returns `{ path }` for a regular, own-user file under
  * <config>/projects, else `{ why }` with a FIXED reason: never the path or any part of it, since the path is untrusted input
- * and the log must not carry it. `no-transcript-yet` (ENOENT on the transcript's own path) is not a refusal of a bad path: a
- * session's first prompt arrives before Claude Code has written the file (#9474). `stat` exists for tests.
+ * and the log must not carry it. `no-transcript-yet` (ENOENT on the transcript's own path, with its directory resolving inside
+ * <config>/projects, #9520) is not a refusal of a bad path: a session's first prompt arrives before Claude Code has written
+ * the file (#9474). A missing <config>/projects answers `realpath-root` even when the transcript is missing too: the hook cannot
+ * tell a fresh config directory from a wrong CLAUDE_CONFIG_DIR, and trusting the transcript path to say which would let the
+ * path name the root (#9520). `stat` exists for tests.
  */
 export function vetTranscriptWhy(transcriptPath, env, uid, stat = statSync) {
   if (typeof transcriptPath !== 'string' || transcriptPath.length === 0 || transcriptPath.length > 4096 || transcriptPath.includes('\0')) return { why: 'bad-transcript-path:bad-value' };
@@ -420,7 +423,13 @@ export function vetTranscriptWhy(transcriptPath, env, uid, stat = statSync) {
   let projects, real;
   try { projects = realpathSync(join(configRoot, 'projects')); } catch { return { why: 'bad-transcript-path:realpath-root' }; }
   try { real = realpathSync(transcriptPath); } catch (e) {
-    return { why: e && e.code === 'ENOENT' ? 'no-transcript-yet' : 'bad-transcript-path:realpath-file' };
+    if (!e || e.code !== 'ENOENT') return { why: 'bad-transcript-path:realpath-file' };
+    // #9520: a missing file is "not written yet" only where Claude Code would write it, so its directory must resolve and sit
+    // in <config>/projects (the same rule a present file meets below). A missing directory answers as an unresolved path, a
+    // directory outside the root as outside-root, as they would if the file were there.
+    let parent;
+    try { parent = realpathSync(dirname(transcriptPath)); } catch { return { why: 'bad-transcript-path:realpath-file' }; }
+    return { why: parent === projects || parent.startsWith(projects + sep) ? 'no-transcript-yet' : 'bad-transcript-path:outside-root' };
   }
   if (!real.startsWith(projects + sep)) return { why: 'bad-transcript-path:outside-root' };
   let st;
@@ -507,14 +516,16 @@ export function run(stdinText, env, opts = {}) {
   const named = (v) => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
   const stateRoot = named(env.AMALIT_SHED_REMINDER_STATE_DIR) ?? named(env.HADRON_SHED_REMINDER_STATE_DIR) ?? join(env.HOME || homedir(), '.local', 'state', 'hadron-worker-shed');
   let name = 'unknown';
+  let event = 'unknown'; // set once the hook event is checked, to one of two fixed values; the catch-all line below carries it (#9520)
   try {
     if (typeof stdinText !== 'string') return null;
     let input;
     try { input = JSON.parse(stdinText); } catch { return null; }
     if (!input || typeof input !== 'object' || (input.hook_event_name !== 'UserPromptSubmit' && input.hook_event_name !== 'Stop')) return null;
     const isStop = input.hook_event_name === 'Stop';
+    event = input.hook_event_name;
     // #9474: every skip line names the event (a fixed value, one of the two checked above), so a refusal can be placed.
-    const skip = (why) => logLine(stateRoot, name, `skip: ${why} event=${input.hook_event_name}`, now);
+    const skip = (why) => logLine(stateRoot, name, `skip: ${why} event=${event}`, now);
     // A Stop hook that already blocked once must never block again: that is the loop guard Claude Code itself provides.
     if (isStop && input.stop_hook_active === true) return null;
     if (typeof input.cwd === 'string') { const b = basename(input.cwd).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64); if (b) name = b; }
@@ -572,7 +583,7 @@ export function run(stdinText, env, opts = {}) {
     if (out === undefined) { skip('lock-timeout'); return null; }
     return out;
   } catch {
-    logLine(stateRoot, name, 'skip: error', now);
+    logLine(stateRoot, name, `skip: error event=${event}`, now);
     return null;
   }
 }
