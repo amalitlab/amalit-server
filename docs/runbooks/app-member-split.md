@@ -181,7 +181,8 @@ copy merely because a process exited.
 
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
-Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
+Current explicit blockers include ambiguous external asset references, foreign snapshot capture, a chat
+whose persisted App or Agent differs from the one it moves to, unresolved
 pending edges, source configuration, incompatible comment destinations
 and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
@@ -235,8 +236,20 @@ caller read another tenant's data.
   the same user and App. Run and complete the split for that user first, or the legacy
   holding stays live and stranded until a later apply.
 - **Chat Agent attribution.** A migrated chat is stamped with its source memory's
-  Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
-  review the preview's chat rows when one user used several Agents.
+  Agent (`memories.user_memory_of_agent_id`, which every source memory has). A chat
+  whose persisted `data.agentId` is any other value (another Agent's id, or something
+  that is not an Agent id) is refused: the preview lists `CHAT_PERSISTED_AGENT_CONFLICT`
+  with the chat's node id only (never the persisted value, which may be encrypted), the
+  apply is blocked, and nothing is restamped silently (#8859 D1). The expected value
+  is the source memory's Agent id, which is not secret. To resolve it, correct the
+  chat's stored `data.agentId` to that value (for an encrypted memory the write needs
+  the memory's key) and preview again; do not change the memory's Agent, which would
+  change every chat in it. A chat with no `data.agentId`, or a null one, is a legacy
+  chat and takes the stamp. This is the same shape as `CHAT_PERSISTED_APP_CONFLICT` for
+  a differing persisted App. The chat's counter row (`chat_root_counters.agent_id`) is
+  not judged here: it keeps an Agent it already recorded. How many production groups
+  this refuses is not known here: read it from the preview, which a production run
+  needs its own grant for.
 - **A share stays only where nobody sees more than before** (QAKP "creating", QANW,
   `cor:cht:010:02`). A share of an old memory is a candidate only on the new memory of the
   App named as its `creatingApp` in the proof; every other App's new memory starts unshared,

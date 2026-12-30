@@ -480,6 +480,13 @@ ALTER TABLE principals
   ADD CONSTRAINT chk_principals_name_lower
   CHECK (name = lower(name));
 
+-- amalit-server#8926 (QAIL): only a released principal carries a release reason (rename | deletion | displacement); a takeover clears it.
+ALTER TABLE principals
+  DROP CONSTRAINT IF EXISTS chk_principals_release_reason;
+ALTER TABLE principals
+  ADD CONSTRAINT chk_principals_release_reason
+  CHECK (release_reason IS NULL OR (status = 'released' AND release_reason IN ('rename', 'deletion', 'displacement')));
+
 -- ─── cor:api:090 (findNodes) + cor:rag:010:02: lexical FTS substrate ─────
 -- STORED generated tsvector (weighted A/B/C/D = name/alias > loc/tags >
 -- description/abstract > content/data) + GIN index. Prisma models neither.

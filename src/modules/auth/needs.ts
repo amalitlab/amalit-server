@@ -31,7 +31,7 @@
  * | `confirmRootInTx` | Confirm the reservation at the registry and record the open claim, as the LAST statement of the claiming transaction (a network call of at most 3 seconds, inside the 5-second transaction limit). Answers the identity id of a user's claim. Throws `ReservationExpired` when the registry no longer holds the reservation. | Nothing (`identityId: null`). |
  * | `reportRoot` | Tell the registry the commit happened, store the receipt and delete the claim row, after the commit. | Nothing. |
  * | `releaseRoot` | Give the reservation back when the claim was rolled back. | Nothing. |
- * | `rootHolderServer` | Which server holds this name's receipt? | None (`null`): the name is local. |
+ * | `rootHolderServer` | Which server holds this principal's receipt, when it is not this one (its id, address and state)? | None (`null`): the name is local. |
  * | `registryFeedSilent` | Has the suspension feed been silent too long? | `false`. |
  * | `accountLinkedServers` | The servers this account asked links to. | None. |
  * | `registryRowsWithoutSettings` | Does the database hold registry receipts or open claims while the registry settings are not set (a joined server that lost them)? A host script asks it before it writes a name (amalit-server#8925). | `false`. |
@@ -167,19 +167,30 @@ export interface RootReservation {
   readonly token: string;
 }
 
+export type { RootHolder } from './lib/registry/renameRefusals.js';
+
 export interface AuthNeeds {
   // Asking the registry: see the head of this file.
   registryMode: () => 'island' | 'registry';
   erasePersonRegistryRows: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
-  reserveRoot: (name: string) => Promise<RootReservation | null>;
+  /**
+   * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
+   * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
+   * receipt yet, or a claim of it is open).
+   */
+  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string }) => Promise<RootReservation | null>;
   confirmRootInTx: (
     tx: Prisma.TransactionClient,
     reservation: RootReservation | null,
-    input: { kind: 'user' | 'org'; principalId: string },
+    input: { kind: 'user' | 'org'; principalId: string; renameOfPrincipalId?: string },
   ) => Promise<{ identityId: string | null }>;
   reportRoot: (db: PrismaClient, reservation: RootReservation | null) => Promise<void>;
   releaseRoot: (reservation: RootReservation | null) => Promise<void>;
-  rootHolderServer: (db: PrismaClient, name: string) => Promise<string | null>;
+  /**
+   * Which server holds this principal's receipt, when it is not this one (amalit-server#8926): its id, address and state at the
+   * registry. `null` on an island, when this server is the holder, and when the principal has no receipt.
+   */
+  rootHolderServer: (db: PrismaClient, principalId: string) => Promise<import('./lib/registry/renameRefusals.js').RootHolder | null>;
   registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
   registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
