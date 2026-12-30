@@ -41,6 +41,16 @@ export const SPLIT_LOCKED_TABLES:readonly string[]=['app_member_split_runs', 'ap
  * stopped during a run (the runbook), so a long transaction blocks nobody extra. Measured on the maps (#9266): see the runbook.
  */
 export const SPLIT_APPLY_TIMEOUT_MS=600_000;
+/**
+ * #9565: the Agent of a source home. Every source has one: the source query selects `userMemoryOfAgentId: {not: null}` and
+ * `chk_memory_personal_agent_id` requires it on an App-scoped personal or private memory. The split judges a chat's persisted
+ * Agent against it and stamps it, so a null here is a broken invariant and stops the split loudly, never a conflict judged against
+ * null or a stamp of null.
+ */
+export function sourceAgentOf(memory:{id:string;userMemoryOfAgentId:string|null}):string{
+  if(!memory.userMemoryOfAgentId)throw new Error(`SPLIT_SOURCE_AGENT_MISSING: source memory ${memory.id} has no Agent`);
+  return memory.userMemoryOfAgentId;
+}
 /** The preview's estimate of the apply's cost per node: above the measured 10 to 15 ms with the lookups as maps (#9266), so it errs high. */
 const SPLIT_APPLY_MS_PER_NODE=50;
 /** The preview's sizing: how many nodes the apply moves, what it is estimated to cost, and whether that is above the limit. */
@@ -333,9 +343,8 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if(isChat && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
     // #8859 D1: the apply stamps the chat with its source home's Agent. A chat that already persists a different Agent
     // (or a value that is not an Agent id) is refused here, never restamped silently; the operator resolves it and previews again.
-    // An absent or null agentId is a legacy chat and takes the stamp, as before. `memory.userMemoryOfAgentId` is never null here: the source query
-    // selects `userMemoryOfAgentId: {not: null}` and `chk_memory_personal_agent_id` requires it on an App-scoped personal or private memory.
-    if(isChat && data?.agentId!==undefined && data.agentId!==null && data.agentId!==memory.userMemoryOfAgentId)block('CHAT_PERSISTED_AGENT_CONFLICT',[n.id]);
+    // An absent or null agentId is a legacy chat and takes the stamp, as before. The source's Agent is asserted (`sourceAgentOf`, #9565).
+    if(isChat && data?.agentId!==undefined && data.agentId!==null && data.agentId!==sourceAgentOf(memory))block('CHAT_PERSISTED_AGENT_CONFLICT',[n.id]);
   }
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
   return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments,shares,destShares};
@@ -415,7 +424,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         // license grants from an uncertain source. Identity and provenance only.
         const id=splitProofHash({kind:'member-split-holding',proofHash:m.proofHash,appId}).slice(0,32);
         // The runtime's tenant rule, one helper for both writers (blind1 F1 on 082cfefd).
-        const tenant=await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId!);
+        const tenant=await memberHoldingTenant(tx,app,sourceAgentOf(origin));
         if(!tenant.root)return fail('SPLIT_DESTINATION_ROOT_REQUIRED');
         const urn=await mintMemoryUrnV2(tx,{root:tenant.root,desiredSlug:id,authorRoot:'member'});
         target=await tx.memory.create({data:{id,urn,name:'Member memory',class:needsEncryption?'private':'personal',appId,userId:input.ownerUserId,organizationId:tenant.organizationId,ownerUserId:tenant.ownerUserId,createdBy:input.ownerUserId,userMemoryOfAgentId:origin.userMemoryOfAgentId,isEncrypted:needsEncryption,keyVerifier:key?makeKeyVerifier(key):null,vectorIndexEnabled:needsEncryption?false:origin.vectorIndexEnabled,embeddingSource:origin.embeddingSource,appMemberHolding:false}});
@@ -508,14 +517,14 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       const data=plain.data as Record<string,unknown>|null;
       if(original.nodeType!=='chat' && !(original.nodeType==='record' && data?.scope==='private'))continue;
       const target=destinations.get(mapping.appId)!;
-      const stamped={data:{...data,agentId:source.userMemoryOfAgentId!,appId:mapping.appId}};
+      const stamped={data:{...data,agentId:sourceAgentOf(source),appId:mapping.appId}};
       const fields=target.isEncrypted?encryptNodeFieldsWithKey(stamped,(input.keys?.get(target.id)??input.keys?.get(`app:${mapping.appId}`))!):stamped;
       await tx.node.update({where:{id:original.id},data:{data:fields.data as Prisma.InputJsonValue,revisionContentHash:revisionStateHashRefreshMarker()}});
       // #5027: a chat is attributed to an Agent by its root's counter row, and a canonical holding carries no per-Agent
       // pointer. Record the source home's Agent there; a chat that already recorded one keeps it.
       {
-        await tx.chatRootCounter.upsert({where:{chatRootNodeId:original.id},create:{chatRootNodeId:original.id,agentId:source.userMemoryOfAgentId!},update:{}});
-        await tx.chatRootCounter.updateMany({where:{chatRootNodeId:original.id,agentId:null},data:{agentId:source.userMemoryOfAgentId!}});
+        await tx.chatRootCounter.upsert({where:{chatRootNodeId:original.id},create:{chatRootNodeId:original.id,agentId:sourceAgentOf(source)},update:{}});
+        await tx.chatRootCounter.updateMany({where:{chatRootNodeId:original.id,agentId:null},data:{agentId:sourceAgentOf(source)}});
       }
     }
     for(const a of m.assets){
