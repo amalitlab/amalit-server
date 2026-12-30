@@ -517,6 +517,29 @@ export interface ApplyResult {
 }
 
 /**
+ * What an operator must do with a row in `lossyJson` (amalit-server#9535 N3; `cor:dmo:060:04`). Printed by the dry run,
+ * `--apply` and `--resume` alike, beside the full list.
+ */
+export const LOSSY_JSON_NOTE = 'A node or edge in lossyJson holds JSON that would change if read and written back (a number beyond double precision). '
+  + 'The move left the WHOLE ROW as written, every column, not only that number: rewrite its former-root URNs by hand. '
+  + 'For a node, write it as the move writes a node: advance rev_seq and set revision_content_hash = \'refresh\' in the same UPDATE; '
+  + 'otherwise an approved node whose title, abstract or content changed reads TAMPERED instead of SUPERSEDED. '
+  + 'Never write the JSON back through a tool that parses it into floating-point numbers (it rounds the number): edit it as jsonb in SQL.';
+
+/** A signed node's signatures after the move (gate condition 2 of #8229). */
+export const SIGNED_NOTE = 'A signature on a rewritten node reads EARLIER and its open signing requests end stale. Only the signer can make it current again, by signing anew.';
+
+/**
+ * The report `--apply` and `--resume` print: the counts applied, what was written and skipped, and the full `lossyJson`
+ * list (table, id, memory, loc) with its note, as the dry run prints it (amalit-server#9535 N3). The list goes to the
+ * operator only: on production it names real memories and locs.
+ */
+export function applyReport(mode: ApplyMode, done: ApplyResult) {
+  const { plan, ...written } = done;
+  return { mode, applied: countsOf(plan), ...written, lossyJson: plan.lossyJson, lossyJsonNote: LOSSY_JSON_NOTE, note: SIGNED_NOTE };
+}
+
+/**
  * Apply the move (`mode: 'apply'`) or finish a stopped one (`mode: 'resume'`). Refuses when the mode does not fit the
  * database, when the live counts or digest differ from `expected` (a dry run's), or when any collision exists. Identity
  * moves in one transaction first; then one transaction per page of nodes in a memory, each node guarded on the
