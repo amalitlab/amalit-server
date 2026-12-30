@@ -4,7 +4,11 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { collectPersonMemoryAssetKeys, erasePersonMemories } from '../../core/controller/operations/erasePersonMemories.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+
+// #9356 / #9465: every apply here reports the lock holders on a failure; see withSplitRefusalReport.
+const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
 // #9372 (follow-ups to #9371 / #9350). Item 1: a node deleted or undeleted between the preview and the apply changes the
 // row set the proof hash covers, so the apply answers STALE_SPLIT_PROOF. Item 2: erasing a person reaches the memory the split
