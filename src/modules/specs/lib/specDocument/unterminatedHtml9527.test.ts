@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { losers } from '../../test/specDocumentDifferential.js';
-import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { neutraliseBodyEnd, outerFenceOpenAtEnd } from './unterminatedHtml.js';
 
 const ALL = ['commonmark.js', 'markdown-it', 'marked'];
 
@@ -30,5 +30,33 @@ describe('#9527: a list marker inside an open fence, after a heading or a rule',
   it('the neighbour without a line above the fence keeps main\'s exact output', () => {
     expect(neutraliseBodyEnd('~~~\n- a\n\n  ```')).toBe('~~~\n- a\n\n  ```\n~~~');
     expect(losers(neutraliseBodyEnd('~~~\n- a\n\n  ```'))).toEqual([]);
+  });
+});
+
+// A body from the generated corpus (seed 88): marked reads the line ` `````~` as a closer, so the closer written for the open fence would open one
+// there and take the anchor, where marked keeps it today. Under a heading the pass keeps the answer it had (unchanged); #7708 handles the closer's trailer.
+describe('#9527: a trailer of the other fence character keeps the old answer under a heading', () => {
+  it.each([
+    '# h\n````  \n `````~\n- i\n  ```\n  ~~~',
+    '---\n````  \n `````~\n- i\n  ```\n  ~~~',
+  ])('%j is returned as it was', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+// Direct pins on each guard of the new line rule (a mutant of each is red without the generated corpus).
+describe('#9527: outerFenceOpenAtEnd skips a heading or a rule only where it is one', () => {
+  it.each(['# h\n~~~\n- a', '###### h\n~~~\n- a', '#\n~~~\n- a', '---\n~~~\n- a', '   ---\n~~~\n- a', '***\n~~~\n- a', '___ \n~~~\n- a', '----\n~~~\n- a'])(
+    '%j: open', (body) => {
+      expect(outerFenceOpenAtEnd(body)).toBe('open');
+    });
+  it.each(['#x\n~~~\n- a', '####### h\n~~~\n- a', '--\n~~~\n- a', '    ---\n~~~\n- a', '- - -\n~~~\n- a'])('%j: not read as a heading or a rule, cannot tell', (body) => {
+    expect(outerFenceOpenAtEnd(body)).toBe('cannot-tell');
+  });
+  it('main\'s pass before #7376 (legacy) keeps its answer', () => {
+    expect(outerFenceOpenAtEnd('# h\n~~~\n- a', true)).toBe('cannot-tell');
+  });
+  it.each(['# h\n````  \n `````~\n- i\n  ```\n  ~~~', '---\n~~~\n ~~~~`\n- i\n'])('%j: a closer with the other fence character as a trailer, cannot tell', (body) => {
+    expect(outerFenceOpenAtEnd(body)).toBe('cannot-tell');
   });
 });
