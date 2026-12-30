@@ -174,6 +174,19 @@ describe('#8229 move-org-root', { timeout: 60_000 }, () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: left }, select: { content: true } })).content).toBe(`Bare ${NEW}:${ids.slug} here.`);
   });
 
+  // #8274 QA F3 (Colette): nodes.tags is nullable, and raw SQL can write NULL. A NULL must not stop the dry run (it ran before
+  // anything is written, so the window would stop at that step), and the apply writes it back as NULL, not as an empty list.
+  it('a node with NULL tags is planned, rewritten and keeps NULL tags', async () => {
+    const nullTags = (await createDbNode(db, { memoryId, loc: 'notes:null-tags', name: 'Null tags', content: `Bare ${OLD}:${ids.slug} here.` })).id;
+    await db.$executeRaw`UPDATE nodes SET tags = NULL WHERE id = ${nullTags}`;
+    const plan = await planMove(db);
+    const planned = plan.nodes.find((n) => n.id === nullTags);
+    expect(planned?.set.tags).toBeNull();
+    await applyMove(db, expectedOf(plan), { mode: 'apply' });
+    const [row] = await db.$queryRaw<{ tags: string[] | null; content: string }[]>`SELECT tags, content FROM nodes WHERE id = ${nullTags}`;
+    expect(row).toEqual({ tags: null, content: `Bare ${NEW}:${ids.slug} here.` });
+  });
+
   it('(1) a rewritten approved node reads SUPERSEDED, never TAMPERED; an untouched one stays APPROVED', async () => {
     await run('apply');
     for (const [id, want] of [[ids.approved, 'SUPERSEDED'], [ids.untouched, 'APPROVED']] as const) {

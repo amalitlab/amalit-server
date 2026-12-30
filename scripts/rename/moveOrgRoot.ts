@@ -110,14 +110,14 @@ export function rewriteJson(value: unknown, bareSlugs: ReadonlySet<string>): { v
 
 interface NodeRow {
   id: string; memory_id: string; loc: string; node_type: string; rev_seq: number; approved_rev_no: number | null;
-  name: string; abstract: string | null; content: string | null; description: string | null; tags: string[];
+  name: string; abstract: string | null; content: string | null; description: string | null; tags: string[] | null;
   properties: unknown; data: unknown; abstract_origin_hash: string | null;
 }
 
 export interface NodeRewrite {
   /** `rewrites`: the URNs rewritten in the node, over all its fields. */
   id: string; memoryId: string; loc: string; revSeq: number; approved: boolean; bootPrompt: boolean; rewrites: number;
-  set: { name: string; abstract: string | null; content: string | null; description: string | null; tags: string[]; properties: unknown; data: unknown; abstractOriginHash: string | null };
+  set: { name: string; abstract: string | null; content: string | null; description: string | null; tags: string[] | null; properties: unknown; data: unknown; abstractOriginHash: string | null };
   /** Whether the title, abstract or content changes: an approval goes stale and a signature reads EARLIER. */
   hashedFieldsChange: boolean;
   residue: boolean;
@@ -147,14 +147,15 @@ export function rewriteNode(n: NodeRow, bareSlugs: ReadonlySet<string>, bootProm
   };
   const set = {
     name: text(n.name) as string, abstract: text(n.abstract), content: text(n.content), description: text(n.description),
-    tags: n.tags.map((t) => text(t) as string), properties: json(n.properties), data: json(n.data),
+    // `nodes.tags` is nullable (raw SQL can write NULL, #8274 QA F3): NULL holds no URN and is written back as NULL.
+    tags: n.tags === null ? null : n.tags.map((t) => text(t) as string), properties: json(n.properties), data: json(n.data),
     abstractOriginHash: n.abstract_origin_hash,
   };
   if (rewrites === 0) return null;
   if (n.abstract_origin_hash !== null && n.abstract_origin_hash === computeContentHash(n.content)) {
     set.abstractOriginHash = computeContentHash(set.content);
   }
-  const residue = [set.name, set.abstract, set.content, set.description, ...set.tags, JSON.stringify(set.properties ?? null), JSON.stringify(set.data ?? null)]
+  const residue = [set.name, set.abstract, set.content, set.description, ...(set.tags ?? []), JSON.stringify(set.properties ?? null), JSON.stringify(set.data ?? null)]
     .some((v) => v !== null && mentionsFormerRoot(withoutMailAddresses(v)));
   return {
     id: n.id, memoryId: n.memory_id, loc: n.loc, revSeq: n.rev_seq, approved: n.approved_rev_no !== null, bootPrompt: bootPromptIds.has(n.id), rewrites,
