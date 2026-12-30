@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * worker-shed-reminder — a UserPromptSubmit hook that REMINDS a Claude worker to run the shed procedure when its
+ * worker-shed-reminder — a UserPromptSubmit (and Stop) hook that REMINDS a Claude worker to run the shed procedure when its
  * context has grown large (#2163 part 2, source build only).
  *
  * It reminds and nothing else. It sends no terminal input, writes no handoff, stops no process, ends or rebinds no
@@ -26,7 +26,15 @@
  *    does not shrink while a worker idles, and the first prompt after a task always follows an idle gap.
  *  - Events: UserPromptSubmit adds `additionalContext`; Stop (EVERY end of turn, not only a task boundary: the text asks
  *    the worker to judge) returns `decision: block` with the reminder, which continues the turn once; once per fire of the
- *    shared arm (so at most twice per arm), and never when `stop_hook_active` is set.
+ *    shared arm (so ordinary reminders at most twice per arm), and never when `stop_hook_active` is set.
+ *  - Task finish (#9478, Stop only): a Stop whose turn (every line after the last user-prompt line; tool results are not
+ *    prompt lines) holds a SUCCESSFUL task finish or cancel fires the finish reminder once per finish when reclaimable
+ *    is at or above the threshold. Successful: a Bash call running `amalit` (or the CLI's former name) with `team task finish|cancel`
+ *    as a command (not inside quotes) whose result is not an error AND carries the CLI's own receipt line; or the MCP
+ *    `amalit_task_finish|cancel` tool (or its `hadron_*` name) whose result is not an error. Per QAPH (a) it is outside
+ *    the arm: `fires` is untouched, so it fires after both arm fires too; when an arm fire is due on the same Stop, one
+ *    message is sent, the finish text, and the arm stays as it was. The state keeps only a hash of the finish's
+ *    tool-use id (the last one, if the turn holds several), never the id.
  *  - Untrusted input: session_id must match ^[A-Za-z0-9-]{8,64}$; transcript_path must resolve (realpath) to a regular
  *    file owned by this user under <CLAUDE_CONFIG_DIR or ~/.claude>/projects; only the last TAIL_BYTES are read; the
  *    emitted text, the log and the state never carry transcript text, tool output, usage objects or credentials.
@@ -76,6 +84,17 @@ export const STOP_REMINDER_TEXT = (reclaimableK, thresholdK) =>
   'irreversible operation is still open, finish or record it first. If you are mid-task or waiting for an answer, end ' +
   'your turn again: this reminder continues your turn once and never blocks the next stop.';
 
+/**
+ * #9478: the reminder at a task finish. It does not assert a boundary: the worker may still hold another started task
+ * (the parent of the one it finished, say), which the hook cannot see. One command; the lifecycle manager only when the
+ * reset refuses (since amalit-cli#4142 a worker no host launched resets through its own idle terminal).
+ */
+export const FINISH_REMINDER_TEXT = (reclaimableK, thresholdK) =>
+  `Context reclaimable is about ${reclaimableK}k (approximate; policy ${thresholdK}k for your model). You just finished a task. ` +
+  'If you have no other task in progress, run the shed procedure now (task base-agent-system:tasks:reset-my-context, skill hadron-reset-context), ' +
+  'which ends with `amalit team session reset-context`; if an irreversible operation is still open, finish or record it first. ' +
+  'If the reset refuses, follow its reason; if it cannot reset this terminal, ask the lifecycle manager.';
+
 export const REMINDER_TEXT = (reclaimableK, thresholdK) =>
   `Context reclaimable is about ${reclaimableK}k (approximate; policy ${thresholdK}k for your model). At your next completed-task ` +
   'boundary, run the shed procedure (task base-agent-system:tasks:reset-my-context, skill hadron-reset-context). Do not interrupt an irreversible operation; ' +
@@ -94,18 +113,69 @@ export function escalationFor(model) {
   return ESCALATION_TOKENS;
 }
 
+/** Tool-use ids longer than this are not ids Claude Code writes; such a call is ignored. */
+const TOOL_USE_ID_MAX = 256;
+const HASH16 = /^[0-9a-f]{16}$/;
+/** An MCP task finish or cancel, under the current name or the former `hadron_*` one (#4534), on any server key. */
+const MCP_FINISH_TOOL = /^mcp__[A-Za-z0-9_-]+__(?:amalit|hadron)_task_(?:finish|cancel)$/;
+/**
+ * The CLI run as a command, not as an argument: at the start of the command or after a separator, after optional
+ * VAR=value assignments and a path. Quoted text is removed first, so a chat message that quotes the command is no call.
+ */
+const CLI_FINISH = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*\/)?(?:amalit|hadron)\s+team\s+task\s+(finish|cancel)(?=\s|$)/g;
+const RECEIPT_VERB = { finish: 'finished', cancel: 'cancelled' };
+
+/** The verbs (finish, cancel) a Bash command runs the CLI with, or an empty set. */
+export function cliFinishVerbs(command) {
+  const verbs = new Set();
+  if (typeof command !== 'string' || command.length > 100_000) return verbs;
+  const unquoted = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''");
+  for (const m of unquoted.matchAll(CLI_FINISH)) verbs.add(m[1]);
+  return verbs;
+}
+
+const resultText = (content) => {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((c) => (c && typeof c === 'object' && typeof c.text === 'string' ? c.text : '')).join('\n');
+};
+
+/**
+ * Whether a tool result proves the finish or cancel succeeded. MCP: the result is not an error. Bash: not an error AND
+ * the CLI's own receipt line for one of the verbs the command ran (`✓ finished task <handle> <id> (<outcome>)`,
+ * `✓ cancelled task <handle> <id> (CANCELLED)`): a shell's exit status is its last command's, so `… | head -1` reports a
+ * refused finish as success, and only the receipt proves it.
+ */
+function finishSucceeded(use, result) {
+  if (!result || typeof result !== 'object' || result.is_error === true) return false;
+  if (use.mcp) return true;
+  const text = resultText(result.content);
+  for (const v of use.verbs) {
+    if (new RegExp(`^\u2713 ${RECEIPT_VERB[v]} task (?:\\S+ )?[0-9a-f]{32} \\(`, 'm').test(text)) return true;
+  }
+  return false;
+}
+
 const isCount = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && Number.isInteger(n);
 const sha8 = (v) => createHash('sha256').update(String(v)).digest('hex').slice(0, 16);
 
 /**
  * Read the last assistant usage and the last compact boundary out of a transcript TAIL. A first, possibly cut, line is
  * dropped when the read did not start at the file's beginning; unparseable lines are ignored. "Newer" is file order.
+ *
+ * #9478: also the tool-use id of the LAST successful task finish or cancel in the turn that just ended, or null. The turn
+ * is every line after the last user-prompt line: a `user` line that is not `isMeta` and carries no `tool_result` block
+ * (tool results are `user` lines too, and start no turn). With no prompt line in the tail, the whole tail is the turn;
+ * the stored hash of the last finish keeps an older one from firing twice. The id never leaves this process unhashed.
  */
 export function scanTail(text, startedAtBeginning) {
   const lines = text.split('\n');
   if (!startedAtBeginning) lines.shift();
   let assistant = null;
   let boundary = null;
+  let promptIdx = -1;
+  const uses = [];
+  const results = new Map();
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     if (!raw || raw.length > 2_000_000) continue;
@@ -117,12 +187,34 @@ export function scanTail(text, startedAtBeginning) {
       if (u && typeof u === 'object') {
         assistant = { idx: i, ts: o.timestamp, model: o.message.model, input: u.input_tokens, read: u.cache_read_input_tokens, create: u.cache_creation_input_tokens };
       }
+      const blocks = Array.isArray(o.message.content) ? o.message.content : [];
+      for (const b of blocks) {
+        if (!b || typeof b !== 'object' || b.type !== 'tool_use' || typeof b.id !== 'string' || !b.id || b.id.length > TOOL_USE_ID_MAX) continue;
+        if (typeof b.name === 'string' && MCP_FINISH_TOOL.test(b.name)) uses.push({ idx: i, id: b.id, mcp: true, verbs: null });
+        else if (b.name === 'Bash' && b.input && typeof b.input === 'object') {
+          const verbs = cliFinishVerbs(b.input.command);
+          if (verbs.size > 0) uses.push({ idx: i, id: b.id, mcp: false, verbs });
+        }
+      }
+    } else if (o.type === 'user' && o.message && typeof o.message === 'object') {
+      const c = o.message.content;
+      let carriesResult = false;
+      if (Array.isArray(c)) {
+        for (const b of c) {
+          if (!b || typeof b !== 'object' || b.type !== 'tool_result') continue;
+          carriesResult = true;
+          if (typeof b.tool_use_id === 'string') results.set(b.tool_use_id, b);
+        }
+      }
+      if (!carriesResult && o.isMeta !== true) promptIdx = i;
     } else if (o.type === 'system' && o.subtype === 'compact_boundary') {
       const m = o.compactMetadata;
       boundary = { idx: i, ts: o.timestamp, uuid: o.uuid, postTokens: m && typeof m === 'object' ? m.postTokens : undefined };
     }
   }
-  return { assistant, boundary };
+  let finish = null;
+  for (const use of uses) if (use.idx > promptIdx && finishSucceeded(use, results.get(use.id))) finish = use.id;
+  return { assistant, boundary, finish };
 }
 
 /** The occupied-context observation this prompt should be judged on, or a silent reason. */
@@ -148,13 +240,19 @@ export function observe({ assistant, boundary }, now) {
 }
 
 /**
- * Pure decision. `state` is the persisted arm (or null); returns the next state and whether to fire. A boundary resets
- * the arm once: its identity is stored, so a later prompt that still sees the same boundary cannot reset again.
+ * Pure decision. `state` is the persisted arm (or null); returns the next state, whether to fire and which reminder
+ * (`kind`: 'arm' for the threshold or escalation fire, 'finish' for a task finish). A boundary resets the arm once: its
+ * identity is stored, so a later prompt that still sees the same boundary cannot reset again.
+ *
+ * #9478, QAPH (a): `finish` is the hash of the turn's last successful task finish (Stop only; else null). A finish not
+ * seen before, at or above the threshold, fires the finish reminder OUTSIDE the arm: `fires` and `atReclaimable` stay
+ * as they were, so it fires after both arm fires too, and when an arm fire is due on the same Stop the one message sent
+ * is the finish text. The hash is stored whether it fires or not, so the same finish never fires twice.
  */
-export function decide(state, obs, now) {
+export function decide(state, obs, now, finish = null) {
   const threshold = thresholdFor(obs.model);
   const reclaimable = Math.max(0, obs.occupied - FLOOR_TOKENS);
-  const next = { fires: 0, atReclaimable: null, firedThreshold: null, lastBoundary: null, lastReclaimable: reclaimable, updatedAt: now, ...(state ?? {}) };
+  const next = { fires: 0, atReclaimable: null, firedThreshold: null, lastBoundary: null, lastFinish: null, lastReclaimable: reclaimable, updatedAt: now, ...(state ?? {}) };
   if (obs.boundaryId && obs.boundaryId !== next.lastBoundary) {
     next.fires = 0;
     next.atReclaimable = null;
@@ -169,14 +267,19 @@ export function decide(state, obs, now) {
     next.firedThreshold = null;
   }
   let fire = false;
-  if (next.fires === 0 && reclaimable >= threshold) {
-    fire = true; next.fires = 1; next.atReclaimable = reclaimable; next.firedThreshold = threshold;
+  let kind = null;
+  const newFinish = typeof finish === 'string' && finish !== next.lastFinish;
+  if (typeof finish === 'string') next.lastFinish = finish;
+  if (newFinish && reclaimable >= threshold) {
+    fire = true; kind = 'finish';
+  } else if (next.fires === 0 && reclaimable >= threshold) {
+    fire = true; kind = 'arm'; next.fires = 1; next.atReclaimable = reclaimable; next.firedThreshold = threshold;
   } else if (next.fires === 1 && next.fires < MAX_FIRES && next.atReclaimable !== null && reclaimable >= next.atReclaimable + escalationFor(obs.model)) {
-    fire = true; next.fires = 2; next.atReclaimable = reclaimable;
+    fire = true; kind = 'arm'; next.fires = 2; next.atReclaimable = reclaimable;
   }
   next.lastReclaimable = reclaimable;
   next.updatedAt = now;
-  return { next, fire, reclaimable, threshold };
+  return { next, fire, kind, reclaimable, threshold };
 }
 
 /** Read stdin without ever blocking the event loop, so the watchdog can always fire; null when over the size cap. */
@@ -312,7 +415,10 @@ export function run(stdinText, env, opts = {}) {
     if (!transcript) { logLine(stateRoot, name, 'skip: bad-transcript-path', now); return null; }
     const tail = readTail(transcript);
     if (!tail) { logLine(stateRoot, name, 'skip: empty-transcript', now); return null; }
-    const obs = observe(scanTail(tail.text, tail.startedAtBeginning), now);
+    const scan = scanTail(tail.text, tail.startedAtBeginning);
+    const obs = observe(scan, now);
+    // Only a Stop judges a finish, and only by its hash: the raw tool-use id is transcript content.
+    const finish = isStop && scan.finish ? sha8(scan.finish) : null;
     if (obs.skip) { logLine(stateRoot, name, `skip: ${obs.skip}`, now); return null; }
 
     const dir = join(stateRoot, 'reminder');
@@ -321,8 +427,9 @@ export function run(stdinText, env, opts = {}) {
       const file = join(dir, `${sid}.json`);
       let state = null;
       try { state = JSON.parse(readFileSync(file, 'utf8')); } catch { state = null; }
-      if (state && (typeof state !== 'object' || !isCount(state.fires) || state.fires > MAX_FIRES)) state = null;
-      const d = decide(state, obs, now);
+      if (state && (typeof state !== 'object' || !isCount(state.fires) || state.fires > MAX_FIRES
+        || (state.lastFinish != null && !(typeof state.lastFinish === 'string' && HASH16.test(state.lastFinish))))) state = null;
+      const d = decide(state, obs, now, finish);
       const tmp = `${file}.${process.pid}.tmp`;
       const isNewSession = state === null;
       writeFileSync(tmp, JSON.stringify(d.next), { mode: 0o600 });
@@ -330,7 +437,12 @@ export function run(stdinText, env, opts = {}) {
       // The directory only grows when a session first writes, so that is when it is bounded (not only on a fire).
       if (isNewSession) prune(dir, now);
       if (!d.fire) return null;
-      logLine(stateRoot, name, `fire ${d.next.fires} reclaimable=${Math.round(d.reclaimable / 1000)}k`, now);
+      const fireName = d.kind === 'finish' ? 'boundary' : String(d.next.fires);
+      logLine(stateRoot, name, `fire ${fireName} reclaimable=${Math.round(d.reclaimable / 1000)}k`, now);
+      if (d.kind === 'finish') {
+        // #9478: a task finish (Stop only). Outside the arm (QAPH (a)); the stored hash keeps it to one fire per finish.
+        return JSON.stringify({ decision: 'block', reason: FINISH_REMINDER_TEXT(Math.round(d.reclaimable / 1000), Math.round(d.threshold / 1000)) });
+      }
       if (isStop) {
         // Task end: ask for the shed now instead of at some later prompt. The arm was consumed above, so this blocks at most
         // MAX_FIRES times per session and cannot loop.
