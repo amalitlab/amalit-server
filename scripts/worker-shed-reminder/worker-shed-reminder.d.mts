@@ -6,6 +6,8 @@ export const HYSTERESIS_TOKENS: number;
 export const MAX_FIRES: number;
 export const FUTURE_SKEW_MS: number;
 export const TAIL_BYTES: number;
+export const LOOKBACK_MAX_BYTES: number;
+export const LOOKBACK_BUDGET_MS: number;
 export const STDIN_MAX_BYTES: number;
 export const STATE_MAX_AGE_MS: number;
 export const STATE_MAX_FILES: number;
@@ -28,7 +30,7 @@ export function scanTail(text: string, startedAtBeginning: boolean): {
   assistant: { idx: number; ts: unknown; model: unknown; input: unknown; read: unknown; create: unknown } | null;
   boundary: { idx: number; ts: unknown; uuid: unknown; postTokens: unknown } | null;
 };
-export function observe(scan: ReturnType<typeof scanTail>, now: number):
+export function observe(scan: ReturnType<typeof scanTail>, now: number, startedAtBeginning?: boolean):
   | { skip: string }
   | { occupied: number; model: string; boundaryId: string | null; skip?: undefined };
 export function decide(state: Partial<Arm> | null, obs: { occupied: number; model: string; boundaryId: string | null }, now: number):
