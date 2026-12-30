@@ -7,6 +7,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { orgMutations } from '../api/graphql/schema/resolvers.mutation.org.js';
 import type { AuthRequest } from '../lib/auth/authRequest.js';
+import { authNeeds } from '../needs.js';
 import { resolveAppleUser } from './apple.js';
 import { resolveGoogleUser } from './google.js';
 import { provisionEmailUser, resolveGithubUser } from './userProvision.js';
@@ -81,5 +82,59 @@ describe('#8923 an address change empties the stamp', () => {
     const next = new Date('2021-02-03T04:05:06.000Z');
     await db.user.update({ where: { id: user.id }, data: { email: 'n2-8923@example.test', emailCodeVerifiedAt: next } });
     expect(await stampOf(user.id)).toEqual(next);
+  });
+});
+
+// amalit-server#9595 (4) and (5), from #9399: the stamp is the last statement of the sign-in's transaction, and `spend` records the
+// use of the sign-in link in the same one.
+describe('#9595 the stamp and `opts.spend` on an existing account', () => {
+  const marker = (id: string) => db.user.findUniqueOrThrow({ where: { id }, select: { googleId: true } }).then((u) => u.googleId);
+  // A spend that leaves a trace in the transaction, so a rollback is visible.
+  const spendWriting = (id: string, answer = true) => async (tx: Parameters<NonNullable<Parameters<typeof provisionEmailUser>[2]>['spend'] & {}>[0]) => {
+    await (tx as typeof db).user.update({ where: { id }, data: { googleId: `spent-${id}` } });
+    return answer;
+  };
+
+  it('failure after the spend: a stamp that matches no row is an error and rolls the spend back (the address changed after the read)', async () => {
+    const user = await stamped('lost9595', 'lost9595@example.test');
+    const changeAddress = async (tx: Parameters<ReturnType<typeof spendWriting>>[0]) => {
+      await (tx as typeof db).user.update({ where: { id: user.id }, data: { email: 'moved9595@example.test', googleId: 'spent-lost' } });
+      return true;
+    };
+    await expect(provisionEmailUser(db, 'lost9595@example.test', { spend: changeAddress })).rejects.toThrow(/stamp/i);
+    expect(await marker(user.id)).toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).email).toBe('lost9595@example.test');
+    expect((await stampOf(user.id))!.getTime()).toBe(OLD.getTime());
+  });
+
+  it('a spend that answers false throws MagicLinkSpentError, stamps nothing and keeps nothing it wrote', async () => {
+    const user = await stamped('refused9595', 'refused9595@example.test');
+    await expect(provisionEmailUser(db, 'refused9595@example.test', { spend: spendWriting(user.id, false) }))
+      .rejects.toMatchObject({ name: 'MagicLinkSpentError' });
+    expect(await marker(user.id)).toBeNull();
+    expect((await stampOf(user.id))!.getTime()).toBe(OLD.getTime());
+  });
+
+  it('a spend that answers true stamps, and the spend and the stamp commit together', async () => {
+    const user = await stamped('ok9595', 'ok9595@example.test');
+    const answer = await provisionEmailUser(db, 'ok9595@example.test', { spend: spendWriting(user.id) });
+    expect(answer.id).toBe(user.id);
+    expect(await marker(user.id)).toBe(`spent-${user.id}`);
+    expect((await stampOf(user.id))!.getTime()).toBeGreaterThan(OLD.getTime());
+  });
+
+  it('on a joined server the spend and the stamp commit, and no principal is made for the existing account', async () => {
+    const user = await stamped('joined9595', 'joined9595@example.test');
+    authNeeds.provide('registryMode', 'fed', () => 'registry');
+    try {
+      const principals = await db.principal.count();
+      await provisionEmailUser(db, 'joined9595@example.test', { spend: spendWriting(user.id) });
+      expect(await marker(user.id)).toBe(`spent-${user.id}`);
+      expect((await stampOf(user.id))!.getTime()).toBeGreaterThan(OLD.getTime());
+      expect(await db.principal.count()).toBe(principals);
+      expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).principalId).toBeNull();
+    } finally {
+      authNeeds.provide('registryMode', 'fed', () => 'island');
+    }
   });
 });
