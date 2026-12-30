@@ -40,6 +40,9 @@ const matched=(requirements:any={})=>item({match:true,requirements});
  * A db whose every `$transaction` reports the backend it ran on (#9644). A createAgentTasks call opens more than one transaction
  * (the WRITES limiter's admission, #9605, then the write itself), and which pooled connection each one gets is not fixed. The
  * lock-wait probes therefore look for a waiter among ALL of the call's backends, never the first one it opened.
+ * Only the one call under test uses the returned db, so a pooled connection reused by an unrelated call cannot match; share it
+ * across calls and snapshot `pids` per probe. The extra `pg_backend_pid()` round trip inside each transaction shifts its timing
+ * slightly, which these lock-order probes tolerate.
  */
 function observeBackends(){
  const pids:number[]=[];
@@ -51,6 +54,8 @@ function observeBackends(){
  }});
  return {observed:observed as typeof db,pids};
 }
+/** A probe that times out must say why when the call under test already failed (a validation error opens no transaction). */
+const failedEarly=async(run:Promise<any>|undefined)=>{const settled=await Promise.race([run??Promise.resolve(undefined),Promise.resolve(undefined)]);if(settled?.error)throw settled.error;};
 const snapshot=async()=>({tasks:await db.agentTask.findMany({where:{appId:app.id},orderBy:{id:'asc'}}),events:await db.agentTeamEvent.findMany({where:{appId:app.id},orderBy:{id:'asc'}})});
 it('distinct option: two eligible workers get different seats, preserving their requirements',async()=>{
  const a=await worker('Alpha'), b=await worker('Beta');
@@ -158,6 +163,7 @@ it('automatic matcher holds graph shared before a distinct batch takes its pool 
      AND objid::bigint=(hashtextextended(${'task-blockers:'+app.id},0)&4294967295)) AS waiting`;
    if(lock.waiting){graphWait=true;break;}await new Promise(r=>setTimeout(r,10));
   }
+  if(!graphWait)await failedEarly(batchRun);
   expect(graphWait).toBe(true); // waits at graph, not on a worker held by the matcher
   release.resolve();
   expect((await automatic).map(r=>r.workerId)).toEqual([alpha.id]);
@@ -212,6 +218,7 @@ it('a matched distinct batch takes every pool worker lock before inserting any t
      AND objid::bigint=(hashtext(${beta.id})::bigint&4294967295)) AS waiting`;
    if(lock.waiting){waiting=true;break;}await new Promise(r=>setTimeout(r,10));
   }
+  if(!waiting)await failedEarly(operation);
   expect(waiting).toBe(true); // Beta is not selected: only the pool fence waits on it.
   expect(await db.agentTask.count({where:{appId:app.id}})).toBe(0);
   release();const result=await operation;expect(result.error).toBeUndefined();
