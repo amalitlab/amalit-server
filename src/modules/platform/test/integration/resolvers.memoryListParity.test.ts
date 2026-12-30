@@ -91,7 +91,7 @@ describe('#1626 record/list parity', () => {
     expect(result.memories.total).toBe(ids.length);
     expect(ids.includes(rows.team.id)).toBe(['contributor', 'appMember', 'admin', 'platformAdmin'].includes(name));
     expect(ids.includes(rows.standalone.id)).toBe(['contributor', 'appMember', 'admin', 'platformAdmin'].includes(name));
-    expect(ids.includes(rows.worker.id)).toBe(['holder', 'admin', 'platformAdmin'].includes(name));
+    expect(ids.includes(rows.worker.id)).toBe(['holder', 'platformAdmin'].includes(name));
     expect(ids).not.toContain(rows.session.id);
     for (const [index, list] of lists.entries()) {
       // The default top-level list remains a membership slice even for a

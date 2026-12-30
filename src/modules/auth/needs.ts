@@ -71,7 +71,7 @@
  * | `erasePersonOwnedData` | `platform` | Detaches other people's memories from the person's Apps, collects the file keys of the doomed memories, deletes the person's agent imports, runs, Apps, counters, worker castings and Agents, then their memories. Returns the purge of the file bytes. |
  * | `releasePersonHoldsAndSessions` | `platform` | Clears the worker names the person held and deletes the person's sessions. |
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
- * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups. |
+ * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups; other people's Channel member `added_by` and `removed_by` naming the person take the marker `erased` (hrn:node:hadronmemory.com:specs:cor:dmo:090:00). |
  * | `erasePersonChatbotValues` | `platform` | Deletes every chatbot value about the person, in every App, shared or not (amalit-server#6332; the slot ruling, issue comment 8195079814). Answers only how many rows went. |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |

@@ -5,7 +5,7 @@ import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js'
 import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { makeKeyVerifier } from '../../core/lib/memoryUnlock.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
@@ -15,7 +15,6 @@ import { describeLockHolders } from '../../../shared/test/lockWait.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
 
-vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 
 // #9356: the executor's NOWAIT table lock refuses when a writer holds a listed table. Since #9361 that refusal is the typed
 // SPLIT_TABLES_BUSY, which carries no detail on purpose, so a failure here would not say who held what. Every apply here reports

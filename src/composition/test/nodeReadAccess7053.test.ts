@@ -37,7 +37,7 @@ const IMPERSONATED = 'imp:padmin>o1-reader';
 beforeAll(async () => {
   await seedWorld();
   // The impersonated person also manages the other organization, which the impersonation must not reach.
-  await db.orgMember.create({ data: { organizationId: ids.o2!, userId: users['o1-reader']!, role: 'ADMIN' } });
+  await db.orgMember.create({ data: { organizationId: ids.o2!, userId: users['o1-reader']!, role: 'OWNER' } });
   // Its App's team space and a Worker's working memory: what that role opens through the App rules.
   for (const name of ['app:team:app2', 'app:worker:app2']) {
     const urn = `gp-o2:${name.replaceAll(':', '-')}`;

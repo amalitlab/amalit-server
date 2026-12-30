@@ -1,12 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { collectPersonMemoryAssetKeys, erasePersonMemories } from '../../core/controller/operations/erasePersonMemories.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
-
-vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 // #9372 (follow-ups to #9371 / #9350). Item 1: a node deleted or undeleted between the preview and the apply changes the
 // row set the proof hash covers, so the apply answers STALE_SPLIT_PROOF. Item 2: erasing a person reaches the memory the split
@@ -125,5 +123,82 @@ describe('#9372 item 2: erasing a person reaches the memory a split retired, and
     await db.$transaction((tx) => erasePersonMemories(tx, owner));
     expect(await db.memory.count({ where: { id: theirs } })).toBe(1);
     expect(await db.node.count({ where: { memoryId: theirs } })).toBe(1);
+  });
+});
+
+// #9419 (follow-ups to #9400). Items 2 and 3: the two clauses of `erasePersonMemories` and
+// `collectPersonMemoryAssetKeys` the cases above leave unpinned. Item 5: the runbook's remedy for
+// ASSET_REFERENCE_DISPOSITION_REQUIRED, followed step by step.
+describe('#9419 items 2 and 3: the erasure takes a memory the person owns as tenant and leaves another person\'s strict-owner memory', () => {
+  const user = async () => (await db.user.create({ data: { githubId: Math.floor(Math.random() * 1e8), githubUsername: generateId(), handle: `u-${generateId()}` } })).id;
+  const file = (memoryId: string, uploadedBy: string) => db.asset.create({ data: { memoryId, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy } });
+  const erase = async () => {
+    const keys = await db.$transaction((tx) => collectPersonMemoryAssetKeys(tx, owner));
+    await db.$transaction((tx) => erasePersonMemories(tx, owner));
+    return keys.keys;
+  };
+
+  it('item 3: a retired memory the person owns only as tenant (ownerUserId, no userId) is erased with its nodes, and its file key is collected', async () => {
+    const tenant = (await db.memory.create({ data: { name: 'tenant', urn: `t-${generateId()}:tenant`, class: 'knowledge', ownerUserId: owner, createdBy: owner, deletedAt: new Date() } })).id;
+    await db.node.create({ data: { memoryId: tenant, loc: 'n', name: 'n', content: 'x', createdBy: owner, deletedAt: new Date() } });
+    const asset = await file(tenant, owner);
+    // Premise: only the ownerUserId clause reaches it.
+    const row = await db.memory.findUniqueOrThrow({ where: { id: tenant } });
+    expect([row.userId, row.organizationId, row.appId, row.ownerUserId]).toEqual([null, null, null, owner]);
+
+    expect(await erase()).toContain(asset.storageKey);
+    expect(await db.memory.count({ where: { id: tenant } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: tenant } })).toBe(0);
+    expect(await db.asset.count({ where: { id: asset.id } })).toBe(0);
+  });
+
+  it('item 2: another person\'s personal memory that carries this person\'s ownerUserId stays, with its nodes and file, and its file key is not collected', async () => {
+    const other = await user();
+    const theirs = (await db.memory.create({ data: { name: 'theirs', urn: `t-${generateId()}:theirs`, class: 'personal', userId: other, ownerUserId: owner, createdBy: other, deletedAt: new Date() } })).id;
+    await db.node.create({ data: { memoryId: theirs, loc: 'n', name: 'n', content: 'x', createdBy: other } });
+    const asset = await file(theirs, other);
+    // Premise: the ownerUserId clause matches it, so only the foreignStrictOwner exclusion keeps it.
+    expect(await db.memory.count({ where: { id: theirs, ownerUserId: owner } })).toBe(1);
+
+    expect(await erase()).not.toContain(asset.storageKey);
+    expect(await db.memory.count({ where: { id: theirs } })).toBe(1);
+    expect(await db.node.count({ where: { memoryId: theirs } })).toBe(1);
+    expect(await db.asset.count({ where: { id: asset.id } })).toBe(1);
+  });
+});
+
+describe('#9419 item 5: the runbook\'s remedy for ASSET_REFERENCE_DISPOSITION_REQUIRED', () => {
+  let asset: { id: string };
+  const blockers = async () => (await preview()).manifest.blockers;
+
+  beforeEach(async () => {
+    asset = await db.asset.create({ data: { memoryId: source, filename: 'f.bin', mimeType: 'application/octet-stream', sizeBytes: 1, storageKey: `t/${generateId()}`, scanStatus: 'CLEAN', uploadedBy: owner } });
+    await db.node.update({ where: { id: delNote }, data: { data: { asset: { id: asset.id } } } });
+    expect(await blockers()).toEqual([{ code: 'ASSET_REFERENCE_DISPOSITION_REQUIRED', ids: [asset.id] }]);
+  });
+
+  it('restore the node, preview again: the block is gone, the proof changed, the old proof is refused and the new one applies', async () => {
+    const stale = await preview();
+    await db.node.update({ where: { id: delNote }, data: { deletedAt: null } });
+    const fresh = await preview();
+    expect(fresh.manifest.blockers).toEqual([]);
+    expect(fresh.manifest.proofHash).not.toBe(stale.manifest.proofHash);
+    await expect(apply(stale.manifest.proofHash)).rejects.toThrow('STALE_SPLIT_PROOF');
+    await expect(apply(fresh.manifest.proofHash)).resolves.toMatchObject({ proofHash: fresh.manifest.proofHash });
+  });
+
+  it('delete the file: it still blocks, also as DELETED_ASSET_DISPOSITION_REQUIRED, until the janitor purges its row, then a fresh preview applies', async () => {
+    // Deleting a file soft-deletes it (softDeleteAsset): the reference block stays, and the split also refuses a
+    // soft-deleted source file.
+    await db.asset.update({ where: { id: asset.id }, data: { deletedAt: new Date() } });
+    expect(await blockers()).toEqual([
+      { code: 'ASSET_REFERENCE_DISPOSITION_REQUIRED', ids: [asset.id] },
+      { code: 'DELETED_ASSET_DISPOSITION_REQUIRED', ids: [asset.id] },
+    ]);
+    // The asset janitor (runAssetJanitor) removes the row 24 hours later; the bytes are its business, not the split's.
+    await db.asset.delete({ where: { id: asset.id } });
+    const fresh = await preview();
+    expect(fresh.manifest.blockers).toEqual([]);
+    await expect(apply(fresh.manifest.proofHash)).resolves.toMatchObject({ proofHash: fresh.manifest.proofHash });
   });
 });
