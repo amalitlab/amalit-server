@@ -9,6 +9,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { signJwt, verifyAuthenticatedJwt } from '../auth/index.js';
 import { redeemLoginCode } from '../auth/authHandoff.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 
 export function mountSessionRoutes(app: Express): void {
@@ -41,6 +42,15 @@ export function mountSessionRoutes(app: Express): void {
     const user = await db.user.findUnique({ where: { id: redeemed.userId } });
     if (!user) {
       res.status(400).json({ error: 'Invalid or expired code' });
+      return;
+    }
+
+    // amalit-server#8929: the code is proven; the suspension may have arrived since it was issued. A suspended account may not start a sign-in on a server that blocks.
+    try {
+      await assertMayStartSignIn(db, user.id);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
       return;
     }
 

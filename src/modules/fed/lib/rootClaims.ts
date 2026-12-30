@@ -12,6 +12,7 @@ import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { authNeeds, type RootReservation } from '../../auth/needs.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { ReservationExpired } from '../../auth/lib/registry/reservationExpired.js';
+import { ensureFeedCursor } from './feedCursor.js';
 import { RegistryReceiptRefused, RenameClaimOpen, RenameNotOnHolder, type RootHolder } from '../../auth/lib/registry/renameRefusals.js';
 import { callRegistry } from './registryClient.js';
 import { deleteReceipt, readReceipt, storeReceipt } from './receiptStore.js';
@@ -49,6 +50,10 @@ async function assertRenameAllowed(principalId: string): Promise<void> {
 
 export async function reserveRoot(name: string, opts?: { renameOfPrincipalId?: string }): Promise<RootReservation> {
   if (opts?.renameOfPrincipalId) await assertRenameAllowed(opts.renameOfPrincipalId);
+  // amalit-server#8929: the cursor is set from the feed's `last` before this server's first claim (after the own-table rename check, which
+  // asks the registry nothing). Loaded here, not at the top: `fill.ts` runs before the database client is wanted (`composition/hooks.ts` is every script's first import).
+  const { db: stateDb } = await import('../../../shared/integrations/db/client.js');
+  await ensureFeedCursor(stateDb);
   try {
     const { reservation } = await callRegistry((c) => c.reserve(name));
     return { name, token: reservation };

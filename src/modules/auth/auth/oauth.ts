@@ -84,6 +84,7 @@ import {
 } from '../middleware/auth.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 
 /**
  * Validate a `BASE_URL` env-var value for OAuth-metadata use. Exported
@@ -1841,6 +1842,15 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
     const user = await reviewDemoUserFor(email, code);
     if (!user) {
       fail();
+      return;
+    }
+
+    // amalit-server#8929: the code is proven; a suspended account may not start a sign-in on a server that blocks.
+    try {
+      await assertMayStartSignIn(db, user.id);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
       return;
     }
 
