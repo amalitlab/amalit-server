@@ -29,14 +29,39 @@ beforeEach(async () => { await cleanDb(db); await joinRegistry(); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#9595 (1) the fresh read is bounded and fails closed', () => {
-  it('an unlinked account, asked on the only connection of a pool of one, answers false within the bound', async () => {
+  it('an unlinked account, asked on the only connection of a pool of one, answers false when the bound ends the wait', async () => {
     const a = await account('b9595-a', { identity: 1, holder: HERE });
+    // #9666: the signals, not a wall-clock window. The bound's own timer is marked when it fires, and the fresh read (on the same pool of
+    // one, so it waits for the connection the transaction holds) is marked when it settles: the answer must come with the first and before
+    // the second.
+    let boundFired = false;
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) =>
+      realSetTimeout((...args: unknown[]) => { if (ms === FRESH_READ_BOUND_MS) boundFired = true; fn(...args); }, ms, ...(rest as []))) as typeof setTimeout);
+    let freshSettled = false;
+    const fresh = new Proxy(small, {
+      get(target, key) {
+        if (key !== 'user') return Reflect.get(target, key);
+        return { findUnique: (args: never) => target.user.findUnique(args).finally(() => { freshSettled = true; }) };
+      },
+    });
     const started = Date.now();
-    const answer = await small.$transaction((tx) => registrySourceUnlinked(tx, a.id, a.identityId!, small), { timeout: 30_000 });
-    const elapsed = Date.now() - started;
+    let answer: boolean;
+    let settledAtAnswer: boolean;
+    try {
+      answer = await small.$transaction(async (tx) => {
+        const a1 = await registrySourceUnlinked(tx, a.id, a.identityId!, fresh);
+        settledAtAnswer = freshSettled;
+        return a1;
+      }, { timeout: 30_000 });
+    } finally {
+      spy.mockRestore();
+    }
     expect(answer).toBe(false);
-    expect(elapsed).toBeGreaterThanOrEqual(FRESH_READ_BOUND_MS - 100);
-    expect(elapsed).toBeLessThan(FRESH_READ_BOUND_MS + 3_000);
+    expect(boundFired).toBe(true);
+    expect(settledAtAnswer!).toBe(false);
+    // Only a ceiling, far from any load: the pool's own wait (20 s) did not decide it.
+    expect(Date.now() - started).toBeLessThan(POOL_TIMEOUT_SECONDS * 1000);
   }, 40_000);
 
   it('the same account on a pool with a spare connection answers true, so the bound is the only reason for the false above', async () => {
