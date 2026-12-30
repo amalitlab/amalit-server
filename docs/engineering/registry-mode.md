@@ -78,10 +78,40 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
   minutes without word from the registry each make the server pull the feed from the cursor and apply every change in order.
   The directory copy is refreshed at boot and every 4 minutes.
 - **What it stores.** One flag on the account (`users.registry_suspended_at`), a flag on a pending link of the same id,
-  and the cursor. Nothing is deleted and no session ends.
-- **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a flagged account cannot start a new sign-in; the person
-  sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's callback, a passkey), never when asking for a
-  link. A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
+  and the cursor. Nothing is deleted and no session ends (what the flag refuses while it is set is below).
+- **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a suspension stops everything the person does on this
+  server (amalit-server#9623, decided by Holger as QAQS, answer a, 2026-12-30):
+  - **A new sign-in** is refused. The person sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's
+    callback, a passkey), never when asking for a link.
+  - **Every credential that already exists** is refused from the next request on, with HTTP 403 and the code
+    `ACCOUNT_SUSPENDED`, on `/graphql` (a GraphQL error), `/mcp` and the HTTP routes. That covers an MCP connection that is
+    already open. The credentials are:
+    - the sign-in session: the bearer token, and the cookie of the server's own pages (the OAuth consent page);
+    - the person's API keys, including one a connected client got through OAuth;
+    - a worker session's credential, judged on its holder;
+    - the key of an App the person owns themselves.
+  - **An admin acting as someone else** is refused on the admin's own suspension.
+  - **Pending work gives nothing.** An OAuth code a client got before the suspension gives no key during it. A mailbox
+    connection started before it is refused at its callback (`not_authorized`).
+  - **What keeps working:** the keys of an organization's Apps, even one a suspended person made; everything other people
+    do; and an admin acting as a suspended person, so support can still help them.
+  - **Only a valid credential is told.** A wrong, ended or revoked credential gets the answer it gets today.
+  - **Nothing is ended, revoked or deleted.** The same session, key and connection work again on the request after the
+    lift arrives. A refused key is not stamped as used.
+  - **Signing out keeps working.** It is local to the client: the CLI's `amalit auth logout` deletes its stored key, and
+    the portal drops its token.
+  - **The lift always arrives.** The push and the pull present no person's credential, so they are never refused.
+  - **Cost:** each check reads the flag on the user row its credential's check already reads, so a sign-in session, an API
+    key, a worker credential, an impersonation and an organization App's key cost no extra query. The key of a
+    person-owned App costs one query, its owner's row, and only on a registry server set to `block`.
+
+  A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
+  **Not stopped yet:** scheduled runs and webhooks of an App a suspended person owns keep running until Holger answers
+  QAQU. A suspended person cannot delete their own account (every credential is refused); support does it on request.
+- **When the server's only admin is suspended.** Every credential of theirs is refused, so no admin can act until the lift.
+  To recover, set `REGISTRY_SUSPENSION_POLICY=ignore` and restart the server. The suspension then blocks nothing here, and
+  the admin can work. Nothing was deleted, so nothing has to be restored. Set it back to `block` (or unset it) and restart
+  once the matter is settled. While it is `ignore`, a merge of a suspended account is not refused (below).
   **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
   lost with that account, so it stays missing even if the server later switches to `block`.
 - **No registry call at sign-in.** A sign-in reads the local flag only. With the registry down it is accepted unless the

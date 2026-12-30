@@ -171,8 +171,11 @@ const initialize = () => ({ jsonrpc: '2.0', id: rpc++, method: 'initialize', par
 const toolsList = () => ({ jsonrpc: '2.0', id: rpc++, method: 'tools/list', params: {} });
 /** A new MCP connection. */
 const mcpOpen = async (bearer: string) => answer(await mcpRaw(bearer, initialize()));
-/** A sessionless MCP request (no `mcp-session-id`). */
-const mcpSessionless = async (bearer: string) => answer(await mcpRaw(bearer, toolsList()));
+/** A request on the sessionless serving path (MCP_SERVING_MODE=sessionless, read per request; the memory-only server's too). */
+async function mcpSessionless(bearer: string): Promise<Answer> {
+  vi.stubEnv('MCP_SERVING_MODE', 'sessionless');
+  try { return await answer(await mcpRaw(bearer, toolsList())); } finally { vi.stubEnv('MCP_SERVING_MODE', ''); }
+}
 
 /** What `authenticationStatus` answered, or the error code when the request was refused before it ran. */
 const status = (a: Answer): string | undefined => {
@@ -215,6 +218,7 @@ describe('#9623: each credential of a suspended person is refused on /graphql, /
     expect(status(await gql(cred()))).toBe(AUTHENTICATED);
     expect((await http(cred())).status).toBe(200);
     expect((await mcpOpen(cred())).status).toBe(mcpBefore.status);
+    expect((await mcpSessionless(cred())).status).toBe(mcpBefore.status);
   });
 
   it('the refusal tells the person why, never answers as signed out', async () => {
@@ -366,7 +370,7 @@ describe('#9623: the routes that read the sign-in cookie or token themselves', (
     await lift(SUE);
     const ok = await token();
     expect(ok.status).toBe(200);
-    expect((await ok.json()).access_token).toMatch(/^hdr_user_/);
+    expect(((await ok.json()) as { access_token: string }).access_token).toMatch(/^hdr_user_/);
   });
 
   it('POST /auth/<mailbox>/start: 403 ACCOUNT_SUSPENDED for a suspended person', async () => {

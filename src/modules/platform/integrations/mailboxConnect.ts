@@ -26,7 +26,8 @@ import {
   type ExchangeStartOrigin,
 } from '../../auth/auth/authHandoff.js';
 import { verifyAuthenticatedJwt } from '../../auth/auth/index.js';
-import { getCurrentUserRoles } from '../../auth/middleware/auth.js';
+import { getCurrentPrincipal } from '../../auth/middleware/auth.js';
+import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere } from '../../auth/lib/registry/credentialSuspension.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -432,9 +433,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     // by the shared check `resolveJwt` and the MCP boundary use. A soft-deleted user (null) and an unknown subject get the bad-token
     // answer; a live user's roles are read from the row, never from the token's claim, so a demotion cuts off at once. A failed read
     // is NOT that answer (the account's state is unknown): it is a 500 that mints nothing.
-    let current: Role[] | null;
+    let current: Awaited<ReturnType<typeof getCurrentPrincipal>>;
     try {
-      current = await getCurrentUserRoles(db, { workerCredential: null, userId });
+      current = await getCurrentPrincipal(db, { workerCredential: null, userId });
     } catch {
       console.error('mailbox_connect.liveness_read_failed');
       res.status(500).json({ error: 'Could not verify the account' });
@@ -444,7 +445,12 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
-    roles = current;
+    // amalit-server#9623: a person the registry suspended starts no connection (the same row, so no query is added).
+    if (isSuspendedHere(current)) {
+      res.status(403).json(ACCOUNT_SUSPENDED_BODY);
+      return;
+    }
+    roles = current.roles;
 
     if (!cfg.isConfigured()) {
       res.status(503).json({ error: `${cfg.routeName} connections are not configured on this server` });
@@ -720,8 +726,12 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // persisted (the FIT's binding guidance). The membership arm of
       // requireOrgRole is not the liveness check: a deleted initiator may
       // still hold a live membership row.
-      const roles = await getCurrentUserRoles(db, { workerCredential: null, userId: pending.userId });
-      if (roles === null) throw authorizationDenied();
+      const principal = await getCurrentPrincipal(db, { workerCredential: null, userId: pending.userId });
+      if (principal === null) throw authorizationDenied();
+      // amalit-server#9623: a flow its person started before a suspension completes nothing during it. The browser redirect
+      // has no status to carry ACCOUNT_SUSPENDED, so it is the refusal this callback already has (not_authorized).
+      if (isSuspendedHere(principal)) throw authorizationDenied();
+      const { roles } = principal;
       await requireOrgRole(
         {
           workerCredential: null,
@@ -796,8 +806,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           { kind: 'user', id: pending.userId },
           ...(existing ? [{ kind: 'connection' as const, id: existing.id }] : []),
         ], 'shared');
-        const freshRoles = await getCurrentUserRoles(tx, { workerCredential: null, userId: pending.userId });
-        if (freshRoles === null) throw authorizationDenied();
+        const fresh = await getCurrentPrincipal(tx, { workerCredential: null, userId: pending.userId });
+        if (fresh === null || isSuspendedHere(fresh)) throw authorizationDenied(); // #9623: as the re-check above
+        const freshRoles = fresh.roles;
         await requireOrgRole(
           { workerCredential: null, db: tx, userId: pending.userId, roles: freshRoles },
           pending.orgId,

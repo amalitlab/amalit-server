@@ -160,7 +160,14 @@ export type WorkerSessionCredentialNotLiveReason =
 
 /** What the module above answers about a presented worker session credential. `reason` never reaches the caller. */
 export type WorkerSessionCredentialAnswer =
-  | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string } }
+  | {
+    live: true;
+    credential: {
+      id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string;
+      /** amalit-server#9623: the holder's `users.registry_suspended_at`, as the liveness check read it; the token step judges it. */
+      holderRegistrySuspendedAt: Date | null;
+    };
+  }
   | { live: false; reason: WorkerSessionCredentialNotLiveReason };
 
 /** A name reserved at the registry, as `reserveRoot` answered it. The token is a bearer secret: it is never logged. */

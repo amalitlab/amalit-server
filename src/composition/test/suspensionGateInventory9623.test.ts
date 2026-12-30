@@ -21,7 +21,7 @@ const GATED: Record<string, number> = {
   'src/modules/auth/middleware/auth.ts': 5,
   'src/modules/auth/api/sessionRoutes.ts': 1, // GET /auth/me
   'src/modules/auth/auth/oauth.ts': 2, // the consent page's cookie (GET and POST), the code redemption at POST /oauth/token
-  'src/modules/platform/integrations/mailboxConnect.ts': 2, // the start (bearer JWT) and the callback that completes it
+  'src/modules/platform/integrations/mailboxConnect.ts': 3, // the start (bearer JWT), and the callback that completes it (before the exchange and in its transaction)
 };
 
 /** Files that match a pattern and let nobody in on their own, with the reason. */
