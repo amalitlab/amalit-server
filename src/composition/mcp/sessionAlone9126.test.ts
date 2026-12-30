@@ -5,6 +5,7 @@
  * Items follow the issue: 1 the batch read in a session of another App; 2 the dispatch-boundary attach; 3 the read wrapper's attach;
  * 4 the run guard.
  */
+import { CLASS_TABLE, type ClassRow } from '../../modules/auth/lib/rateLimit/classTable.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -96,6 +97,8 @@ describe('#9126 item 2: the default attach at the dispatch boundary binds the re
     const a = await ownMemory(appA, 'personal');
     const probe = async (opts: { sessionId?: string }) => {
       const auth = user(opts.sessionId ? { sessionId: opts.sessionId } : {});
+      // #9611: the rate class table is closed, so the probe's name needs a row before the server will register it.
+      (CLASS_TABLE as Map<string, ClassRow>).set('Tool.amalit_channel_post', { cls: 'OTHER_READS', state: 'not-charged-yet' });
       const server = createMcpServerInstance(auth, () => undefined, null);
       let admitted: boolean | undefined;
       (server as unknown as { tool: (...x: unknown[]) => void }).tool('amalit_channel_post', 'probe (#9126)',

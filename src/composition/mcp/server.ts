@@ -59,6 +59,7 @@ import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
 // @modelcontextprotocol/node is pinned at 2.1.2 beside client and server at 2.4.0 on purpose: it is released on its own
 // version line, 2.1.2 is its newest release (#5474), and its peer range (@modelcontextprotocol/server ^2.4.0) accepts 2.4.0.
 import { db } from '../../shared/integrations/db/client.js';
+import { chargeToolCall, toolChargeClass } from '../../modules/auth/lib/rateLimit/classCharge.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
@@ -573,6 +574,9 @@ export function createMcpServerInstance(
       const cbIndex = args.length - 1;
       const toolName = args[0] as string;
       const handler = args[cbIndex] as ToolCallback;
+      // #9611: the closed rate-class table (`classTable.ts`). A tool it does not list refuses registration; a tool whose row is
+      // `charged-here` is charged below, before its handler. A tool that calls a charged field is charged by the field, once.
+      const chargeClass = toolChargeClass(toolName);
       // #1880 (S3): a worker session's credential calls the tools of one closed table and names no other session. Here,
       // before the actor is settled, so a refused call writes nothing (it reads only the session a named handle resolves to, #8094) and no tool can be registered around it.
       // #8094 (item 9 of #7702): a session named by its handle is judged by the id it resolves to, so the credential's own
@@ -581,6 +585,7 @@ export function createMcpServerInstance(
       const guarded = withToolErrorBoundary(toolName, async (input, extra) => {
         // #9074: inside the error boundary, so a fault reading the session answers the generic internal error, never its raw text.
         await attachCallSessionApp();
+        if (chargeClass) await chargeToolCall(chargeClass, auth, db, auth); // queued per request (`auth`), as a GraphQL operation's fields are
         let judged = input;
         if (auth.workerCredential) {
           judged = await canonicalSessionArgument(judged, 'session');

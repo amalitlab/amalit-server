@@ -47,6 +47,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { MCP_SURFACE_PRINCIPALS } from '../../../shared/test/mcpSurfacePrincipals.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { CLASS_TABLE, type ClassRow } from '../../auth/lib/rateLimit/classTable.js';
 
 const GOLDEN = new URL('../../../composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 
@@ -163,6 +164,8 @@ describe('#5474: an argument a tool does not declare never reaches its handler',
     // createMcpServerInstance is typed as the SDK server; the gate installs `tool` on it (see src/shared/mcp/amalitMcpServer.ts).
     const server = build(VARIANTS.user.auth) as AmalitMcpServer;
     const seen: unknown[] = [];
+    // #9611: the rate class table is closed, so this test's own tool needs a row before the server will register it.
+    (CLASS_TABLE as Map<string, ClassRow>).set('Tool.qa_record_input_5474', { cls: 'OTHER_READS', state: 'not-charged-yet' });
     server.tool('qa_record_input_5474', 'Records its input (test only).', { a: z.string() }, async (args) => {
       seen.push(args);
       return { content: [{ type: 'text', text: 'ok' }] };

@@ -1,5 +1,6 @@
 import { CHAT_LIMIT_MAXIMUMS } from '../../../../modules/platform/lib/chatTurnLimits.js';
 // The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
+import { chargeRootResolvers } from '../../../../modules/auth/lib/rateLimit/classCharge.js';
 import { guardMetadataOnlyFields } from '../../../../modules/core/lib/auth/metadataOnlyRecord.js';
 import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
@@ -355,7 +356,9 @@ const ownResolvers = {
 // #7519: the modules' `composedResolvers` join by type name (specs today, #6896: it has no endpoint of its own). `Node` is
 // skipped: typeResolvers.Node has already merged the modules' fields, behind the Node guards.
 // #8700: every field of Memory and App outside a metadata record's list answers nothing on one (metadataOnlyRecord.ts).
-export const resolvers = guardMetadataOnlyFields(
+// #9611: the outermost wrap, so GraphQL and every MCP tool that calls a field through this map are charged by the same one
+// (`classTable.ts`: a field the table does not list refuses boot; a row that is not `charged-here` is returned unwrapped).
+export const resolvers = chargeRootResolvers(guardMetadataOnlyFields(
   withComposedResolvers(ownResolvers, Object.values(moduleManifests), objectTypeNames(typeDefs), ['Node']),
   typeDefs,
-);
+));

@@ -10,7 +10,12 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 // A plain Error is masked as INTERNAL_SERVER_ERROR (cor:api:260:01), which the
 // CLI shows as exit 1 instead of the not-found exit 4.
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+// #9611: acceptInvitation is charged to CREDENTIALS before it answers, counted by person and address; a request always carries an
+// address (the auth middleware sets `limiterIdentity`), so this context does too, signed out or not.
+const ctx = (userId?: string): Context => ({
+  db, userId, roles: ['READER'],
+  limiterIdentity: { principal: userId ? `USER:${userId}` : undefined, ip: '203.0.113.20', internal: false },
+}) as Context;
 
 let senderId: string;
 let inviteeId: string;

@@ -138,6 +138,16 @@ describe('#3998 issueSecretReadClient', () => {
     expect(await db.secretReadClient.count()).toBe(0);
   });
 
+  it('#9611: it is charged to CREDENTIALS (it hands out a credential), not to WRITES', async () => {
+    const principalUsed = async (fieldClass: string) => (await db.rateLimitBucket.findMany({ where: { fieldClass, dimension: 'principal' } }))
+      .reduce((m, r) => Math.max(m, Number(r.used)), 0);
+    const writesBefore = await principalUsed('WRITES');
+    expect(await principalUsed('CREDENTIALS')).toBe(0);
+    await issue(ownerId);
+    expect(await principalUsed('CREDENTIALS')).toBe(1);
+    expect(await principalUsed('WRITES')).toBe(writesBefore);
+  });
+
   it('refuses a missing secret exactly as it refuses someone who may not issue', async () => {
     const missing = await code(resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: generateId(), holderKind: 'USER', autoDelete: false, reason: 'r' } }, ctxOf(ownerId)));
     expect(missing).toBe(await code(issue(outsiderId)));
