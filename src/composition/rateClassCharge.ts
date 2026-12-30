@@ -29,7 +29,7 @@ interface ChargeContext { db: PrismaClient; limiterIdentity?: Readonly<RateIdent
 export async function chargeClass(operation: object, ctx: ChargeContext, where: RateWhere, name: string, table: RateTable = RATE_CLASS_TABLE): Promise<void> {
   const row = table.get(rateKey(where, name));
   if (row?.status !== 'charged' || row.fieldClass === null) return;
-  await admitOperationRate(operation, ctx.db, row.fieldClass, ctx.limiterIdentity ?? transportRateIdentity(ctx as never));
+  await admitOperationRate(operation, ctx.db, row.fieldClass, ctx.limiterIdentity ?? transportRateIdentity(ctx as never), 1, row.countOnly === true);
 }
 
 /**

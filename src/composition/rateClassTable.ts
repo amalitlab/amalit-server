@@ -19,7 +19,8 @@ import type { FieldClass } from '../modules/auth/lib/rateLimit/config.js';
 
 export type RateStatus = 'charged' | 'own-check' | 'elsewhere' | 'not-charged-yet';
 export type RateWhere = 'Query' | 'Mutation' | 'MCP';
-export interface RateRow { readonly status: RateStatus; readonly fieldClass: FieldClass | null }
+/** `countOnly`: the row is counted as in LOG_ONLY and never refuses over a limit, whatever its class's mode on a server (#9611). */
+export interface RateRow { readonly status: RateStatus; readonly fieldClass: FieldClass | null; readonly countOnly?: boolean }
 
 type Block = readonly [RateStatus, FieldClass | null, RateWhere, readonly string[]];
 
@@ -239,7 +240,7 @@ function build(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
     for (const name of names) {
       const key = rateKey(where, where === 'MCP' ? `amalit_${name}` : name);
       if (table.has(key)) throw new Error(`rate class table: ${key} is named twice`);
-      table.set(key, Object.freeze({ status, fieldClass }));
+      table.set(key, Object.freeze(status === 'charged' ? { status, fieldClass, countOnly: true } : { status, fieldClass }));
     }
   }
   return table;

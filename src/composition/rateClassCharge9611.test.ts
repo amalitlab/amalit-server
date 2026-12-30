@@ -265,3 +265,46 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
+
+describe('#9611 count only (the amendment): a new row never refuses over a limit, whatever the class mode', () => {
+  const countOnlyRow: RateRow = { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true };
+  const plainRow: RateRow = { status: 'charged', fieldClass: 'CREDENTIALS' };
+  const call = (row: RateRow) => withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, new Map([['Query.probe', row]])).Query.probe as (...a: unknown[]) => Promise<string>;
+  beforeEach(async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
+  });
+  const ctx = () => ({ db, userId, roles: ['ADMIN'] });
+
+  it('every charged row of the real table is count-only', () => {
+    for (const [k, r] of RATE_CLASS_TABLE) if (r.status === 'charged') expect(r.countOnly, k).toBe(true);
+  });
+  it('ENFORCING, over the limit: a count-only row is served and counted', async () => {
+    expect(await call(countOnlyRow)({}, {}, ctx(), {})).toBe('ok');
+    expect(await call(countOnlyRow)({}, {}, ctx(), {})).toBe('ok');
+    expect(await used('principal')).toBe(2);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it('ENFORCING, over the limit: the same call to a row without the flag refuses', async () => {
+    // With no address a closed class refuses under ENFORCING at once (the count-only row above is served without one); give it one.
+    const withAddress = { ...ctx(), limiterIdentity: { principal: `USER:${userId}`, ip: '203.0.113.5', internal: false } };
+    await call(plainRow)({}, {}, withAddress, {});
+    await expect(call(plainRow)({}, {}, withAddress, {})).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it('ENFORCING over HTTP: a real charged field over the limit gets the answer it had, not RATE_LIMITED', async () => {
+    const first = await post(CHARGED_CALLS.createAppKey!);
+    const second = await post(CHARGED_CALLS.createAppKey!);
+    expect(second.errors?.[0]?.extensions?.code).toBe(first.errors?.[0]?.extensions?.code);
+    expect(second.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    expect(await used('principal')).toBe(2);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it('an unreadable store still refuses a count-only row', async () => {
+    policyStoreDown();
+    await expect(call(countOnlyRow)({}, {}, ctx(), {})).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'CREDENTIALS' } });
+  });
+  it('issueSecretReadClient, newly CREDENTIALS, is counted and not refused over the limit under ENFORCING', async () => {
+    const run = () => M.issueSecretReadClient({}, { input: { secretRef: 'x', holderKind: 'USER', autoDelete: false, reason: 'r' } }, { db, userId, roles: ['ADMIN'], workerCredential: null }).catch((e: { extensions?: { code?: string } }) => e);
+    await run();
+    const second = (await run()) as { extensions?: { code?: string } };
+    expect(second?.extensions?.code).not.toBe('RATE_LIMITED');
+    expect(await used('principal')).toBe(2);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
