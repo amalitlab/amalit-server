@@ -3,6 +3,9 @@ import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { GraphQLError } from 'graphql';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
+import { deleteUserAccount } from '../../modules/auth/controller/operations/deleteUser.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { ADD_LOCK_TIMEOUT_MS, ADD_TX_MAX_WAIT_MS, ADD_TX_TIMEOUT_MS } from '../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
 
@@ -95,7 +98,9 @@ describe('#9487 item 1: a long lock wait is a typed, retryable refusal', () => {
     const started = Date.now();
     const add = failureOf(M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, asUser(admin.id)));
     expect(await add).toEqual({ code: 'CHANNEL_MEMBER_BUSY', retryable: true });
-    expect(Date.now() - started, 'refused after about the lock timeout, not the transaction bound').toBeLessThan(ADD_LOCK_TIMEOUT_MS + 8_000);
+    const waited = Date.now() - started;
+    expect(waited, 'refused after about the lock timeout, not before it').toBeGreaterThanOrEqual(ADD_LOCK_TIMEOUT_MS - 500);
+    expect(waited, 'and not after the transaction bound').toBeLessThan(ADD_LOCK_TIMEOUT_MS + 8_000);
     expect(await db.channelMember.count({ where: { channelId: ch.id, userId: other.id } })).toBe(0);
     g.open();
     await holder;
@@ -115,12 +120,57 @@ describe('#9487 item 1: a long lock wait is a typed, retryable refusal', () => {
     }, { timeout: 60_000 });
     await g.reached;
     expect(await failureOf(M.joinChannel({}, { channelRef: ch.id }, asUser(writer.id)))).toEqual({ code: 'CHANNEL_MEMBER_BUSY', retryable: true });
+    expect(await db.channelMember.count({ where: { channelId: ch.id, userId: writer.id } }), 'nothing was written').toBe(0);
+    g.open();
+    await holder;
+  }, 30_000);
+
+  it('the lock timeout is local to the add\'s transaction: a pooled connection used after it has the server default', async () => {
+    const ch = await channel();
+    await M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, asUser(admin.id));
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) seen.add((await db.$queryRaw<{ lock_timeout: string }[]>`SHOW lock_timeout`)[0]!.lock_timeout);
+    expect([...seen], 'no connection keeps the add\'s 5 s').toEqual(['0']);
+  });
+
+  it('the code reaches the caller through the error formatter with retryable true (the CHAT_TURN_BUSY precedent)', async () => {
+    const ch = await channel();
+    const g = gate();
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mem.id} FOR UPDATE`;
+      g.reach();
+      await g.opened;
+    }, { timeout: 60_000 });
+    await g.reached;
+    const error = await M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, asUser(admin.id)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GraphQLError);
+    const out = formatGraphQLError({ message: (error as Error).message, extensions: (error as GraphQLError).extensions }, error);
+    expect(out.extensions).toMatchObject({ code: 'CHANNEL_MEMBER_BUSY', retryable: true });
     g.open();
     await holder;
   }, 30_000);
 });
 
 describe('#9487 items 2 and 3: an add that waited on an erasure writes no member row', () => {
+  it('the REAL erasure takes a lock that conflicts with the add\'s FOR KEY SHARE (a plain soft delete would not), so an add in flight is never passed by it', async () => {
+    const g = gate();
+    const addLike = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${other.id} AND deleted_at IS NULL FOR KEY SHARE`;
+      g.reach();
+      await g.opened;
+    }, { timeout: 30_000 });
+    await g.reached;
+    let erased = false;
+    const erasure = deleteUserAccount(db, { targetUserId: other.id, actorUserId: other.id }).then(() => { erased = true; });
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(erased, 'the erasure waits for the share').toBe(false);
+    expect((await db.user.findUniqueOrThrow({ where: { id: other.id } })).deletedAt).toBeNull();
+    g.open();
+    await addLike;
+    await erasure;
+    expect((await db.user.findUniqueOrThrow({ where: { id: other.id } })).deletedAt).not.toBeNull();
+  }, 30_000);
+
   it('the person is erased (their users row soft-deleted) while the add waits for it: USER_NOT_FOUND, no member row', async () => {
     const ch = await channel();
     const g = gate();
