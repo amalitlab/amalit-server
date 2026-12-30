@@ -30,6 +30,8 @@ function entries(text, label) {
   }
   const byName = new Map();
   for (const e of parsed) {
+    // A duplicate already in the BASE record makes this throw while the base is parsed, for every later PR, until a change on main removes it:
+    // the check does not pass over a base it cannot read as one entry per name.
     // amalit-server#9392: `new Map(...)` would collapse two entries of one name into the last, hiding the first from the comparison.
     if (byName.has(e.name)) throw new Error(`the ${label} record names ${e.name} twice`);
     byName.set(e.name, e);
