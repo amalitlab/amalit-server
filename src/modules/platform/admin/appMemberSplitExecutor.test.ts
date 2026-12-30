@@ -15,7 +15,6 @@ import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
 
-
 // #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
 const applyMemberSplitGroup=withSplitRefusalReport(applySplitRaw,SPLIT_LOCKED_TABLES);
 let owner: string, source: string, a: string, b: string, root: string, child: string;
@@ -397,7 +396,6 @@ it('blocks snapshots captured outside the owning-user inventory',async()=>{
  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
  expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(source);
 });
-
 
 it('lists and resolves the Agent of a migrated legacy chat',async()=>{
  const sourceRow=await db.memory.findUniqueOrThrow({where:{id:source}});

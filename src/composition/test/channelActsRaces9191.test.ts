@@ -7,6 +7,10 @@
  *    written after the tombstone). Neither deadlocks. Both holds are proven by pid (`waitForLockWaitersBlockedBy`), never a sleep.
  * 4. A second Channel created in the target, at a source row's address, between the merge's preflight and a page is refused by that
  *    page's `assertBatchMutable(..., { protectedReach: 'rows' })`, and the row does not move.
+ * 4b. (#9432) The second relocate gate (`relocateInTx`, after the address and row locks) and the fold gate. A Channel that appears in the
+ *    SOURCE at a moving row's address after the page's first gate is refused by the second gate; a Channel that appears at a folding row's
+ *    address is refused by the fold gate; a Channel BELOW a folding row is not (reach `rows`, never an ancestor). The window is opened from test
+ *    code only: a `$transaction` spy (before the fold's transaction) and a wrapper on the page's transaction (before its node row locks).
  * 8. A merge never rehomes an App's default Channel: an app-class memory is refused as source and as target (UNSUPPORTED_MEMORY_CLASS),
  *    and `App.defaultChannelId` and the Channel's memory are unchanged.
  * 9. After `cloneMemory`, the next post into the copied Channel gets `lastSeq + 1`.
@@ -210,4 +214,75 @@ describe('#9191 item 9: a clone keeps the sequence going', () => {
     // The source keeps its own sequence.
     expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).lastSeq).toBe(3);
   });
+});
+
+describe('#9432 the second relocate gate and the fold gate of a merge page', () => {
+  type Hook = (tx: Tx) => Promise<void>;
+  /**
+   * Runs the merge with `before` run once: with `at: 'transaction'` just before the first page opens its transaction; with
+   * `at: 'rowLocks'` inside the first page's transaction, after its first gate and address locks and before its node row locks
+   * (`SELECT id FROM nodes WHERE id = ... FOR UPDATE`), through a wrapper on the transaction client. `before` runs on its own connection.
+   */
+  async function mergeWith(at: 'transaction' | 'rowLocks', before: () => Promise<void>) {
+    const transaction = db.$transaction.bind(db) as (...x: unknown[]) => Promise<unknown>;
+    let fired = false;
+    const fire = async () => { if (!fired) { fired = true; await before(); } };
+    const wrap = (tx: Tx): Tx => new Proxy(tx as object, {
+      get(target, prop) {
+        if (prop === '$queryRaw') {
+          return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            if (!fired && Array.isArray(strings) && strings.join('?').includes('FROM nodes WHERE id') && strings.join('?').includes('FOR UPDATE')) await fire();
+            return (target as Tx).$queryRaw(strings, ...values);
+          };
+        }
+        const v = (target as Record<string | symbol, unknown>)[prop];
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    }) as Tx;
+    const spy = vi.spyOn(db, '$transaction').mockImplementation((async (fn: unknown, ...rest: unknown[]) => {
+      if (at === 'transaction') await fire();
+      return transaction(typeof fn === 'function' && at === 'rowLocks' ? (tx: Tx) => (fn as (t: Tx) => unknown)(wrap(tx)) : fn, ...rest);
+    }) as never);
+    try {
+      const code = await codeOf(M.mergeMemories({}, { input: { source: src.id, target: tgt.id, deleteSourceMem: true } }, as(admin.id)));
+      return { code, fired };
+    } finally { spy.mockRestore(); }
+  }
+  /** A Channel row over an existing node: what a Channel created at that address would be, written without the address locks the page holds. */
+  const channelOver = (memoryId: string, rootId: string, loc: string) =>
+    db.channel.create({ data: { memoryId, loc, name: loc, chatRootNodeId: rootId, createdBy: admin.id } });
+
+  it('a Channel that appears in the source at a moving row\'s address after the first gate is refused by the second gate, and the row stays', async () => {
+    const zone = await mkNode(src.id, 'zone');
+    await mkNode(src.id, 'plain');
+    const { code, fired } = await mergeWith('rowLocks', async () => { await channelOver(src.id, zone.id, 'zone'); });
+    expect(fired).toBe(true);
+    expect(await db.channel.count({ where: { memoryId: src.id, loc: 'zone', deletedAt: null } })).toBe(1);
+    expect(code).toBe('LOC_PROTECTED');
+    expect(await db.node.count({ where: { memoryId: src.id, loc: 'zone', deletedAt: null } })).toBe(1);
+    expect(await db.node.count({ where: { memoryId: tgt.id, loc: 'zone' } })).toBe(0);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: src.id } })).deletedAt).toBeNull();
+  }, 30_000);
+
+  it('a Channel that appears in the target at a folding row\'s address is refused by the fold gate, and nothing folds', async () => {
+    await mkNode(src.id, 'both', { content: 'from the source' });
+    const at = await mkNode(tgt.id, 'both', { content: 'in the target' });
+    const { code, fired } = await mergeWith('transaction', async () => { await channelOver(tgt.id, at.id, 'both'); });
+    expect(fired).toBe(true);
+    expect(await db.channel.count({ where: { memoryId: tgt.id, loc: 'both', deletedAt: null } })).toBe(1);
+    expect(code).toBe('LOC_PROTECTED');
+    expect(await db.node.count({ where: { memoryId: src.id, loc: 'both', deletedAt: null } })).toBe(1);
+    expect((await db.node.findUniqueOrThrow({ where: { id: at.id } })).content).toBe('in the target');
+    expect((await db.memory.findUniqueOrThrow({ where: { id: src.id } })).deletedAt).toBeNull();
+  }, 30_000);
+
+  it('a Channel BELOW a folding row does not refuse the fold (reach rows, never an ancestor)', async () => {
+    await mkNode(src.id, 'both', { content: 'from the source' });
+    await mkNode(tgt.id, 'both', { content: 'in the target' });
+    await channelIn(tgt.id, 'both:chat');
+    const code = await codeOf(M.mergeMemories({}, { input: { source: src.id, target: tgt.id, deleteSourceMem: true } }, as(admin.id)));
+    expect(code).toBe('OK');
+    expect(await db.node.count({ where: { memoryId: src.id, loc: 'both', deletedAt: null } })).toBe(0);
+    expect(await db.channel.count({ where: { memoryId: tgt.id, loc: 'both:chat', deletedAt: null } })).toBe(1);
+  }, 30_000);
 });

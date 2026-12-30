@@ -100,6 +100,9 @@ describe('#9473 a membership write stamps no id that an erasure in flight has sw
   it('addChannelMember: the adder is erased first, no added_by keeps their id', () =>
     racing(() => M.addChannelMember({}, { channelRef: pc.id, userRef: other.id }, ctx(target.id))));
 
+  it('addChannelMember: the added person is erased first, USER_NOT_FOUND', () =>
+    racing(() => M.addChannelMember({}, { channelRef: pc.id, userRef: target.id }, ctx(owner.id))));
+
   it('updateChannelMember (pause): the pauser is erased first, no paused_by keeps their id', async () => {
     const m = await M.addChannelMember({}, { channelRef: pc.id, userRef: other.id }, ctx(owner.id));
     await racing(() => M.updateChannelMember({}, { memberId: m.id, active: false }, ctx(target.id)));

@@ -46,7 +46,9 @@ describe('#8924 production boot with no registry settings', () => {
   }, 100_000);
 
   it('does not refuse for the registry when the database holds no receipt and no claim', async () => {
-    const { out } = await boot();
+    const { code, out } = await boot();
     expect(out).not.toContain('joined the registry');
+    expect(code).toBe(0);
+    expect(out).toContain('BOOTED');
   }, 100_000);
 });

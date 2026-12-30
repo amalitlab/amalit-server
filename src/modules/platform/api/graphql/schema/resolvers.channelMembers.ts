@@ -213,6 +213,29 @@ class HostMoved extends Error {
  */
 const MAX_HOST_ATTEMPTS = 3;
 
+/**
+ * The add's transaction bounds (#9487). `ADD_TX_TIMEOUT_MS` equals the merge's per-Channel transaction bound (`BATCH_TX_OPTS`), so
+ * the add never outlives the act it waits for; `ADD_TX_MAX_WAIT_MS` bounds the wait for a pooled connection. `ADD_LOCK_TIMEOUT_MS`
+ * bounds EACH lock wait inside the transaction (the structure key, the person's row, the memory row): an add that waits longer
+ * than this answers the retryable `CHANNEL_MEMBER_BUSY` and gives its connection back, instead of holding it for the whole
+ * transaction bound and then surfacing as an internal error (P2028).
+ *
+ * Isolation assumption: the transaction runs at the database default, READ COMMITTED. There a serialization failure (P2034) cannot
+ * happen, and a deadlock (40P01) is ruled out by the lock order above (structure key, the person's row, the memory row), which
+ * every act that takes two of them takes in the same order; neither is retried here. Only a lock timeout (55P03) is.
+ */
+export const ADD_TX_TIMEOUT_MS = 60_000;
+export const ADD_TX_MAX_WAIT_MS = 15_000;
+export const ADD_LOCK_TIMEOUT_MS = 5_000;
+
+/** A lock wait that ran past `lock_timeout` (SQLSTATE 55P03), however the driver wraps it. */
+function isLockTimeout(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown; meta?: { code?: unknown; message?: unknown; driverAdapterError?: unknown } } | null;
+  if (!err) return false;
+  return [err.code, err.meta?.code].some((c) => c === '55P03')
+    || /\b55P03\b|lock timeout|could not obtain lock/i.test(`${String(err.message)} ${String(err.meta?.message ?? '')} ${JSON.stringify(err.meta?.driverAdapterError ?? '')}`);
+}
+
 /** What a door's checks answer: the person whose `users` row the insert's foreign key will share (none for a Worker), and the write. */
 type PreparedAdd = {
   personId: string | null;
@@ -257,9 +280,10 @@ async function addUnderHostLocks(
     const { personId, write } = await prepare(gate);
     try {
       return await ctx.db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${ADD_LOCK_TIMEOUT_MS}ms`}, true)`;
         await lockMemoryStructure(tx, gate.memoryId);
         // #9473: the caller (whose id the row is stamped with) FOR SHARE, and the added person FOR KEY SHARE, in id order. A
-        // person gone since the door resolved them (an erasure) answers as a ref that names nobody (USER_NOT_FOUND).
+        // person gone since the door resolved them (an erasure soft-deletes the row, #9487 item 2) answers as a ref that names nobody (USER_NOT_FOUND).
         await lockMembershipWriters(tx, callerId, personId);
         const [host] = await tx.$queryRaw<{ class: string; user_id: string | null; deleted_at: Date | null }[]>`
           SELECT class::text AS class, user_id, deleted_at FROM memories WHERE id = ${gate.memoryId} FOR SHARE`;
@@ -270,8 +294,13 @@ async function addUnderHostLocks(
         if (channel.memoryId !== gate.memoryId) throw new HostMoved();
         if (!host || host.deleted_at) throw channelNoMatch();
         return write(tx, { class: host.class, userId: host.user_id });
-      }, { timeout: 60_000, maxWait: 15_000 });
+      }, { timeout: ADD_TX_TIMEOUT_MS, maxWait: ADD_TX_MAX_WAIT_MS });
     } catch (e) {
+      if (isLockTimeout(e)) {
+        throw new GraphQLError('The Channel is busy (a merge, a transfer or a delete of its memory is running). Try again shortly.', {
+          extensions: { code: 'CHANNEL_MEMBER_BUSY', retryable: true },
+        });
+      }
       if (!(e instanceof HostMoved)) throw e;
       if (attempt >= MAX_HOST_ATTEMPTS) throw channelNoMatch();
     }

@@ -146,7 +146,7 @@ export async function lockMembershipWriters(tx: Prisma.TransactionClient, caller
   for (const id of ids) {
     const rows = id === callerId
       ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${id} AND deleted_at IS NULL FOR SHARE`
-      : await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${id} FOR KEY SHARE`;
+      : await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users WHERE id = ${id} AND deleted_at IS NULL FOR KEY SHARE`;
     if (rows.length === 0) {
       if (id === callerId) throw new GraphQLError('Not authenticated.', { extensions: { code: 'UNAUTHENTICATED' } });
       throw new GraphQLError('No match for userRef.', { extensions: { code: 'USER_NOT_FOUND' } });
