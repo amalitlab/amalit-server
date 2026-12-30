@@ -1,7 +1,7 @@
 /** #3998: client metadata is grant-derived; sealed attribution never authorizes a current person. */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { pageArgs, pageEnvelope } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../shared/api/graphql/pageBounds.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
@@ -12,9 +12,17 @@ import { secretRevealUrl } from '../../../auth/lib/signing/ceremonyUrl.js';
 
 type Args = { limit?: number | null; offset?: number | null; activeOnly?: boolean };
 
+/**
+ * #9421 item 5: a caller that can NEVER be a person (no user, an App key, impersonation, a run principal). The one predicate for
+ * `currentPerson` and for the early empty answer of `mySecretReadClients` and its page, so a redaction path cannot drift between them.
+ */
+export function neverAPerson(ctx: ContextBase): boolean {
+  return !ctx.userId || !!ctx.appKeyId || !!ctx.impersonation || isRunPrincipal(ctx);
+}
+
 /** A user id in an authenticated context does not turn an App key or an erased account into a person. */
 async function currentPerson(ctx: ContextBase): Promise<string | null> {
-  if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
+  if (neverAPerson(ctx)) return null;
   return (await ctx.db.user.findFirst({ where: { id: ctx.userId, deletedAt: null }, select: { id: true } }))?.id ?? null;
 }
 

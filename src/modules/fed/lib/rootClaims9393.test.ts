@@ -9,7 +9,8 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { provisionEmailUser } from '../../auth/auth/userProvision.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { reserveRootClaim } from '../../auth/lib/registry/claimedRoot.js';
-import { getRegistryClient, setRegistryClientForTests } from './registryClient.js';
+import { callRegistry, getRegistryClient, setRegistryClientForTests } from './registryClient.js';
+import { redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { fillFedSlots } from '../fill.js';
 import { reportRoot, CONFIRM_TIMEOUT_MS } from './rootClaims.js';
 
@@ -65,16 +66,50 @@ describe('the 3-second confirm is ended by an abort signal', () => {
   }, 15_000);
 
   it('an answer that arrives after the limit, from a request that ignores the abort, is not read as a confirm', async () => {
+    const LATE_MS = CONFIRM_TIMEOUT_MS + 300;
+    let lateAnswer: Promise<unknown> = Promise.resolve();
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-      if (isConfirm(input)) await new Promise((r) => setTimeout(r, CONFIRM_TIMEOUT_MS + 300));
-      return fake.fetch(input, init);
+      if (!isConfirm(input)) return fake.fetch(input, init);
+      // The confirm is committed at the registry and answered LATE_MS later, whatever the abort said; `lateAnswer` settles when it is.
+      lateAnswer = new Promise((r) => setTimeout(r, LATE_MS)).then(() => fake.fetch(input, init));
+      return lateAnswer as Promise<Response>;
     }) as typeof fetch;
     setRegistryClientForTests(null);
     await expect(provisionEmailUser(db, 'late9393@example.test')).rejects.toBeInstanceOf(RegistryUnavailable);
+    // The sign-up has failed at the limit; now wait for the stub's own late answer (no fixed sleep) and judge again.
+    await lateAnswer;
+    await new Promise((r) => setTimeout(r, 50));
     expect(await db.user.findUnique({ where: { email: 'late9393@example.test' } })).toBeNull();
     expect(await db.registryClaim.count()).toBe(0);
     expect(commits()).toEqual([]);
   }, 15_000);
+});
+
+describe('callRegistry with a signal', () => {
+  it('an aborted call ends the request, is RegistryUnavailable, and writes no admin refusal line', async () => {
+    const lines: string[] = [];
+    const restoreLog = redirectLogOutput((line) => lines.push(line), 'info');
+    try {
+      let sawAbort = false;
+      globalThis.fetch = (async (_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        await new Promise<void>((resolve) => {
+          if (init?.signal?.aborted) { sawAbort = true; resolve(); return; }
+          init?.signal?.addEventListener('abort', () => { sawAbort = true; resolve(); }, { once: true });
+        });
+        throw new Error('cut off');
+      }) as typeof fetch;
+      setRegistryClientForTests(null);
+      const controller = new AbortController();
+      const call = callRegistry((c) => c.reserve('abortdirect9464'), { signal: controller.signal });
+      controller.abort();
+      await expect(call).rejects.toBeInstanceOf(RegistryUnavailable);
+      expect(sawAbort).toBe(true);
+      // #9464: an abort is a transport failure (REGISTRY_UNAVAILABLE), which no admin is told about; only TELL_ADMIN codes write the line.
+      expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'fed.registry.refused')).toEqual([]);
+    } finally {
+      restoreLog();
+    }
+  });
 });
 
 describe('reportRoot judges before the registry commit', () => {
@@ -90,7 +125,7 @@ describe('reportRoot judges before the registry commit', () => {
   it('with an empty server id it rejects the same way, with no commit call', async () => {
     const claim = await openClaim('empty9393', 'principal-x');
     vi.stubEnv('REGISTRY_SERVER_ID', '');
-    await expect(reportRoot(db, claim.reservation)).rejects.toThrow();
+    await expect(reportRoot(db, claim.reservation)).rejects.toThrow('cannot name its holder');
     expect(commits()).toEqual([]);
     expect(await db.registryClaim.count()).toBe(1);
   });

@@ -101,6 +101,8 @@ export type PendingPageState = 'assert' | 'enroll' | 'invalid';
 export async function pendingPageState(userId: string): Promise<PendingPageState> {
   if (await userHasUsablePasskey(userId)) return 'assert';
   // Passkeys exist but none can answer here (another RP ID): nothing to offer, and never a second first passkey.
+  // (amalit-server#9438: the registration gate no longer counts such a passkey, but this retained sign-in flow, which no sign-in path
+  // reaches (#4339), keeps its fixed refusal; changing what it offers is a decision for when it is switched back on.)
   return (await userHasUnrevokedPasskey(userId)) ? 'invalid' : 'enroll';
 }
 
