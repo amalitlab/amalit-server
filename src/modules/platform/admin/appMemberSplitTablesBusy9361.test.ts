@@ -10,7 +10,6 @@ import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 
-
 let owner: string, source: string, a: string, b: string, root: string, child: string;
 let proofs: any[];
 beforeEach(async () => {

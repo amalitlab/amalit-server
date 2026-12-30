@@ -77,3 +77,11 @@ Any failure is silence with exit 0.
     does not block; it needs an answer before one does.
   - The hook does not detect how the worker was launched: since amalit-cli#4142 `team session reset-context` resets a worker
     no host launched through its own idle Orca terminal, and refuses with a stated reason when it cannot.
+- **Why a prompt got no reminder** (#9474). Every `skip:` line in `reminder.log` ends with `event=UserPromptSubmit` or `event=Stop`
+  and carries a fixed reason, never the transcript path or any part of it (the path is untrusted input):
+  `no-transcript-yet` (the transcript file does not exist yet: a session's first prompt comes before Claude Code writes it, so no
+  reminder was missed), `bad-transcript-path:<bad-value|realpath-root|realpath-file|outside-root|not-file|other-user>`, and
+  `transcript-stat-failed`. `bad-value` is a missing, over-long or NUL-carrying path; `realpath-root` is the config root's
+  `projects` directory (a wrong `CLAUDE_CONFIG_DIR` shows here); `realpath-file` is any resolve failure other than missing. The path
+  rules themselves are unchanged. A wrong config directory is fixed in the hook's environment at installation, never by taking the
+  root from the transcript path.

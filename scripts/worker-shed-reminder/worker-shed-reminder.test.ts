@@ -994,3 +994,105 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     expect(stateOf(b).lastFinish).toMatch(/^[0-9a-f]{16}$/);
   });
 });
+
+// #9474: a refused transcript says why, with a fixed reason and the hook event, and never a byte of the path.
+describe('the skip line says why a transcript was refused (#9474)', () => {
+  const CANARY = 'CANARY-7c1e9b-path-part';
+  const EVENTS = ['UserPromptSubmit', 'Stop'] as const;
+  const lastLine = (b: Box) => logOf(b).trimEnd().split('\n').pop() ?? '';
+  /** The log must carry no part of the path: not the canary, not the temp root, not the file's own name. */
+  const expectNoPathBytes = (b: Box, ...parts: string[]) => {
+    const log = logOf(b);
+    for (const p of [CANARY, b.root, SID, ...parts]) if (p) expect(log).not.toContain(p);
+  };
+  const reason = (b: Box, over: Record<string, unknown>, event: string, opts: Record<string, unknown> = {}) => {
+    const out = run(hook({ transcript_path: b.transcript, hook_event_name: event, ...over }), b.env, { now: NOW, ...opts });
+    expect(out).toBeNull();
+    return lastLine(b);
+  };
+
+  describe.each(EVENTS)('on %s', (event) => {
+    const expected = (why: string) => new RegExp(`^\\S+ demo-wt skip: ${why} event=${event}$`);
+
+    it('no-transcript-yet: the transcript file does not exist yet (ENOENT), a reason of its own', () => {
+      const b = box();
+      const missing = join(b.projects, `${CANARY}.jsonl`);
+      expect(reason(b, { transcript_path: missing }, event)).toMatch(expected('no-transcript-yet'));
+      expect(logOf(b)).not.toContain('bad-transcript-path');
+      expectNoPathBytes(b);
+    });
+
+    it.each([
+      ['a path that is empty', ''],
+      ['a path that is not a string', 123],
+      ['a path with a NUL', `${CANARY}\u0000x`],
+      ['a path over 4096 characters', `/${CANARY}`.padEnd(5000, 'a')],
+    ])('bad-transcript-path:bad-value: %s', (_n, p) => {
+      const b = box();
+      expect(reason(b, { transcript_path: p }, event)).toMatch(expected('bad-transcript-path:bad-value'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-root: the projects directory of the config root does not resolve', () => {
+      const b = box();
+      write(b, [asst(occ(200_000))]);
+      b.env.CLAUDE_CONFIG_DIR = join(b.root, `${CANARY}-no-config`);
+      expect(reason(b, {}, event)).toMatch(expected('bad-transcript-path:realpath-root'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: the transcript path cannot be resolved for a reason other than missing (a symlink loop)', () => {
+      const b = box();
+      const a = join(b.projects, `${CANARY}-a.jsonl`); const c = join(b.projects, `${CANARY}-b.jsonl`);
+      symlinkSync(c, a); symlinkSync(a, c);
+      expect(reason(b, { transcript_path: a }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:outside-root: the transcript resolves outside <config>/projects', () => {
+      const b = box();
+      const outside = join(b.root, `${CANARY}-elsewhere.jsonl`);
+      writeFileSync(outside, asst(occ(200_000)) + '\n');
+      expect(reason(b, { transcript_path: outside }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:not-file: the transcript is a directory', () => {
+      const b = box();
+      const dirPath = join(b.projects, `${CANARY}.jsonl`); mkdirSync(dirPath);
+      expect(reason(b, { transcript_path: dirPath }, event)).toMatch(expected('bad-transcript-path:not-file'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:other-user: the transcript is owned by another user', () => {
+      const b = box();
+      const t = join(b.projects, `${CANARY}.jsonl`);
+      writeFileSync(t, asst(occ(200_000)) + '\n');
+      expect(reason(b, { transcript_path: t }, event, { uid: (process.getuid?.() ?? 1000) + 1 })).toMatch(expected('bad-transcript-path:other-user'));
+      expectNoPathBytes(b);
+    });
+
+    it('transcript-stat-failed: the stat of a resolved transcript throws, with its own reason and not skip: error', () => {
+      const b = box();
+      write(b, [asst(occ(200_000))]);
+      const boom = () => { throw Object.assign(new Error(`EIO: ${b.transcript}`), { code: 'EIO' }); };
+      expect(reason(b, {}, event, { stat: boom })).toMatch(expected('transcript-stat-failed'));
+      expect(logOf(b)).not.toContain('skip: error');
+      expectNoPathBytes(b);
+    });
+  });
+
+  it('a transcript that passes every rule logs no refusal', () => {
+    const b = box();
+    write(b, [asst(occ(10_000))]);
+    expect(call(b)).toBeNull();
+    expect(logOf(b)).not.toContain('transcript');
+  });
+
+  it('the other skip lines carry the event too', () => {
+    const b = box();
+    write(b, [asst(occ(200_000))]);
+    run(hook({ transcript_path: b.transcript, hook_event_name: 'Stop', session_id: 'short' }), b.env, { now: NOW });
+    expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
+  });
+});

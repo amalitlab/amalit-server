@@ -39,6 +39,7 @@ export function observe(scan: ReturnType<typeof scanTail>, now: number):
   | { occupied: number; model: string; boundaryId: string | null; skip?: undefined };
 export function decide(state: Partial<Arm> | null, obs: { occupied: number; model: string; boundaryId: string | null }, now: number, finish?: string | null):
   { next: Arm; fire: boolean; kind: 'arm' | 'finish' | null; reclaimable: number; threshold: number };
+export function vetTranscriptWhy(path: unknown, env: Record<string, string | undefined>, uid?: number, stat?: (p: string) => { isFile(): boolean; uid: number }): { path: string; why?: undefined } | { why: string; path?: undefined };
 export function vetTranscript(path: unknown, env: Record<string, string | undefined>, uid?: number): string | null;
-export function run(stdin: unknown, env: Record<string, string | undefined>, opts?: { now?: number; uid?: number; nowMs?: () => number }): string | null;
+export function run(stdin: unknown, env: Record<string, string | undefined>, opts?: { now?: number; uid?: number; nowMs?: () => number; stat?: (p: string) => { isFile(): boolean; uid: number } }): string | null;
 export function withLock<T>(dir: string, sid: string, fn: () => T, nowMs?: () => number, hooks?: { beforeTakeover?: (lock: string) => void }): T | undefined;
