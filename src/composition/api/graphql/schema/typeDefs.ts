@@ -7693,8 +7693,10 @@ const restTypeDefs = `#graphql
     gate (anyone not a person acting as themselves reads an empty page with total 0), the same rows in the same order, withdrawn ones
     included. \`limit\` defaults to 20 (\`myHostLaunchConsents\` defaults to 100), 0 returns the count only, a negative limit is 0 and a
     limit over 200 is served as 200 (\`myHostLaunchConsents\` allows 500, and 0 there returns none). \`offset\` below 0 is 0.
+    Count and rows are two reads, not one snapshot: under a concurrent write to the caller's own rows, \`total\` and \`items\` can
+    differ by one.
     """
-    myHostLaunchConsentsPage(limit: Int, offset: Int): HostLaunchConsentPage!
+    myHostLaunchConsentsPage(limit: Int, offset: Int): HostLaunchConsentsPage!
     """
     #5259 — one live host of the App and its settings. HOST_NOT_FOUND for a host the App does not have or has removed. A
     host key reads only its own host: another host's id answers exactly as an unknown one, decided before any lookup
@@ -9412,6 +9414,8 @@ const restTypeDefs = `#graphql
     same APP_NOT_FOUND for a missing App, a non-member and a request that is not a signed-in person) and the same rows in the same order:
     the built-in \`default\` choice first (it is a row and counts in \`total\`), then the App's own enabled configs by name and id. \`limit\`
     defaults to 20, 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
+    Count and rows are separate reads, not one snapshot: under a concurrent write to the App's configs, \`total\` and \`items\` can
+    differ by one.
     """
     chatAiConfigChoicesPage(appRef: ID!, limit: Int, offset: Int): ChatAiConfigChoicePage!
 
@@ -14886,7 +14890,7 @@ const restTypeDefs = `#graphql
   }
 
   "#9341 (#2213 S5) - one page of the caller's own host launch permissions."
-  type HostLaunchConsentPage {
+  type HostLaunchConsentsPage {
     items: [HostLaunchConsent!]!
     total: Int!
     hasMore: Boolean!
