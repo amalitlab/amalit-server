@@ -26,7 +26,8 @@
  * | Slot | What `auth` asks | When nothing fills it |
  * |---|---|---|
  * | `registryMode` | Has this server joined a registry? Read on every use. | `'island'` |
- * | `erasePersonRegistryRows` | A deleted or merged account's registry rows, in `auth`'s transaction. | Required: the server does not start. |
+ * | `erasePersonRegistryRows` | Remove a deleted or merged account's registry rows, in `auth`'s transaction. | Required: the server does not start. |
+ * | `registrySourceUnlinked` | Was this account never connected to another server? (#8923, QAMJ) | `false`: an account with an identity id never merges away. |
  * | `reserveRoot` | Reserve a name, before the transaction that claims it (a network call). Throws `RootNameTakenError` or `RootNameInvalidError`. | No reservation (`null`). |
  * | `confirmRootInTx` | Confirm the reservation at the registry and record the open claim, as the LAST statement of the claiming transaction (a network call of at most 3 seconds, inside the 5-second transaction limit). Answers the identity id of a user's claim. Throws `ReservationExpired` when the registry no longer holds the reservation. | Nothing (`identityId: null`). |
  * | `reportRoot` | Tell the registry the commit happened, store the receipt and delete the claim row, after the commit. | Nothing. |
@@ -74,6 +75,7 @@
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
  * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups; other people's Channel member `added_by`, `removed_by` and `paused_by` naming the person take the marker `erased` (hrn:node:hadronmemory.com:specs:cor:dmo:090:00). |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
+ * | `erasePersonRegistryRows` | `fed` | Removes the account's registry rows, while the principal id is still on the row. A merge asks it too, for its source. |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
  * | `endPersonGrants` | `platform` | Ends the grants the person held and removes the person as issuer and requester. The last locks of the transaction. |
  * | `removeOrganizationChatTools` (an organization only) | `platform` | Soft-deletes the organization's Telegram and Slack registrations. Returns the teardown at the tools. |
@@ -172,7 +174,17 @@ export type { RootHolder } from './lib/registry/renameRefusals.js';
 export interface AuthNeeds {
   // Asking the registry: see the head of this file.
   registryMode: () => 'island' | 'registry';
-  erasePersonRegistryRows: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  /**
+   * Removes what `fed` stores for the account (receipt with its hops, open claims, link targets, refused and pending
+   * links), in the caller's transaction. `principalId` and `identityId` are the account's as they were before the
+   * caller clears them. Answers what was there before the removal: the servers the account asked links to, and whether
+   * it had a stored receipt (the release reason `deletion` needs one, #8927).
+   */
+  erasePersonRegistryRows: (
+    tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,
+  ) => Promise<{ linkedServers: string[]; hadReceipt: boolean }>;
+  /** Receipt held here, no link targets, no pending links. Runs in the caller's transaction; writes nothing. */
+  registrySourceUnlinked: (tx: Prisma.TransactionClient, userId: string, identityId: string) => Promise<boolean>;
   /**
    * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
    * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
@@ -287,6 +299,7 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   workerSessionCredentialLiveInTx: { required: true },
   registryMode: { otherwise: () => 'island' },
   erasePersonRegistryRows: { required: true },
+  registrySourceUnlinked: { otherwise: async () => false },
   reserveRoot: { otherwise: async () => null },
   confirmRootInTx: { otherwise: async () => ({ identityId: null }) },
   reportRoot: { otherwise: async () => {} },

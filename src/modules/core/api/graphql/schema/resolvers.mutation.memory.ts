@@ -2,7 +2,7 @@ import { isUndeletableSystemMemory, requireMemoryDeleteAccess, undeletableSystem
 import {
   askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
 } from '../../../lib/memoryChangeHooks.js';
-import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../lib/appMemberHolding.js';
+import { findUnsplitAppMemberHolding, lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../lib/appMemberHolding.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -2216,6 +2216,13 @@ export const memoryMutations = {
           await lockAppMemberHolding(tx, ctx.appId!, user.id);
           const canonical=await tx.memory.findFirst({where:{appId:ctx.appId,userId:user.id,appMemberHolding:true,deletedAt:null},select:{id:true}});
           if(canonical)throw new GraphQLError('The member already has a canonical holding.',{extensions:{code:'APP_MEMBER_HOLDING_EXISTS'}});
+          // #8859 D2 (QAPM = B): an unmarked App-scoped holding of this user waits for the offline split, as `startChat` does. Judged
+          // under the user lock the split takes, before the first write of the promotion.
+          if (await findUnsplitAppMemberHolding(tx, user.id)) {
+            throw new GraphQLError('The member holding requires an operator-reviewed split before use.', {
+              extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' },
+            });
+          }
           // #5671: the user row first (the handle rename locks the user, then its memories). Held to commit, so the
           // handle the URN is minted under cannot be renamed, nor the user deleted, underneath the claim.
           const [owner] = await tx.$queryRaw<Array<{ handle: string; principal_id: string | null }>>`

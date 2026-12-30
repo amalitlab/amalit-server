@@ -105,7 +105,7 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   // `auth`, deleting an owner, in the order of a person's erasure (`auth/needs.ts`).
   authNeeds.provide('ownerLedgerSnapshotFresh', p, nothingToDo);
   // No `fed` here, so no registry rows (amalit-server#8921). The optional registry slots keep their island defaults.
-  authNeeds.provide('erasePersonRegistryRows', p, nothingToDo);
+  authNeeds.provide('erasePersonRegistryRows', p, async () => ({ linkedServers: [], hadReceipt: false }));
   authNeeds.provide('erasePersonOwnedData', p, memoryOnlyErasePersonOwnedData(parts.erasure));
   authNeeds.provide('releasePersonHoldsAndSessions', p, nothingToDo);
   authNeeds.provide('erasePersonConnections', p, nothingAfterCommit);

@@ -2935,8 +2935,11 @@ const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9
  * Certain means that each line before that opener is modelled (blank and plain text lines, fences, and items one level deep that start with
  * plain text) and that marked reads it as CommonMark does. Marked keeps an item open past a plain line that CommonMark ends it at (`held`),
  * until a fence run, a marker or a line after a blank stands outside the item. Null for everything else: the caller keeps its decision.
+ *
+ * `onlyCertain` (#9514) also answers null for a fence run right under an item's paragraph line, which marked may read on in the item; without
+ * it the walk names the run CommonMark opens there, as #7453's caller has always had it.
  */
-export function topFenceOpenPastItems(text: string): string | null {
+export function topFenceOpenPastItems(text: string, onlyCertain = false): string | null {
   let open: { run: string; inItem: boolean } | null = null;
   let item = 0; // the content column of the item the walk is in; 0 for none
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
@@ -2960,6 +2963,9 @@ export function topFenceOpenPastItems(text: string): string | null {
     const run = /^(?:`{3,}|~{3,})/.exec(rest)?.[0];
     if (col < item) {
       if (plain && run !== undefined) return null; // marked ends the item at any fence run, CommonMark reads on in its paragraph
+      // #9514: a fence run right under the item's paragraph interrupts it for CommonMark and opens a top-level fence there, while marked
+      // can read on in the item (#9523 sorts those bodies). Not certain, so `onlyCertain` names no run.
+      if (onlyCertain && paragraph && run !== undefined) return null;
       if (paragraph && plain) continue;
       held = item;
       item = 0;
@@ -3008,6 +3014,8 @@ export function topFenceOpenPastItems(text: string): string | null {
  *    with a fence open, so it brings marked's parity back, and a bare run after it closes both;
  *  - marked only: a backtick run whose info string holds a backtick is no opener in CommonMark and closes marked's fence; for a tilde fence
  *    (#5852), a blank line, an empty list item and the tilde run indented into it.
+ *  - both, each holding a fence of the other character (#7708: a tab or a tilde after a closer that one reader takes and the other does not):
+ *    a bare run closes one, the other character's run with `x` after it brings the second into a fence of that character, a bare run closes both.
  * At most {@link MAX_CLOSE_CANDIDATES} candidates are tried, each by two scans, so a call runs at most 2 + 2 * 8 scans however long the text is.
  * Nothing is added when the probe is live already, and a text with no fence run in it comes back as the same string. A fence still open inside a list
  * item or a quote (the last fence line carries a container marker or is indented under a list item) is left as it is: a column-0 closer there would
@@ -3045,7 +3053,39 @@ function closedPastItems(text: string): boolean {
 function closeOnce(text: string): string | null {
   if (closedPastItems(text)) return text;
   const main = tryCloseFenceAtEnd(text, true);
-  return main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
+  const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
+  return closePastItemFence(text, closed) ?? closed;
+}
+
+/** Whether the walk, with an item's continuation-line fence placed in the item (#7593's reading), finds the next anchor live after `text` in both models. */
+function liveInItemReading(text: string): boolean {
+  // The flag's previous value comes back (BLIND at a62bf08d, P2): no caller sets it today, and a nested reading would not clear the outer one's.
+  const previous = itemContinuationFences;
+  itemContinuationFences = true;
+  try {
+    return !fenceHides(text, 'commonmark') && !fenceHides(text, 'marked');
+  } finally {
+    itemContinuationFences = previous;
+  }
+}
+
+/**
+ * #9514 (cor:spc:030:02 (b)) — a fence opened in a list item that a column-0 run then ends: the run ends the item, and the item's fence with
+ * it, and opens a top-level fence that nothing closes (`- i` / `  ```` / ```` ``` ````; `1. i` / `   ```` / `~~~`). The plain walk reads the
+ * item's fence at the top level, so it pairs the two runs: it finds the anchor live and adds nothing, or it closes the item's fence, which
+ * every reader has already ended. {@link topFenceOpenPastItems} reads such a body as the readers do and names the run that is certainly open.
+ *
+ * `closed` is what the rest of the pass chose (the text itself, a closed text, or null). It stands where the item's reading already finds the
+ * anchor live after it, so a body the pass keeps today keeps its output. Otherwise that run is appended, and taken only where the item's
+ * reading then finds the anchor live in both models; {@link closedPastItems} leaves the result as it is on a second pass. Null keeps `closed`.
+ * Cost: one line walk, and at most four scans (two for `closed`, two for the closed text), only where a run is named.
+ */
+function closePastItemFence(text: string, closed: string | null): string | null {
+  const run = topFenceOpenPastItems(text, true);
+  if (run === null) return null;
+  if (closed !== null && liveInItemReading(closed)) return null;
+  const t = `${text}${text.endsWith('\n') ? '' : '\n'}${run}`;
+  return liveInItemReading(t) ? t : null;
 }
 
 /** {@link tryCloseFenceAtEnd}: a line that is a link label and a colon with nothing after them (marked reads its destination on the next line). */
@@ -3132,10 +3172,28 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
   // #6427: a fence CommonMark reads at the top level behind a type 7 block while marked reads it in a list item: a bare run closes the first
   // and opens a fence in the second (the item ends at the anchor's column), so the CommonMark-only lines are used: they leave marked's parity.
+  // #7708: the two readers can hold fences of different characters, one each: CommonMark's tilde fence and marked's backtick fence, where they
+  // disagree on a closer (a tab after the run closes for CommonMark, not for marked; a tilde after a backtick run closes for marked, not for
+  // CommonMark). Every bare run then closes one and opens a fence in the other, so the two-line closers above leave one reader holding a fence.
+  // Three lines bring the two together: a bare run of one character closes that reader's fence (the other reads it as code); the other
+  // character's run with `x` after it is code to the reader still inside, and opens a fence of that character in the reader now outside; a
+  // bare run of that character closes both. Where both walks hide the probe, behind a type 7 block too (the tab body's walk answers
+  // 'marked-item'), and only in the new pass; tried after the lines main tries, so a body those close keeps its output.
+  const crossed = hiddenCm && hiddenMk && !legacy
+    ? [['`', '~'], ['~', '`']].map(([first, second]) => [bare(first!), `${bare(second!)}x`, bare(second!)])
+    : [];
+  const liveWithItemFences = (t: string): boolean => {
+    itemContinuationFences = true;
+    try {
+      return !hidden(t, 'commonmark') && !hidden(t, 'marked');
+    } finally {
+      itemContinuationFences = false;
+    }
+  };
   const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk && container === false
-    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
+    ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')], ...crossed].map((closingLines) => ({ closingLines }))
     : hiddenCm || (hiddenMk && container === 'marked-item')
-      ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
+      ? [[inert('`'), bare('`')], [inert('~'), bare('~')], ...crossed].map((closingLines) => ({ closingLines }))
       : [
         { closingLines: [`${bare('`')}~\``] },
         // #5852: a tilde fence only marked holds open (CommonMark closed it on the run then a tab) has no line of its own: a tilde run opens a
@@ -3150,10 +3208,22 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
         // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
         { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
       ];
+  let itemReadingHides: boolean | undefined;
   for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
     const t = `${text}${sep(closingLines.join('\n'))}${closingLines.join('\n')}`;
     const probe = commonmarkProbeLines ? `${text}${sep(closingLines.join('\n'))}${commonmarkProbeLines.join('\n')}` : t;
-    if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
+    if (!crossed.includes(closingLines)) {
+      if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
+      continue;
+    }
+    // #7708: a crossed closer adds a line (`~~~x`, ```` ```x ````) that opens a fence in any reader outside one, and the plain walk reads a fence
+    // on an item's continuation line at the top level: there it took closers that made a body lose the anchor, or that a body which kept it did
+    // not need (old-against-new run, 3 to 9 and 4 to 8 bodies a seed). Crossed closers are judged with the item's fence placed in the item
+    // (#7593's reading, closer to the readers): only where that reading hides the anchor in the text too, and finds it live after the lines.
+    // Two scans for the text, once, and two a candidate, so the call stays within 2 + 2 * 8 scans.
+    itemReadingHides ??= !liveWithItemFences(text);
+    if (!itemReadingHides) return null;
+    if (liveWithItemFences(t)) return t;
   }
   return null;
 }
@@ -3326,6 +3396,9 @@ function closeBareTextareaAtEnd(text: string): string {
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
+ * #9542 — applied once, to the text above the closing rule; it is not idempotent. A second pass on its own output can append another closing
+ * line when the body holds a fence opened in a list item (13 of 300,000 generated bodies). Both callers in `render.ts` run it once and store
+ * nothing it returns; a caller that stores or re-reads the output reopens #9542.
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
