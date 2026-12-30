@@ -7,12 +7,23 @@
  */
 import { describe, expect, it } from 'vitest';
 import { db } from '../integrations/db/client.js';
-import { waitUntilTablesUnlocked } from './tableLocks.js';
+import { quoteTable, waitUntilTablesUnlocked } from './tableLocks.js';
 
 const optionsOf = async (table: string) =>
   (await db.$queryRawUnsafe<{ reloptions: string[] | null }[]>(`SELECT reloptions FROM pg_class WHERE oid = '${table}'::regclass`))[0].reloptions ?? [];
 
+/** Holds `mode` on `table` in an open transaction until the returned function is called. */
+async function holdLock(table: string, mode: string): Promise<() => Promise<void>> {
+  let release!: () => void; const released = new Promise<void>((r) => { release = r; });
+  let ready!: () => void; const isReady = new Promise<void>((r) => { ready = r; });
+  const held = db.$transaction(async (tx) => { await tx.$executeRawUnsafe(`LOCK TABLE ${table} IN ${mode} MODE`); ready(); await released; }, { timeout: 30_000, maxWait: 10_000 });
+  await isReady;
+  return async () => { release(); await held.catch(() => undefined); };
+}
+
 describe('#9356 waitUntilTablesUnlocked', () => {
+  // This pins the mechanism (the option is set, on those tables only). That a running autovacuum is cancelled by the ALTER is Postgres's
+  // behaviour, after deadlock_timeout and for ordinary autovacuum only; it is not driven here (no vacuum can be made to run on demand).
   it('turns autovacuum off on the tables it waits for, and only on those', async () => {
     const tables = ['nodes', 'org_members'];
     await db.$executeRawUnsafe('ALTER TABLE nodes RESET (autovacuum_enabled)');
@@ -23,12 +34,26 @@ describe('#9356 waitUntilTablesUnlocked', () => {
     expect(await optionsOf('apps')).not.toContain('autovacuum_enabled=false');
   });
 
-  it('still refuses to hide a table that stays locked', async () => {
-    let release!: () => void; const released = new Promise<void>((r) => { release = r; });
-    let ready!: () => void; const isReady = new Promise<void>((r) => { ready = r; });
-    const held = db.$transaction(async (tx) => { await tx.$executeRawUnsafe('LOCK TABLE org_members IN ROW EXCLUSIVE MODE'); ready(); await released; }, { timeout: 30_000, maxWait: 10_000 });
-    await isReady;
+  it('a ROW EXCLUSIVE lock held on the table does not stop the ALTER (it does not queue behind it), and the lock it cannot take is refused as stayed locked', async () => {
+    const release = await holdLock('org_members', 'ROW EXCLUSIVE');
     try { await expect(waitUntilTablesUnlocked(db, ['org_members'], { attempts: 3, delayMs: 10 })).rejects.toThrow('stayed locked'); }
-    finally { release(); await held.catch(() => undefined); }
+    finally { await release(); }
+  });
+
+  // #9459: a STRONGER lock than the ALTER takes. Without `lock_timeout` the ALTER queues behind it and the call hangs until the test's own
+  // timeout instead of raising the bounded error.
+  it('an ACCESS EXCLUSIVE lock held on the table reaches the bounded stayed-locked error, not a hang', async () => {
+    const release = await holdLock('org_members', 'ACCESS EXCLUSIVE');
+    const started = Date.now();
+    try { await expect(waitUntilTablesUnlocked(db, ['org_members'], { attempts: 3, delayMs: 10, alterLockTimeoutMs: 100 })).rejects.toThrow('stayed locked'); }
+    finally { await release(); }
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it('a schema-qualified name works, and the identifier is quoted', async () => {
+    await waitUntilTablesUnlocked(db, ['public.org_members']);
+    expect(await optionsOf('public.org_members')).toContain('autovacuum_enabled=false');
+    expect(quoteTable('public.nodes')).toBe('"public"."nodes"');
+    expect(quoteTable('a"b')).toBe('"a""b"');
   });
 });
