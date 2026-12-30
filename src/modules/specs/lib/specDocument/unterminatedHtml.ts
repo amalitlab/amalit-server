@@ -969,6 +969,8 @@ function markedLazyInItem(text: string, at: number, line: string, f: number): bo
   const d = prevLine.replace(/\t/g, '    ').slice(f);
   return d.search(/[^ ]/) < 4 && !MARKED_LAZY_BREAK_AFTER[k]!.test(d);
 }
+/** #9512 — a list marker alone on its line (an item that starts with a blank line), at the top level. */
+const BARE_ITEM_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/;
 /** #9512 — marked 17's `fencesBeginRegex`, `headingBeginRegex`, `htmlBeginRegex`, `blockquoteBeginRegex`, `nextBulletRegex` and `hrRegex`, by indent 0 to 3. */
 const MARKED_ITEM_BREAK = [0, 1, 2, 3].map((k) => new RegExp(`^ {0,${k}}(?:\`\`\`|~~~|#|>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$)|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`, 'i'));
 /** #9512 — the lines after which marked 17 takes no lazy line into the item: a fence start, a heading, a thematic break. */
@@ -1547,8 +1549,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (depth > listDepth && listCol > 0 && quoteColumns(line, listDepth + 1).marker - quoteColumns(line, listDepth).content < listCol) listCol = -1;
       else if (depth < listDepth) listCol = -1;
       // A line that starts another block closes the item; only a paragraph line may continue it lazily.
-      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(itemContinuationFences ? inner.replace(/\r$/, '') : inner))) listCol = -1;
       // #9512: the item reading cuts a CRLF body's CR first, or `---\r` would not end the item (the plain walk keeps main's reading).
+      else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(itemContinuationFences ? inner.replace(/\r$/, '') : inner))) listCol = -1;
+      // #9512 (item reading only): an item that starts with a blank line and has a blank line next is empty and ends there (CommonMark 5.2, as
+      // #6416 reads it), so a fence indented below it is at the top level.
+      else if (itemContinuationFences && listCol > 0 && inner.trim() === '' && i > 0 && BARE_ITEM_LINE.test(text.slice(text.lastIndexOf('\n', i - 2) + 1, i - 1))) listCol = -1;
       // Inside a deeper quote the item's content is that quote's to measure from.
       const opensQuote = depth > prevDepth;
       // markdown-it reads a line of four or more columns of indent whose first non-blank character is `>` as a quote line, not as indented code, when
