@@ -7,7 +7,7 @@
  * Acceptance pins of the issue body: 11; 3 (read side); 2 and 5 on the turn surface; 22 (read side, with Victor's cases,
  * including the one where the unshared value IS given); and outside a turn a word reads empty.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -18,7 +18,8 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { evaluateEdgeCondition } from '../../../../core/lib/edge-conditions/index.js';
 import { validateEntryCondition } from '../../../../core/lib/edge-conditions/entryCondition.js';
-import { turnValueWords } from '../../../lib/chatTurnValues.js';
+import { startValueWords, turnValueWords } from '../../../lib/chatTurnValues.js';
+import { log } from '../../../../../shared/lib/log/index.js';
 import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 
@@ -98,7 +99,7 @@ beforeEach(async () => {
   await serveEveryAgent(db);
 });
 
-afterEach(() => sessionKeyCache.clear());
+afterEach(() => { sessionKeyCache.clear(); vi.restoreAllMocks(); });
 
 async function start(userId: string, scope: 'shared' | 'private' = 'shared') {
   const out = await resolvers.Mutation.startChat({}, { agentRef: agentId, scope, appRef: appId, conversationName: 'intake' }, ctxFor(userId));
@@ -176,8 +177,15 @@ describe('#6332 A3 acceptance 11: the four words read the store; a bare name rea
     for (const loc of ['user', 'task', 'app', 'channel']) {
       await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc, name: loc, nodeType: 'info', data: { age: 'N', goal: 'N', plan: 'N', topic: 'N' } } });
     }
+    const warn = vi.spyOn(log, 'warn');
     const prompt = await promptFor(ana.id, chat.chatId);
     expect(read(prompt, 'bare')).toBe('authored-industry');
+    // The authored fields the words hide are named, by word and memory, never by value (BLIND P2 4 at cc144bfc).
+    const hidden = warn.mock.calls.map(([fields]) => fields as { event?: string; word?: string; memoryId?: string })
+      .filter(f => f.event === 'template_value_word_shadows_authored_field');
+    expect(new Set(hidden.map(f => f.word))).toEqual(new Set(['user', 'app', 'channel']));
+    expect(hidden.every(f => f.memoryId === chat.memoryId)).toBe(true);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/NODE-/);
     expect([read(prompt, 'age'), read(prompt, 'plan'), read(prompt, 'topic'), read(prompt, 'goal')]).toEqual(['30', 'gold', 'Lisbon', '']);
     expect(prompt).not.toMatch(/NODE-|=\[N\]/);
   });
@@ -302,7 +310,9 @@ describe('#6332 A3 acceptance 2 and 5 on the turn surface', () => {
     await db.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
     sessionKeyCache.set('chat-6332r', chat.memoryId, parseDataKey(Buffer.alloc(32, 9).toString('base64')), { memoryClass: 'private' });
     await turn(ana.id, chat.chatId, { 'user.age': 44, 'channel.topic': 'SEALED' });
-    expect((await db.chatbotValue.findMany({ where: { memoryId: chat.memoryId } })).every(r => r.isEncrypted && !JSON.stringify(r.value).includes('SEALED'))).toBe(true);
+    const sealed = await db.chatbotValue.findMany({ where: { OR: [{ memoryId: chat.memoryId }, { channelId: chat.channelId }] } });
+    expect(sealed.length).toBeGreaterThan(0);
+    expect(sealed.every(r => r.isEncrypted && !JSON.stringify(r.value).includes('SEALED'))).toBe(true);
     const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null })([
       { word: 'user', key: 'age' }, { word: 'channel', key: 'topic' },
     ]);
@@ -341,13 +351,29 @@ describe('#6332 A3 acceptance 11: a flow condition reads by the same rule', () =
     expect(out.conversationHandoff).toBe('detour');
   });
 
-  it('memory.x reads the data node, never a saved value; an unshared value is not read with a second person there', async () => {
-    await detourUnless({ and: [{ '!': { var: 'memory.age' } }, { '!': { var: 'user.age' } }] });
+  it('the positive form: a rule on the saved value is taken (so a null handoff above is a read, not an evaluation error)', async () => {
+    await detourUnless({ '==': [{ var: 'user.age' }, 30] });
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { 'user.age': 30 }, { next_stage: null, goal_reached: true });
+    expect(out.conversationHandoff).toBe('detour');
+  });
+
+  it('memory.x reads the data node, never a saved value', async () => {
+    await detourUnless({ '!': { var: 'memory.age' } });
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { 'user.age': 30 }, { next_stage: null, goal_reached: true });
+    expect(out.unsavedValues).toEqual([]);
+    expect(out.conversationHandoff).toBe('detour');
+  });
+
+  it('an unshared value is not read with a second person there: the positive form is not taken', async () => {
+    await detourUnless({ '==': [{ var: 'user.age' }, 30] });
     const chat = await start(ana.id);
     await db.channelMember.create({ data: { channelId: chat.channelId, userId: ben.id } });
     const out = await turn(ana.id, chat.chatId, { 'user.age': { person: '@ana-6332r', value: 30 } }, { next_stage: null, goal_reached: true });
     expect(out.unsavedValues).toEqual([]);
-    expect(out.conversationHandoff).toBe('detour');
+    expect(await db.chatbotValue.count({ where: { appId, key: 'age', userId: ana.id } })).toBe(1);
+    expect(out.conversationHandoff ?? null).toBeNull();
   });
 
   it('an entry condition may read app. and user., and is refused a channel. variable (a chat that does not exist has none)', () => {
@@ -355,5 +381,132 @@ describe('#6332 A3 acceptance 11: a flow condition reads by the same rule', () =
     expect(validateEntryCondition({ var: 'app.plan' })).toEqual({ ok: true });
     expect(validateEntryCondition({ var: 'channel.topic' })).toMatchObject({ ok: false, error: { code: 'SCOPE_NOT_AVAILABLE_AT_START' } });
     expect(validateEntryCondition({ var: 'channel.user.mood' })).toMatchObject({ ok: false, error: { code: 'SCOPE_NOT_AVAILABLE_AT_START' } });
+  });
+});
+
+describe('#6332 A3 the seats\' findings at cc144bfc', () => {
+  const keyCtx = (keyId: string): Context => ({ db, appId, appKeyId: keyId, roles: [] } as Context);
+
+  async function detour(condition: unknown) {
+    await db.edge.create({
+      data: {
+        id: generateId(), memoryId: systemMemoryId,
+        loc: deriveEdgeLoc('conversations:intake:scope', 'Detour', 'conversations:detour'),
+        sourceId: stageIds['conversations:intake:scope'], targetId: stageIds['conversations:detour'],
+        name: 'Detour', condition: condition as never, data: { timing: 'on_complete', behavior: 'detour' },
+      },
+    });
+  }
+
+  it('BLIND 1: an App-key turn reads no person\'s value in its prompt AND in its routing, through the resolvers', async () => {
+    const chat = await anaSavesEverything();
+    const key = await db.appKey.create({ data: { id: generateId(), appId, keyHash: `h-6332r-${generateId()}`, keyPreview: 'x' } as never });
+    const sent = await resolvers.Mutation.sendChatMessage({}, { chatId: chat.chatId, userMessage: 'for Ana' }, keyCtx(key.id));
+    const prompt = sent.systemMessage as string;
+    expect([read(prompt, 'age'), read(prompt, 'nick'), read(prompt, 'weight')]).toEqual(['', '', '']);
+    expect([read(prompt, 'plan'), read(prompt, 'topic')]).toEqual(['gold', 'Lisbon']);
+    // The same key turn's routing: a rule on Ana's value is not taken; one on the App's value is (it reads at all).
+    await detour({ or: [{ '==': [{ var: 'user.age' }, 30] }, { '==': [{ var: 'user.nickname' }, 'Annie'] }] });
+    const routed = await resolvers.Mutation.processChatResponse(
+      {}, { chatId: chat.chatId, toolResponse: { message: 'r', data: {}, next_stage: null, goal_reached: true, onTrack: true } }, keyCtx(key.id),
+    ) as { conversationHandoff?: string | null };
+    expect(routed.conversationHandoff ?? null).toBeNull();
+  });
+
+  it('BLIND 1 (control): the same key turn\'s routing reads the App\'s value', async () => {
+    const chat = await anaSavesEverything();
+    const key = await db.appKey.create({ data: { id: generateId(), appId, keyHash: `h-6332r-${generateId()}`, keyPreview: 'x' } as never });
+    await resolvers.Mutation.sendChatMessage({}, { chatId: chat.chatId, userMessage: 'for Ana' }, keyCtx(key.id));
+    await detour({ '==': [{ var: 'app.plan' }, 'gold'] });
+    const routed = await resolvers.Mutation.processChatResponse(
+      {}, { chatId: chat.chatId, toolResponse: { message: 'r', data: {}, next_stage: null, goal_reached: true, onTrack: true } }, keyCtx(key.id),
+    ) as { conversationHandoff?: string | null };
+    expect(routed.conversationHandoff).toBe('detour');
+  });
+
+  describe('BLIND 2: startChat runs its entry conditions on the saved values', () => {
+    // Conversations are tried in URN order, so `detour` (with the condition) before `intake` (none).
+    async function enterDetourWhen(condition: unknown) {
+      await db.node.update({ where: { id: stageIds['conversations:detour'] }, data: { data: { stageOrder: ['fill'], isSetup: false, entryCondition: condition } as never } });
+    }
+    const startAny = async (userId: string, scope: 'shared' | 'private' = 'shared') =>
+      (await resolvers.Mutation.startChat({}, { agentRef: agentId, scope, appRef: appId }, ctxFor(userId))).conversationName;
+
+    it('user.: the starter\'s own value decides (positive and negative), another person\'s never does', async () => {
+      await anaSavesEverything();
+      await enterDetourWhen({ '==': [{ var: 'user.age' }, 30] });
+      expect(await startAny(ana.id)).toBe('detour');
+      expect(await startAny(ben.id)).toBe('intake');
+      await enterDetourWhen({ '!': { var: 'user.age' } });
+      expect(await startAny(ana.id)).toBe('intake');
+      expect(await startAny(ben.id)).toBe('detour');
+    });
+
+    it('app.: read by every starter', async () => {
+      await anaSavesEverything();
+      await enterDetourWhen({ '==': [{ var: 'app.plan' }, 'gold'] });
+      expect(await startAny(ben.id)).toBe('detour');
+    });
+
+    it('private scope, the memory not made yet: the App\'s value is read as the prompt reads it; the shared user. value is not', async () => {
+      await anaSavesEverything(); // user.age 30 in the App's shared memory
+      await enterDetourWhen({ and: [{ '==': [{ var: 'app.plan' }, 'gold'] }, { '!': { var: 'user.age' } }] });
+      expect(await db.memory.count({ where: { appId, class: { in: ['personal', 'private'] }, userId: ana.id } })).toBe(0);
+      expect(await startAny(ana.id, 'private')).toBe('detour');
+    });
+
+    it('private scope, the memory made: its own user. value decides', async () => {
+      const kept = await start(ana.id, 'private');
+      await turn(ana.id, kept.chatId, { 'user.age': 31 });
+      await enterDetourWhen({ '==': [{ var: 'user.age' }, 31] });
+      expect(await startAny(ana.id, 'private')).toBe('detour');
+      expect(await startAny(ana.id, 'shared')).toBe('intake');
+    });
+  });
+
+  it('LOCAL P2 / BLIND 3: a start for someone other than its starter never gives the starter\'s unshared value', async () => {
+    await anaSavesEverything();
+    const shared = await db.memory.findFirstOrThrow({ where: { appId, class: 'app' }, select: { id: true } });
+    const refs = [{ word: 'user' as const, key: 'age' }, { word: 'user' as const, key: 'nickname' }];
+    const forBen = await startValueWords(db as unknown as Prisma.TransactionClient, { appId, memoryId: shared.id, shared: true, starterId: ana.id, memberId: ben.id })(refs);
+    expect(forBen).toEqual({ user: { nickname: 'Annie' } }); // shared only
+    const forAna = await startValueWords(db as unknown as Prisma.TransactionClient, { appId, memoryId: shared.id, shared: true, starterId: ana.id, memberId: ana.id })(refs);
+    expect(forAna).toEqual({ user: { age: 30, nickname: 'Annie' } });
+  });
+
+  it('BLIND 5: a second App\'s values are never read, the same key and the same person', async () => {
+    await anaSavesEverything(); // app.plan gold, user.age 30 in read-app
+    const other = await db.app.create({
+      data: { id: generateId(), name: 'other-app', urn: `${org.urn}:other-app`, organizationId: org.id, appAgents: { create: { agentId } } },
+    });
+    await db.appMember.create({ data: { appId: other.id, userId: ana.id, role: 'member' } });
+    await serveEveryAgent(db);
+    const out = await resolvers.Mutation.startChat({}, { agentRef: agentId, scope: 'shared', appRef: other.id, conversationName: 'intake' }, ctxFor(ana.id));
+    const prompt = out.systemMessage as string;
+    expect([read(prompt, 'plan'), read(prompt, 'age'), read(prompt, 'nick')]).toEqual(['', '', '']);
+  });
+
+  it('George P3 / Riana P3: a word\'s bag has no prototype, so a template never reads an inherited member', async () => {
+    const chat = await anaSavesEverything();
+    const out = await compileTemplate(
+      'c=[{{user.constructor}}];t=[{{app.toString}}];p=[{{channel.__proto__}}];a=[{{user.age}}]', null, chat.memoryId, db, {}, ana.id,
+      { valueWords: turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null }) },
+    );
+    expect(out).toBe('c=[];t=[];p=[];a=[30]');
+  });
+
+  it('BLIND 8: a sealed value that does not open is left out and named by its field; the others still read', async () => {
+    const chat = await start(ana.id, 'private');
+    await db.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
+    sessionKeyCache.set('chat-6332r', chat.memoryId, parseDataKey(Buffer.alloc(32, 9).toString('base64')), { memoryClass: 'private' });
+    await turn(ana.id, chat.chatId, { 'user.age': 44, 'channel.topic': 'SEALED' });
+    const age = await db.chatbotValue.findFirstOrThrow({ where: { key: 'age', userId: ana.id, memoryId: chat.memoryId } });
+    await db.chatbotValue.update({ where: { id: age.id }, data: { value: { __enc: 'not-a-sealed-value' } } });
+    const error = vi.spyOn(log, 'error');
+    const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null })([
+      { word: 'user', key: 'age' }, { word: 'channel', key: 'topic' },
+    ]);
+    expect(view).toEqual({ channel: { topic: 'SEALED' } });
+    expect(error.mock.calls.map(([f]) => f)).toContainEqual({ event: 'chatbot_value_unopenable', word: 'user', key: 'age' });
   });
 });
