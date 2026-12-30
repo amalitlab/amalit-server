@@ -905,7 +905,9 @@ export const authTypeDefs = `#graphql
     either account is named in the owner chain of an unacknowledged agent-task
     alarm, whose sealed chain cannot follow a merge yet. Acknowledge
     the alarms, then merge. A source account with an unrevoked passkey refuses
-    MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
+    MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging. A source
+    account with a registry identity that is connected to another server, or
+    was ever asked to connect to one, refuses MERGE_SOURCE_LINKED.
 
     The chatbot's saved values about the merged account move to the
     survivor (hrn:node:hadronmemory.com:specs:cor:cht:010:02, #9545). The

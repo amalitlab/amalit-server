@@ -28,7 +28,8 @@
  *    the worker to judge) returns `decision: block` with the reminder, which continues the turn once; once per fire of the
  *    shared arm (so at most twice per arm), and never when `stop_hook_active` is set.
  *  - Untrusted input: session_id must match ^[A-Za-z0-9-]{8,64}$; transcript_path must resolve (realpath) to a regular
- *    file owned by this user under <CLAUDE_CONFIG_DIR or ~/.claude>/projects; only the last TAIL_BYTES are read; the
+ *    file owned by this user under <CLAUDE_CONFIG_DIR or ~/.claude>/projects; the last TAIL_BYTES are read, and further back (windows of TAIL_BYTES, up to
+ *    LOOKBACK_MAX_BYTES in all, and only while LOOKBACK_BUDGET_MS lasts) only when they hold no assistant usage line; the
  *    emitted text, the log and the state never carry transcript text, tool output, usage objects or credentials.
  *  - One mkdir lock per session serializes BOTH fires and the boundary reset; state is written (atomically) BEFORE
  *    anything is printed, so a crash can cause at most one missed reminder, never a double fire.
@@ -61,6 +62,13 @@ export const HYSTERESIS_TOKENS = 30_000;
 export const MAX_FIRES = 2;
 export const FUTURE_SKEW_MS = 60_000;
 export const TAIL_BYTES = 256 * 1024;
+/** Most bytes read in all when the last window holds no usage line (a tail full of large tool results or a paste). */
+export const LOOKBACK_MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * Time the look-back may take, checked before each earlier window (the watchdog is a timer and `run` is synchronous, so it
+ * cannot interrupt a read). Leaves room for the lock (LOCK_WAIT_MS) inside the 2.5 s watchdog.
+ */
+export const LOOKBACK_BUDGET_MS = 700;
 export const STDIN_MAX_BYTES = 64 * 1024;
 export const STATE_MAX_AGE_MS = 7 * 24 * 3_600_000;
 export const STATE_MAX_FILES = 100;
@@ -126,7 +134,7 @@ export function scanTail(text, startedAtBeginning) {
 }
 
 /** The occupied-context observation this prompt should be judged on, or a silent reason. */
-export function observe({ assistant, boundary }, now) {
+export function observe({ assistant, boundary }, now, startedAtBeginning = true) {
   const fresh = (ts) => {
     const t = typeof ts === 'string' ? Date.parse(ts) : NaN;
     // Age does not matter: occupied context does not shrink while a worker idles, and the first prompt after a task
@@ -136,11 +144,14 @@ export function observe({ assistant, boundary }, now) {
   const boundaryNewer = boundary && (!assistant || boundary.idx > assistant.idx);
   if (boundaryNewer) {
     if (!isCount(boundary.postTokens) || typeof boundary.uuid !== 'string' || !boundary.uuid || !fresh(boundary.ts)) return { skip: 'bad-boundary' };
-    // The model comes from the last assistant line seen; with none in the tail the policy is unknown, so silent.
+    // With no assistant line in the read and the file's start not reached, the model is not known yet: that is a miss.
+    if (!assistant && !startedAtBeginning) return { skip: 'no-usage:tail' };
+    // The model comes from the last assistant line seen; with none in the file the policy is unknown, so silent.
     if (!assistant || thresholdFor(assistant.model) === null) return { skip: 'unknown-model' };
     return { occupied: boundary.postTokens, model: assistant.model, boundaryId: boundary.uuid };
   }
-  if (!assistant) return { skip: 'no-usage' };
+  // A fresh session before its first reply (the read reached the file's start) is expected; a tail that is not is a miss.
+  if (!assistant) return { skip: startedAtBeginning ? 'no-usage:fresh' : 'no-usage:tail' };
   if (![assistant.input, assistant.read, assistant.create].every(isCount)) return { skip: 'bad-usage' };
   if (!fresh(assistant.ts)) return { skip: 'stale' };
   if (thresholdFor(assistant.model) === null) return { skip: 'unknown-model' };
@@ -195,21 +206,40 @@ function readStdin(stream = process.stdin) {
   });
 }
 
-function readTail(path) {
+/**
+ * Read the last TAIL_BYTES; when they hold no assistant usage line, read earlier windows of TAIL_BYTES until one is found,
+ * the file's start is reached, LOOKBACK_MAX_BYTES are read, or LOOKBACK_BUDGET_MS has passed (checked before each earlier
+ * window). The windows are joined BEFORE they are split into lines, so a line longer than a window, or one that crosses a
+ * window's edge, is whole; only the first, cut line of the whole read is dropped.
+ */
+function readBack(path, nowMs) {
   const fd = openSync(path, 'r');
   try {
     const st = fstatSync(fd);
     if (!st.isFile() || st.size === 0) return null;
-    const len = Math.min(st.size, TAIL_BYTES);
-    const start = st.size - len;
-    const buf = Buffer.alloc(len);
-    let off = 0;
-    while (off < len) {
-      const n = readSync(fd, buf, off, len - off, start + off);
-      if (n === 0) break;
-      off += n;
+    const t0 = nowMs();
+    const chunks = [];
+    let start = st.size;
+    let total = 0;
+    for (;;) {
+      const len = Math.min(start, TAIL_BYTES);
+      start -= len;
+      const buf = Buffer.alloc(len);
+      let off = 0;
+      while (off < len) {
+        const n = readSync(fd, buf, off, len - off, start + off);
+        if (n === 0) break;
+        off += n;
+      }
+      chunks.unshift(buf.subarray(0, off));
+      total += off;
+      const startedAtBeginning = start === 0;
+      const text = Buffer.concat(chunks).toString('utf8');
+      const scan = scanTail(text, startedAtBeginning);
+      if (scan.assistant || startedAtBeginning || total >= LOOKBACK_MAX_BYTES || nowMs() - t0 >= LOOKBACK_BUDGET_MS) {
+        return { scan, startedAtBeginning };
+      }
     }
-    return { text: buf.subarray(0, off).toString('utf8'), startedAtBeginning: start === 0 };
   } finally { closeSync(fd); }
 }
 
@@ -329,9 +359,9 @@ export function run(stdinText, env, opts = {}) {
     const vetted = vetTranscriptWhy(input.transcript_path, env, uid, opts.stat);
     if (!vetted.path) { skip(vetted.why); return null; }
     const transcript = vetted.path;
-    const tail = readTail(transcript);
+    const tail = readBack(transcript, opts.nowMs ?? (() => Date.now()));
     if (!tail) { skip('empty-transcript'); return null; }
-    const obs = observe(scanTail(tail.text, tail.startedAtBeginning), now);
+    const obs = observe(tail.scan, now, tail.startedAtBeginning);
     if (obs.skip) { skip(obs.skip); return null; }
 
     const dir = join(stateRoot, 'reminder');
