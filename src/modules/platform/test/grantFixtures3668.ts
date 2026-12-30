@@ -54,7 +54,7 @@ export async function ensureTestAction(name = TEST_ACTION): Promise<void> {
       // amalit-server#9392: a test that set up drift on this action and then asked for the fixture meets the deploy's refusal here.
       if (e instanceof ActionMeaningChangedError) {
         throw new Error(`ensureTestAction(${name}): the stored row of this shipped action differs from the code (${e.changes.map((c) => c.field).join(', ')}), `
-          + 'so the deploy writer refuses it. Restore the row (upsertPlatformActions after resetting the fields) before using a fixture that needs this action.', { cause: e });
+          + 'so the deploy writer refuses it. Reset the drifted fields of the stored row directly (an UPDATE; upsertPlatformActions only inserts and refuses a drifted row) before using a fixture that needs this action.', { cause: e });
       }
       throw e;
     }

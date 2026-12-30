@@ -228,6 +228,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   moduleManifests.auth.routes.passkeySignIn(app);
   moduleManifests.auth.routes.freshSignIn(app);
   moduleManifests.auth.routes.session(app);
+  // amalit-server#8929: the registry's push of suspensions. No session and no cookie: the change tokens' signatures are the authentication.
+  moduleManifests.fed.routes.push(app);
 
   // ---------------------------------------------------------------------------
   // GraphQL
