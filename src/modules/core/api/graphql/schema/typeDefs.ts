@@ -5421,9 +5421,11 @@ export const coreTypeDefs = `#graphql
     (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
 
     An encrypted promotion refuses APP_MEMBER_HOLDING_MIGRATION_REQUIRED while
-    the user has an App-scoped personal or private holding the offline split has
-    not marked (the question startChat asks); split first, then link. Nothing is
-    written when it refuses (#8859).
+    the user has an App-scoped personal or private holding, in any App, that the
+    offline split has not marked (the question startChat asks); split first, then
+    link. A split does not always unblock the link: for an unmarked holding in
+    this App it yields a marked canonical holding here, and the link then answers
+    APP_MEMBER_HOLDING_EXISTS. Nothing is written when it refuses (#8859).
 
     Accepts the entity's ID or URN.
     """
