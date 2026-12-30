@@ -12,7 +12,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 import { parseDataKey } from '../../../shared/lib/crypto.js';
 import { computeContentHash } from '../lib/contentHash.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
