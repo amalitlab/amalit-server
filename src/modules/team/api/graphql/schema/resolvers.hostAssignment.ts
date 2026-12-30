@@ -72,6 +72,8 @@ export async function asSetupManager<T>(
   lockMode: 'shared' | 'exclusive' = 'shared',
   /** #5259: the door's own refusal (updateAgentTeamHost answers AGENT_TEAM_HOST_NOT_PERMITTED); the gate is the same. */
   refuse: () => Error = notPermitted,
+  /** #9407: `exclusive` for a write that changes what the issue path reads off a host registration (`registerHost`'s fence). */
+  stopFence: 'shared' | 'exclusive' = 'shared',
 ): Promise<{ app: TaskApp; result: T }> {
   if (appKeyCaller(ctx)) throw refuse();
   const participated = await resolveParticipatedApp(ctx, appRef);
@@ -80,7 +82,7 @@ export async function asSetupManager<T>(
   const result = await inTaskWriteTx(ctx, participated.app, actor, () => appNotFound(appRef), async (tx, txCtx, freshApp) => {
     if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) throw refuse();
     return body(tx, txCtx, freshApp, actor);
-  }, { lockMode });
+  }, { lockMode, stopFence });
   return { app: participated.app, result };
 }
 

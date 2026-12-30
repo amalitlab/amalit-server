@@ -26,6 +26,7 @@ import { bindPresentedSession } from '../modules/platform/lib/requestSessionBind
 import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
 import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
+import { warnProviderCallbackOrigins } from '../modules/auth/lib/providerCallbackOrigins.js';
 import { assertProductionRegistryConfig } from '../shared/lib/registryConfig.js';
 import { assertRegistrySlotsFilled } from './lib/assertRegistrySlotsFilled.js';
 import { assertNoRegistryRowsWithoutSettings } from '../modules/fed/lib/registryBootCheck.js';
@@ -126,6 +127,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   assertProductionSigningSecret();
   // #7110: nor does a production server that was not told its own addresses.
   assertProductionAddresses();
+  // #9450: a sign-in callback override on another origin than BASE_URL is warned, never refused.
+  warnProviderCallbackOrigins();
   // amalit-server#8921: nor with half of the registry settings, or a value that is malformed.
   assertProductionRegistryConfig();
   // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the

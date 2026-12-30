@@ -64,7 +64,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       createTicker updateTicker deleteTicker subscribeWorker unsubscribeWorker applyAgentTickerTemplates setAppTickerSettings setAppDeliverySettings
       setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setWorkerLifecycle setWorkerOpenTaskLimit setAppProperties
       setTeamStopSignal liftTeamStopSignal setWorkerAvailability setModelFamilyAvailability setAppModelGroup deleteAppModelGroup
-      assignHostWorker unassignHostWorker updateAgentTeamHost setHostSetupSource issueHostOperation
+      assignHostWorker unassignHostWorker updateAgentTeamHost setHostResetContext setHostSetupSource issueHostOperation
       castWorker retireWorker updateWorker renameWorker changeWorkerAgent deleteWorker setWorkerReportsTo
       ensureAppMember removeAppMember leaveApp revokeAppKey revokeAppKeyScope revokeGrant revokeAppGrant
       revokeAutomationTeamSnapshotGrant recordGrantUse setAssetPublicLink

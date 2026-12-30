@@ -12,6 +12,9 @@
  * A provider that is not configured is left out, never `false`. They are not on MCP's capabilities line (agents do not
  * sign in through these providers), which is why they are added here and not in `switchCapabilities()`.
  *
+ * #8928: last comes `registry` when this server is set up to join a registry (`registryCapabilities()`, the `registryMode` slot;
+ * no registry call); on an island it is left out and the body is unchanged.
+ *
  * - **Computed once, at mount.** The switches change only on restart, so the body and its ETag are fixed for the
  *   process. No DB access, no usage event, no session.
  * - **Cacheable.** `Cache-Control: public, max-age=60` and a strong ETag, so Cloudflare absorbs repeat traffic;
@@ -29,6 +32,7 @@ import type { Express } from 'express';
 import rateLimit from 'express-rate-limit';
 import { signInCapabilities } from '../../modules/auth/auth/signInProviders.js';
 import { switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
+import { registryCapabilities } from './registryCapability.js';
 
 /** Requests a minute per client IP. Generous: one cached read per page load is the expected use. */
 export const CAPABILITIES_RATE_LIMIT_PER_MINUTE = 60;
@@ -39,7 +43,7 @@ export function mountCapabilitiesRoute(
   app: Express,
   { limitPerMinute = CAPABILITIES_RATE_LIMIT_PER_MINUTE }: { limitPerMinute?: number } = {},
 ): void {
-  const body = JSON.stringify({ capabilities: [...switchCapabilities(), ...signInCapabilities()] });
+  const body = JSON.stringify({ capabilities: [...switchCapabilities(), ...signInCapabilities(), ...registryCapabilities()] });
   const etag = `"${createHash('sha256').update(body).digest('hex').slice(0, 32)}"`;
   const limiter = rateLimit({
     windowMs: WINDOW_MS,

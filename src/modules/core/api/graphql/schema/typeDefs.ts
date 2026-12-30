@@ -1739,6 +1739,42 @@ export const coreTypeDefs = `#graphql
   extend type Organization {
     memories: [Memory!]!
     subscriptions: [MemorySubscription!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of memories: exactly the rows memories lists, in its
+    order (name, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is
+    served as 200); offset defaults to 0. Never changes what memories answers.
+    """
+    memoriesPage(limit: Int, offset: Int): OrganizationMemoriesPage!
+    "#9342: one page of subscriptions, in its order (createdAt, then id); see memoriesPage."
+    subscriptionsPage(limit: Int, offset: Int): OrganizationSubscriptionsPage!
+  }
+
+  "#9342 — one page of Organization.memories. 'total' is the whole list memories answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationMemoriesPage {
+    items: [Memory!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Organization.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationSubscriptionsPage {
+    items: [MemorySubscription!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Memory.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
+  type MemorySubscriptionsPage {
+    items: [MemorySubscription!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Memory.shares. 'total' is the whole list shares answers; 'hasMore' is whether rows remain past this page."
+  type MemorySharesPage {
+    items: [MemoryShare!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
 
@@ -1964,6 +2000,12 @@ export const coreTypeDefs = `#graphql
     updatedAt: DateTime!
     subscriptions: [MemorySubscription!]!
     """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of subscriptions: exactly the rows subscriptions
+    lists, in its order (createdAt, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts
+    only, over 200 is served as 200); offset defaults to 0. Never changes what subscriptions answers.
+    """
+    subscriptionsPage(limit: Int, offset: Int): MemorySubscriptionsPage!
+    """
     023-app-shape US3: cross-user grants on this memory. Non-empty
     only when class = personal (FR-018). Includes grantee + role for
     each row. Visible only to the memory's strict owner (memory.userId),
@@ -1974,6 +2016,13 @@ export const coreTypeDefs = `#graphql
     Strict ownership: hrn:node:hadronmemory.com:specs:cor:acl:010:02.
     """
     shares: [MemoryShare!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of shares: exactly the rows shares lists, in its order
+    (createdAt, then grantee id), with 'total' the length of that whole list. Only the strict owner gets rows; everyone
+    else gets an empty page with total 0, as shares is empty for them. limit defaults to 20 (0 counts only, over 200 is
+    served as 200); offset defaults to 0. Never changes what shares answers.
+    """
+    sharesPage(limit: Int, offset: Int): MemorySharesPage!
     """
     True only when the caller is the strict owner of this personal memory (the same rule \`shares\` applies); false for everyone else, including impersonation and platform admins. Answers whether the caller may read the share list; do not use it to offer share changes.
     """

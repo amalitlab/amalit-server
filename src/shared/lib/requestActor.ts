@@ -14,6 +14,12 @@
  *     revision snapshot's `editedBy*`.
  *
  * Outside any holder (system jobs, scripts) the actor is "nobody": both null.
+ *
+ * #9384 (from #9257's seat finding P3-3, cor:sec:040:02): "outside a request" means STARTED outside one. Work a request
+ * starts and does not await (`setImmediate`, a `void` promise) inherits this holder, and with it `keyOwnerUserId`, so
+ * it is served the owner's held personal key. Work that may act for anyone but the request's own caller opens its own
+ * scope first: {@link runAsSystem} (nobody), or {@link runAsActor} with the actor it acts as. The `node.written` local
+ * handlers do (`modules/core/lib/events/nodeWritten.ts`, pinned in `encryptedPersonalHardening9384.test.ts`).
  */
 
 import { AsyncLocalStorage } from 'async_hooks';
