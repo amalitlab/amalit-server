@@ -97,6 +97,7 @@ describe('#9526 a thematic break or setext underline that ends in CRLF', () => {
    * half of them ending in a blank line, each run once as written and once with CRLF. On main 29 of these 7,500 keep the anchor with LF and lose
    * it with CRLF, and 57 CRLF outputs differ from their LF twin's (Arden's run, 6d451b36ef). The full run (five seeds x 30,000): 435 and 930 on
    * main; 0 and 1 after the fix (the one left holds no break line, `- a`/`</textarea>`/`- b`/`# h`/`> q`/`   `````~`/`1. a`/`</textarea>`).
+   * Its own timeout (below), not the slow list: it is slow for the corpus it pins, but under the list's 5 s rule locally.
    */
   it('a CRLF body gets the change its LF twin gets, over generated bodies', () => {
     const OPEN = ['```', '```js', '~~~', '~~~js', '````', ' ```', '  ```', '- i\n  ```', '1. i\n   ```'];
@@ -134,5 +135,7 @@ describe('#9526 a thematic break or setext underline that ends in CRLF', () => {
     }
     expect(lostWithCrlf).toEqual([]);
     expect(notTwin).toEqual([]);
-  });
+    // 2.5 s locally, 6.2 s on a CI shard (over vitest's 5 s default at 7c777f7f): the 7,500 bodies are three Markdown readers each, so the
+    // test states its own budget.
+  }, 60_000);
 });
