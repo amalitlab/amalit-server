@@ -940,16 +940,18 @@ describe('#6600: a tab break under the end tag, a blank line after, where main l
 });
 
 // E001's 31 minimised bodies at a99c4fdc (issuecomment-8018643571, set 1), accounted for at Xabat's word (team chat #203108; the table is at
-// issuecomment-8021908265): the 15 not pinned elsewhere, each with the readers it loses after the pass (none loses one that main keeps).
+// issuecomment-8021908265): the 15 not pinned elsewhere, each with the readers it loses after the pass (none loses one that main keeps, but the two marked "exposed by #9596").
 describe('#6600: the rest of E001\'s 31 minimised bodies at a99c4fdc', () => {
   it.each([
     ["kept", "</textarea>\n*  \n  ~~~\n</div>\n~~~", []],
     ["fixed", "<\n1.  \n-\n  ```\n[b]:", []],
     ["kept", "</textarea>\n* \t\n  ```\n\n[b]:\n```", []],
-    ["kept", "=\n</pre>\n* \t\n  ~~~", []],
+    // #9596: a `=` at the start of a body is text, so `</pre>` is no HTML block (it was, under the old reading, and the pass closed the fence as a side effect). The body now gets what its
+    // text twin (`x` for `=`) gets on main: nothing appended, commonmark and markdown-it lose the anchor. The empty-item fence family (#9512) owns it.
+    ["exposed by #9596", "=\n</pre>\n* \t\n  ~~~", ["commonmark", "markdownIt"]],
     ["kept", "- --\n[b]:\n  ~~~\n[b]:", []],
     ["kept", "* **\n[b]:\n  ```\n[b]:", []],
-    ["kept", "=\n</pre>\n*  \n  ```", []],
+    ["exposed by #9596", "=\n</pre>\n*  \n  ```", ["commonmark", "markdownIt"]],
     ["fixed", "<\n|\n-  \n  ~~~\n[b]:", []],
     ["fixed", "<\n- \t\n  ```\n[b]:", []],
     ["kept", "-\t--\n    ~~~\n[b]:\n ```\n[b]:", []],
