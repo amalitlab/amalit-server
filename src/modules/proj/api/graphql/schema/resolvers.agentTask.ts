@@ -1997,6 +1997,9 @@ async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: 
     propertiesCopied: !named('properties'),
     requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
   };
+  // #9635 (follow-up of #9609): a clone is a create, so a root clone (no parent) is charged one unit in WRITES and a sub-task clone
+  // none, as `createAgentTask`. Asked after every check that refuses the call above, so a refused clone is not charged.
+  await admitTeamWrite(ctx, p.parentTaskId === null ? 1 : 0);
   const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
     // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
     // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
