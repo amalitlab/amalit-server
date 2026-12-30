@@ -60,6 +60,36 @@ describe('#9356 waitUntilTablesUnlocked', () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   }, 30_000);
 
+  // #9566 (follow-up of #9472, LOCAL delta F1): each ALTER's lock_timeout is min(alterLockTimeoutMs, time left to the deadline). Here the deadline
+  // (3 attempts x 100 ms = 300 ms) is far below the ALTER timeout (5 s): with the cap the one ALTER gives up at the deadline; with the plain
+  // alterLockTimeoutMs it would wait its 5 s behind the ACCESS EXCLUSIVE lock before the deadline break could run.
+  it('the ALTER wait is capped by the time left to the deadline: a deadline far below alterLockTimeoutMs is overshot by well under that timeout', async () => {
+    const release = await holdLock('org_members', 'ACCESS EXCLUSIVE');
+    const started = Date.now();
+    try { await expect(waitUntilTablesUnlocked(db, ['org_members'], { attempts: 3, delayMs: 100, alterLockTimeoutMs: 5_000 })).rejects.toThrow('stayed locked'); }
+    finally { await release(); }
+    expect(Date.now() - started).toBeLessThan(2_000);
+  }, 30_000);
+
+  // #9566: a table whose ALTER has succeeded is not altered again on the next attempt. ROW EXCLUSIVE does not stop the ALTER but refuses the
+  // NOWAIT lock, so every attempt gets past the ALTERs and fails at the lock: the retry the ALTERs must not repeat on.
+  it('the ALTERs run once per table across the retries of the lock', async () => {
+    const tables = ['org_members', 'nodes'];
+    const ran: string[] = [];
+    const spy = { $transaction: (fn: (tx: unknown) => Promise<unknown>) => db.$transaction((tx) => fn(new Proxy(tx, {
+      get: (target, prop, recv) => prop === '$executeRawUnsafe'
+        ? (sql: string) => { ran.push(sql); return (target as never as Record<string, (s: string) => unknown>).$executeRawUnsafe!(sql); }
+        : Reflect.get(target, prop, recv),
+    }))) } as unknown as Parameters<typeof waitUntilTablesUnlocked>[0];
+    const release = await holdLock('org_members', 'ROW EXCLUSIVE');
+    try { await expect(waitUntilTablesUnlocked(spy, tables, { attempts: 5, delayMs: 20 })).rejects.toThrow('stayed locked'); }
+    finally { await release(); }
+    const alters = ran.filter((s) => s.startsWith('ALTER TABLE'));
+    expect(ran.filter((s) => s.startsWith('LOCK TABLE')).length, 'the lock was retried').toBe(5);
+    expect(alters.length, alters.join(' | ')).toBe(tables.length);
+    expect(new Set(alters).size).toBe(tables.length);
+  });
+
   it('the ALTERs of many tables each run in a transaction of their own: twenty-three distinct tables are altered in one call', async () => {
     const names = (await db.$queryRawUnsafe<{ tablename: string }[]>(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename LIMIT 23`)).map((r) => r.tablename);
     expect(names).toHaveLength(23);
