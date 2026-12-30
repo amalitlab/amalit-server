@@ -32,13 +32,13 @@ const all = ['commonmark', 'markdownIt', 'marked'];
 
 const SHAPES: [string, string][] = [
   ['</textarea>\n  ```\n\n ```\n~~~', '\n```\n~~~x\n~~~'],
-  ['</textarea>\n  ~~~\n\n~~~~\n```', '\n```\n~~~x\n~~~~'],
+  ['</textarea>\n  ~~~\n\n~~~~\n```', '\n````\n~~~~x\n~~~~'],
 ];
 
 describe('#9526 </textarea> line with fences across the blank line', () => {
   it.each([
     ['</textarea>\n  ```\n\n ```\n~~~', '</textarea>\n  ```\n\n ```\n~~~\n```\n~~~x\n~~~'],
-    ['</textarea>\n  ~~~\n\n~~~~\n```', '</textarea>\n  ~~~\n\n~~~~\n```\n```\n~~~x\n~~~~'],
+    ['</textarea>\n  ~~~\n\n~~~~\n```', '</textarea>\n  ~~~\n\n~~~~\n```\n````\n~~~~x\n~~~~'],
   ])('closes %j with the three-line closer, in every reader', (body, out) => {
     expect(losers(body)).toEqual(all);
     expect(neutraliseBodyEnd(body)).toBe(out);
