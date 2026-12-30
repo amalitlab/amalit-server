@@ -14,7 +14,8 @@ import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { generateId } from '../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
-import { admitRate } from '../modules/auth/lib/rateLimit/index.js';
+import { admitRate, COUNT_ONLY_SUFFIX } from '../modules/auth/lib/rateLimit/index.js';
+import { RATE_CLASSES } from '../modules/auth/lib/rateLimit/config.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
@@ -331,5 +332,16 @@ describe('#9611 second amendment: a count-only call never uses up the limit that
     await admitRate(db, 'CREDENTIALS', identity());
     await admitRate(db, 'CREDENTIALS', identity());
     await expect(admitRate(db, 'CREDENTIALS', identity())).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+  it('the count-only suffix cannot make one class name into another (condition 1)', () => {
+    const classes: readonly string[] = RATE_CLASSES;
+    for (const a of classes) for (const b of classes) expect(`${a}${COUNT_ONLY_SUFFIX}`, `${a}+suffix vs ${b}`).not.toBe(b);
+  });
+  it('the count-only counter is readable beside the class\'s own, by bucket class (condition 4, 6)', async () => {
+    const ctx = { db, userId, roles: ['ADMIN'], limiterIdentity: identity() };
+    await countOnlyCall({}, {}, ctx, {});
+    await admitRate(db, 'CREDENTIALS', identity());
+    const classes = (await db.rateLimitBucket.findMany({ where: { fieldClass: { startsWith: 'CREDENTIALS' } }, select: { fieldClass: true } })).map((r) => r.fieldClass);
+    expect(new Set(classes)).toEqual(new Set(['CREDENTIALS', `CREDENTIALS${COUNT_ONLY_SUFFIX}`]));
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
