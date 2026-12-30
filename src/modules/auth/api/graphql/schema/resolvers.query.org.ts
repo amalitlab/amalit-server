@@ -17,6 +17,7 @@ import { searchContains } from '../../../../../shared/integrations/db/provider.j
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { resolveOrgScope } from '../../../lib/auth/orgScope.js';
+import { admitInvitationLookupRate } from '../../../lib/rateLimit/index.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
@@ -432,6 +433,7 @@ export const orgQueries = {
     },
 
     invitation: async (_: unknown, { slug }: { slug: string }, ctx: AuthRequest) => {
+      await admitInvitationLookupRate(ctx.db, ctx.limiterIdentity);
       const invite = await ctx.db.userInvitation.findUnique({
         where: { slug },
         select: {
