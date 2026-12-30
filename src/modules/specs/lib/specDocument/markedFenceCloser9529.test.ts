@@ -109,6 +109,14 @@ describe('#9529 how the closer is written', () => {
     expect(pass(body)).toBe(body);
   });
 
+  it('a body an earlier stage changed is read as well, so a second pass has nothing left to write', () => {
+    // The comment opener is escaped by the first stage; the shape is then the same as without it.
+    const body = '<!--\n    indented\n1. a\n</div>\n  ```';
+    const out = pass(body);
+    expect(out.endsWith('\n  ```\n```')).toBe(true);
+    expect(pass(out)).toBe(out);
+  });
+
   it('every row of the tables above is a fixed point', () => {
     for (const body of [M1, M2, '- b\n</div>\n```', '1. b\n</div>\n~~~', '- b\n    ~~~~x\n</x>\n ~~~~']) expect(pass(pass(body))).toBe(pass(body));
   });

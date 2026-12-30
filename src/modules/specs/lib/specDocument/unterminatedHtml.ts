@@ -3405,7 +3405,7 @@ function closeBareTextareaAtEnd(text: string): string {
  * end, {@link MARKED_HELD_LOOKBACK} + 3 lines at most, and not at all where an earlier fence may still be open (the last line then closes it).
  * What stays as it was (marked still loses the anchor there; each needs its own reading and its own corpus run, hadron-server#9568 and #9530): a fence
  * opener that is not the last line, a line between the closing tag and the fence (a heading, a rule, a quote, text, another tag), an earlier fence in
- * the body, an M2 under a numbered item, and a nested item. A body an earlier stage already changed is not read.
+ * the body, an M2 under a numbered item, and a nested item.
  */
 const MARKED_HELD_LOOKBACK = 8;
 const CLOSING_TAG_LINE = /^ {0,3}<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>[ \t]*$/;
@@ -3485,6 +3485,7 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
   const closed = closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter)), onNoCloser);
-  // #9529: a body every pass above left as it is, whose last fence marked holds open and the other readers do not.
-  return closeBareTextareaAtEnd(closed === text ? closeMarkedHeldFenceAtEnd(text) : closed);
+  // #9529: the body as the passes above left it, whose last fence marked holds open and the other readers do not. Read on their output, so that a
+  // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
+  return closeBareTextareaAtEnd(closeMarkedHeldFenceAtEnd(closed));
 }
