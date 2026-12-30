@@ -9,7 +9,7 @@
  *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9612 to #9615, and the rows that wait for QAQL and QAQM). A lookup is
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9613 to #9615, and the rows that wait for QAQL and the seven mailbox rows of #9614). A lookup is
  *   in memory: such a call does no database work.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
@@ -28,6 +28,11 @@ const BLOCKS: readonly Block[] = [
   ['charged', 'CREDENTIALS', 'Mutation', [
     'acceptInvitation', 'approveMergeUsersConsent', 'createAgentWebhook', 'createAppKey', 'createUserApiKey',
     'regenerateAppKey', 'rotateAgentWebhook', 'startConnection', 'startImpersonation',
+  ]],
+  ['charged', 'OUTBOUND', 'Mutation', [
+    'calendarCreateEvent', 'calendarDeleteEvent', 'calendarRespondToEvent', 'calendarUpdateEvent', 'createSlackConnection',
+    'createTelegramConnection', 'createUserInvitation', 'emailSendDraft', 'exchangeReply', 'exportNodeToGoogleDoc', 'importNode',
+    'inviteUser', 'pushMemoryToGit', 'testAiServiceConfig', 'testExchangeConnection',
   ]],
   ['own-check', 'CREDENTIALS', 'Mutation', [
     'beginMergeUsersConsent', 'issueSecretReadClient', 'revealSecret',
@@ -131,11 +136,8 @@ const BLOCKS: readonly Block[] = [
     'usageEventsPage', 'user', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
   ]],
   ['not-charged-yet', 'OUTBOUND', 'Mutation', [
-    'calendarCreateEvent', 'calendarDeleteEvent', 'calendarRespondToEvent', 'calendarUpdateEvent',
-    'createSlackConnection', 'createTelegramConnection', 'createUserInvitation', 'emailCategorizeMessage',
-    'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailSendDraft', 'emailUpdateDraft',
-    'exchangeMoveMessage', 'exchangeReply', 'exportNodeToGoogleDoc', 'importNode', 'inviteUser', 'pushMemoryToGit',
-    'testAiServiceConfig', 'testExchangeConnection',
+    'emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft',
+    'exchangeMoveMessage',
   ]],
   ['not-charged-yet', 'WRITES', 'MCP', [
     'agent_set_base', 'agent_set_index_refs', 'agent_ticker_subscription_add', 'agent_ticker_subscription_remove',
