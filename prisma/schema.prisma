@@ -9821,9 +9821,9 @@ enum ChannelNotify {
 /// Relationships: belongs to a Channel and is deleted with it. `userId` is the person (a plain FK: an account's
 /// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
 /// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
-/// `worker_reference_fence_1162`. `addedBy` and `removedBy` are plain User ids (audit stamps; a merge moves them to the
-/// survivor, and erasing a person replaces their id on other people's rows with the marker `erased`,
-/// hrn:node:hadronmemory.com:specs:cor:dmo:090:00).
+/// `worker_reference_fence_1162`. `addedBy`, `removedBy` and `pausedBy` are plain User ids (audit stamps; a merge moves
+/// them to the survivor, and erasing a person replaces their id on other people's rows with the marker `erased`,
+/// hrn:node:hadronmemory.com:specs:cor:dmo:090:00; #9212 added `pausedBy`).
 ///
 /// Behaviour:
 /// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.
@@ -9858,6 +9858,11 @@ model ChannelMember {
   updatedAt          DateTime      @updatedAt @map("updated_at")
   removedAt          DateTime?     @map("removed_at")
   removedBy          String?       @map("removed_by")
+  /// #9212: the person who paused this member (`active` false), or acted for the Worker that did; NULL while active (trigger).
+  /// A paused row with no record (before #9212, or the previous image's pause) reads as paused by someone else.
+  pausedBy           String?       @map("paused_by")
+  /// #9212: set when a Worker paused (a worker session's act); the member paused themself when this is the row's Worker.
+  pausedByWorkerId   String?       @map("paused_by_worker_id")
 
   channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -43,6 +43,12 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * removal cannot land between them. A restoring write that matches nothing means another writer got to the row first, and
  * the answer is that writer's row only when it is active. A first join that meets a row another write just made takes the same path: the row is read again and restored if it was ended. A row found removed after a restore that was not ours is tried once
  * more, then refused with the retryable `CHANNEL_MEMBER_RESTORE_RACE`: a join is never answered with a removed row.
+ *
+ * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
+ * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
+ * then removed, or one who left, comes back paused. Only `updateChannelMember` ends a pause, under its rule. The database
+ * holds the same rule for every writer of a return (`channel-member-pause-invariants.sql`), and brings a row only a read
+ * mark made back active: that row's `active = false` is not a pause.
  */
 export async function ensureChannelMember(
   db: DbClient,
@@ -81,7 +87,6 @@ async function restore(
       data: {
         removedAt: null,
         removedBy: null,
-        active: true,
         canPost: settings.canPost,
         ...(settings.notify ? { notify: settings.notify } : {}),
         addedBy: settings.addedBy,

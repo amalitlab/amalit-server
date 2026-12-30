@@ -16,6 +16,9 @@
  *   (cor:dmo:090:00, built as, Proposed). In a private memory only Workers or the owner (D-004).
  * - Updating and removing: the member themself, decided on the row's `userId` (no argument names whose row it is), or
  *   anyone who may write the host memory.
+ * - Ending a pause (#9212, QALU = yes, Holger; cor:dmo:090:00): pausing is moderation. When someone else paused a member,
+ *   only a person who may write the host memory and is not that member ends it (CHANNEL_MEMBER_PAUSED otherwise); a
+ *   member who paused themself may end that pause (Proposed, Victor, for Holger). See {@link pauseDecision}.
  * - Coming back after a removal: a removed person may join or add themself again, whoever removed them. Blocking a person
  *   is not built (how a person is blocked is not decided), so a removal is no sanction. Whether a person who returns keeps a muted state
  *   (`canPost` false) is not decided; it takes effect with the member check of #8889.
@@ -73,6 +76,44 @@ async function isOwnRow(ctx: Context, row: ChannelMember): Promise<boolean> {
   const me = await callerParticipant(ctx);
   if (!me) return false;
   return me.userId ? row.userId === me.userId : row.workerId === me.workerId;
+}
+
+/**
+ * #9212: does the caller act as the row's member? The row's own participant (`isOwnRow`), or the person whose row it is
+ * acting through a Worker they hold: a paused person is still that member when they act as a Worker.
+ */
+async function actsAsMember(ctx: Context, row: ChannelMember): Promise<boolean> {
+  if (await isOwnRow(ctx, row)) return true;
+  return !!row.userId && row.userId === ctx.userId;
+}
+
+/** #9212: did the member pause themself? A paused row with no record (before #9212, or the previous image) did not. */
+function pausedBySelf(row: ChannelMember): boolean {
+  return row.userId ? row.pausedBy === row.userId : !!row.workerId && row.pausedByWorkerId === row.workerId;
+}
+
+/**
+ * #9212: what a write of `active` does to the row, decided on the row as locked.
+ * - `active: true` on a paused row: refused when someone else paused it and the caller acts as the member (QALU). A writer
+ *   who is not the member may end any pause; the member may end their own (Proposed).
+ * - `active: false` records who paused: the caller (and the Worker they act as). A member pausing a row someone else
+ *   paused changes nothing, so their pause never turns someone else's into their own; anyone else's pause is recorded
+ *   as theirs, so a writer pausing a member who paused themself makes it a pause by someone else.
+ * The gate already let the caller write this row (their own, or a writer's).
+ */
+function pauseDecision(
+  row: ChannelMember,
+  active: boolean,
+  caller: { userId: string; workerId: string | null; asMember: boolean },
+): { refuse: true } | { refuse: false; data: Prisma.ChannelMemberUpdateManyMutationInput } {
+  if (active) {
+    if (row.active) return { refuse: false, data: {} };
+    if (caller.asMember && !pausedBySelf(row)) return { refuse: true };
+    // The trigger clears the record on an active row; written here as well so the row reads the same without it.
+    return { refuse: false, data: { active: true, pausedBy: null, pausedByWorkerId: null } };
+  }
+  if (!row.active && caller.asMember) return { refuse: false, data: {} };
+  return { refuse: false, data: { active: false, pausedBy: caller.userId, pausedByWorkerId: caller.workerId } };
 }
 
 /** A membership write is never made by a support session (the #876 class) nor by nobody. */
@@ -417,7 +458,7 @@ export const channelMemberMutations = {
     args: { memberId: string; notify?: ChannelNotify | null; canPost?: boolean | null; active?: boolean | null },
     ctx: Context,
   ): Promise<ChannelMember> => {
-    requireWritingCaller(ctx);
+    const callerId = requireWritingCaller(ctx);
     const { row, gate } = await gateMember(ctx, args.memberId);
     if (!(await isOwnRow(ctx, row)) && !gate.canPost) throw forbiddenError();
     // Membership never grants: a member who may only read cannot give themself posting.
@@ -426,17 +467,30 @@ export const channelMemberMutations = {
     // their own post gate, as addChannelMember caps it.
     let canPost = args.canPost ?? undefined;
     if (canPost === true && row.userId) canPost = (await personCanPost(ctx, row.userId, row.channelId)) === true;
-    // Only a row that is still active changes: a removal that lands first wins (Jimmy's BLIND P3 8).
-    const { count } = await ctx.db.channelMember.updateMany({
-      where: { id: row.id, removedAt: null },
-      data: {
-        ...(args.notify != null ? { notify: args.notify } : {}),
-        ...(canPost !== undefined ? { canPost } : {}),
-        ...(args.active != null ? { active: args.active } : {}),
-      },
+    const caller = { userId: callerId, workerId: await callerWorkerId(ctx), asMember: await actsAsMember(ctx, row) };
+    // #9212: the pause rule is decided on the row as locked, and written in the same transaction, so a pause that lands
+    // first is the one judged. Only a row that is still a member changes: a removal that lands first wins (Jimmy's BLIND
+    // P3 8). A refusal writes nothing, the other fields of the call included.
+    const outcome = await ctx.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM channel_members WHERE id = ${row.id} FOR UPDATE`;
+      const locked = await tx.channelMember.findUnique({ where: { id: row.id } });
+      if (!locked || locked.removedAt) return 'gone' as const;
+      const pause = args.active != null ? pauseDecision(locked, args.active, caller) : { refuse: false as const, data: {} };
+      if (pause.refuse) return 'paused' as const;
+      return tx.channelMember.update({
+        where: { id: row.id },
+        data: {
+          ...(args.notify != null ? { notify: args.notify } : {}),
+          ...(canPost !== undefined ? { canPost } : {}),
+          ...pause.data,
+        },
+      });
     });
-    if (count === 0) throw memberNotFound();
-    return ctx.db.channelMember.findUniqueOrThrow({ where: { id: row.id } });
+    if (outcome === 'gone') throw memberNotFound();
+    if (outcome === 'paused') {
+      throw memberCode('CHANNEL_MEMBER_PAUSED', 'Someone else paused this membership; another person who may write the host memory can end the pause.');
+    }
+    return outcome;
   },
 
   removeChannelMember: async (_: unknown, { memberId }: { memberId: string }, ctx: Context): Promise<boolean> => {
