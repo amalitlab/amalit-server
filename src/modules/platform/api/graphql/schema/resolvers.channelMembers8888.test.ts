@@ -53,7 +53,8 @@ type RestoreHooks = { before?: () => Promise<void>; after?: (count: number) => P
 function racedDb(hooks: RestoreHooks): typeof db {
   const wrap = (client: any): any => new Proxy(client, {
     get(target, prop) {
-      if (prop === '$transaction') {
+      // A transaction client has no `$transaction`, and the double must not give it one: `restore` asks which it holds.
+      if (prop === '$transaction' && typeof target.$transaction === 'function') {
         return (fn: unknown, ...rest: unknown[]) => (typeof fn === 'function' ? target.$transaction((tx: unknown) => (fn as (t: unknown) => unknown)(wrap(tx)), ...rest) : target.$transaction(fn, ...rest));
       }
       if (prop === 'channelMember') {
@@ -69,10 +70,12 @@ function racedDb(hooks: RestoreHooks): typeof db {
                 return result;
               };
             }
-            if (dProp === 'create') {
+            // #9401: the add writes with createMany (ON CONFLICT DO NOTHING) inside its transaction; `create` stays hooked for
+            // any path that still uses it.
+            if (dProp === 'create' || dProp === 'createMany') {
               return async (args: unknown) => {
                 await hooks.beforeCreate?.();
-                return dTarget.create(args);
+                return dTarget[dProp](args);
               };
             }
             const v = dTarget[dProp];
@@ -258,8 +261,8 @@ describe('#8888: joining needs write access to the host memory', () => {
         after: async () => { removed = await endChannelMember(db, row.id, owner.id); },
       }));
       expect(answer.removedAt).toBeNull();
-      // With the write and the read outside one transaction, the restore would be committed here: the removal would end
-      // the row on every attempt and the join would be refused with CHANNEL_MEMBER_RESTORE_RACE.
+      // With the write and the read outside one transaction (the door's, on this path), the restore would be committed
+      // here: the removal would end the row on every attempt and the join would be refused.
       expect(removed).toBe(false);
       expect(await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ removedAt: null, removedBy: null });
       // A removal after the join committed ends the row, as any removal of an active member does.
@@ -279,7 +282,8 @@ describe('#8888: joining needs write access to the host memory', () => {
       let planted: { id: string } | null = null;
       const answer = await joinWith(racedDb({
         beforeCreate: async () => {
-          planted = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, active: false, removedAt: new Date(), removedBy: owner.id } });
+          // A removal ends a row and leaves `active` as it was (#9212: `active = false` on a returning row is a pause, kept).
+          planted = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, removedAt: new Date(), removedBy: owner.id } });
         },
       }));
       expect(answer).toMatchObject({ id: planted!.id, removedAt: null, active: true, canPost: true });
@@ -290,7 +294,8 @@ describe('#8888: joining needs write access to the host memory', () => {
       let planted: { id: string } | null = null;
       const client = racedDb({
         beforeCreate: async () => {
-          planted = await db.channelMember.create({ data: { channelId: pc.id, workerId: workerA.id, active: false, removedAt: new Date(), removedBy: owner.id } });
+          // The row a read mark makes (#8887): ended with no remover, cannot post, notify NONE, no pause record. Not a pause (#9212).
+          planted = await db.channelMember.create({ data: { channelId: pc.id, workerId: workerA.id, active: false, canPost: false, notify: 'NONE', removedAt: new Date() } });
         },
       });
       const answer = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id, { db: client }));
@@ -336,6 +341,17 @@ describe('#8888: joining needs write access to the host memory', () => {
         .rejects.toMatchObject({ extensions: { code: 'CHANNEL_MEMBER_RESTORE_RACE', retryable: true } });
       expect(attempts).toBe(2);
       expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedAt).not.toBeNull();
+    });
+
+    it('#9447: given a full client, restore opens its own transaction, so a removal cannot land before the read', async () => {
+      const row = await removedWriterRow();
+      const { id: channelId, lastSeq, incarnation } = await db.channel.findUniqueOrThrow({ where: { id: pc.id } });
+      let removed: boolean | null = null;
+      // The doors pass their transaction client, so only a direct call reaches the transaction `restore` opens itself.
+      const client = racedDb({ after: async () => { removed = await endChannelMember(db, row.id, owner.id); } });
+      const answer = await ensureChannelMember(client, { channelId, lastSeq, incarnation }, { userId: writer.id }, { canPost: true, addedBy: writer.id });
+      expect(answer).toMatchObject({ id: row.id, removedAt: null });
+      expect(removed).toBe(false);
     });
 
     it('#9447: given a transaction client, the restore runs in the caller\'s transaction and rolls back with it', async () => {
