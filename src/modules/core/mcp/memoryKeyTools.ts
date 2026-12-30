@@ -12,7 +12,7 @@ import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
 import { refusedBySessionApp } from '../lib/auth/sessionAppRefusal.js';
 import { MemoryUnlockError, resolveSuppliedKey } from '../lib/memoryUnlock.js';
-import { SessionKeyConflictError, sessionKeyCache, type KeyHolding } from '../lib/sessionKeyCache.js';
+import { SessionKeyConflictError, SessionKeyHoldingClassError, sessionKeyCache, type KeyHolding } from '../lib/sessionKeyCache.js';
 import { actsAsThemselves } from '../lib/auth/granteeShareAccess.js';
 import { type CoreMcpHost } from './coreTools.js';
 import { SHAPE_HADRON_LOCK_MEMORY, SHAPE_HADRON_UNLOCK_MEMORY } from './coreToolShapes.js';
@@ -74,7 +74,9 @@ export function registerMemoryKeyTools(
           return namedSessionRefusal('amalit_unlock_memory');
         }
       } catch (err) {
-        if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
+        if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError || err instanceof SessionKeyHoldingClassError) {
+          return refusalResult(err.message);
+        }
         // Anything not typed is a fault (#1789).
         return toolErrorResult(err, () => String((err as Error).message), 'amalit_unlock_memory');
       }

@@ -8,7 +8,7 @@
  */
 import type { GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
+import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope, pageOfField } from '../../../../../shared/api/graphql/pageBounds.js';
 import { log } from '../../../../../shared/lib/log/index.js';
 import { safeCanonicalUrn } from '../../../../../shared/lib/urnEmit.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
@@ -151,6 +151,11 @@ export const authTypeResolvers = {
       );
       throw new Error('Organization.members: this door returned an organization without its roster (#8588).');
     },
+    /**
+     * #9342 (cor:api:120:04): a page of `members` itself, called for this parent (the roster the door attached, never one read
+     * here), in its order (createdAt, then id, already total). An empty roster is an empty page with total 0.
+     */
+    membersPage: pageOfField('members', (): unknown => authTypeResolvers.Organization.members),
     hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.

@@ -187,6 +187,7 @@ const HOST_AND_TEAM: Field[] = [
   f('assignHostWorker', 'mutation($a:String!,$w:String!,$i:ActInstructionInput){assignHostWorker(input:{appRef:$a,hostId:"h1",worker:$w,workdir:"w",family:"claude"},instruction:$i){__typename}}', async (t) => ({ a: t.appId, w: await t.worker() })),
   f('unassignHostWorker', 'mutation($a:String!,$w:String!,$i:ActInstructionInput){unassignHostWorker(input:{appRef:$a,hostId:"h1",worker:$w},instruction:$i)}', async (t) => ({ a: t.appId, w: await t.worker() })),
   f('updateAgentTeamHost', 'mutation($a:String!,$i:ActInstructionInput){updateAgentTeamHost(input:{appRef:$a,hostId:"h1",label:"L"},instruction:$i){__typename}}', (t) => ({ a: t.appId })),
+  f('setHostResetContext', 'mutation($a:String!,$i:ActInstructionInput){setHostResetContext(input:{appRef:$a,hostId:"h1",enabled:true},instruction:$i){__typename}}', (t) => ({ a: t.appId })),
   f('setHostSetupSource', 'mutation($a:String!,$i:ActInstructionInput){setHostSetupSource(appRef:$a,source:SERVER,instruction:$i)}', (t) => ({ a: t.appId })),
   f('issueHostOperation', 'mutation($a:String!,$w:String!,$x:JSON,$i:ActInstructionInput){issueHostOperation(input:{appRef:$a,hostId:"h1",worker:$w,type:"worker.end",args:$x},instruction:$i){__typename}}', async (t) => {
     const w = await t.worker();

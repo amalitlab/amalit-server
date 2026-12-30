@@ -1,4 +1,5 @@
 import { importMarkerOf, lockInstallWorkers, requireNotLastOfInstall, retireWorkerEffects } from '../../../lib/installWorkers.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
 import { adoptAppPointer } from '../../../lib/bootPrompt/appPointer.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { canReadSession } from '../../../lib/sessionSuperseded.js';
@@ -1692,9 +1693,13 @@ export const workerMutations = {
     // — which is exactly what a client cannot achieve from outside, however
     // tightly it re-reads. Zero rows under an assertion therefore means the
     // hold moved in that window.
+    // hadron-internal#290 (QAOS = no): a non-holder who releases a name and does not own its working memory may not take it
+    // back until another person has held it. The record is written in the SAME statement as the release, on this path only: a
+    // holder's own release, and the owner's, write none (and clear a stale one).
+    const releasedBy = !isHolder && ctx.userId && !(await callerOwnsWorkerMemory(ctx.db, ctx, app)) ? ctx.userId : null;
     const released = await ctx.db.worker.updateMany({
       where: { id: worker.id, heldByUserId: worker.heldByUserId },
-      data: { heldByUserId: null, heldAt: null, updatedBy: ctx.userId ?? null },
+      data: { heldByUserId: null, heldAt: null, releasedByUserId: releasedBy, updatedBy: ctx.userId ?? null },
     });
     if (released.count === 0 && assertsHolder) {
       // Zero rows under an assertion means the hold moved between the read
@@ -1772,7 +1777,8 @@ export const workerMutations = {
             body:
               `The name **${plainly(workerDisplayName(worker, app.urn))}** was released by ${plainly(nameOf(actor))}, ` +
               `and was held by ${plainly(nameOf(holder))}. ` +
-              'It is now unheld — the next person to bind it holds it. ' +
+              'It is now unheld — the next person to bind it holds it' +
+              (releasedBy ? ', other than whoever released it, unless they own its working memory. ' : '. ') +
               'Nothing about the worker itself changed: its history, worklog and handoffs stay with the name.',
             replyToSeq: null,
             sessionRef: null,
