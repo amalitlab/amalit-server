@@ -88,12 +88,15 @@ Any failure is silence with exit 0.
     does not block; it needs an answer before one does.
   - The hook does not detect how the worker was launched: since amalit-cli#4142 `team session reset-context` resets a worker
     no host launched through its own idle Orca terminal, and refuses with a stated reason when it cannot.
-- **Why a prompt got no reminder** (#9474). Every `skip:` line in `reminder.log` ends with `event=UserPromptSubmit` or `event=Stop`
+- **Why a prompt got no reminder** (#9474). Every `skip:` line in `reminder.log`, the catch-all `skip: error` included, ends with `event=UserPromptSubmit` or `event=Stop`
   and carries a fixed reason, never the transcript path or any part of it (the path is untrusted input):
-  `no-transcript-yet` (the transcript file does not exist yet: a session's first prompt comes before Claude Code writes it, so no
-  reminder was missed), `bad-transcript-path:<bad-value|realpath-root|realpath-file|outside-root|not-file|other-user>`, and
+  `no-transcript-yet` (the transcript file does not exist yet and its directory resolves inside `<config>/projects`: a session's
+  first prompt comes before Claude Code writes it, so no reminder was missed; a missing file whose directory is missing is
+  `realpath-file`, one whose directory is outside the root is `outside-root`), `bad-transcript-path:<bad-value|realpath-root|realpath-file|outside-root|not-file|other-user>`, and
   `transcript-stat-failed`. `bad-value` is a missing, over-long or NUL-carrying path; `realpath-root` is the config root's
-  `projects` directory (a wrong `CLAUDE_CONFIG_DIR` shows here); `realpath-file` is any resolve failure other than missing. The path
+  `projects` directory (a wrong `CLAUDE_CONFIG_DIR` shows here, and so does a fresh config directory whose first prompt arrives
+  before `projects` exists: the hook cannot tell the two apart without taking the root from the transcript path, so it does not
+  answer `no-transcript-yet` there; a wrong-config hint is `realpath-root` or `outside-root`); `realpath-file` is any resolve failure other than a missing file in a resolvable directory. The path
   rules themselves are unchanged. A wrong config directory is fixed in the hook's environment at installation, never by taking the
   root from the transcript path.
 - **Which model skipped** (#9476). `skip: unknown-model` carries `family=<f>`: `claude-<1 to 12 lowercase letters>` when the
