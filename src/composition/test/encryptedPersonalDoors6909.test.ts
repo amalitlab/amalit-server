@@ -1,7 +1,7 @@
 /**
- * #6909 part 1: the door clears of the caller a held personal key may be served to, each pinned on its own (LOCAL and
- * SECURITY at 6cdf2bb8 and 58a9970e: each survived its removal). The owner holds the key, and the same call without the
- * session is served, so the refusal is the clear's:
+ * #6909 part 1 (cor:sec:040:02, "it opens for the owner only"): the door clears of the caller a held personal key may be
+ * served to, each pinned on its own, because each clear's removal left every earlier test green. The owner holds the key,
+ * and the same call without the session is served, so the refusal is the clear's:
  * - an MCP write bound to a session by its own argument (`composition/mcp/server.ts`, writer gate);
  * - a sessionless request whose named session is refused (`bindNamedSession`, after `sessionBindingRefused`);
  * - a sessionless request that binds a live session it names (`bindNamedSession`, after `ctx.sessionId` is set).

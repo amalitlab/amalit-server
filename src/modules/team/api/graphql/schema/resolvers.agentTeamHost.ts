@@ -28,7 +28,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { appendTeamHostEvent } from '../../../../platform/lib/agentTasks/events.js';
+import { appendTeamHostEvent, type TeamHostChanges } from '../../../../platform/lib/agentTasks/events.js';
 import { lockAppLapseCheckIns } from '../../../lib/agentTasks/hosts.js';
 import { lockHostSetup } from '../../../lib/hostOperations/assignments.js';
 import { HOST_ID_PATTERN } from '../../../lib/hostOperations/types.js';
@@ -189,11 +189,13 @@ export const agentTeamHostMutations = {
       const now = new Date();
       const updated = await tx.agentTeamHost.update({ where: { id: row.id }, data: { ...settings, updatedAt: now } });
       await recordInstructedManagerAct(tx, freshApp.id, actor, 'agent-team-host.update');
-      // amalit-server#9345 (Victor 2): the event says which setting changed, with its old and new value, so the change is
-      // audited as a change. Settings only, never the label (an event carries no label, a key or a path).
-      const changes: Record<string, { old: boolean | number | null; new: boolean | number | null }> = {};
+      // The event says which setting changed, with its old and new value, so the change is audited as a change (#9345).
+      // Settings only, never the label (an event carries no label, a key or a path). `changes` is always present and is
+      // empty when no setting changed (a label-only update, or one repeating the stored values).
+      const changes: TeamHostChanges = {};
       for (const k of ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart'] as const) {
-        if (settings[k] !== undefined && settings[k] !== row[k]) changes[k] = { old: row[k], new: settings[k]! };
+        const next = settings[k];
+        if (next !== undefined && next !== row[k]) changes[k] = { old: row[k], new: next };
       }
       await appendTeamHostEvent(tx, {
         appId: freshApp.id, type: 'host.updated', hostId, actorUserId: ctx.userId ?? null, changes,
