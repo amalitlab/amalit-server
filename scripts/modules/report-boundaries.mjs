@@ -153,6 +153,44 @@ export const isTestHelper = (path) => isSourceTs(path) && HELPER_DIR_RE.test(pat
 /** A file of `src/composition` that is the server and not its tests: a source file outside every test-helper directory. */
 export const isCompositionSource = (path) => folderOf(path) === 'composition' && isSourceTs(path) && !HELPER_DIR_RE.test(path);
 
+const NO_FREE_FILES = new Set();
+
+/** The folder of the memory-only server (#6899): `auth` and `core` composed alone. */
+export const MEMORY_ONLY_DIR = 'src/composition/memoryOnly/';
+/** The folders the memory-only server is made of, besides the composition itself (#9491). */
+const MEMORY_ONLY_FOLDERS = new Set(['shared', 'auth', 'core', 'composition']);
+
+/**
+ * The memory-only server's import closure (#9491, A1 of #9490): the source files of `src/composition/memoryOnly/`
+ * (test helpers excluded) and every file they import, through any chain, while the chain stays in `shared`, `auth`, `core`
+ * and the composition. `compositionFiles` is the composition's part of it, sorted: what a test of `auth` or `core`
+ * may reach and still have no `test-composition` count. `escapes` is every edge from the closure to a file of
+ * another folder (`'from -> to'`, sorted); a file outside every folder (`src/generated`) is not one. The check
+ * fails on any escape, so the free set can never let a module above `core` in. The walk follows `.ts` source files
+ * only and does not walk through a file outside every folder: the check's `unreadOf` refuses any such file under `src/`
+ * but the Prisma client it generates, and any `.tsx`, `.mts` or `.cts` file, so neither can carry an edge it misses.
+ */
+export function memoryOnlyClosureOf(all, importedBy) {
+  const starts = all.filter((p) => p.startsWith(MEMORY_ONLY_DIR) && isSourceTs(p) && !HELPER_DIR_RE.test(p));
+  const seen = new Set(starts);
+  const queue = [...starts];
+  const escapes = new Set();
+  for (let i = 0; i < queue.length; i++) {
+    const at = queue[i];
+    for (const to of importedBy(at)) {
+      const folder = folderOf(to);
+      if (folder && !MEMORY_ONLY_FOLDERS.has(folder)) {
+        escapes.add(`${at} -> ${to}`);
+        continue;
+      }
+      if (!folder || seen.has(to) || !isSourceTs(to)) continue;
+      seen.add(to);
+      queue.push(to);
+    }
+  }
+  return { compositionFiles: [...seen].filter(isCompositionSource).sort(), escapes: [...escapes].sort() };
+}
+
 /**
  * The source files of the composition a test file reaches (#6867): the ones it imports itself, and the ones a test
  * helper it imports reaches, through any chain of test helpers. `[{ file, through }]`, sorted by file; `through` is
@@ -163,7 +201,7 @@ export const isCompositionSource = (path) => folderOf(path) === 'composition' &&
  * that imports the composition has that tie as its own `import` count and is not followed, and neither is another
  * test file. Each file is visited once, so helpers that import each other end the walk.
  */
-export function compositionReachOf(test, importedBy) {
+export function compositionReachOf(test, importedBy, free = NO_FREE_FILES) {
   const found = new Map();
   const seen = new Set([test]);
   const queue = [{ at: test, through: [] }];
@@ -172,6 +210,7 @@ export function compositionReachOf(test, importedBy) {
     for (const to of importedBy(at)) {
       if (seen.has(to)) continue;
       seen.add(to);
+      if (free.has(to)) continue;
       if (isCompositionSource(to)) found.set(to, through);
       else if (isTestHelper(to)) queue.push({ at: to, through: [...through, to] });
     }
@@ -389,10 +428,14 @@ export function buildReport(root) {
     return scanned.get(path);
   };
   const testComposition = { total: 0, heldFolders: TEST_COMPOSITION_HELD, perFolder: Object.fromEntries(FOLDERS.filter((f) => f !== 'composition').map((f) => [f, 0])) };
+  const memoryOnlyClosure = memoryOnlyClosureOf(all, importedBy);
+  testComposition.memoryOnlyClosure = memoryOnlyClosure;
+  const memoryOnlyFree = new Set(memoryOnlyClosure.compositionFiles);
   for (const path of all) {
     const folder = folderOf(path);
     if (!isTest(path) || testComposition.perFolder[folder] === undefined) continue;
-    if (!compositionReachOf(path, importedBy).length) continue;
+    // #9491: a test of auth or core may reach the memory-only server; another folder's count is read as before
+    if (!compositionReachOf(path, importedBy, TEST_COMPOSITION_HELD.includes(folder) ? memoryOnlyFree : NO_FREE_FILES).length) continue;
     testComposition.perFolder[folder]++;
     testComposition.total++;
   }
@@ -461,6 +504,13 @@ function renderTestComposition(r) {
   ];
   for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.heldFolders.includes(f) ? 'yes' : 'no'} |`);
   out.push(`| **Total** | ${tests} | ${r.testComposition.total} | |`, '');
+  // #9491: the free set is the memory-only server's closure; when it escapes, the check fails and the held numbers above are not to be trusted
+  const mo = r.testComposition.memoryOnlyClosure;
+  if (mo) {
+    out.push(`The memory-only server's closure (${mo.compositionFiles.length} composition files) is free for the tests of ${r.testComposition.heldFolders.map(code).join(' and ')} (#9491).`);
+    if (mo.escapes.length) out.push('', `**The closure has ${mo.escapes.length} import edge(s) to a file outside \`shared\`, \`auth\`, \`core\` and the composition, so the boundary check fails and the numbers of ${r.testComposition.heldFolders.map(code).join(' and ')} above read too low:**`, '', list(mo.escapes));
+    out.push('');
+  }
   return out;
 }
 
