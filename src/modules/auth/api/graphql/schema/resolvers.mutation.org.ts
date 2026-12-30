@@ -17,7 +17,6 @@ import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/u
 import {
   normalizeHandle,
   normalizeHandleOrNull,
-  generateUniqueHandle,
 } from '../../../lib/userHandle.js';
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
@@ -33,7 +32,7 @@ import {
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { runAfterCommit } from '../../../lib/runAfterCommit.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
-import { registryModeOn, reserveRenameClaim, reserveRootClaim, withClaimedRoot, type RootClaim } from '../../../lib/registry/claimedRoot.js';
+import { inRegistryMode, reserveGeneratedHandle, reserveRenameClaim, reserveRootClaim, withClaimedRoot, type RootClaim } from '../../../lib/registry/claimedRoot.js';
 import { RenameRaced } from '../../../lib/registry/renameRefusals.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
@@ -209,7 +208,7 @@ export const orgMutations = {
           const oldHandle = normalizeHandleOrNull(current.handle);
           const renaming = !!newHandle && newHandle !== oldHandle;
           // A rename that was not reserved (the handle changed between the read and the lock), or one that moved on meanwhile.
-          if (registryModeOn() && ((renaming && !claim.reservation) || (claim.reservation && (oldHandle !== beforeHandle || (current.principal_id ?? null) !== (before?.principalId ?? null))))) {
+          if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (oldHandle !== beforeHandle || (current.principal_id ?? null) !== (before?.principalId ?? null))))) {
             throw new RenameRaced();
           }
           // #692: on a handle change, mint the NEW root's principal first
@@ -600,7 +599,7 @@ export const orgMutations = {
           const oldUrn = locked?.urn;
           const renaming = !!oldUrn && oldUrn !== urn;
           // A rename that was not reserved (the organization changed between the read and the lock), or one that moved on meanwhile.
-          if (registryModeOn() && ((renaming && !claim.reservation) || (claim.reservation && (locked?.urn !== before?.urn || (locked?.principal_id ?? null) !== (before?.principalId ?? null))))) {
+          if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (locked?.urn !== before?.urn || (locked?.principal_id ?? null) !== (before?.principalId ?? null))))) {
             throw new RenameRaced();
           }
           // #692: on a rename, mint the NEW root's principal first (fail-safe —
@@ -1262,25 +1261,33 @@ export const orgMutations = {
       // (that would leak app-internal PII into a global handle). The seed is
       // gated through normalizeHandleOrNull so an illegal value (a name, an
       // email) normalizes to null → bare random, never sanitized into a handle.
-      const handle_ = await generateUniqueHandle(ctx.db, {
-        seeds: [normalizeHandleOrNull(handle)],
-      });
-      // #692: create the app-user + mint its pool principal in one transaction.
-      return ctx.db
-        .$transaction(async (tx) => {
-          const user = await tx.user.create({
-            data: {
-              externalAppId: ctx.appId,
-              externalId,
-              identityProvider: 'APP',
-              handle: handle_,
-              name: name ?? null,
-              createdBy: ctx.appId,
+      // amalit-server#8925 (S3c): the name is reserved at the registry as well (a supplied handle the registry holds falls back to a
+      // random one, exactly as a local collision does), and the transaction confirms it as its last statement. On an island both are no-ops.
+      // App users are claimed as they are: the supplied handle or the generated one, never a temporary handle (P-26).
+      const seeds = [normalizeHandleOrNull(handle)];
+      return reserveGeneratedHandle(ctx.db, { seeds })
+        // #692: create the app-user + mint its pool principal in one transaction.
+        .then((claim) =>
+          withClaimedRoot(
+            ctx.db,
+            claim,
+            async (tx, claimed) => {
+              const user = await tx.user.create({
+                data: {
+                  externalAppId: ctx.appId,
+                  externalId,
+                  identityProvider: 'APP',
+                  handle: claimed.name,
+                  name: name ?? null,
+                  createdBy: ctx.appId,
+                },
+              });
+              const principalId = await ensureUserPrincipal(tx, user);
+              return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
             },
-          });
-          await ensureUserPrincipal(tx, user);
-          return user;
-        })
+            { regenerate: () => reserveGeneratedHandle(ctx.db, { seeds }) },
+          ),
+        )
         .catch(rethrowRootNameErrors);
     },
 

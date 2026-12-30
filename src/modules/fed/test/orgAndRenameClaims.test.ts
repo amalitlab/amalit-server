@@ -281,6 +281,34 @@ describe('updateMyProfile: a handle rename', () => {
   });
 });
 
+describe('the registry refusing the previous receipt of a rename', () => {
+  it('a stale receipt (the old name is no longer active) is REGISTRY_RECEIPT_REFUSED and nothing changed', async () => {
+    const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
+    const u = await provisionEmailUser(db, 'st8926@example.test');
+    const first = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    const oldReceipt = await db.registryReceipt.findUniqueOrThrow({ where: { principalId: first.principalId! } });
+    await M.updateMyProfile({}, { handle: 'stnew8926' }, ctxOf(u.id));
+    const now = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    // Put the first receipt back under the current principal: the registry retired its name in the first rename.
+    await db.registryReceipt.update({ where: { principalId: now.principalId! }, data: { receipt: oldReceipt.receipt } });
+    const err = await M.updateMyProfile({}, { handle: 'stnext8926' }, ctxOf(u.id)).catch((e: unknown) => e) as any;
+    expect(err.extensions.code).toBe('REGISTRY_RECEIPT_REFUSED');
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('stnew8926');
+    expect(fake.nameState('stnext8926')).not.toBe('active');
+    expect(await db.registryClaim.count()).toBe(0);
+  });
+
+  it('a receipt that is not one is REGISTRY_RECEIPT_REFUSED too', async () => {
+    const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
+    const u = await provisionEmailUser(db, 'iv8926@example.test');
+    const row = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    await db.registryReceipt.update({ where: { principalId: row.principalId! }, data: { receipt: 'not-a-receipt' } });
+    const err = await M.updateMyProfile({}, { handle: 'ivnew8926' }, ctxOf(u.id)).catch((e: unknown) => e) as any;
+    expect(err.extensions.code).toBe('REGISTRY_RECEIPT_REFUSED');
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe(row.handle);
+  });
+});
+
 describe('Organization.renameServer', () => {
   it('is null on the holder and for a stranger; the holder with its address and state for an admin when another server holds the receipt', async () => {
     const org = await createOrg('rs8926');
@@ -292,6 +320,9 @@ describe('Organization.renameServer', () => {
     await saveDirectory(db, JSON.parse(JSON.stringify(fake.directory())), null);
     expect(await O.renameServer(own, {}, ctxOf(user.id))).toEqual({ id: 'us', url: 'https://us.example.test', state: 'joined' });
     const stranger = await db.user.create({ data: { id: generateId(), githubId: 89261, githubUsername: 'stranger8926' } });
+    // Only the gate's refusal is "not for you": a database error is not swallowed (widening the catch back would hide it).
+    const broken = { ...ctxOf(stranger.id), db: new Proxy({}, { get: () => { throw new Error('db down'); } }) } as never;
+    await expect(O.renameServer(own, {}, broken)).rejects.toThrow('db down');
     expect(await O.renameServer(own, {}, ctxOf(stranger.id))).toBeNull();
     const err = await M.updateOrganization({}, { ref: org.id, urn: 'rsnew8926' }, ctxOf(user.id)).catch((e: unknown) => e) as any;
     expect(err.extensions).toMatchObject({ code: 'RENAME_ON_HOME_SERVER', homeServer: 'us' });

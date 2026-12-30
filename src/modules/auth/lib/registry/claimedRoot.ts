@@ -31,9 +31,9 @@ export type MintedRoot =
   | { kind: 'user'; userId: string; principalId: string }
   | { kind: 'org'; principalId: string };
 
-const isRegistryMode = () => authNeeds.use('registryMode')() === 'registry';
-/** Has this server joined a registry? For a site that must refuse to rename without a claim in registry mode. */
-export const registryModeOn = isRegistryMode;
+/** True when this server has joined a registry (the settings are set); an island answers false and calls nobody. */
+export const inRegistryMode = (): boolean => authNeeds.use('registryMode')() === 'registry';
+const isRegistryMode = inRegistryMode;
 
 /**
  * Reserves `name` at the registry. Throws `RootNameTakenError` or `RootNameInvalidError` (a name the person typed: the caller

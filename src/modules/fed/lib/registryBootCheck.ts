@@ -12,6 +12,14 @@ export async function holdsRegistryRows(db: Pick<PrismaClient, 'registryReceipt'
   return receipt !== null || claim !== null;
 }
 
+/** True when the registry settings are not set but the database holds a receipt or an open claim: a joined server that lost its settings. */
+export async function registryRowsWithoutSettings(
+  db: Pick<PrismaClient, 'registryReceipt' | 'registryClaim'>,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  return !activeRegistryConfig(env) && (await holdsRegistryRows(db));
+}
+
 /**
  * Refuses (throws) in production when the registry settings are unset and the database holds receipts or open claims; outside production
  * it logs the same line and goes on, as the half-set check does. The message names the three settings and no value.

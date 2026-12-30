@@ -10,6 +10,8 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import { provisionEmailUser, resolveGithubUser } from '../../modules/auth/auth/userProvision.js';
 import { resolveGoogleUser } from '../../modules/auth/auth/google.js';
+import { ensureUserHandle } from '../../modules/auth/lib/userHandle.js';
+import { mintServiceUser } from '../../modules/auth/admin/mint-bootstrap-token.js';
 import { resolveAppleUser } from '../../modules/auth/auth/apple.js';
 import { getRegistryClient, setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
 import { fillFedSlots } from '../../modules/fed/fill.js';
@@ -83,6 +85,13 @@ describe('#8921 the registry settings and a server', () => {
       expect((await db.principal.findUniqueOrThrow({ where: { name: oldHandle! } })).releaseReason).toBe('rename');
       expect(await db.registryClaim.count()).toBe(0);
       expect(await authNeeds.use('rootHolderServer')(db, me.principalId!)).toBeNull();
+      expect(outbound).toEqual([]);
+      // amalit-server#8925: the six remaining user mint sites, on an island (the existing tests of each stay green):
+      const noPrincipal = await db.user.create({ data: { handle: 'np8925i', identityProvider: 'EMAIL' } });
+      expect(await ensureUserHandle(db, noPrincipal.id)).toBe('np8925i');
+      const illegal = await db.user.create({ data: { handle: 'Not Legal!', name: 'Ilse', identityProvider: 'EMAIL' } });
+      expect(await ensureUserHandle(db, illegal.id)).not.toBe('Not Legal!');
+      expect((await mintServiceUser(db, { handle: 'svc8925i' })).user.handle).toBe('svc8925i');
       expect(outbound).toEqual([]);
     } finally {
       if (def?.column_default) await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${def.column_default}`);
