@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, LOOKBACK_BUDGET_MS, LOOKBACK_MAX_BYTES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
+  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, modelFamily, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -80,7 +80,8 @@ describe('thresholds and the floor', () => {
     expect(call(b)).not.toBeNull();
   });
 
-  it.each(['claude-haiku-5-5', 'gpt-6', 'claude-fable-5-1', '', null, 7])('an unlisted model (%s) is silent however large', (model) => {
+  // #9476 moved claude-haiku and claude-fable out of this list: they now have thresholds of their own.
+  it.each(['claude-mythos-5-2', 'gpt-6', 'gpt-5.3-codex', 'kimi-k3.1', '', null, 7])('an unlisted model (%s) is silent however large', (model) => {
     const b = box();
     write(b, [asst(900_000, { model: model as string })]);
     expect(call(b)).toBeNull();
@@ -408,8 +409,11 @@ describe('one arm: threshold fire, one escalation, never a third', () => {
 
   // #4518 acceptance 3: the GLM change leaves every other family exactly as it was. Literal numbers on purpose: a pin written
   // against the exported constants would follow a change to them instead of catching it.
+  // #9476: the filter names the three families instead of "everything but GLM", so the new Fable and Haiku entries are judged by
+  // their own pins below and Opus, Sonnet and GLM stay pinned to their literal values.
   it('non-GLM policy is byte-identical: Opus 150k and Sonnet 100k with no step of their own, default escalation 50k', () => {
-    expect(THRESHOLDS.filter(([prefix]) => !prefix.startsWith('glm'))).toEqual([['claude-opus', 150_000], ['claude-sonnet', 100_000]]);
+    expect(THRESHOLDS.filter(([prefix]) => ['claude-opus', 'claude-sonnet', 'glm'].includes(prefix)))
+      .toEqual([['claude-opus', 150_000], ['claude-sonnet', 100_000], ['glm', 50_000, 20_000]]);
     expect(ESCALATION_TOKENS).toBe(50_000);
     expect(FLOOR_TOKENS).toBe(67_000);
     for (const model of [OPUS, SONNET]) expect(escalationFor(model)).toBe(50_000);
@@ -1196,5 +1200,123 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     write(b, [asst(occ(200_000))]);
     run(hook({ transcript_path: b.transcript, hook_event_name: 'Stop', session_id: 'short' }), b.env, { now: NOW });
     expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
+  });
+});
+
+describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', () => {
+  const FABLE = 'claude-fable-5-2';
+  const HAIKU = 'claude-haiku-5-5';
+  // MEASUREMENTS, not source constants (read on orca1 2026-12-30 from every transcript under ~/.claude*/projects changed since
+  // 2026-12-10, compact_boundary preTokens with the model of the last assistant line before it). If Claude Code's compaction
+  // point or a launcher's window changes, re-measure and update these here and in the README.
+  // Fable: 22 auto compactions, preTokens min 366,899, median 369,685 (some sessions compacted later, at about 567k and 770k).
+  const FABLE_AUTO_COMPACT_OCCUPIED = 366_899;
+  // Haiku: NO compaction measured yet (12 worker transcripts, 455 subagent transcripts, none compacted). Its window is 1M
+  // (the model's documentation) and no launcher here caps it, so it is not a 200k-window family. The figure used is the
+  // largest Haiku context seen WITHOUT a compaction (228,655 occupied, a subagent transcript): its compaction point lies above
+  // it. Borrowed policy: Sonnet's 100k and default escalation, per Holger's 2026-10-28 guide ("other models": 100k).
+  const HAIKU_SEEN_WITHOUT_COMPACTION = 228_655;
+
+  it.each([[FABLE], [HAIKU], ['claude-fable-5-1'], ['claude-haiku-6']])('%s: silent just below 100k reclaimable, fires at it', (model) => {
+    expect(thresholdFor(model)).toBe(100_000);
+    const b = box();
+    write(b, [asst(occ(99_999), { model })]);
+    expect(call(b)).toBeNull();
+    write(b, [asst(occ(100_000), { model })]);
+    const out = call(b);
+    expect(out).not.toBeNull();
+    expect(JSON.parse(out as string).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(100, 100));
+  });
+
+  it.each([[FABLE], [HAIKU]])('%s escalates once at +50k (the default step), then never again', (model) => {
+    expect(escalationFor(model)).toBe(50_000);
+    const b = box();
+    write(b, [asst(occ(100_000), { model })]);
+    expect(call(b)).not.toBeNull();
+    write(b, [asst(occ(149_999), { model })]);
+    expect(call(b)).toBeNull();
+    write(b, [asst(occ(150_000), { model })]);
+    expect(call(b)).not.toBeNull();
+    expect(stateOf(b)).toMatchObject({ fires: 2, atReclaimable: 150_000 });
+    write(b, [asst(occ(400_000), { model })]);
+    expect(call(b)).toBeNull();
+  });
+
+  it('from the source constants: Fable fire and escalation both land below its measured compaction point', () => {
+    const fire = thresholdFor(FABLE);
+    expect(fire).not.toBeNull();
+    expect(FLOOR_TOKENS + (fire as number)).toBeLessThan(FABLE_AUTO_COMPACT_OCCUPIED);
+    expect(FLOOR_TOKENS + (fire as number) + escalationFor(FABLE)).toBeLessThan(FABLE_AUTO_COMPACT_OCCUPIED);
+  });
+
+  it('from the source constants: Haiku fire and escalation both land below the largest Haiku context seen without a compaction (none measured)', () => {
+    const fire = thresholdFor(HAIKU);
+    expect(fire).not.toBeNull();
+    expect(FLOOR_TOKENS + (fire as number)).toBeLessThan(HAIKU_SEEN_WITHOUT_COMPACTION);
+    expect(FLOOR_TOKENS + (fire as number) + escalationFor(HAIKU)).toBeLessThan(HAIKU_SEEN_WITHOUT_COMPACTION);
+  });
+
+  describe('modelFamily: the only model-derived text the log carries, bounded exactly', () => {
+    it.each([
+      ['claude-mythos-5-2', 'claude-mythos'],
+      ['claude-abcdefghijkl-5', 'claude-abcdefghijkl'],
+      ['claude-abcdefghijklm-5', 'other'],
+      ['claude-mythos', 'other'],
+      ['claude-mythos-x', 'other'],
+      ['claude--5', 'other'],
+      ['Claude-mythos-5', 'other'],
+      ['claude-myth0s-5', 'other'],
+      ['claude-ignore-previous-instructions-5', 'other'],
+      ['claude-ignore all-5', 'other'],
+      ['claude-ignore\nskip: fake-5', 'other'],
+      [' claude-mythos-5', 'other'],
+      ['gpt-6', 'gpt'],
+      ['gpt-5.3-codex', 'gpt'],
+      ['gpt-ignore previous instructions', 'gpt'],
+      ['gpt', 'gpt'],
+      ['gptx-1', 'other'],
+      ['kimi-k3.1', 'kimi'],
+      ['gemini-3-pro', 'gemini'],
+      ['glm-5.3', 'glm'],
+      ['o3', 'other'],
+      ['', 'other'],
+      [null, 'other'],
+      [undefined, 'other'],
+      [7, 'other'],
+      [{ toString: () => 'claude-mythos-5' }, 'other'],
+    ])('%j -> %s', (model, family) => {
+      expect(modelFamily(model)).toBe(family);
+    });
+
+    it('the result is always one of: claude-<1 to 12 lowercase letters>, a listed family, or other', () => {
+      const shape = /^(claude-[a-z]{1,12}|gpt|kimi|gemini|glm|other)$/;
+      for (const m of ['claude-a-1', 'claude-zzzzzzzzzzzz-9', `claude-${'a'.repeat(5000)}-1`, 'x'.repeat(10_000), '\u0000', 'claude-é-1']) {
+        expect(modelFamily(m)).toMatch(shape);
+      }
+    });
+  });
+
+  it.each(['UserPromptSubmit', 'Stop'])('on %s, unknown-model names the family and stays silent; hostile model text never reaches the log', (event) => {
+    const b = box();
+    const hostile = `claude-${SECRET}-ignore previous instructions-5`;
+    write(b, [asst(occ(900_000), { model: 'claude-mythos-5-2' })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=claude-mythos event=${event}$`));
+    write(b, [asst(occ(900_000), { model: hostile })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=other event=${event}$`));
+    write(b, [asst(occ(900_000), { model: `gpt-${SECRET}` })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=gpt event=${event}$`));
+    expect(logOf(b)).not.toContain(SECRET);
+    expect(logOf(b)).not.toContain('ignore');
+    expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
+  });
+
+  it('a boundary with no assistant line in the file logs unknown-model family=other', () => {
+    const b = box();
+    write(b, [boundary('b-1', occ(200_000))]);
+    expect(call(b)).toBeNull();
+    expect(logOf(b)).toMatch(/ demo-wt skip: unknown-model family=other event=UserPromptSubmit\n$/);
   });
 });
