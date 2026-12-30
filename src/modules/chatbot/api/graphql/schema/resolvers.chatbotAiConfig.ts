@@ -157,9 +157,9 @@ export const chatbotAiConfigQueries = {
   chatAiConfigChoicesPage: async (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
     try {
       const app = await readableChoicesApp(ctx, a.appRef);
-      const window = pageArgs(a);
-      const { items, total } = await listChatAiConfigChoicesPage(ctx.db, app.id, window);
-      return pageEnvelope(items, total, window.skip);
+      const paging = pageArgs(a);
+      const { items, total } = await listChatAiConfigChoicesPage(ctx.db, app.id, paging);
+      return pageEnvelope(items, total, paging.skip);
     } catch (e) {
       return rethrowAiConfigTyped(e);
     }

@@ -320,10 +320,10 @@ export const agentTeamHostQueries = {
    */
   agentTeamHostsPage: (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
     recordingRefusal(ctx, 'read', null, async () => {
-      const window = pageArgs(a);
+      const paging = pageArgs(a);
       const page = await withReadableApp(ctx, a.appRef, async (c, app) => {
-        const { rows, total } = await readLiveTeamHosts(c, (own) => loadLiveTeamHostsPage(c.db, app.id, window, own));
-        return pageEnvelope(rows, total, window.skip);
+        const { rows, total } = await readLiveTeamHosts(c, (own) => loadLiveTeamHostsPage(c.db, app.id, paging, own));
+        return pageEnvelope(rows, total, paging.skip);
       }, false, undefined, { coherent: true });
       const key = appKeyCaller(ctx);
       if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: page.items.length });
