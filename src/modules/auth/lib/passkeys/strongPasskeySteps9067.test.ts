@@ -13,6 +13,7 @@ import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from './freshSi
 import { bindRevokeByIdp } from './revoke.js';
 import { endWindowEarly, previewWindowEnd } from './endWindow.js';
 import { bindFirstRegistration } from './registration.js';
+import { passkeyRpId } from '../signing/config.js';
 import { isNotStrong, SIGN_IN_NOT_STRONG, SIGN_IN_NOT_STRONG_TEXT } from '../signIns/strong.js';
 
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -142,7 +143,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       await mergedInto(ana, null);
       const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
       await idp(ana, 'google');
-      await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S) });
+      await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S), rpId: passkeyRpId() });
       expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('email');
     });
 
@@ -241,7 +242,7 @@ describe('ending a first passkey\'s waiting period: a provider sign-in must be s
     ana = await account({ identityProvider: 'EMAIL', signIns: [['google', 'emailed_link']] });
     const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
     await idp(ana, 'google');
-    expect(await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S) })).toMatchObject({ userId: ana });
+    expect(await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S), rpId: passkeyRpId() })).toMatchObject({ userId: ana });
     // Registered by a sign-in that is not strong, so it is recorded as an emailed link's.
     expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('email');
   });
@@ -250,7 +251,7 @@ describe('ending a first passkey\'s waiting period: a provider sign-in must be s
     ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
     const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
     await idp(ana, 'google');
-    await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S) });
+    await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S), rpId: passkeyRpId() });
     expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('google');
   });
 });

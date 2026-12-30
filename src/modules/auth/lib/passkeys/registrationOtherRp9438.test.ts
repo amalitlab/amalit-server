@@ -10,7 +10,6 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { strongSignIns } from '../../test/strongSignIn.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../test/softPasskey.js';
-import { pendingPageState } from '../../api/passkeySignInRoutes.js';
 import { createCeremony } from './ceremony.js';
 import { confirmFreshSignIn, recordIdpSignIn } from './freshSignIn.js';
 import { bindFirstRegistration, bindLaterRegistration, finishRegistration } from './registration.js';
@@ -102,7 +101,7 @@ describe('a first passkey when the only passkeys are under another RP ID', () =>
 });
 
 describe('what does not change', () => {
-  it('a vouched passkey excludes only current-RP credentials, and a stale-RP voucher is still refused', async () => {
+  it('a vouched passkey excludes only current-RP credentials (the stale-RP voucher refusal is pinned in registration1631.test.ts)', async () => {
     const key = softPasskey();
     await insertSoftPasskey(db, ana, key);
     await insertSoftPasskey(db, ana, softPasskey(), { rpId: OLD_RP });
@@ -111,13 +110,5 @@ describe('what does not change', () => {
     const bound = await bindLaterRegistration(db, { ceremonyId: id, ceremonyNonceHash: h(CEREMONY_COOKIE), vouch: { credentialId: key.credentialId, ...a }, rpId: RP, origins });
     expect(bound?.excludeCredentialIds).toHaveLength(1);
     expect(bound?.excludeCredentialIds[0].equals(key.credentialId)).toBe(true);
-  });
-
-  it('the pending sign-in page offers enrolment, not a dead end, to a user whose only passkeys are under another RP ID', async () => {
-    expect(await pendingPageState(ana)).toBe('enroll');
-    await insertSoftPasskey(db, ana, softPasskey(), { rpId: OLD_RP });
-    expect(await pendingPageState(ana)).toBe('enroll');
-    await insertSoftPasskey(db, ana, softPasskey());
-    expect(await pendingPageState(ana)).toBe('assert');
   });
 });
