@@ -14,19 +14,21 @@ import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { CALLERS, seedOrganizations, type Caller } from './organizationReads6293.fixture.js';
 import { statementDiff } from './statementDiff9517.js';
+import { countLookups } from './statementLookups9543.js';
 
 const measured = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
 let statements: string[] = [];
 measured.$on('query', (e) => statements.push(e.query));
 const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [requestReadCachesPlugin] });
 
+/** #9543: `count` is the LOOKUPS the request made (a merged by-id read of n ids is n), not the statements Prisma happened to send. */
 async function ask(caller: Caller, query: string) {
   statements = [];
   const response = await server.executeOperation({ query, variables: { limit: 12 } }, { contextValue: { ...caller, db: measured as unknown as typeof db } });
   if (response.body.kind !== 'single') throw new Error('incremental response');
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(response.body.singleResult.errors).toBeUndefined();
-  return { data: response.body.singleResult.data as any, count: statements.length, ran: [...statements] };
+  return { data: response.body.singleResult.data as any, count: countLookups(statements), ran: [...statements] };
 }
 
 afterAll(async () => {
