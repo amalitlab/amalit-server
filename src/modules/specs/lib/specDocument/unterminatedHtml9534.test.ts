@@ -59,6 +59,7 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a quote, a blank line, then the item', '> q\n\n- i\n  ```\n```', '```'],
     ['a tab-indented item fence', '- i\n\t```\n```', '```'],
     ['CRLF line ends', '# h\r\n- i\r\n  ```\r\n```', '```'],
+    ['an indented-code paragraph line then a type 7 tag line under the item (#9529 returned it as it came: commonmark and markdown-it lose the anchor as written)', '- b\n      ````x\n</x>\n ````', '````'],
     ['a closing script tag starts no HTML block of type 1: it reads on in the item', '- a\n</script>\n  ```\n```', '```'],
     ['a closing textarea tag', '- a\n</textarea>\n  ~~~\n````', '````'],
     ['a closing pre tag', '- a\n</pre>\n  ~~~\n~~~~', '~~~~'],
