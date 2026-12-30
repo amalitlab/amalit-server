@@ -21,6 +21,7 @@ import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../core/integrations/objectstore/index.js', () => ({ putObject: vi.fn().mockResolvedValue(undefined), deleteObject: vi.fn().mockResolvedValue(undefined) }));
 
 let orgId: string, userId: string, appId: string, otherAppId: string, agentId: string;
 const queryText = 'cellar';
@@ -47,7 +48,11 @@ async function doors(c: RunToolContext, m: { id: string; urn: string }, named: b
   const found = (await amalitFindNodes.execute(c, { query: queryText, limit: 20, ...(named ? { memoryUrn: `hrn:mem:${m.urn}` } : {}) }) as { hits: Hit[] })
     .hits.map(h => h.urn).includes(emitNodeUrnV2(m.urn, m.urn.split(':')[1]));
   const loc = m.urn.split(':')[1];
-  const opened = await amalitReadNode.execute(c, { urn: emitNodeUrnV2(m.urn, loc) }).then(() => true, () => false);
+  // Only the refusal counts as "not opened"; any other failure surfaces as itself, so a broken setup is never read as a refusal.
+  const opened = await amalitReadNode.execute(c, { urn: emitNodeUrnV2(m.urn, loc) }).then(() => true, (error: Error) => {
+    if (!/Memory not readable/.test(error.message)) throw error;
+    return false;
+  });
   const gate = await runReadsNode(db, c.principal, c.run, m.id, loc);
   return { found, opened, gate };
 }
@@ -98,16 +103,37 @@ describe('#9506 search and open agree for a canonical holding, whichever door as
     expect((await doors(await runFor(true), bare, false)).found).toBe(true);
   });
 
+  it('positive controls: an org-visible knowledge memory and the App\'s own memory stay found and opened for a user run', async () => {
+    const org = await memory('org-visible', {});
+    const app = await memory('app-own', { class: 'app', visibility: null, appId });
+    for (const m of [org, app]) for (const named of [false, true]) expect(await doors(await runFor(true), m, named), `${m.urn} named=${named}`).toEqual({ found: true, opened: true, gate: true });
+  });
+
+  it('the run\'s tenant fence still holds in search: a memory of another organization the run\'s organization subscribes to is never returned', async () => {
+    const otherOrg = (await db.organization.create({ data: { id: generateId(), name: 'search9506 B', urn: 'search9506-b.example' } })).id;
+    const foreign = await memory('foreign-subscribed', { organizationId: otherOrg, urn: 'search9506-b.example:foreign-subscribed' });
+    await db.memorySubscription.create({ data: { memoryId: foreign.id, organizationId: orgId, activated: true, role: 'READER' } });
+    const c = await runFor(true);
+    const hits = (await amalitFindNodes.execute(c, { query: queryText, limit: 20 }) as { hits: Hit[] }).hits.map(h => h.urn);
+    expect(hits).not.toContain(emitNodeUrnV2(foreign.urn, 'foreign-subscribed'));
+    // the control: the same run does search its own tenant
+    await memory('own-control', {});
+    expect((await amalitFindNodes.execute(c, { query: queryText, limit: 20 }) as { hits: Hit[] }).hits.map(h => h.urn)).toContain(emitNodeUrnV2('search9506.example:own-control', 'own-control'));
+  });
+
   it('a named PUBLIC knowledge memory stays searchable for a run for nobody, and opens', async () => {
     const m = await memory('own-public', { visibility: 'PUBLIC' });
     expect(await doors(await runFor(false), m, true)).toEqual({ found: true, opened: true, gate: true });
   });
 
-  it('the run\'s write door already refuses the unlicensed owner (a test, not a fix: storeTools uses the MCP gate)', async () => {
-    const m = await holding('store-unlicensed');
-    const c = await runFor(true);
-    await expect(amalitStoreFile.execute(c, { memoryUrn: `hrn:mem:${m.urn}`, loc: 'f', name: 'f.txt', content: 'x', mimeType: 'text/plain' } as never)).rejects.toThrow();
-    expect(await db.node.count({ where: { memoryId: m.id, loc: 'f' } })).toBe(0);
+  it('the run\'s write door refuses the unlicensed owner and writes for the licensed one (a test, not a fix: storeTools uses the MCP gate)', async () => {
+    const m = await holding('store-holding');
+    const store = (c: RunToolContext, loc: string) => amalitStoreFile.execute(c, { urn: emitNodeUrnV2(m.urn, loc), filename: 'f.txt', content: 'x' });
+    await expect(store(await runFor(true), 'before')).rejects.toThrow(/Memory not writable/);
+    expect(await db.node.count({ where: { memoryId: m.id, loc: 'before' } })).toBe(0);
+    await subscribe();
+    await expect(store(await runFor(true), 'after')).resolves.toBeTruthy();
+    expect(await db.node.count({ where: { memoryId: m.id, loc: 'after' } })).toBe(1);
   });
 });
 

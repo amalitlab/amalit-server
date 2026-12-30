@@ -15,7 +15,7 @@ import { emitNodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/urnEmi
 import type { RunToolContext, RunToolDef } from './types.js';
 import { orgIdOf, ownedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { runGateAuth } from '../runAuthoring.js';
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 20;
@@ -152,15 +152,14 @@ export const amalitFindNodes: RunToolDef = {
     }
     // Named PUBLIC memories follow the canonical point-read exception; broad search does not enumerate them.
     const accessible = await getAccessibleMemoryIds(principal, namedId);
-    // #9506: search shows only what the run can open. The GraphQL set above does not ask the rules the MCP row gate asks (an owner's
-    // licence on a canonical holding), so the ids go through that gate, the one `runReadsNode` opens a node with, in one batch.
-    // It only narrows. The fence below keeps the run's own tenant, where the gate itself admits a named PUBLIC knowledge memory.
-    const auth: AuthContext = { workerCredential: null, clientId: principal.clientId, userId: principal.userId, appId: principal.appId, organizationId: principal.organizationId };
-    const open = await filterReadableMemoryIds(ctx.db, auth, accessible);
-    const readable = accessible.filter(id => open.has(id));
-    const scope = await ctx.db.memory.findMany({
-      where: { ...fence, id: { in: namedId ? readable.filter(id => id === namedId) : readable } }, select: { id: true },
+    const fenced = await ctx.db.memory.findMany({
+      where: { ...fence, id: { in: namedId ? accessible.filter(id => id === namedId) : accessible } }, select: { id: true },
     });
+    // #9506: search shows only what the run can open. The GraphQL set above does not ask the rules the MCP row gate asks (an owner's
+    // licence on a canonical holding), so the run's own-tenant candidates go through that gate, the one `runReadsNode` opens a node
+    // with (same caller, `runGateAuth`), in one batch. It only narrows; the gate itself admits a named PUBLIC memory of the tenant.
+    const open = await filterReadableMemoryIds(ctx.db, runGateAuth(principal), fenced.map(memory => memory.id));
+    const scope = fenced.filter(memory => open.has(memory.id));
     if (scope.length === 0) return searchResult(ctx, []);
     const ids = scope.map(memory => memory.id);
     const inScope = new Set(ids);
