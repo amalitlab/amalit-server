@@ -19,7 +19,8 @@ import { readRegistryState, setFeedCursor, touchRegistryWord } from './registryS
 export async function ensureFeedCursor(db: PrismaClient): Promise<void> {
   const state = await readRegistryState(db);
   if (state?.feedCursor != null) return;
-  if (await anyUserHoldsIdentity(db)) {
+  // An account or a pending link (#8921) already holds an id: the feed has changes for it that this server has not seen.
+  if (await anyUserHoldsIdentity(db) || (await db.registryPendingLink.findFirst({ select: { jti: true } })) !== null) {
     await setFeedCursor(db, 0n);
     return;
   }

@@ -16,10 +16,9 @@ export async function setUserRegistrySuspended(db: Db, identityId: string, at: D
   return count;
 }
 
-/** Does this server hold any identity id, on an account or in a pending link? (A server that claimed names before it could hear the feed.) */
+/** Does any account here hold an identity id? (A server that claimed names before it could hear the feed.) */
 export async function anyUserHoldsIdentity(db: Db): Promise<boolean> {
-  if ((await db.user.findFirst({ where: { identityId: { not: null } }, select: { id: true } })) !== null) return true;
-  return (await db.registryPendingLink.findFirst({ select: { jti: true } })) !== null;
+  return (await db.user.findFirst({ where: { identityId: { not: null } }, select: { id: true } })) !== null;
 }
 
 export function findUserByIdentityId(db: Db, identityId: string): Promise<User | null> {
