@@ -34,6 +34,13 @@ Any failure is silence with exit 0.
 - **Idle gaps do not silence it** (2026-11-13, Cedric): the age of the last usage line is not checked, only that its timestamp
   parses and is not in the future. Before this the hook skipped as `stale` after 15 minutes, which is the normal gap before a
   worker's next prompt, so it almost never fired.
+- **How far it reads** (#9477): the last 256 KiB of the transcript, and only when those hold no assistant usage line, earlier
+  256 KiB windows up to 4 MiB in all (a tail full of large tool results or a paste hides the last usage line, most likely
+  when the context is large). The windows are joined before they are split into lines, a compact boundary alone does not
+  stop the read, and the elapsed time is checked before each earlier window (700 ms budget; the watchdog is a timer and
+  cannot interrupt a synchronous read). Nothing new is emitted or stored. The log tells the two empty cases apart:
+  `skip: no-usage:fresh` (the read reached the file's start: a session before its first reply, expected) and
+  `skip: no-usage:tail` (it did not: the cap or the time budget ended it).
 - **Stop (end of turn).** Wired as a second hook group on the `Stop` event with the same command, the hook shares the arm and,
   when it fires, returns `{"decision":"block","reason":...}`, so Claude continues its turn once with the reminder. `Stop` runs at
   EVERY end of turn, including mid-task and while a question awaits an answer, so the text does not claim a task boundary: it
