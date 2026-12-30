@@ -9,6 +9,7 @@ vi.mock('resend', () => ({ Resend: class { emails = { send }; } }));
 
 import { isEmailSenderConfigured, sendAccountDeletionNotice, sendCeremonySignInLink, sendMagicLink, sendPasskeyRegisteredNotice } from './email.js';
 import { orgMutations } from '../api/graphql/schema/resolvers.mutation.org.js';
+import { db } from '../../../shared/integrations/db/client.js';
 
 const SENDER = 'Example <noreply@mail.example.test>';
 const CONTACT = 'contact@example.test';
@@ -22,8 +23,9 @@ const SENDERS: Array<[string, () => Promise<void>]> = [
   ['sendPasskeyRegisteredNotice', () => sendPasskeyRegisteredNotice(TO, { kind: 'later', label: 'laptop', registeredAt: new Date() })],
 ];
 const sendContact = () => (orgMutations as unknown as {
-  sendContactMessage: (p: unknown, a: { name: string; email: string; message: string }) => Promise<boolean>;
-}).sendContactMessage(null, { name: 'A', email: TO, message: 'hello' });
+  sendContactMessage: (p: unknown, a: { name: string; email: string; message: string }, ctx: unknown) => Promise<boolean>;
+  // the form is limited by address, so each call comes from an address of its own.
+}).sendContactMessage(null, { name: 'A', email: TO, message: 'hello' }, { db, limiterIdentity: { ip: `203.0.113.${1 + Math.floor(Math.random() * 250)}`, internal: false } });
 
 const fetchSpy = vi.fn();
 

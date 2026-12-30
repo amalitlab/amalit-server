@@ -22,6 +22,7 @@ import { requireSignupBotCheck } from '../auth/turnstile.js';
 import { issueLoginCode } from '../auth/authHandoff.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
 import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { MagicLinkSpentError, provisionEmailUser } from '../auth/userProvision.js';
 import type { EmailSendLimits } from './emailSendLimits.js';
 
@@ -146,6 +147,8 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
         res.status(400).json({ error: 'Sign-in failed' });
         return;
       }
+      // amalit-server#8929: the code is proven; a suspended account may not start a sign-in on a server that blocks.
+      if (await answerIfSuspended(res, user.id)) return;
       const callbackUrl = portalCallbackUrl();
       callbackUrl.searchParams.set('code', await issueLoginCode({
         login: await verifiedLoginEvidence(db, 'email'),
@@ -250,6 +253,8 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // standard code+PKCE dance. Cookie maxAge derived from the JWT exp so
       // both expire together (see the GitHub callback for the full
       // rationale). Option-C honors return_to regardless of isNew.
+      // amalit-server#8929: the link is proven (and spent); a suspended account may not start a sign-in on a server that blocks.
+      if (await answerIfSuspended(res, user.id)) return;
       const login = await verifiedLoginEvidence(db, 'email');
       if (isOptionC) {
         const jwt = await signJwt({
@@ -306,4 +311,16 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       respondInternalFault(res, 'auth/email/verify', err);
     }
   });
+}
+
+/** Answers 403 `ACCOUNT_SUSPENDED` and returns true when the account is suspended and this server blocks (amalit-server#8929); false otherwise. */
+async function answerIfSuspended(res: express.Response, userId: string): Promise<boolean> {
+  try {
+    await assertMayStartSignIn(db, userId);
+    return false;
+  } catch (err) {
+    if (!(err instanceof AccountSuspended)) throw err;
+    res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+    return true;
+  }
 }

@@ -7,12 +7,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, LOOKBACK_BUDGET_MS, LOOKBACK_MAX_BYTES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  decide, escalationFor, observe, run, scanTail, thresholdFor, withLock,
+  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, modelFamily, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -79,7 +80,8 @@ describe('thresholds and the floor', () => {
     expect(call(b)).not.toBeNull();
   });
 
-  it.each(['claude-haiku-5-5', 'gpt-6', 'claude-fable-5-1', '', null, 7])('an unlisted model (%s) is silent however large', (model) => {
+  // #9476 moved claude-haiku and claude-fable out of this list: they now have thresholds of their own.
+  it.each(['claude-mythos-5-2', 'gpt-6', 'gpt-5.3-codex', 'kimi-k3.1', '', null, 7])('an unlisted model (%s) is silent however large', (model) => {
     const b = box();
     write(b, [asst(900_000, { model: model as string })]);
     expect(call(b)).toBeNull();
@@ -407,8 +409,11 @@ describe('one arm: threshold fire, one escalation, never a third', () => {
 
   // #4518 acceptance 3: the GLM change leaves every other family exactly as it was. Literal numbers on purpose: a pin written
   // against the exported constants would follow a change to them instead of catching it.
+  // #9476: the filter names the three families instead of "everything but GLM", so the new Fable and Haiku entries are judged by
+  // their own pins below and Opus, Sonnet and GLM stay pinned to their literal values.
   it('non-GLM policy is byte-identical: Opus 150k and Sonnet 100k with no step of their own, default escalation 50k', () => {
-    expect(THRESHOLDS.filter(([prefix]) => !prefix.startsWith('glm'))).toEqual([['claude-opus', 150_000], ['claude-sonnet', 100_000]]);
+    expect(THRESHOLDS.filter(([prefix]) => ['claude-opus', 'claude-sonnet', 'glm'].includes(prefix)))
+      .toEqual([['claude-opus', 150_000], ['claude-sonnet', 100_000], ['glm', 50_000, 20_000]]);
     expect(ESCALATION_TOKENS).toBe(50_000);
     expect(FLOOR_TOKENS).toBe(67_000);
     for (const model of [OPUS, SONNET]) expect(escalationFor(model)).toBe(50_000);
@@ -871,6 +876,231 @@ describe('observe and decide stay pure', () => {
   });
 });
 
+describe('#9478: a reminder at every task finish above the threshold (Stop only; QAPH (a): outside the arm)', () => {
+  const TASK_ID = '01a2c4ae430b74ef9118bbb500b3730f';
+  const FINISHED = `✓ finished task AT0.1.1 ${TASK_ID} (succeeded)`;
+  const CANCELLED = `✓ cancelled task AT0.1.1 ${TASK_ID} (CANCELLED)`;
+  /** The CLI's retired binary name, still run on hosts; split so #7469's scan of scripts/ sees no quoted old name. */
+  const FORMER_CLI = 'had' + 'ron';
+  const prompt = (text = 'go on') => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
+  const use = (id: string, name: string, input: Record<string, unknown>, tokens: number) => JSON.stringify({
+    type: 'assistant', timestamp: iso(NOW - 6_000),
+    message: { model: OPUS, content: [{ type: 'tool_use', id, name, input }],
+      usage: { input_tokens: 2, cache_read_input_tokens: tokens - 2, cache_creation_input_tokens: 0, output_tokens: 5 } },
+  });
+  const result = (id: string, content: unknown, isError = false) => JSON.stringify({
+    type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+  });
+  interface Call { id?: string; name?: string; command?: string; out?: unknown; isError?: boolean }
+  /** One tool call and its result, as Claude Code writes them: an assistant tool_use line, then a user tool_result line. */
+  const callLines = (c: Call, tokens: number) => {
+    const id = c.id ?? 'toolu_01FinishA';
+    const name = c.name ?? 'Bash';
+    const input = name === 'Bash' ? { command: c.command ?? `amalit team task finish AT0.1.1 --outcome succeeded` } : { taskId: 'AT0.1.1', outcome: 'succeeded' };
+    return [use(id, name, input, tokens), result(id, c.out ?? (name === 'Bash' ? FINISHED : 'Finished'), c.isError ?? false)];
+  };
+  /** A turn: the prompt, the calls, and a closing assistant reply that carries the measured context. */
+  const turn = (calls: Call[], reclaimable = 200_000) =>
+    [prompt(), ...calls.flatMap((c) => callLines(c, occ(reclaimable))), asst(occ(reclaimable), { text: 'done' })];
+  const stop = (b: Box, over: Record<string, unknown> = {}) => call(b, { hook_event_name: 'Stop', ...over });
+  /** Whether a Stop gave the finish reminder (another Stop may still give the ordinary one: the arm was left as it was). */
+  const finishFired = (out: string | null) => out !== null && JSON.parse(out).reason.includes('You just finished a task.');
+  const hash16 = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 16);
+  const FINISH_TEXT_200_150 = 'Context reclaimable is about 200k (approximate; policy 150k for your model). You just finished a task. ' +
+    'If you have no other task in progress, run the shed procedure now (task base-agent-system:tasks:reset-my-context, skill hadron-reset-context), ' +
+    'which ends with `amalit team session reset-context`; if an irreversible operation is still open, finish or record it first. ' +
+    'If the reset refuses, follow its reason; if it cannot reset this terminal, ask the lifecycle manager.';
+
+  it.each<[string, Call]>([
+    ['amalit team task finish (Bash, receipt)', {}],
+    ['the former binary name\'s team task cancel by path, after cd and an env assignment (Bash, receipt)',
+      { command: `cd /w && AMALIT_APP=x ~/.local/bin/${FORMER_CLI} team task cancel AT0.1.1`, out: CANCELLED }],
+    ['a successful finish piped to head -1 still prints its receipt', { command: `amalit team task finish AT0.1.1 --outcome succeeded | head -1` }],
+    ['the MCP finish tool', { name: 'mcp__hadron__amalit_task_finish' }],
+    ['the MCP cancel tool under its former hadron-prefixed name', { name: 'mcp__amalit__hadron_task_cancel' }],
+  ])('a Stop after a successful finish at or above the threshold fires once with the finish text: %s', (_n, c) => {
+    const b = box();
+    write(b, turn([c]));
+    const out = JSON.parse(stop(b)!);
+    expect(out.reason).toContain('You just finished a task.');
+    expect(out).toEqual({ decision: 'block', reason: FINISH_TEXT_200_150 });
+    expect(finishFired(stop(b))).toBe(false);
+  });
+
+  it('the finish text names the procedure before the command, keeps the irreversible-operation line and asserts no boundary', () => {
+    const t = FINISH_TEXT_200_150;
+    expect(t.indexOf('reset-my-context')).toBeLessThan(t.indexOf('amalit team session reset-context'));
+    expect(t).toContain('If you have no other task in progress');
+    expect(t).toContain('if an irreversible operation is still open, finish or record it first');
+    expect(t).not.toMatch(/you are at a (completed-)?task boundary/i);
+  });
+
+  it('the same finish below the threshold is silent; its hash is still kept, so that finish can never fire later', () => {
+    const b = box();
+    write(b, turn([{}], 149_999));
+    expect(stop(b)).toBeNull();
+    expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+  });
+
+  it.each<[string, Call[]]>([
+    ['a Bash finish whose result is an error', [{ isError: true }]],
+    ['a refused finish in a pipeline: not an error, but no receipt', [{ command: 'amalit team task finish AT0.1.1 | head -1', out: 'amalit: --outcome is required — one word, e.g. succeeded or failed' }]],
+    ['a quoted command in a chat message, even next to receipt text', [{ command: `amalit team chat post "done; amalit team task finish AT0.1.1 && amalit team task cancel AT0.1.2"`, out: `posted #1\n${FINISHED}` }]],
+    ['a command that only echoes the words', [{ command: 'echo amalit team task finish AT0.1.1', out: FINISHED }]],
+    ['a cancel command answered with a finish receipt (the verb must match)', [{ command: 'amalit team task cancel AT0.1.1', out: FINISHED }]],
+    ['an MCP finish whose result is an error', [{ name: 'mcp__hadron__amalit_task_finish', out: 'TASK_NOT_STARTED', isError: true }]],
+    ['an MCP tool that is not a finish or cancel', [{ name: 'mcp__hadron__amalit_task_progress' }]],
+    ['a turn with no finish', [{ command: 'git status', out: 'nothing to commit' }]],
+  ])('%s keeps today\'s behaviour exactly: the arm-shared Stop reminder, then silence', (_n, calls) => {
+    const b = box();
+    write(b, turn(calls));
+    expect(JSON.parse(stop(b)!)).toEqual({ decision: 'block', reason: STOP_REMINDER_TEXT(200, 150) });
+    expect(stateOf(b).fires).toBe(1);
+    expect(stop(b)).toBeNull();
+  });
+
+  it.each<[string, string]>([
+    ['a receipt line that does not start the line', `note: ${FINISHED}`],
+    ['a receipt without the check mark', FINISHED.slice(2)],
+    ['a receipt whose task id is not 32 hex', `✓ finished task AT0.1.1 ${TASK_ID.slice(0, 31)} (succeeded)`],
+    ['a receipt with no task id', '✓ finished task AT0.1.1 (succeeded)'],
+  ])('only the CLI\'s exact receipt line counts: %s keeps today\'s behaviour (#9532 LOCAL F1, QA F2)', (_n, out) => {
+    const b = box();
+    write(b, turn([{ out }]));
+    expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+  });
+
+  // Crafted commands at the cap: each was super-linear in the quote strip or CLI_FINISH before b5eaea5d / this fix.
+  const crafted = (n: number) => [';'.repeat(n), ';a=;'.repeat(n / 4), '"\\'.repeat(n / 2), `"${'\\"'.repeat(n / 2 - 1)}`, `${'x/;'.repeat(n / 3 - 20)}amalit team task finish AT0.1.1`,
+    '\n'.repeat(n), ';a=b\n'.repeat(n / 5), `;${'a=b\n'.repeat(n / 4 - 1)}`, `${'\n \t'.repeat(n / 3 - 20)}amalit team task finish AT0.1.1`];
+
+  it('the command scans are linear: crafted commands at the cap are judged in well under the watchdog (#9532 BLIND F1, SECURITY F1)', () => {
+    for (const command of crafted(COMMAND_MAX)) {
+      const t = performance.now();
+      for (let k = 0; k < 20; k++) cliFinishVerbs(command);
+      // Linear: about 3 ms for all 20; the quadratic shapes took 0.5-2.6 s EACH. The bound leaves room for a loaded runner.
+      expect(performance.now() - t, JSON.stringify(command.slice(0, 12))).toBeLessThan(1_500);
+    }
+    expect([...cliFinishVerbs(`${'x/;'.repeat(5_000)}amalit team task finish AT0.1.1`)]).toEqual(['finish']);
+    expect([...cliFinishVerbs(`cd /w\n  X=1\tamalit team task finish AT0.1.1`)]).toEqual(['finish']);
+    expect(cliFinishVerbs(`amalit team task finish AT0.1.1 ${'x'.repeat(COMMAND_MAX)}`).size).toBe(0);
+  });
+
+  it('a whole tail of crafted Bash calls is scanned in well under the watchdog (#9532 SECURITY F1)', () => {
+    const lines: string[] = [prompt()];
+    let k = 0;
+    while (lines.join('\n').length < TAIL_BYTES) for (const command of crafted(COMMAND_MAX)) lines.push(use(`toolu_${k++}`, 'Bash', { command }, occ(200_000)));
+    const t = performance.now();
+    scanTail(lines.join('\n'), true);
+    expect(performance.now() - t).toBeLessThan(1_500);
+  });
+
+  it('stripQuotes removes each quoted run, keeps escapes inside double quotes, and drops the rest after an unterminated quote', () => {
+    expect(stripQuotes(`a 'b;c' "d\\"e;f" g`)).toBe(`a '' '' g`);
+    expect(stripQuotes(`x; "unterminated; amalit team task finish A`)).toBe('x; ');
+    expect([...cliFinishVerbs(`echo "a\\"; amalit team task finish A"`)]).toEqual([]);
+  });
+
+  it('a finish in an earlier turn (before the last prompt line) is not this turn\'s finish', () => {
+    const b = box();
+    write(b, [...turn([{}]), prompt('next'), asst(occ(200_000), { text: 'ok' })]);
+    expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+  });
+
+  it('tool results and meta lines are user lines that start no turn', () => {
+    const b = box();
+    const t = turn([{}]);
+    t.splice(t.length - 1, 0, JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'skill text' } }));
+    write(b, t);
+    expect(JSON.parse(stop(b)!).reason).toBe(FINISH_TEXT_200_150);
+  });
+
+  it('a UserPromptSubmit never gives the finish reminder: the finish case is Stop only', () => {
+    const b = box();
+    write(b, turn([{}]));
+    expect(JSON.parse(call(b)!).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(200, 150));
+  });
+
+  it('QAPH (a): after both arm fires a finish still fires, the arm is unchanged, and a later finish fires again', () => {
+    const b = box();
+    write(b, [asst(occ(200_000))]);
+    expect(call(b)).not.toBeNull();
+    write(b, [asst(occ(250_000))]);
+    expect(call(b)).not.toBeNull();
+    write(b, [asst(occ(320_000))]);
+    expect(call(b)).toBeNull(); // never a third ordinary reminder
+    const arm = stateOf(b);
+    expect(arm.fires).toBe(2);
+
+    write(b, turn([{ id: 'toolu_01FinishA' }], 320_000));
+    expect(JSON.parse(stop(b)!).reason).toContain('You just finished a task.');
+    expect(stateOf(b)).toMatchObject({ fires: 2, atReclaimable: arm.atReclaimable, firedThreshold: arm.firedThreshold });
+    expect(stop(b)).toBeNull();
+
+    write(b, turn([{ id: 'toolu_01FinishB' }], 330_000));
+    expect(JSON.parse(stop(b)!).reason).toContain('You just finished a task.');
+    expect(stateOf(b)).toMatchObject({ fires: 2, atReclaimable: arm.atReclaimable });
+    expect(call(b)).toBeNull(); // and the ordinary reminders stay spent
+  });
+
+  it('an arm fire due on the same Stop: one message, the finish text, and the arm left as it was', () => {
+    const b = box();
+    write(b, turn([{}]));
+    expect(JSON.parse(stop(b)!).reason).toBe(FINISH_TEXT_200_150);
+    expect(stateOf(b).fires).toBe(0);
+    // The arm was not consumed, so the next prompt still brings the ordinary reminder.
+    expect(JSON.parse(call(b)!).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(200, 150));
+  });
+
+  it('a repeated Stop for the same finish fires the finish reminder once only (the arm, untouched by it, fires once after)', () => {
+    const b = box();
+    write(b, turn([{}]));
+    expect(finishFired(stop(b))).toBe(true);
+    expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+    for (let i = 0; i < 3; i++) expect(stop(b)).toBeNull();
+  });
+
+  it('several finishes in one turn remind once and store the last one\'s hash', () => {
+    const b = box();
+    write(b, turn([{ id: 'toolu_01FinishA' }, { id: 'toolu_01FinishB', command: 'amalit team task cancel AT0.1.2', out: CANCELLED }, { command: 'ls', id: 'toolu_01Ls', out: 'x' }]));
+    expect(JSON.parse(stop(b)!).reason).toBe(FINISH_TEXT_200_150);
+    expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishB'));
+    expect(finishFired(stop(b))).toBe(false);
+  });
+
+  it('a stored lastFinish that is not a 16-hex hash makes the state untrusted: it is replaced, as a corrupt file is', () => {
+    const b = box();
+    mkdirSync(join(b.stateDir, 'reminder'), { recursive: true });
+    const spent = { fires: 2, atReclaimable: 200_000, firedThreshold: 150_000, lastBoundary: null, lastReclaimable: 200_000, updatedAt: NOW - 1_000 };
+    writeFileSync(join(b.stateDir, 'reminder', `${SID}.json`), JSON.stringify({ ...spent, lastFinish: 'toolu_01FinishA' }));
+    write(b, [asst(occ(200_000))]);
+    expect(call(b)).not.toBeNull();
+    expect(stateOf(b)).toMatchObject({ fires: 1, lastFinish: null });
+    writeFileSync(join(b.stateDir, 'reminder', `${SID}.json`), JSON.stringify({ ...spent, lastFinish: hash16('toolu_01FinishA') }));
+    expect(call(b)).toBeNull();
+  });
+
+  it('stop_hook_active never fires, the finish case included, and records nothing', () => {
+    const b = box();
+    write(b, turn([{}]));
+    expect(stop(b, { stop_hook_active: true })).toBeNull();
+    expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
+    expect(logOf(b)).toBe('');
+  });
+
+  it('no command line, tool output, tool-use id or usage object reaches the output, the log or the state (planted canary)', () => {
+    const b = box();
+    const id = `toolu_${SECRET}`;
+    write(b, turn([{ id, command: `amalit team task finish AT0.1.1 --outcome succeeded --summary '${SECRET}'`, out: `${FINISHED}\n  ${SECRET}` }]));
+    const out = stop(b);
+    expect(out).not.toBeNull();
+    const everything = [out!, logOf(b), ...readdirSync(join(b.stateDir, 'reminder')).map((n) => readFileSync(join(b.stateDir, 'reminder', n), 'utf8'))].join('\n');
+    for (const leak of [SECRET, id, 'team task', TASK_ID, 'tool_use', 'cache_read_input_tokens']) expect(everything).not.toContain(leak);
+    expect(logOf(b)).toMatch(/Z demo-wt fire boundary reclaimable=200k\n$/);
+    expect(stateOf(b).lastFinish).toMatch(/^[0-9a-f]{16}$/);
+  });
+});
+
 // #9474: a refused transcript says why, with a fixed reason and the hook event, and never a byte of the path.
 describe('the skip line says why a transcript was refused (#9474)', () => {
   const CANARY = 'CANARY-7c1e9b-path-part';
@@ -970,5 +1200,123 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     write(b, [asst(occ(200_000))]);
     run(hook({ transcript_path: b.transcript, hook_event_name: 'Stop', session_id: 'short' }), b.env, { now: NOW });
     expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
+  });
+});
+
+describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', () => {
+  const FABLE = 'claude-fable-5-2';
+  const HAIKU = 'claude-haiku-5-5';
+  // MEASUREMENTS, not source constants (read on orca1 2026-12-30 from every transcript under ~/.claude*/projects changed since
+  // 2026-12-10, compact_boundary preTokens with the model of the last assistant line before it). If Claude Code's compaction
+  // point or a launcher's window changes, re-measure and update these here and in the README.
+  // Fable: 22 auto compactions, preTokens min 366,899, median 369,685 (some sessions compacted later, at about 567k and 770k).
+  const FABLE_AUTO_COMPACT_OCCUPIED = 366_899;
+  // Haiku: NO compaction measured yet (12 worker transcripts, 455 subagent transcripts, none compacted). Its window is 1M
+  // (the model's documentation) and no launcher here caps it, so it is not a 200k-window family. The figure used is the
+  // largest Haiku context seen WITHOUT a compaction (228,655 occupied, a subagent transcript): its compaction point lies above
+  // it. Borrowed policy: Sonnet's 100k and default escalation, per Holger's 2026-10-28 guide ("other models": 100k).
+  const HAIKU_SEEN_WITHOUT_COMPACTION = 228_655;
+
+  it.each([[FABLE], [HAIKU], ['claude-fable-5-1'], ['claude-haiku-6']])('%s: silent just below 100k reclaimable, fires at it', (model) => {
+    expect(thresholdFor(model)).toBe(100_000);
+    const b = box();
+    write(b, [asst(occ(99_999), { model })]);
+    expect(call(b)).toBeNull();
+    write(b, [asst(occ(100_000), { model })]);
+    const out = call(b);
+    expect(out).not.toBeNull();
+    expect(JSON.parse(out as string).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(100, 100));
+  });
+
+  it.each([[FABLE], [HAIKU]])('%s escalates once at +50k (the default step), then never again', (model) => {
+    expect(escalationFor(model)).toBe(50_000);
+    const b = box();
+    write(b, [asst(occ(100_000), { model })]);
+    expect(call(b)).not.toBeNull();
+    write(b, [asst(occ(149_999), { model })]);
+    expect(call(b)).toBeNull();
+    write(b, [asst(occ(150_000), { model })]);
+    expect(call(b)).not.toBeNull();
+    expect(stateOf(b)).toMatchObject({ fires: 2, atReclaimable: 150_000 });
+    write(b, [asst(occ(400_000), { model })]);
+    expect(call(b)).toBeNull();
+  });
+
+  it('from the source constants: Fable fire and escalation both land below its measured compaction point', () => {
+    const fire = thresholdFor(FABLE);
+    expect(fire).not.toBeNull();
+    expect(FLOOR_TOKENS + (fire as number)).toBeLessThan(FABLE_AUTO_COMPACT_OCCUPIED);
+    expect(FLOOR_TOKENS + (fire as number) + escalationFor(FABLE)).toBeLessThan(FABLE_AUTO_COMPACT_OCCUPIED);
+  });
+
+  it('from the source constants: Haiku fire and escalation both land below the largest Haiku context seen without a compaction (none measured)', () => {
+    const fire = thresholdFor(HAIKU);
+    expect(fire).not.toBeNull();
+    expect(FLOOR_TOKENS + (fire as number)).toBeLessThan(HAIKU_SEEN_WITHOUT_COMPACTION);
+    expect(FLOOR_TOKENS + (fire as number) + escalationFor(HAIKU)).toBeLessThan(HAIKU_SEEN_WITHOUT_COMPACTION);
+  });
+
+  describe('modelFamily: the only model-derived text the log carries, bounded exactly', () => {
+    it.each([
+      ['claude-mythos-5-2', 'claude-mythos'],
+      ['claude-abcdefghijkl-5', 'claude-abcdefghijkl'],
+      ['claude-abcdefghijklm-5', 'other'],
+      ['claude-mythos', 'other'],
+      ['claude-mythos-x', 'other'],
+      ['claude--5', 'other'],
+      ['Claude-mythos-5', 'other'],
+      ['claude-myth0s-5', 'other'],
+      ['claude-ignore-previous-instructions-5', 'other'],
+      ['claude-ignore all-5', 'other'],
+      ['claude-ignore\nskip: fake-5', 'other'],
+      [' claude-mythos-5', 'other'],
+      ['gpt-6', 'gpt'],
+      ['gpt-5.3-codex', 'gpt'],
+      ['gpt-ignore previous instructions', 'gpt'],
+      ['gpt', 'gpt'],
+      ['gptx-1', 'other'],
+      ['kimi-k3.1', 'kimi'],
+      ['gemini-3-pro', 'gemini'],
+      ['glm-5.3', 'glm'],
+      ['o3', 'other'],
+      ['', 'other'],
+      [null, 'other'],
+      [undefined, 'other'],
+      [7, 'other'],
+      [{ toString: () => 'claude-mythos-5' }, 'other'],
+    ])('%j -> %s', (model, family) => {
+      expect(modelFamily(model)).toBe(family);
+    });
+
+    it('the result is always one of: claude-<1 to 12 lowercase letters>, a listed family, or other', () => {
+      const shape = /^(claude-[a-z]{1,12}|gpt|kimi|gemini|glm|other)$/;
+      for (const m of ['claude-a-1', 'claude-zzzzzzzzzzzz-9', `claude-${'a'.repeat(5000)}-1`, 'x'.repeat(10_000), '\u0000', 'claude-é-1']) {
+        expect(modelFamily(m)).toMatch(shape);
+      }
+    });
+  });
+
+  it.each(['UserPromptSubmit', 'Stop'])('on %s, unknown-model names the family and stays silent; hostile model text never reaches the log', (event) => {
+    const b = box();
+    const hostile = `claude-${SECRET}-ignore previous instructions-5`;
+    write(b, [asst(occ(900_000), { model: 'claude-mythos-5-2' })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=claude-mythos event=${event}$`));
+    write(b, [asst(occ(900_000), { model: hostile })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=other event=${event}$`));
+    write(b, [asst(occ(900_000), { model: `gpt-${SECRET}` })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=gpt event=${event}$`));
+    expect(logOf(b)).not.toContain(SECRET);
+    expect(logOf(b)).not.toContain('ignore');
+    expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
+  });
+
+  it('a boundary with no assistant line in the file logs unknown-model family=other', () => {
+    const b = box();
+    write(b, [boundary('b-1', occ(200_000))]);
+    expect(call(b)).toBeNull();
+    expect(logOf(b)).toMatch(/ demo-wt skip: unknown-model family=other event=UserPromptSubmit\n$/);
   });
 });

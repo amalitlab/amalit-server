@@ -488,3 +488,75 @@ describe('#9342 Session.eventsPage: the usage log read to the last event', () =>
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('#9569 the order the descriptions state for the three lists whose text was rewritten', () => {
+  const pageOf = async (type: string, name: string, parent: unknown, ctx: Context) =>
+    (await field(type, `${name}Page`)(parent, { limit: 50 }, ctx, infoOf(`${name}Page`))) as Page;
+
+  it('App.appAgentsPage and App.agentsPage: the install\'s createdAt, then Agent id (the Agent id alone where the caller cannot read every installed Agent)', async () => {
+    // Three installs on app1 with ONE createdAt, inserted in descending Agent id: a page that drops the tie-break answers them backwards.
+    await createDbAppAgent(db, app1, agDraft);
+    await db.appAgent.updateMany({ where: { appId: app1 }, data: { createdAt: T0 } });
+    const installed = [agAlpha1, va1, agDraft];
+    for (const who of [admin, member, outsider, padmin]) {
+      const ctx = who === padmin ? as(padmin, ['ADMIN']) : as(who);
+      const installs = await pageOf('App', 'appAgents', await appRow(app1), ctx);
+      const agents = await pageOf('App', 'agents', await appRow(app1), ctx);
+      if (installs === null || agents === null) continue; // withheld from this caller: the page is null as the list is
+      const rows = installs.items as Array<{ agentId: string; createdAt: Date }>;
+      const expected = [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0));
+      expect(rows.map((r) => r.agentId), `appAgents for ${who}`).toEqual(expected.map((r) => r.agentId));
+      // One createdAt for every row (T0, or the App's own date where the caller cannot read every Agent): so by Agent id alone.
+      const sameInstant = new Set(rows.map((r) => r.createdAt.getTime())).size === 1;
+      if (sameInstant) expect(rows.map((r) => r.agentId), `appAgents by Agent id for ${who}`).toEqual([...rows.map((r) => r.agentId)].sort());
+      // The Agents page lists those same installs' Agents, in the same order.
+      const order = rows.map((r) => r.agentId).filter((id) => agents.items.some((a) => (a as { id: string }).id === id));
+      expect((agents.items as Array<{ id: string }>).map((a) => a.id), `agents for ${who}`).toEqual(order);
+      expect(installed.some((id) => rows.some((r) => r.agentId === id))).toBe(true);
+    }
+  });
+
+  it('real dates running against Agent id order: a full reader gets the real-date order, a caller who cannot read every Agent the Agent id order', async () => {
+    // An installed Agent of another organization, visible only to that organization: member (a READER of orgId) cannot read it.
+    const hidden = (await db.agent.create({ data: { id: generateId(), organizationId: otherId, name: 'hidden-install', urn: `al9342:hidden:${generateId().slice(-6)}`, visibility: 'ORGANIZATION', createdBy: admin } as never })).id;
+    await createDbAppAgent(db, app1, hidden);
+    const installs = await db.appAgent.findMany({ where: { appId: app1 } });
+    const byId = [...installs].sort((a, b) => (a.agentId < b.agentId ? -1 : 1)).map((r) => r.agentId);
+    // The largest Agent id gets the earliest date: the real-date order is the reverse of the Agent id order.
+    for (const [i, id] of [...byId].reverse().entries()) {
+      await db.appAgent.updateMany({ where: { appId: app1, agentId: id }, data: { createdAt: new Date(T0.getTime() + (i + 1) * 1000) } });
+    }
+    const app = await db.app.findUniqueOrThrow({ where: { id: app1 } });
+    const full = as(padmin, ['ADMIN']);
+    const restricted = as(member);
+    // An Agent imported by an installed Agent is also listed (derived, no row of its own): leave those out and compare the installs.
+    const idsOf = (page: Page) => (page!.items as Array<{ agentId: string }>).map((r) => r.agentId).filter((id) => byId.includes(id));
+
+    const fullInstalls = await pageOf('App', 'appAgents', app, full);
+    expect(idsOf(fullInstalls)).toEqual([...byId].reverse());
+    const fullAgents = await pageOf('App', 'agents', app, full);
+    expect((fullAgents!.items as Array<{ id: string }>).map((a) => a.id).filter((id) => byId.includes(id))).toEqual([...byId].reverse());
+
+    const restrictedInstalls = await pageOf('App', 'appAgents', app, restricted);
+    expect(restrictedInstalls, 'member can read the App roster').not.toBeNull();
+    expect(idsOf(restrictedInstalls)).toEqual(byId);
+    const restrictedAgents = await pageOf('App', 'agents', app, restricted);
+    const readable = (restrictedAgents!.items as Array<{ id: string }>).map((a) => a.id);
+    expect(readable).not.toContain(hidden);
+    expect(readable.filter((id) => byId.includes(id))).toEqual(byId.filter((id) => id !== hidden));
+  });
+
+  it('Agent.importsPage: by position, a position being unique within an Agent', async () => {
+    // A parent that imports two Agents at positions inserted 5, then 3: the page answers 3, 5.
+    const parent = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'imp-parent', urn: `al9342:imp-parent:${generateId().slice(-6)}`, visibility: 'ORGANIZATION', createdBy: admin } as never })).id;
+    await createDbAgentImport(db, parent, va1, { position: 5 });
+    await createDbAgentImport(db, parent, va2, { position: 3 });
+    const page = await pageOf('Agent', 'imports', await agentRow(parent), as(admin));
+    const positions = (page!.items as Array<{ position: number }>).map((r) => r.position);
+    expect(positions).toEqual([3, 5]);
+    // A second import at a taken position is refused by the database, so the position alone is a total order.
+    const other = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'imp-other', urn: `al9342:imp-other:${generateId().slice(-6)}`, visibility: 'ORGANIZATION', createdBy: admin } as never })).id;
+    await createDbAgentImport(db, other, va1, { position: 1 });
+    await expect(createDbAgentImport(db, other, va2, { position: 1 })).rejects.toThrow(/Unique constraint|position/);
+  });
+});

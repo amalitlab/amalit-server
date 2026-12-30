@@ -131,6 +131,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { OwnerRef } from './lib/owner.js';
+import type { RootHolder } from './lib/registry/renameRefusals.js';
 import type { AuthRequest } from './lib/auth/authRequest.js';
 
 /** What a filler leaves to be done once the deletion has committed: started by the caller through `runAfterCommit` (`lib/runAfterCommit.ts`), never awaited, never failing the deletion: a callback that throws or rejects is logged and the next still runs. */
@@ -169,7 +170,7 @@ export interface RootReservation {
   readonly token: string;
 }
 
-export type { RootHolder } from './lib/registry/renameRefusals.js';
+export type { RootHolder };
 
 export interface AuthNeeds {
   // Asking the registry: see the head of this file.
@@ -202,8 +203,8 @@ export interface AuthNeeds {
    * Which server holds this principal's receipt, when it is not this one (amalit-server#8926): its id, address and state at the
    * registry. `null` on an island, when this server is the holder, and when the principal has no receipt.
    */
-  rootHolderServer: (db: PrismaClient, principalId: string) => Promise<import('./lib/registry/renameRefusals.js').RootHolder | null>;
-  registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
+  rootHolderServer: (db: PrismaClient, principalId: string) => Promise<RootHolder | null>;
+  registryFeedSilent: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
   registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
 
