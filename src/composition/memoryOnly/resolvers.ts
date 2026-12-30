@@ -24,6 +24,7 @@ export function joinEndpointResolvers(endpoints: readonly { path: string; resolv
     for (const [type, fields] of Object.entries(resolvers as Record<string, unknown>)) {
       // A scalar (DateTime) is one object, not a field map: the same instance on every endpoint.
       if (fields instanceof GraphQLScalarType) {
+        if (type in joined && !((joined[type] as unknown) instanceof GraphQLScalarType)) throw new Error(`memory-only resolvers: ${type} is a scalar and a field map at ${path}`);
         if (type in joined && (joined[type] as unknown) !== fields) throw new Error(`memory-only resolvers: the scalar ${type} is another instance at ${path}`);
         joined[type] = fields as unknown as FieldMap;
         continue;

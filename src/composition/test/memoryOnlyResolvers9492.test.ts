@@ -21,6 +21,7 @@ import { joinEndpointResolvers, resolvers } from '../memoryOnly/resolvers.js';
 import { authResolvers } from '../../modules/auth/api/graphql/schema/resolvers.js';
 import { coreResolvers } from '../../modules/core/api/graphql/schema/resolvers.js';
 import { dateTimeScalar } from '../../shared/api/graphql/schema/dateTimeScalar.js';
+import { signingSurfacePolicy } from '../../modules/auth/lib/signing/surface.js';
 import { unguardedResolver } from '../../modules/core/lib/auth/metadataOnlyRecord.js';
 
 type Fields = Record<string, unknown>;
@@ -56,6 +57,19 @@ function ownEntries(): Map<string, unknown> {
   return own;
 }
 
+/**
+ * The fields the two switches (`signingSurfacePolicy`) take off the endpoints while they are off, named here rather than
+ * computed, so a prune that drops any other field turns the pins red (the passkey reads of auth, core's node signing).
+ */
+const SWITCHED_OFF = [
+  'Mutation.requestNodeSignature', 'Mutation.withdrawSigningRequest',
+  'Node.signatureStatus', 'Node.signingRequests', 'Node.signingRequestsPage',
+  'NodeSignature.signer',
+  'Query.myPasskeys', 'Query.myPasskeysPage', 'Query.signingRequest',
+  'SigningRequest.ceremonyUrl', 'SigningRequest.endedAt', 'SigningRequest.namedSigner', 'SigningRequest.nodeUrn',
+  'SigningRequest.requestedBy', 'SigningRequest.signature', 'SigningRequest.state',
+].sort(byKey);
+
 /** The fields of the two modules' own maps that this deployment's switches (`signingSurfacePolicy`) take off their endpoints. */
 function switchedOff(): string[] {
   return MEMORY_ONLY_MODULES.flatMap(({ graphql }) => {
@@ -83,12 +97,15 @@ describe('#9492 the memory-only resolver map', () => {
     }
   });
 
-  it('is auth\'s and core\'s own maps, less only the fields a deployment switch turns off, and nothing of a module above core', () => {
+  it('is auth\'s and core\'s own maps, less only the passkey and signing fields the switches turn off, and nothing above core', () => {
+    // The map is built when it is imported, under the test environment: both switches are off there, and must be, or this
+    // pin would describe another deployment.
+    expect(signingSurfacePolicy()).toEqual({ signing: false, registration: false });
     const own = ownEntries();
     // The type is the two maps whole; the value lacks exactly what the switches take off the endpoints (the passkey and
     // signing fields, off unless PASSKEY_SIGNING_ENABLED says otherwise). Calling one throws a TypeError; no moved test does.
     const missing = [...own.keys()].filter((key) => at(map, key) === undefined).sort(byKey);
-    expect(missing).toEqual(switchedOff());
+    expect(missing).toEqual(SWITCHED_OFF);
     for (const [key, fn] of entries(map)) {
       expect(own.has(key), `${key} is in neither auth's nor core's own map, nor shared's scalar`).toBe(true);
       expect(fn, key).toBe(own.get(key));
@@ -99,10 +116,19 @@ describe('#9492 the memory-only resolver map', () => {
     for (const [key] of above) expect(at(map, key), key).toBeUndefined();
   });
 
-  describe('with both switches on', () => {
+  describe('the switches', () => {
     afterEach(() => vi.unstubAllEnvs());
 
-    it('the endpoints serve every field of the two maps, so the type and the value agree in full', () => {
+    it('off, stubbed so whatever the shell says: the prune takes exactly the passkey and signing fields', () => {
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
+      vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+      expect(switchedOff()).toEqual(SWITCHED_OFF);
+      const joined = joinEndpointResolvers(moduleEndpoints(MEMORY_ONLY_MODULES));
+      const missing = [...ownEntries().keys()].filter((key) => at(joined, key) === undefined).sort(byKey);
+      expect(missing).toEqual(SWITCHED_OFF);
+    });
+
+    it('both on: the endpoints serve every field of the two maps, so the type and the value agree in full', () => {
       vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
       vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
       expect(switchedOff()).toEqual([]);
@@ -146,6 +172,7 @@ describe('#9492 the memory-only resolver map', () => {
         expect(() => joinEndpointResolvers([{ path: '/a', resolvers: { User: odd } }])).toThrow('memory-only resolvers: User at /a is neither a scalar nor a plain field map');
       }
       expect(() => joinEndpointResolvers([{ path: '/a', resolvers: { DateTime: scalar('DateTime') } }, { path: '/b', resolvers: { DateTime: { serialize: f } } }])).toThrow('memory-only resolvers: DateTime is a scalar and a field map at /b');
+      expect(() => joinEndpointResolvers([{ path: '/a', resolvers: { DateTime: { serialize: f } } }, { path: '/b', resolvers: { DateTime: scalar('DateTime') } }])).toThrow('memory-only resolvers: DateTime is a scalar and a field map at /b');
     });
   });
 });
