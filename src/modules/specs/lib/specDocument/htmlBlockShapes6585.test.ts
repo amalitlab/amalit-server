@@ -166,7 +166,8 @@ describe('#7453 topFenceOpenPastItems', () => {
     ['an ordered marker other than 1 continues a paragraph: no answer', 'p\n2. b\n   ```\ncode\n```', null],
     ['an ordered marker other than 1 after a blank line starts an item', 'p\n\n2. b\n   ```\ncode\n```', '```'],
     ['a nested item: no answer', '- i\n  - j\n```\nx', null],
-    ['a quote: no answer', '> q\n```\nx', null],
+    ['a quote of plain text above the fence: the run it opens (#9534)', '> q\n```\nx', '```'],
+    ['a quote with markup in it: no answer', '> <x>\n```\nx', null],
     ['markup before the fence: no answer', '<x>\n```\nx', null],
     ['the run is the opener\'s own', '- i\n\t```\ncode\n~~~~\nx', '~~~~'],
     // marked keeps the item open past `text`, so it does not read the last run as CommonMark does.
@@ -207,8 +208,8 @@ describe('#9514 a fence opened in a list item, ended with the item', () => {
     // Not certain: a fence run right under an item's paragraph line is read on in the item by marked (#9523's shape), so main's closer stands.
     ['a column-0 fence right under an item, marked keeps the anchor raw: main\'s output stands', '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~', ['commonmark', 'markdownIt'], '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~\n```~\n```', []],
     ['the same under an info-string fence: main\'s output stands', '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b', ['commonmark', 'markdownIt'], '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b\n```~\n```', []],
-    // KNOWN LIMIT: a type 7 line in the item is no plain line, so topFenceOpenPastItems gives no answer; the residue is its own issue.
-    ['KNOWN LIMIT: a type 7 line between the marker and the fence', '- a\n</x>\n  ~~~\n````', all, '- a\n</x>\n  ~~~\n````\n~~~~', all],
+    // #9534: a type 7 line reads on in the item's paragraph, so the run that closes the last fence replaces main's `~~~~`.
+    ['a type 7 line between the marker and the fence (#9534)', '- a\n</x>\n  ~~~\n````', all, '- a\n</x>\n  ~~~\n````\n````', []],
   ])('%s', (_name, body, lost, output, lostAfter) => {
     expect(losers(body)).toEqual(lost);
     const out = neutraliseBodyEnd(body);
