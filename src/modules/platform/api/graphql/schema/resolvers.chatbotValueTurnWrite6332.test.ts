@@ -17,7 +17,8 @@ import { decryptNodeFieldsWithKey, encryptNodeFieldsWithKey, isAuthenticatedData
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { CHATBOT_VALUE_LIMITS } from '../../../lib/chatbotValues/fields.js';
-import { saveChatbotValueInTurn } from '../../../lib/chatbotValues/store.js';
+import { chatbotValueLockNames, saveChatbotValueInTurn } from '../../../lib/chatbotValues/store.js';
+import { PrismaClient } from '../../../../../generated/prisma/index.js';
 
 let org: { id: string; urn: string };
 let ana: { id: string };
@@ -568,6 +569,58 @@ describe('#6332 A2 the BLIND fixes on #9482 (bf7f28aa)', () => {
       warn.mockRestore();
       await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_boom_6332 ON chatbot_values');
       await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS refuse_boom_6332()');
+    }
+  });
+
+  // LOCAL P2 on #9482 at ffbf54c4 (George): the up-front locks run in their own savepoint. A lock the database will not
+  // grant in time (55P03) is undone alone: every planned value is NOT_STORED, and the message, written after on the same
+  // transaction, still commits. Without the ROLLBACK TO the transaction is aborted and the turn fails. The turn runs on its
+  // own client whose sessions carry a short lock_timeout (the #4806 way: nothing outside this client changes), while a
+  // second transaction holds the advisory lock of app.plan.
+  it('locks: a lock not granted in time reports every planned value NOT_STORED; the message commits; the log has no value', async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', '-c lock_timeout=300ms');
+    const shortDb = new PrismaClient({ datasourceUrl: url.toString() });
+    const warn = vi.spyOn(console, 'warn');
+    let release = () => {};
+    let holder: Promise<unknown> = Promise.resolve();
+    try {
+      const [{ lt }] = await shortDb.$queryRaw<Array<{ lt: string }>>`SELECT current_setting('lock_timeout') AS lt`;
+      expect(lt, 'the pin must run with the short lock_timeout really in effect').toBe('300ms');
+      const chat = await start(ana.id);
+      const [name] = chatbotValueLockNames({
+        place: { appId, scope: 'APP', taskId: null, channelId: null, memoryId: null, userId: null, shared: true },
+        key: 'plan', store: 'single', chat: { channelId: chat.channelId, keptMemoryId: null },
+      });
+      const gate = new Promise<void>(r => { release = r; });
+      let held = () => {};
+      const isHeld = new Promise<void>(r => { held = r; });
+      holder = db.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+        held();
+        await gate;
+      }, { timeout: 30_000 });
+      await isHeld;
+      const out = await resolvers.Mutation.processChatResponse(
+        {}, { chatId: chat.chatId, toolResponse: { message: 'reply-6332', data: { 'app.plan': 'LOCK-SECRET', 'channel.topic': 'trains' }, next_stage: 'scope', onTrack: true } },
+        { ...ctxFor(ana.id), db: shortDb as unknown as typeof db },
+      ) as { displayMessage?: string; unsavedValues: Unsaved };
+      release();
+      await holder;
+      expect(out.displayMessage).toBe('reply-6332');
+      expect(reasons(out.unsavedValues)).toEqual({ 'app.plan': 'NOT_STORED', 'channel.topic': 'NOT_STORED' });
+      expect(await rows()).toEqual([]);
+      expect((await lastAssistantData(chat))?.unsavedValues).toEqual(out.unsavedValues);
+      const logged = warn.mock.calls.map(c => c.map(String).join(' '));
+      expect(logged.filter(l => l.includes('chatbot_value.not_stored')).map(l => JSON.parse(l))).toEqual([
+        { event: 'chatbot_value.not_stored', code: '55P03', at: 'locks' },
+      ]);
+      expect(logged.join('\n')).not.toContain('LOCK-SECRET');
+    } finally {
+      release();
+      await holder.catch(() => undefined);
+      warn.mockRestore();
+      await shortDb.$disconnect();
     }
   });
 
