@@ -45,7 +45,8 @@ describe('#9610 (1) the documented dry run round-trips through readExpected', ()
     return planMove(db, { residue: true }).then((plan) => {
       expect(readExpected(run.stdout)).toEqual(expectedOf(plan));
     });
-  });
+    // A real `pnpm -s tsx` start (cold transpile, a database connection): far over vitest's 5 s default on a CI runner.
+  }, 120_000);
 });
 
 describe('#9610 (2) the exit code ignores lossyJson rows; 4 means nodes or edges skipped', () => {
