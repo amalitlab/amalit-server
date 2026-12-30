@@ -17,7 +17,7 @@ import { agentTeamHostMutations } from './resolvers.agentTeamHost.js';
 import { lockStopFence } from '../../../lib/stopSignals/state.js';
 import { testContext } from '../../../../core/test/testContext.js';
 import { sweepLostHosts } from '../../../lib/agentTasks/hosts.js';
-import type { Context } from '../../../../../shared/types/context.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 const H = agentTeamHostMutations as any;
 let f: ResetFixture;
