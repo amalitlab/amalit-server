@@ -4857,6 +4857,12 @@ export const coreTypeDefs = `#graphql
     (c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.
     (d) The opt-in is revocable; revoking stops further indexing AND removes the memory's already-stored vectors.
     On a non-encrypted memory the flag is a no-op.
+
+    #6909: an encrypted personal memory takes no Git mirror binding (the mirror
+    would hold its content in plaintext): a non-null \`source\`, \`readBranch\` or
+    \`writeBranch\` on one is refused with BAD_USER_INPUT, extension reason
+    MEMORY_ENCRYPTED, and nothing in the call is applied
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02).
     """
     updateMemory(ref: ID!, name: String, urn: String, orgRef: ID, shortDescription: String, description: String, data: JSON, tags: [String!], license: String, category0: String, category1: String, category2: String, iconUrl: String, heroUrl: String, homeUrl: String, source: String, readBranch: String, writeBranch: String, visibility: MemoryVisibility, listedOnMarketplace: Boolean, vectorIndexEnabled: Boolean, embeddingSource: EmbeddingSource, acknowledgeVectorInversionRisk: Boolean, chunkTokens: Int, chunkOverlap: Int, forceFixedSize: Boolean, maxRevCount: Int, schema: JSON): Memory!
 
@@ -5012,6 +5018,11 @@ export const coreTypeDefs = `#graphql
 
     """
     Set encrypted source token for non-GitHub-App repos.
+
+    #6909: a token is part of a Git mirror binding, which an encrypted personal
+    memory never takes: on one the call is refused with BAD_USER_INPUT,
+    extension reason MEMORY_ENCRYPTED, and nothing is written
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02).
 
     Accepts the entity's ID or URN.
     """
@@ -5209,6 +5220,15 @@ export const coreTypeDefs = `#graphql
         whose class is not personal; private memories cannot be shared.
       - MemoryNotFoundForShareError — retained controller-level lifecycle
         refusal; the ordinary GraphQL principal precheck conceals absence.
+      - EncryptedMemoryNotShareableError — #6909: the memory is encrypted, and
+        an encrypted memory is not shared until the first kind of encrypted
+        share is built (hrn:node:hadronmemory.com:specs:cor:sec:040:02). Judged
+        after the principal check, so only the principal learns the memory is
+        encrypted; nothing is written. Code convention (#9384): the share
+        writes answer each refusal's error class name, as listed here, and this
+        one follows them; the other #6909 refusals use SCREAMING_CASE codes
+        (MEMORY_HAS_SHARES, MEMORY_HAS_GIT_MIRROR, PERSONAL_MEMORY_ENCRYPTED,
+        and BAD_USER_INPUT with reason MEMORY_ENCRYPTED).
     """
     createMemoryShare(
       "#4137 — the memory as an id or hrn:mem URN (was memoryId)."
@@ -5276,6 +5296,11 @@ export const coreTypeDefs = `#graphql
     on role. See hrn:node:hadronmemory.com:specs:cor:dmo:060:08.
 
     Caller-authority rule matches createMemoryShare.
+
+    #6909: on an encrypted memory the change is refused with
+    EncryptedMemoryNotShareableError (as createMemoryShare answers), so a share
+    row left on one is never renewed or re-roled; nothing is written.
+    deleteMemoryShare still removes such a row.
     """
     updateMemoryShareRole(
       "#4137 — the memory as an id or hrn:mem URN (was memoryId)."
@@ -5407,7 +5432,16 @@ export const coreTypeDefs = `#graphql
     derived; salt + params stored on the memory, the key itself never).
     First encryption requires the strict owner. The owning App key may only
     complete already-encrypted private memory using its existing dataKey and
-    matching verifier; impersonation and sibling Apps grant no authority. Live and
+    matching verifier; impersonation and sibling Apps grant no authority.
+    A personal memory is encrypted only by its owner signed in as themselves
+    (a sign-in or one of their own user keys, an OAuth-issued key included): an
+    App key is refused even when it carries the owner's own session, and so are a
+    run, a worker session and an impersonator (FORBIDDEN, nothing converted),
+    because none of them is served the key it would set. Once a person
+    encrypts the personal memory an App's Agent keeps for them, that App can no
+    longer start a session for them: startAgentSession answers
+    PERSONAL_MEMORY_ENCRYPTED, even with the right key
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02). Live and
     historical node fields are converted in bounded locked passes. One-way
     without the key: the server cannot recover the content.
 
