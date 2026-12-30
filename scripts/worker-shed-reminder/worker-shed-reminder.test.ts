@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  cliFinishVerbs, decide, escalationFor, observe, run, scanTail, thresholdFor, withLock,
+  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -867,13 +867,32 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
   });
 
-  it('the command scan is linear: 100k separators or assignments are judged in well under the watchdog (#9532 BLIND F1)', () => {
-    for (const command of [';'.repeat(100_000), ';a=;'.repeat(25_000), `${'x/;'.repeat(33_000)}amalit team task finish AT0.1.1`]) {
+  // Crafted commands at the cap: each was super-linear in the quote strip or CLI_FINISH before b5eaea5d / this fix.
+  const crafted = (n: number) => [';'.repeat(n), ';a=;'.repeat(n / 4), '"\\'.repeat(n / 2), `"${'\\"'.repeat(n / 2 - 1)}`, `${'x/;'.repeat(n / 3 - 20)}amalit team task finish AT0.1.1`];
+
+  it('the command scans are linear: crafted commands at the cap are judged in well under the watchdog (#9532 BLIND F1, SECURITY F1)', () => {
+    for (const command of crafted(COMMAND_MAX)) {
       const t = performance.now();
-      cliFinishVerbs(command);
-      expect(performance.now() - t).toBeLessThan(500);
+      for (let k = 0; k < 20; k++) cliFinishVerbs(command);
+      expect(performance.now() - t, command.slice(0, 12)).toBeLessThan(500);
     }
-    expect([...cliFinishVerbs(`${'x/;'.repeat(33_000)}amalit team task finish AT0.1.1`)]).toEqual(['finish']);
+    expect([...cliFinishVerbs(`${'x/;'.repeat(5_000)}amalit team task finish AT0.1.1`)]).toEqual(['finish']);
+    expect(cliFinishVerbs(`amalit team task finish AT0.1.1 ${'x'.repeat(COMMAND_MAX)}`).size).toBe(0);
+  });
+
+  it('a whole tail of crafted Bash calls is scanned in well under the watchdog (#9532 SECURITY F1)', () => {
+    const lines: string[] = [prompt()];
+    let k = 0;
+    while (lines.join('\n').length < TAIL_BYTES) for (const command of crafted(COMMAND_MAX)) lines.push(use(`toolu_${k++}`, 'Bash', { command }, occ(200_000)));
+    const t = performance.now();
+    scanTail(lines.join('\n'), true);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it('stripQuotes removes each quoted run, keeps escapes inside double quotes, and drops the rest after an unterminated quote', () => {
+    expect(stripQuotes(`a 'b;c' "d\\"e;f" g`)).toBe(`a '' '' g`);
+    expect(stripQuotes(`x; "unterminated; amalit team task finish A`)).toBe('x; ');
+    expect([...cliFinishVerbs(`echo "a\\"; amalit team task finish A"`)]).toEqual([]);
   });
 
   it('a finish in an earlier turn (before the last prompt line) is not this turn\'s finish', () => {

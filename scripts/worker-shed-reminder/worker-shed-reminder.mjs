@@ -128,11 +128,36 @@ const MCP_FINISH_TOOL = /^mcp__[A-Za-z0-9_-]+__(?:amalit|hadron)_task_(?:finish|
 const CLI_FINISH = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()]*\s+)*(?:[^\s;&|()]*\/)?(?:amalit|hadron)\s+team\s+task\s+(finish|cancel)(?=\s|$)/g;
 const RECEIPT_VERB = { finish: 'finished', cancel: 'cancelled' };
 
+/** A command longer than this is not judged (a real finish command is one short line); that only misses a reminder. */
+export const COMMAND_MAX = 16_384;
+
+/**
+ * The command with quoted text removed, in ONE pass (#9532 SECURITY F1): each quoted run becomes `''`, and an
+ * unterminated quote drops the rest. The regex this replaces rescanned from every unterminated `"`, so `"\` repeated
+ * took about 2.6 s at 100k, synchronously, past the watchdog.
+ */
+export function stripQuotes(command) {
+  let out = '';
+  let i = 0;
+  while (i < command.length) {
+    const c = command[i];
+    if (c !== '"' && c !== "'") { out += c; i++; continue; }
+    let j = i + 1;
+    if (c === "'") { while (j < command.length && command[j] !== "'") j++; } else {
+      while (j < command.length && command[j] !== '"') j += command[j] === '\\' ? 2 : 1;
+    }
+    if (j >= command.length) return out;
+    out += "''";
+    i = j + 1;
+  }
+  return out;
+}
+
 /** The verbs (finish, cancel) a Bash command runs the CLI with, or an empty set. */
 export function cliFinishVerbs(command) {
   const verbs = new Set();
-  if (typeof command !== 'string' || command.length > 100_000) return verbs;
-  const unquoted = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''");
+  if (typeof command !== 'string' || command.length > COMMAND_MAX) return verbs;
+  const unquoted = stripQuotes(command);
   for (const m of unquoted.matchAll(CLI_FINISH)) verbs.add(m[1]);
   return verbs;
 }

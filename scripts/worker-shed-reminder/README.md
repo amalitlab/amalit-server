@@ -50,7 +50,8 @@ Any failure is silence with exit 0.
     tail, the whole tail is the turn.
   - **Bash:** a `tool_use` named `Bash` whose command runs `amalit` or the CLI's former name (optionally by path, after `VAR=value`
     assignments) with `team task finish` or `team task cancel` at the start of the command or after `;`, `&`, `|`, `(` or a
-    newline, with quoted text removed first (so a chat message quoting the command is no call); AND its `tool_result` is not
+    newline, with quoted text removed first (so a chat message quoting the command is no call; an unterminated quote drops
+    the rest); a command over 16k characters is not judged; both scans are linear in the command's length; AND its `tool_result` is not
     an error AND carries the CLI's own receipt line, `✓ finished task <handle> <id> (<outcome>)` or
     `✓ cancelled task <handle> <id> (CANCELLED)`, for that verb. A result that is merely not an error proves nothing: in
     `amalit team task finish … | head -1` the shell reports the last command's status, so a refused finish looks successful.

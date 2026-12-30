@@ -31,6 +31,8 @@ export function scanTail(text: string, startedAtBeginning: boolean): {
   boundary: { idx: number; ts: unknown; uuid: unknown; postTokens: unknown } | null;
   finish: string | null;
 };
+export const COMMAND_MAX: number;
+export function stripQuotes(command: string): string;
 export function cliFinishVerbs(command: unknown): Set<'finish' | 'cancel'>;
 export function observe(scan: ReturnType<typeof scanTail>, now: number):
   | { skip: string }
