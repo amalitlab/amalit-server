@@ -20,7 +20,6 @@ export function fillFedSlots(): void {
   // amalit-server#8924: the four slots through which a sign-up claims its name. Each does nothing for a null reservation, and `auth`
   // asks `reserveRoot` only when `registryMode` answers registry.
   provideRootClaimSlots();
-  authNeeds.provide('rootHolderServer', 'fed', async () => null);
   authNeeds.provide('registryFeedSilent', 'fed', async () => false);
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);
   // amalit-server#8925: a host script that writes a name asks this first.
