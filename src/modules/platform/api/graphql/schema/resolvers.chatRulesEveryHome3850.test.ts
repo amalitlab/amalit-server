@@ -249,17 +249,15 @@ describe('#4038 C1 a lapsed AgentOrgGrant (live App, Agent still installed)', ()
     expect(await view(bobId)).toMatchObject({ region: 'EU' });
   });
 
-  it.each(['revoked', 'expired', 'inactive'] as const)('a %s grant: shared extraction reads no definition and files the declared field under the speaker, not flat; renewal restores Bob\'s view of the old flat value', async (state) => {
+  it.each(['revoked', 'expired', 'inactive'] as const)('a %s grant: a shared turn reads no definition and leaves the node (#6332 A2); renewal restores Bob\'s view of the old flat value', async (state) => {
     const chat = await startShared(aliceId);
-    await complete(as(aliceId), chat.chatId, { region: 'EU' });
-    expect(((await db.node.findFirstOrThrow({ where: { memoryId: shared, loc: 'data' } })).data as any).region).toBe('EU');
+    const planted = { region: 'EU', users: { [aliceId]: { region: 'XX' } } };
+    await db.node.create({ data: { memoryId: shared, loc: 'data', name: 'data', nodeType: 'data', data: planted as never } });
     await lapse(state);
-    const done = await observeDefinitionReads(() => complete(as(aliceId), chat.chatId, { region: 'XX' }));
+    const done = await observeDefinitionReads(() => complete(as(aliceId), chat.chatId, { region: 'YY' }));
     expect(done.reads).toEqual([]);
     const data = (await db.node.findFirstOrThrow({ where: { memoryId: shared, loc: 'data' } })).data as any;
-    expect(data.region).toBe('EU');
-    expect(data.users[aliceId].region).toBe('XX');
-    expect(data.users[bobId]?.region).toBeUndefined();
+    expect(data).toEqual(planted);
     expect(await dataViewFor(db, shared, data, bobId)).not.toHaveProperty('region');
     await renew();
     expect(await dataViewFor(db, shared, data, bobId)).toMatchObject({ region: 'EU' });

@@ -12279,19 +12279,18 @@ const restTypeDefs = `#graphql
     """
     Process the LLM's tool response (extract data, transition stage, save assistant message)
 
-    NOT atomic: the assistant message and message counter commit first, the extracted data is then judged and
-    written in a separate transaction, and the stage advances last. When the authoring gate refuses the extraction
-    (AUTHORING_ATTESTATION_MISSING, AUTHOR_TASK_BROKEN or its other typed reasons) the call errors with that same
-    code and role, and the error's extensions.partialTurn says what the turn did: persisted = [ASSISTANT_MESSAGE,
-    MESSAGE_COUNTER], refused = [{ component: EXTRACTION, code }], notRun = [STAGE_PROGRESSION]. The target data
-    node is untouched. The report names no id, task or revision. Do NOT treat this as a retry-safe call: repeating
-    it may append another assistant message. Success shapes are unchanged.
+    NOT atomic: the assistant message, the message counter and the extracted values commit first, in one
+    transaction, and the stage advances after. amalit-server#6332 (hrn:node:hadronmemory.com:specs:cor:cht:010:02):
+    the values go to the chatbot's value store at the place each field's words name, never to a node; a value that
+    cannot be saved never fails the turn and is listed in unsavedValues (its field and reason, never the value).
+    When routing is refused after that commit, extensions.partialTurn says what was persisted. Do NOT treat this as
+    a retry-safe call: repeating it may append another assistant message.
 
     #7051: an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
     App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
-    { appId, forUserId }. In a turn taken with the key, extracted values about the person are not saved (declared
-    memory-wide fields are), because no one is signed in to file them under; a chatbot that must remember the person's
-    answers between turns needs the person signed in. The key still cannot create, edit or delete a node in the App's
+    { appId, forUserId }. In a turn taken with the key, values about a person (user., task.user., channel.user.) are
+    not saved and are listed KEY_TURN_PERSONAL (amalit-server#6332, until the key turn's own rule is built); app.,
+    task. and channel. values are saved as in a person's turn. The key still cannot create, edit or delete a node in the App's
     shared space.
 """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!

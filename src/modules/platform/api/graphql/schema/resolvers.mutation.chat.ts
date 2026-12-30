@@ -81,7 +81,7 @@ import {
 import { appKeyChatLocFilter, chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
 import { admitAppKeyChatTurn, appKeyMayTakeChatTurns, appKeyTenant, type SentByApp } from './appKeyChatTurn.js';
 import { decideChatRouting, applyChatRoutingDecision, getGoalStack } from '../../../lib/chatRouting.js';
-import { reportPartialTurn, routingRefusedReport } from '../../../lib/chatPartialTurn.js';
+import { routingRefusedReport } from '../../../lib/chatPartialTurn.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import type { NodeRef } from '../../../../core/needs.js';
 import { type Context,
