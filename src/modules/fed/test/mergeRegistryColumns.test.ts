@@ -134,10 +134,10 @@ describe('#8923 a merge and the registry columns', () => {
 
   it('the SDL describes every case in which MERGE_SOURCE_LINKED is returned', () => {
     const sdl = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../auth/api/graphql/schema/typeDefs.ts'), 'utf8');
-    const at = sdl.indexOf('MERGE_SOURCE_LINKED');
+    const at = sdl.indexOf('refuses MERGE_SOURCE_LINKED');
     const text = sdl.slice(at - 400, at + 700);
     expect(text).toMatch(/receipt/);
-    expect(text).toMatch(/registry settings/);
+    expect(text).toMatch(/registry\s+settings/);
   });
 
   it('a `registry_refused_links` row alone does not refuse the merge', async () => {
