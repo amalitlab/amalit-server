@@ -31,7 +31,7 @@
  *    prompt lines) holds a SUCCESSFUL task finish or cancel fires the finish reminder once per finish when reclaimable
  *    is at or above the threshold. Successful: a Bash call running `amalit` (or the CLI's former name) with `team task finish|cancel`
  *    as a command (not inside quotes) whose result is not an error AND carries the CLI's own receipt line; or the MCP
- *    `amalit_task_finish|cancel` tool (or its name under the former `hadron` prefix) whose result is not an error. Per QAPH (a) it is outside
+ *    `amalit_task_finish|cancel` tool (or its name before the #4534 rename) whose result is not an error. Per QAPH (a) it is outside
  *    the arm: `fires` is untouched, so it fires after both arm fires too; when an arm fire is due on the same Stop, one
  *    message is sent, the finish text, and the arm stays as it was. The state keeps only a hash of the finish's
  *    tool-use id (the last one, if the turn holds several), never the id.
@@ -124,7 +124,7 @@ export function escalationFor(model) {
 /** Tool-use ids longer than this are not ids Claude Code writes; such a call is ignored. */
 const TOOL_USE_ID_MAX = 256;
 const HASH16 = /^[0-9a-f]{16}$/;
-/** An MCP task finish or cancel, under the current name or the one with the former `hadron` prefix (#4534), on any server key. */
+/** An MCP task finish or cancel, under the current name or its name before the #4534 rename, on any server key. */
 const MCP_FINISH_TOOL = /^mcp__[A-Za-z0-9_-]+__(?:amalit|hadron)_task_(?:finish|cancel)$/;
 /**
  * The CLI run as a command, not as an argument: at the start of the command or after a separator, after optional

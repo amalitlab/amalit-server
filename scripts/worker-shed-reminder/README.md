@@ -66,7 +66,7 @@ Any failure is silence with exit 0.
     is not detected; that misses a reminder, never adds one. The receipt is looked for in the whole result of the call, so
     a refused finish followed in the same command by something that prints a receipt line still counts: it can cause one
     extra reminder, nothing more.
-  - **MCP:** a `tool_use` named `mcp__<server>__amalit_task_finish` or `…_cancel` (or the same names under the former `hadron` prefix) whose
+  - **MCP:** a `tool_use` named `mcp__<server>__amalit_task_finish` or `…_cancel` (or their names before the #4534 rename) whose
     `tool_result` is not an error.
   - **Once per finish:** the state keeps a hash (the script's `sha8`) of the last successful finish's tool-use id, never the
     id; a Stop that sees the same finish again does not fire. Several finishes in one turn remind once and store the last.
