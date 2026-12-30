@@ -204,3 +204,56 @@ describe('#9611 several charged fields in one request (acceptance 8)', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
+describe('#9611 review pins: the key dimension, a charged field that cannot be charged, other store failures, an own-check tool', () => {
+  const probeTable = new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: 'CREDENTIALS' }]]);
+  const probe = (field: unknown) => withRootFieldClassCharge({ Query: { probe: field } }, probeTable).Query.probe as (...a: unknown[]) => Promise<string>;
+
+  it('a user API key and an App key are each counted in the key dimension', async () => {
+    await probe(async () => 'ok')({}, {}, { db, userId, roles: ['ADMIN'], apiKeyId: 'k1' }, {});
+    expect(await used('key')).toBe(1);
+    await db.rateLimitBucket.deleteMany({ where: { fieldClass: 'CREDENTIALS' } });
+    await probe(async () => 'ok')({}, {}, { db, appId: 'a1', appKeyId: 'ak1' }, {});
+    expect(await used('key')).toBe(1);
+    expect((await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'key' } })).length).toBeGreaterThan(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a charged field called without a request context is refused, and its resolver does not run', async () => {
+    const ran = vi.fn(async () => 'ok');
+    await expect(probe(ran)({}, {}, undefined, {})).rejects.toThrow(/without a request context/);
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('mounting throws for a charged field that is neither a function nor has a resolve', () => {
+    expect(() => probe({ subscribe: () => 1 })).toThrow(/neither a function nor/);
+    expect(() => probe(null)).toThrow(/neither a function nor/);
+  });
+
+  function failStoreWith(error: Error) {
+    const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
+    vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+      if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.reject(error);
+      return real(...args);
+    }) as never);
+  }
+  it.each([['pool timeout', 'P2024'], ['server closed the connection', 'P1017']])('%s refuses with RATE_LIMITED', async (_n, code) => {
+    failStoreWith(Object.assign(new Error('store'), { code }));
+    const ran = vi.fn(async () => 'ok');
+    await expect(probe(ran)({}, {}, { db, userId, roles: ['ADMIN'] }, {})).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'CREDENTIALS' } });
+    expect(ran).not.toHaveBeenCalled();
+  });
+  it('a fault that is not an outage (a programming error) is not turned into RATE_LIMITED, and the resolver does not run', async () => {
+    failStoreWith(new Error('boom'));
+    const ran = vi.fn(async () => 'ok');
+    const err = await probe(ran)({}, {}, { db, userId, roles: ['ADMIN'] }, {}).catch((e: unknown) => e);
+    expect((err as { extensions?: { code?: string } }).extensions?.code).not.toBe('RATE_LIMITED');
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('MCP: a tool whose row is own-check is not charged by the gate (it keeps its own single check)', async () => {
+    setToolRateTableForTests(new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'own-check', fieldClass: 'CREDENTIALS' } as RateRow]]));
+    client = new Client({ name: 'rate9611', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    await client.callTool({ name: 'amalit_whoami', arguments: {} });
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } })).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});

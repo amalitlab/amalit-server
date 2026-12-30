@@ -8,7 +8,7 @@
  * - MCP: {@link chargeToolClass} is called by the tool gate in `createMcpServerInstance` before a handler runs. A tool reaches the raw
  *   resolver map, not this wrapper, so a tool is charged by its own table row, once, never through the field it calls.
  *
- * LOG_ONLY: a call over the limit is admitted as before. A class that cannot read its policy store refuses even in LOG_ONLY (the
+ * LOG_ONLY: a call over the limit is admitted as before (the one exception follows). A class that cannot read its policy store refuses even in LOG_ONLY (the
  * standing rule for CREDENTIALS, #1793, cor:api:260:02): `admitRate` throws `RATE_LIMITED` for it. A row that is not `charged` does
  * nothing here, no database work.
  */
@@ -44,7 +44,9 @@ function charging(where: 'Query' | 'Mutation', name: string, resolve: FieldResol
   return async function (this: unknown, ...args: unknown[]) {
     const ctx = args[2] as ChargeContext | undefined;
     // The request's own context is shared by the aliases of one operation: it is the object their admissions queue on.
-    if (ctx && typeof ctx === 'object') await chargeClass(ctx, ctx, where, name, table);
+    // A charged field with no context cannot be counted: refuse loudly, never run it uncounted (a closed class fails closed).
+    if (!ctx || typeof ctx !== 'object') throw new Error(`rate class charge: ${where}.${name} was called without a request context`);
+    await chargeClass(ctx, ctx, where, name, table);
     return resolve.apply(this, args);
   };
 }
@@ -62,7 +64,7 @@ export function withRootFieldClassCharge<R>(resolvers: R, table: RateTable = RAT
       if (typeof field === 'function') return [name, charging(type, name, field as FieldResolver, table)];
       const resolve = (field as { resolve?: unknown } | null)?.resolve;
       if (typeof resolve === 'function') return [name, { ...(field as object), resolve: charging(type, name, resolve as FieldResolver, table) }];
-      return [name, field];
+      throw new Error(`rate class charge: ${type}.${name} is charged by the table but is neither a function nor has a resolve function`);
     }));
   }
   return out as R;

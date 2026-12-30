@@ -8,7 +8,7 @@
  * - `charged`: this table's entrance charges it, one admission per call (per alias in GraphQL), counted by person or App, key and
  *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
- * - `own-limit`: has its own fixed limit (hadron-internal#296); a class never charges it, so none counts it twice.
+ * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
  * - `not-charged-yet`: classed for a later issue of #1793 (#9612 to #9615, and the rows that wait for QAQL and QAQM). A lookup is
  *   in memory: such a call does no database work.
  *
@@ -17,7 +17,7 @@
  */
 import type { FieldClass } from '../modules/auth/lib/rateLimit/config.js';
 
-export type RateStatus = 'charged' | 'own-check' | 'own-limit' | 'not-charged-yet';
+export type RateStatus = 'charged' | 'own-check' | 'elsewhere' | 'not-charged-yet';
 export type RateWhere = 'Query' | 'Mutation' | 'MCP';
 export interface RateRow { readonly status: RateStatus; readonly fieldClass: FieldClass | null }
 
@@ -51,10 +51,10 @@ const BLOCKS: readonly Block[] = [
     'createSecret', 'deleteSecret', 'setAppPiiAccessList', 'setAppSecurityReviewers', 'setSecretProtected',
     'updateSecret', 'withdrawSecretChangeRequest',
   ]],
-  ['own-limit', null, 'Mutation', [
+  ['elsewhere', null, 'Mutation', [
     'joinWaitingList', 'sendContactMessage',
   ]],
-  ['own-limit', null, 'Query', [
+  ['elsewhere', null, 'Query', [
     'invitation',
   ]],
   ['not-charged-yet', 'CREDENTIALS', 'Mutation', [
