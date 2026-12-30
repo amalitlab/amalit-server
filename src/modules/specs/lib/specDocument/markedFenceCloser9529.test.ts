@@ -57,6 +57,7 @@ describe('#9529 marked holds a fence the other readers end with the item', () =>
     ['M1, an info string (the closer is bare)', '- b\n</div>\n~~~x', '\n~~~'],
     ['M1, second item', '- b\n- c\n</div>\n~~~', '\n~~~'],
     ['M2', M2, '\n````'],
+    ['M2, the opener indented five columns', '- b\n     ````x\n</x>\n ````', '\n````'],
     ['M2, tilde fence', '- b\n    ~~~~x\n</x>\n ~~~~', '\n~~~~'],
     ['M2, a type 6 tag', '- b\n    ````x\n</div>\n ````', '\n````'],
     ['M2, textarea', '- b\n    ````x\n</textarea>\n ````', '\n````'],
@@ -99,6 +100,8 @@ describe('#9529 how the closer is written', () => {
     ['a rule that looks like an item', '* * *\n</div>\n~~~'],
     ['a dash rule that looks like an item', '- - -\n</div>\n~~~'],
     ['a tab after the marker', '-\tb\n</div>\n~~~'],
+    ['M2 with the opener indented three columns (all readers keep the anchor)', '- b\n   ````x\n</x>\n ````'],
+    ['M2 with the opener indented six columns (an indented code block: commonmark and markdown-it lose it, not this rule)', '- b\n      ````x\n</x>\n ````'],
     ['a fence indented into the item (all readers hold it there)', '- b\n</div>\n  ~~~'],
     ['a fence indented into a numbered item', '1. b\n</div>\n   ~~~'],
   ])('%s: returned as it came', (_name, body) => {
