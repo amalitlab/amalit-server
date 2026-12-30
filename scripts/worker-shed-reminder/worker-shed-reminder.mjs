@@ -213,17 +213,33 @@ function readTail(path) {
   } finally { closeSync(fd); }
 }
 
-/** Resolve and vet the transcript path; null for anything that is not a regular, own-user file under <config>/projects. */
-export function vetTranscript(transcriptPath, env, uid) {
-  if (typeof transcriptPath !== 'string' || transcriptPath.length === 0 || transcriptPath.length > 4096 || transcriptPath.includes('\0')) return null;
+/**
+ * Resolve and vet the transcript path, and say WHY a refusal (#9474). Returns `{ path }` for a regular, own-user file under
+ * <config>/projects, else `{ why }` with a FIXED reason: never the path or any part of it, since the path is untrusted input
+ * and the log must not carry it. `no-transcript-yet` (ENOENT on the transcript's own path) is not a refusal of a bad path: a
+ * session's first prompt arrives before Claude Code has written the file (#9474). `stat` exists for tests.
+ */
+export function vetTranscriptWhy(transcriptPath, env, uid, stat = statSync) {
+  if (typeof transcriptPath !== 'string' || transcriptPath.length === 0 || transcriptPath.length > 4096 || transcriptPath.includes('\0')) return { why: 'bad-transcript-path:bad-value' };
   const home = env.HOME || homedir();
   const configRoot = env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() ? env.CLAUDE_CONFIG_DIR : join(home, '.claude');
   let projects, real;
-  try { projects = realpathSync(join(configRoot, 'projects')); real = realpathSync(transcriptPath); } catch { return null; }
-  if (!real.startsWith(projects + sep)) return null;
-  const st = statSync(real);
-  if (!st.isFile() || (typeof uid === 'number' && st.uid !== uid)) return null;
-  return real;
+  try { projects = realpathSync(join(configRoot, 'projects')); } catch { return { why: 'bad-transcript-path:realpath-root' }; }
+  try { real = realpathSync(transcriptPath); } catch (e) {
+    return { why: e && e.code === 'ENOENT' ? 'no-transcript-yet' : 'bad-transcript-path:realpath-file' };
+  }
+  if (!real.startsWith(projects + sep)) return { why: 'bad-transcript-path:outside-root' };
+  let st;
+  try { st = stat(real); } catch { return { why: 'transcript-stat-failed' }; }
+  if (!st.isFile()) return { why: 'bad-transcript-path:not-file' };
+  if (typeof uid === 'number' && st.uid !== uid) return { why: 'bad-transcript-path:other-user' };
+  return { path: real };
+}
+
+/** Resolve and vet the transcript path; null for anything that is not a regular, own-user file under <config>/projects. */
+export function vetTranscript(transcriptPath, env, uid) {
+  const v = vetTranscriptWhy(transcriptPath, env, uid);
+  return v.path ?? null;
 }
 
 const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* best effort */ } };
@@ -303,17 +319,20 @@ export function run(stdinText, env, opts = {}) {
     try { input = JSON.parse(stdinText); } catch { return null; }
     if (!input || typeof input !== 'object' || (input.hook_event_name !== 'UserPromptSubmit' && input.hook_event_name !== 'Stop')) return null;
     const isStop = input.hook_event_name === 'Stop';
+    // #9474: every skip line names the event (a fixed value, one of the two checked above), so a refusal can be placed.
+    const skip = (why) => logLine(stateRoot, name, `skip: ${why} event=${input.hook_event_name}`, now);
     // A Stop hook that already blocked once must never block again: that is the loop guard Claude Code itself provides.
     if (isStop && input.stop_hook_active === true) return null;
     if (typeof input.cwd === 'string') { const b = basename(input.cwd).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64); if (b) name = b; }
     const sid = input.session_id;
-    if (typeof sid !== 'string' || !SESSION_ID.test(sid)) { logLine(stateRoot, name, 'skip: bad-session-id', now); return null; }
-    const transcript = vetTranscript(input.transcript_path, env, uid);
-    if (!transcript) { logLine(stateRoot, name, 'skip: bad-transcript-path', now); return null; }
+    if (typeof sid !== 'string' || !SESSION_ID.test(sid)) { skip('bad-session-id'); return null; }
+    const vetted = vetTranscriptWhy(input.transcript_path, env, uid, opts.stat);
+    if (!vetted.path) { skip(vetted.why); return null; }
+    const transcript = vetted.path;
     const tail = readTail(transcript);
-    if (!tail) { logLine(stateRoot, name, 'skip: empty-transcript', now); return null; }
+    if (!tail) { skip('empty-transcript'); return null; }
     const obs = observe(scanTail(tail.text, tail.startedAtBeginning), now);
-    if (obs.skip) { logLine(stateRoot, name, `skip: ${obs.skip}`, now); return null; }
+    if (obs.skip) { skip(obs.skip); return null; }
 
     const dir = join(stateRoot, 'reminder');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -343,7 +362,7 @@ export function run(stdinText, env, opts = {}) {
         },
       });
     }, opts.nowMs);
-    if (out === undefined) { logLine(stateRoot, name, 'skip: lock-timeout', now); return null; }
+    if (out === undefined) { skip('lock-timeout'); return null; }
     return out;
   } catch {
     logLine(stateRoot, name, 'skip: error', now);
