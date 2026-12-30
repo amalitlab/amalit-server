@@ -13269,6 +13269,8 @@ const restTypeDefs = `#graphql
     unconditionally sends undefined — present, and read as an assertion nobody
     made. That is a live hazard in this codebase, so a safety precondition does
     not lean on it.
+    A person who force-releases a name and does not own its working memory is refused it by startSession
+    (WORKER_RELEASED_BY_CALLER, hadron-internal#290) until another person has held it.
     """
     releaseWorker(
       workerRef: ID!
