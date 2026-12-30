@@ -10,6 +10,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
+import { authNeeds } from '../../auth/needs.js';
 import { orgMutations } from '../../auth/api/graphql/schema/resolvers.mutation.org.js';
 import { mergeUsers } from '../../auth/controller/operations/mergeUsers.js';
 import type { AuthRequest } from '../../auth/lib/auth/authRequest.js';
@@ -51,6 +52,28 @@ describe('#8938 the names of deleted accounts', () => {
     const bo = await withReceipt('g8938-bo', { holder: 'us', hops: ['hop'] });
     await remove(bo.id);
     expect(await goneNames()).toEqual([]);
+  });
+
+  it('the name is recorded in the deletion transaction: a later failure leaves neither', async () => {
+    await join();
+    const fa = await withReceipt('g8938-fa');
+    const real = authNeeds.use('erasePersonRegistryRows');
+    authNeeds.provide('erasePersonRegistryRows', 'fed', async (...args) => {
+      await real(...args);
+      throw new Error('after the erase');
+    });
+    await expect(remove(fa.id)).rejects.toThrow('after the erase');
+    expect(await db.registryReceipt.count({ where: { principalId: fa.principalId } })).toBe(1);
+    expect(await goneNames()).toEqual([]);
+  });
+
+  it('with settings set, the holder id decides, whatever the hops say', async () => {
+    await join();
+    const foreign = await withReceipt('g8938-foreign-no-hops', { holder: 'us' });
+    const own = await withReceipt('g8938-own-with-hops', { hops: ['hop'] });
+    await remove(foreign.id);
+    await remove(own.id);
+    expect(await names()).toEqual(['g8938-own-with-hops']);
   });
 
   it('an account with no receipt records nothing', async () => {
@@ -113,7 +136,7 @@ describe('#8938 the names of deleted accounts', () => {
 
   it('the migration seeds released user names since the first stored receipt, marked `seeded`', async () => {
     const sql = readFileSync(new URL('../../../../prisma/migrations/20261230010000_registry_gone_names/migration.sql', import.meta.url), 'utf8');
-    const seed = sql.slice(sql.indexOf('INSERT INTO'));
+    const seed = sql.slice(sql.indexOf('INSERT INTO "registry_gone_names"'));
     const released = (name: string, at: Date, kind = 'user') =>
       db.principal.create({ data: { name, kind, status: 'released', releasedAt: at } });
     await released('g8938-before', new Date('2020-01-01'));
@@ -124,6 +147,7 @@ describe('#8938 the names of deleted accounts', () => {
     await withReceipt('g8938-first');
     await released('g8938-after', new Date(Date.now() + 60_000));
     await released('g8938-org', new Date(Date.now() + 60_000), 'org');
+    await db.principal.create({ data: { name: 'g8938-active', kind: 'user', status: 'active', releasedAt: new Date(Date.now() + 60_000) } });
     await db.$executeRawUnsafe(seed);
     await db.$executeRawUnsafe(seed);
     expect(await goneNames()).toEqual([expect.objectContaining({ name: 'g8938-after', seeded: true })]);
