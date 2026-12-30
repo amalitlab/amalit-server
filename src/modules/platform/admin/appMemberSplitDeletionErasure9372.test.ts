@@ -152,9 +152,10 @@ describe('#9419 items 2 and 3: the erasure takes a memory the person owns as ten
     expect(await db.asset.count({ where: { id: asset.id } })).toBe(0);
   });
 
-  it('item 2: another person\'s personal memory that carries this person\'s ownerUserId stays, with its nodes and file, and its file key is not collected', async () => {
+  // #9458: the private class too, so narrowing foreignStrictOwner to 'personal' (mutant M5) fails in either function.
+  it.each(['personal', 'private'] as const)('item 2: another person\'s %s memory that carries this person\'s ownerUserId stays, with its nodes and file, and its file key is not collected', async (cls) => {
     const other = await user();
-    const theirs = (await db.memory.create({ data: { name: 'theirs', urn: `t-${generateId()}:theirs`, class: 'personal', userId: other, ownerUserId: owner, createdBy: other, deletedAt: new Date() } })).id;
+    const theirs = (await db.memory.create({ data: { name: 'theirs', urn: `t-${generateId()}:theirs`, class: cls, userId: other, ownerUserId: owner, createdBy: other, deletedAt: new Date() } })).id;
     await db.node.create({ data: { memoryId: theirs, loc: 'n', name: 'n', content: 'x', createdBy: other } });
     const asset = await file(theirs, other);
     // Premise: the ownerUserId clause matches it, so only the foreignStrictOwner exclusion keeps it.
