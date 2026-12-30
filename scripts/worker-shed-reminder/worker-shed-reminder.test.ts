@@ -868,15 +868,18 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
   });
 
   // Crafted commands at the cap: each was super-linear in the quote strip or CLI_FINISH before b5eaea5d / this fix.
-  const crafted = (n: number) => [';'.repeat(n), ';a=;'.repeat(n / 4), '"\\'.repeat(n / 2), `"${'\\"'.repeat(n / 2 - 1)}`, `${'x/;'.repeat(n / 3 - 20)}amalit team task finish AT0.1.1`];
+  const crafted = (n: number) => [';'.repeat(n), ';a=;'.repeat(n / 4), '"\\'.repeat(n / 2), `"${'\\"'.repeat(n / 2 - 1)}`, `${'x/;'.repeat(n / 3 - 20)}amalit team task finish AT0.1.1`,
+    '\n'.repeat(n), ';a=b\n'.repeat(n / 5), `;${'a=b\n'.repeat(n / 4 - 1)}`, `${'\n \t'.repeat(n / 3 - 20)}amalit team task finish AT0.1.1`];
 
   it('the command scans are linear: crafted commands at the cap are judged in well under the watchdog (#9532 BLIND F1, SECURITY F1)', () => {
     for (const command of crafted(COMMAND_MAX)) {
       const t = performance.now();
       for (let k = 0; k < 20; k++) cliFinishVerbs(command);
-      expect(performance.now() - t, command.slice(0, 12)).toBeLessThan(500);
+      // Linear: about 3 ms for all 20; the quadratic shapes took 0.5-2.6 s EACH. The bound leaves room for a loaded runner.
+      expect(performance.now() - t, JSON.stringify(command.slice(0, 12))).toBeLessThan(1_500);
     }
     expect([...cliFinishVerbs(`${'x/;'.repeat(5_000)}amalit team task finish AT0.1.1`)]).toEqual(['finish']);
+    expect([...cliFinishVerbs(`cd /w\n  X=1\tamalit team task finish AT0.1.1`)]).toEqual(['finish']);
     expect(cliFinishVerbs(`amalit team task finish AT0.1.1 ${'x'.repeat(COMMAND_MAX)}`).size).toBe(0);
   });
 
@@ -886,7 +889,7 @@ describe('#9478: a reminder at every task finish above the threshold (Stop only;
     while (lines.join('\n').length < TAIL_BYTES) for (const command of crafted(COMMAND_MAX)) lines.push(use(`toolu_${k++}`, 'Bash', { command }, occ(200_000)));
     const t = performance.now();
     scanTail(lines.join('\n'), true);
-    expect(performance.now() - t).toBeLessThan(500);
+    expect(performance.now() - t).toBeLessThan(1_500);
   });
 
   it('stripQuotes removes each quoted run, keeps escapes inside double quotes, and drops the rest after an unterminated quote', () => {

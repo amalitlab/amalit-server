@@ -123,9 +123,10 @@ const MCP_FINISH_TOOL = /^mcp__[A-Za-z0-9_-]+__(?:amalit|hadron)_task_(?:finish|
  * VAR=value assignments and a path. Quoted text is removed first, so a chat message that quotes the command is no call.
  * A value or path never crosses a separator (`[^\s;&|()]`, not `\S`): with `\S*` every separator rescanned the rest of
  * the command, so 100k separators took about 8 s, synchronously, past the watchdog (#9532 BLIND F1). Now each attempt
- * stops at the next separator, so the scan is linear.
+ * stops at the next separator, so the scan is linear. Only spaces and tabs follow a separator or an assignment: a newline is a
+ * separator itself, and with `\s` a run of newlines was rescanned from each one (#9532 SECURITY F2, BLIND delta F1).
  */
-const CLI_FINISH = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()]*\s+)*(?:[^\s;&|()]*\/)?(?:amalit|hadron)\s+team\s+task\s+(finish|cancel)(?=\s|$)/g;
+const CLI_FINISH = /(?:^|[;&|(\n])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()]*[ \t]+)*(?:[^\s;&|()]*\/)?(?:amalit|hadron)\s+team\s+task\s+(finish|cancel)(?=\s|$)/g;
 const RECEIPT_VERB = { finish: 'finished', cancel: 'cancelled' };
 
 /** A command longer than this is not judged (a real finish command is one short line); that only misses a reminder. */
