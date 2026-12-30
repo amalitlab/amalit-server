@@ -57,6 +57,14 @@ const NOT_UNDERLINED: Array<[string, string, string]> = [
   ['a quote inside a quote under a paragraph', '> p', '> > ==='],
   ['an item whose paragraph the line is not indented to', '- b\n  p', '==='],
   ['a nested item\'s lazy line', '- a\n  - b\n  p', '  ==='],
+  ['a quote that opens inside an item', '- a', '  > ==='],
+  ['an item in a quote, a line outside the quote', '> - a', '==='],
+  ['an item in a quote, a line at the quote but not at the item', '> - a', '> ==='],
+  ['a quote that opens inside an item, in a quote', '> - a', '>   > ==='],
+  ['a link reference definition', '[b]: /x', '==='],
+  ['indented code', '    code', '==='],
+  ['two spaces of indent, at the start', '', '  ==='],
+  ['an inner item\'s lazy line right under its marker line', '- a\n  - b', '  ==='],
 ];
 const UNDERLINES: Array<[string, string]> = [
   ['a paragraph', 'p\n==='],
@@ -90,6 +98,16 @@ describe('#9596 a `=` line where nothing can be underlined is text: the fence un
       expect(losers(body), JSON.stringify(body)).toEqual([]);
       expect(pass(body)).toBe(body);
     }
+  });
+});
+
+describe('#9596 an empty item marker above a `=` line (LF only)', () => {
+  // The CRLF form `-\r\n===` is not read as an empty item by the walk's marker test (it keeps its CR, findings:crlf-break-line-walk-keeps-cr-9526); out of scope here.
+  it('is no paragraph, so the `=` line is text and the fence is closed', () => {
+    const body = '-\n===\n</x>\n````';
+    expect(losers(body)).toEqual(ALL);
+    expect(pass(body)).toBe(`${body}\n${FENCE}`);
+    expect(losers(pass(body))).toEqual([]);
   });
 });
 

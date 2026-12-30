@@ -963,4 +963,10 @@ describe('#6600: the rest of E001\'s 31 minimised bodies at a99c4fdc', () => {
   ] as const)('%s: %j', (_status, body, lost) => {
     expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(lost);
   });
+  // #9596: the two bodies that begin with a `=` get exactly what the same body with a text line for the `=` gets (the output and the readers that lose it).
+  it.each(["=\n</pre>\n* \t\n  ~~~", "=\n</pre>\n*  \n  ```"])('%j is read as its text twin is', (body) => {
+    const twin = body.replace(/^=/, 'x');
+    expect(neutraliseBodyEnd(body, () => undefined)).toBe(neutraliseBodyEnd(twin, () => undefined).replace(/^x/, '='));
+    expect(losers(neutraliseBodyEnd(twin, () => undefined))).toEqual(['commonmark', 'markdownIt']);
+  });
 });
