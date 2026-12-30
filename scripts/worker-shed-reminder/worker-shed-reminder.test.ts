@@ -1304,7 +1304,7 @@ describe('#9636: turn boundaries, result shapes, the lookback finish and the lim
       write(b, turnLines('mystery-model-1'));
       expect(stop(b)).toBeNull();
       expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
-      expect(logOf(b)).toContain('skip: unknown-model event=Stop');
+      expect(logOf(b)).toContain('skip: unknown-model family=other event=Stop');
       // The same turn read again by a Stop that can be judged: the finish was not consumed.
       write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
       expect(finishFired(stop(b))).toBe(true);
