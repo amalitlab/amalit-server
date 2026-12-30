@@ -2912,6 +2912,9 @@ function warnNoCloser(): void {
 /** #9524 — a line that ends the list item above it in CommonMark: a quote, an ATX heading, a thematic break, or the start of a type 6 HTML block. */
 const ITEM_ENDING_LINE = new RegExp(`^ {0,3}(?:>|#{1,6}(?:[ \\t]|$)|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`, 'i');
 
+/** #9524: how many lines above a fence line {@link fenceStandsOutsideItem} reads; past it the fence is not judged outside an item, so the body stays as it is (the walk stays linear in the body). */
+const ITEM_SCAN_LINES = 200;
+
 /**
  * #9524 — whether the fence line at `k` (indented two or three columns) stands outside the list item above it: the nearest marker line above it
  * (no other marker between them) belongs to an item that a line between them ended ({@link ITEM_ENDING_LINE}, a break), or whose content
@@ -2920,13 +2923,13 @@ const ITEM_ENDING_LINE = new RegExp(`^ {0,3}(?:>|#{1,6}(?:[ \\t]|$)|<\\/?(?:${BL
 function fenceStandsOutsideItem(lines: string[], k: number): boolean {
   // An HTML block (types 1 to 6, or a lone tag of type 7 that follows no paragraph text) that a line of this run starts runs to a blank line, or to its
   // end marker: a fence line in it is its text, whatever marker lines stand between.
-  for (let j = k - 1; j >= 0 && lines[j]!.trim() !== ''; j -= 1) {
+  for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
     if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)))) return false;
   }
   let endIndent = Infinity; // the least indent of a line above that ends an item: it ends the item only where it stands left of its content
-  for (let j = k - 1; j >= 0; j -= 1) {
+  for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) {
     const l = lines[j]!;
     if (SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l)) { endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0])); continue; }
     const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(l);
