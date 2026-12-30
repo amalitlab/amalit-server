@@ -50,6 +50,23 @@ describe('#9356 waitUntilTablesUnlocked', () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 
+  // #9459 (LOCAL F1): the bound is one deadline, not attempts x lock_timeout. All defaults but the delay: 200 attempts of 10 ms is a 2 s deadline;
+  // had each attempt waited its own 2 s lock_timeout, this would take minutes.
+  it('with the default attempts and ALTER timeout, an ACCESS EXCLUSIVE lock reaches stayed-locked at the deadline (attempts x delay), not after attempts x lock_timeout', async () => {
+    const release = await holdLock('org_members', 'ACCESS EXCLUSIVE');
+    const started = Date.now();
+    try { await expect(waitUntilTablesUnlocked(db, ['org_members'], { delayMs: 10 })).rejects.toThrow('stayed locked'); }
+    finally { await release(); }
+    expect(Date.now() - started).toBeLessThan(5_000);
+  }, 30_000);
+
+  it('the ALTERs of many tables each run in a transaction of their own: twenty-three distinct tables are altered in one call', async () => {
+    const names = (await db.$queryRawUnsafe<{ tablename: string }[]>(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename LIMIT 23`)).map((r) => r.tablename);
+    expect(names).toHaveLength(23);
+    await waitUntilTablesUnlocked(db, names);
+    for (const t of names) expect(await optionsOf(t), t).toContain('autovacuum_enabled=false');
+  }, 30_000);
+
   it('a schema-qualified name works, and the identifier is quoted', async () => {
     await waitUntilTablesUnlocked(db, ['public.org_members']);
     expect(await optionsOf('public.org_members')).toContain('autovacuum_enabled=false');

@@ -11,7 +11,8 @@
  *
  * #9459: the ALTER runs under `SET LOCAL lock_timeout`, inside the same retry as the lock, so a stronger lock held on a table (ACCESS
  * EXCLUSIVE, say) reaches the bounded "stayed locked" error instead of queueing the ALTER behind it. The timeout must stay above
- * `deadlock_timeout` (1 s by default) or the ALTER could never cancel a vacuum; the overall wait is the attempts, as before.
+ * `deadlock_timeout` (1 s by default) or the ALTER could never cancel a vacuum; the overall wait is one deadline, attempts x delay, as before.
+ * Each ALTER is its own transaction (Prisma's 5 s limit applies to one, not to all of them) and runs until it has succeeded.
  */
 import type { PrismaClient } from '../../generated/prisma/index.js';
 
@@ -29,18 +30,27 @@ export async function waitUntilTablesUnlocked(
   const attempts = opts.attempts ?? 200;
   const delayMs = opts.delayMs ?? 100;
   const alterTimeoutMs = Math.trunc(opts.alterLockTimeoutMs ?? DEFAULT_ALTER_LOCK_TIMEOUT_MS);
+  // One deadline for the whole call, the one the retries always had (attempts x delay): the ALTER waits come out of it, so a lock held
+  // against the ALTER cannot stretch the call to attempts x lock_timeout (#9459, LOCAL F1).
+  const deadline = Date.now() + attempts * delayMs;
   const quoted = tables.map(quoteTable);
+  const pending = new Set(quoted); // tables whose autovacuum is not yet off: each is altered once, in a transaction of its own
   for (let i = 0; i < attempts; i++) {
     try {
-      await db.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${alterTimeoutMs}ms'`);
-        for (const t of quoted) await tx.$executeRawUnsafe(`ALTER TABLE ${t} SET (autovacuum_enabled = false)`);
-      });
+      for (const t of [...pending]) {
+        const timeoutMs = Math.max(50, Math.min(alterTimeoutMs, deadline - Date.now()));
+        await db.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${timeoutMs}ms'`);
+          await tx.$executeRawUnsafe(`ALTER TABLE ${t} SET (autovacuum_enabled = false)`);
+        });
+        pending.delete(t);
+      }
       await db.$transaction(async (tx) => { await tx.$executeRawUnsafe(`LOCK TABLE ${quoted.join(', ')} IN EXCLUSIVE MODE NOWAIT`); });
       return;
     } catch (e) {
       const code = (e as { meta?: { code?: string } } | null)?.meta?.code ?? (e as { code?: string } | null)?.code;
       if (code !== LOCK_NOT_AVAILABLE) throw e;
+      if (Date.now() >= deadline) break;
       await new Promise((r) => setTimeout(r, delayMs));
     }
   }
