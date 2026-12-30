@@ -19,10 +19,11 @@ export const WRAPPED_SITES: Array<{ file: string; calls: number; note: string }>
   { file: 'src/modules/auth/auth/apple.ts', calls: 1, note: 'S3a: Apple sign-up' },
   { file: 'src/modules/auth/auth/userProvision.ts', calls: 3, note: 'S3a: GitHub sign-up, email sign-up, and the email path\'s island mint for an existing user' },
   { file: 'src/modules/auth/lib/userHandle.ts', calls: 2, note: 'S3c: ensureUserHandle, common and rare path' },
-  { file: 'src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts', calls: 4, note: 'S3c: createAppUser (wrapped); S4, NOT YET WRAPPED: handle rename, organization create, organization rename' },
+  { file: 'src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts', calls: 4, note: 'S3c: createAppUser; S4 (#8926): handle rename, organization create, organization rename' },
   { file: 'src/modules/auth/admin/mint-bootstrap-token.ts', calls: 1, note: 'S3c: mintServiceUser' },
   { file: 'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts', calls: 1, note: 'S3c: startAgentSession implicit end user' },
   { file: 'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts', calls: 1, note: 'S3c: linkMemoryToUser' },
+  { file: 'scripts/rename/moveOrgRoot.ts', calls: 1, note: 'amalit-server#8229, NOT YET WRAPPED: the org-root move mints the new root (forRootMove); a hand-run script, one register-granted window' },
 ];
 
 /** The definitions of the mint functions; they may call each other. */

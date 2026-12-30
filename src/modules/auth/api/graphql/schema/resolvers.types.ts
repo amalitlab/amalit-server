@@ -6,10 +6,12 @@
  * A field of one of these types that points to a module above auth (Organization.memories, User.appMemberships)
  * is not here: the composition adds it to the whole schema, and auth's own endpoint does not have it.
  */
-import type { GraphQLResolveInfo } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope, pageOfField } from '../../../../../shared/api/graphql/pageBounds.js';
 import { log } from '../../../../../shared/lib/log/index.js';
+import { authNeeds } from '../../../needs.js';
+import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { safeCanonicalUrn } from '../../../../../shared/lib/urnEmit.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { canSeeOrgMemberRole, canSeeUserPersonalFields } from '../../../lib/auth/userVisibility.js';
@@ -77,6 +79,12 @@ export const authTypeResolvers = {
     organizationMembershipsWithheld: (u: { id: string }, _: unknown, ctx: AuthRequest) => areOrganizationMembershipsWithheld(ctx, u.id),
     sharedOrganizations: (u: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: AuthRequest) =>
       sharedOrganizations(u.id, args, ctx),
+    // amalit-server#8926: shown to the person themselves only (a profile read by anyone else, or an admin acting as them, gets null).
+    renameServer: async (u: { id: string; principalId?: string | null }, _: unknown, ctx: AuthRequest) => {
+      // Not while an admin acts as the person: `ctx.userId` is then the person's id (Victor's FIT on #9451).
+      if (!ctx.userId || ctx.impersonation || ctx.userId !== u.id || !u.principalId) return null;
+      return authNeeds.use('rootHolderServer')(ctx.db, u.principalId);
+    },
     // Canonical hrn:user:<handle> URN (spec cor:urn:010:01) — lowercase, and
     // null for a handle-less or not-URN-legal (grandfathered) handle.
     urn: (u: { handle?: string | null }) => userUrn(u.handle),
@@ -157,6 +165,18 @@ export const authTypeResolvers = {
      */
     membersPage: pageOfField('members', (): unknown => authTypeResolvers.Organization.members),
     hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
+    // amalit-server#8926: shown to those who may rename the organization (its admins), through the shared gate; null for anyone else.
+    renameServer: async (o: { id?: string; principalId?: string | null }, _: unknown, ctx: AuthRequest) => {
+      if (!o.id || !o.principalId) return null;
+      try {
+        await requireOrgRole(ctx, o.id, 'ADMIN');
+      } catch (err) {
+        // Only the gate's refusal is "not for you"; a database error is not.
+        if (err instanceof GraphQLError) return null;
+        throw err;
+      }
+      return authNeeds.use('rootHolderServer')(ctx.db, o.principalId);
+    },
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.
     urn: (o: { urn?: string | null }) => {
