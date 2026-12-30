@@ -302,16 +302,23 @@ export async function mintTemporaryPrincipal(
 }
 
 /**
+ * Why a principal was released (amalit-server#8926, QAIL). A name released by a `rename` never goes back to anyone; one released by a
+ * `deletion` (of an account with a stored receipt) or a `displacement` may go back to the person whose receipt names it. A release
+ * with no reason never goes back. Column `principals.release_reason`, CHECK `chk_principals_release_reason`.
+ */
+export type ReleaseReason = 'rename' | 'deletion' | 'displacement';
+
+/**
  * Tombstone a principal — mark it `released` and detach it from its owner. The
  * row (and its name) stays in the pool forever, so the name is never recycled
  * (indefinite tombstone). Call on rename (the old name) and owner deletion. The
  * caller sets the entity's `principalId` to the new/none value separately.
  */
-export async function releasePrincipal(db: PrincipalDb, principalId: string): Promise<void> {
-  // Active-only, so releasing twice (a merge retry, an already-tombstoned row) keeps the original `releasedAt`.
+export async function releasePrincipal(db: PrincipalDb, principalId: string, opts: { reason?: ReleaseReason } = {}): Promise<void> {
+  // Active-only, so releasing twice (a merge retry, an already-tombstoned row) keeps the original `releasedAt` and reason.
   await db.principal.updateMany({
     where: { id: principalId, status: 'active' },
-    data: { status: 'released', releasedAt: new Date() },
+    data: { status: 'released', releasedAt: new Date(), ...(opts.reason ? { releaseReason: opts.reason } : {}) },
   });
 }
 

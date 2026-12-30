@@ -183,7 +183,7 @@ import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
-import { assertRunCreateIncludePolicy, assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
+import { assertRunCreateIncludePolicy, assertRunIncludePolicy, includesJudgedBy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
 import { isUserlessRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges, writtenRowOptions } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
@@ -579,11 +579,15 @@ async function writeNodeCoreRaw(
       // on-behalf-of user creates no INCLUDE edge (`noNewIncludeEdges`). So it names its destination with `includesJudged`,
       // whatever its text holds: the grant judges the place first, and only then is the stored row read.
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
-      const includesJudged = opts?.includeTagPolicy !== undefined;
+      const includesJudged = includesJudgedBy(opts?.includeTagPolicy);
       const grantDestination: WriteDestination | undefined =
         input.edges === undefined && (!carriesIncludeTag || includesJudged) && !opts?.taskIndex
           ? { loc: input.loc, verb: mode, ...(includesJudged ? { includesJudged: true as const } : {}) }
           : undefined;
+      // #9287: meant for EVERY write a userless run principal (`isUserlessRunPrincipal`) makes through this core, whether or not it
+      // passes `includeTagPolicy` or holds a grant: such a run never adds an INCLUDE edge, so a tag the node holds (kept, or taken
+      // as text in a literal node) stays as it is, with its edge or without one (pinned by "keeps a held tag that has no edge yet",
+      // grantRunIncludeTags9109.test.ts). Dropping a tag still drops its edge.
       const noNewIncludeEdges = isUserlessRunPrincipal(ctx);
       const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
@@ -1276,11 +1280,12 @@ async function writeNodeCoreRaw(
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
       // `created`: this write made the node (a fresh insert or a revive), so a run door's tags are judged on the written row (#9109).
+      // Required, no default (#9287): a default of `false` let a create call site that left it out skip the create check silently.
       async function finalizeNodeWrite<T extends { id: string; loc: string; memoryId: string }>(
         tx: Prisma.TransactionClient,
         writtenNode: T,
         storedPlaintext: string | null,
-        created = false,
+        created: boolean,
       ): Promise<T> {
         writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
@@ -1763,7 +1768,7 @@ async function writeNodeCoreRaw(
             const updated = await tx.node.update({ where, data, include });
             if (opts?.outcome) opts.outcome.revised = needsRevision;
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: a shared transaction's later root allocation is refused
-            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null) };
+            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null, false) };
           });
           if (result.conflict) {
             throw new GraphQLError(

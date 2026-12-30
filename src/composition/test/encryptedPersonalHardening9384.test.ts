@@ -23,6 +23,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { parseDataKey } from '../../shared/lib/crypto.js';
 import { hasRequestFirstEncryption, requestFirstEncryptionStorage, requestKeyStorage } from '../../modules/core/lib/requestKeys.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
+import { hasRequestOperationKey, requestOperationKeyStorage } from '../../shared/lib/requestOperationKey.js';
 import { makeKeyVerifier } from '../../modules/core/lib/memoryUnlock.js';
 import { encryptWithSecret } from '../../modules/platform/test/encryptMemoryWithSecret.js';
 import { currentActor, currentKeyOwner, emptyActor, requestActorStorage } from '../../shared/lib/requestActor.js';
@@ -168,6 +169,41 @@ describe('#9384 (b): a node.written local handler runs as nobody', () => {
       }));
     await ran;
     expect(seen).toEqual({ key: false, firstEncryption: false });
+  });
+
+  // #9508 item 1 (from #9397's LOCAL seat F3, cor:sec:040:04): an operation key is good for that one request; detached work
+  // outlives it, so it holds none of the request's key scopes, this one too (#1796).
+  it('started inside a request that staged an App operation key, it sees none', async () => {
+    let seen: { operationKey: boolean } | undefined;
+    const ran = new Promise<void>((resolve) => {
+      registerNodeWrittenLocalHandler('probe-operation-key-9508', async () => {
+        seen = { operationKey: hasRequestOperationKey() };
+        resolve();
+      });
+    });
+    await requestOperationKeyStorage.run({ key: parseDataKey(DATA_KEY) }, async () => {
+      // Control: the request itself holds it.
+      expect(hasRequestOperationKey()).toBe(true);
+      await publishNodeWritten({ nodeId: generateId(), memoryId: generateId() } as never);
+    });
+    await ran;
+    expect(seen).toEqual({ operationKey: false });
+  });
+});
+
+describe('#9508 item 3: amalit_unlock_memory refuses a re-set that names another class than the held entry', () => {
+  it('answers the refusal text, not a sanitized fault, and leaves the held key as it was', async () => {
+    const row = await encryptedPersonal('unlock-class');
+    await ownerUnlocks(row.id); // held as `personal`, for the owner
+    // The row now reads `private` (no door does this; a stale or wrong class is what the cache refuses, #9384).
+    await db.memory.update({ where: { id: row.id }, data: { class: 'private' } });
+    const out = await asCaller(authOf(owner.id), () =>
+      createTestableMcpServer(authOf(owner.id), { sessionId: 'sess-other-9508' }).callToolText('amalit_unlock_memory', { memoryUrn: row.id, dataKey: DATA_KEY }));
+    expect(out).toContain('already held for another memory class');
+    expect(out).not.toContain('unlocked');
+    // Unchanged: still the owner's personal entry, served to the owner only.
+    expect(await asCaller(authOf(owner.id), async () => sessionKeyCache.getByMemoryId(row.id))).not.toBeNull();
+    expect(await asCaller(authOf(grantee.id), async () => sessionKeyCache.getByMemoryId(row.id))).toBeNull();
   });
 });
 

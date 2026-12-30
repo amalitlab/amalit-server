@@ -814,6 +814,10 @@ model Principal {
   /// 'active' | 'released' (tombstone) | 'reserved' (platform word).
   status     String    @default("active")
   releasedAt DateTime? @map("released_at")
+  /// Why a `released` principal was released: 'rename' | 'deletion' | 'displacement' (amalit-server#8926, QAIL). Null for a
+  /// tombstone with no reason (it never goes back to anyone). CHECK `chk_principals_release_reason`: only a released principal
+  /// carries one, so a takeover that makes it `active` again must clear it in the same statement.
+  releaseReason String? @map("release_reason")
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
