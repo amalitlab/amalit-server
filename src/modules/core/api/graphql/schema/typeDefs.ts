@@ -1033,7 +1033,7 @@ export const coreTypeDefs = `#graphql
     isRunnable: Boolean
     """
     JSONLogic gating expression. Null = always fires. Validated against
-    the v1 operator subset and the variable scopes — memory.*, chat.*,
+    the v1 operator subset and the EIGHT variable scopes — memory.*, chat.*,
     agent.*, message.data.*, and (#6332) the chatbot's saved values app.*,
     task.*, channel.*, user.*, which read only in a chat's turn and are
     empty elsewhere (VALID_SCOPE_PREFIXES; anything else is UNKNOWN_SCOPE). The time builtins now() and today() are a SEPARATE
