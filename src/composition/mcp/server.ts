@@ -1,4 +1,5 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
+import { chargeToolClass } from '../rateClassCharge.js';
 import { NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
@@ -469,7 +470,12 @@ export function createMcpServerInstance(
           judged = await canonicalSessionArgument(judged, 'session');
           if (SESSION_ARGUMENT[toolName]) judged = await canonicalSessionArgument(judged, SESSION_ARGUMENT[toolName]);
         }
-        return workerCredentialToolRefusal(auth, toolName, judged) ?? handler(input, extra);
+        const refused = workerCredentialToolRefusal(auth, toolName, judged);
+        if (refused) return refused;
+        // #9611: a tool whose row of the rate class table is `charged` charges its class here, once, before the handler. LOG_ONLY: a call
+        // over the limit runs as before; a class that cannot read its policy store refuses. Any other row is a lookup in memory.
+        await chargeToolClass(auth, db, toolName);
+        return handler(input, extra);
       });
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
