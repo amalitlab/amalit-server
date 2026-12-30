@@ -51,7 +51,7 @@ const host = (hostId: string, c: Context) => Q.agentTeamHost({}, { appRef: app.i
 const keyIdOf = async (rawKey: string) => (await db.appKey.findUniqueOrThrow({ where: { keyHash: hashAppKey(rawKey) }, select: { id: true } })).id;
 const stored = (hostId: string) => db.agentTeamHost.findUniqueOrThrow({ where: { appId_hostId: { appId: app.id, hostId } } });
 const updatedEvents = async () =>
-  (await db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'host.updated' }, orderBy: { id: 'asc' } })).map((e) => e.payload as Record<string, any>);
+  (await db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'host.updated' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((e) => e.payload as Record<string, any>);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -106,7 +106,7 @@ describe('#9345 resetWorktreeOnStart', () => {
     expect(second).toMatchObject({ hostId: 'mac1', changes: { resetWorktreeOnStart: { old: true, new: false }, deliveryEnabled: { old: null, new: false } } });
     expect(Object.keys(second.changes).sort()).toEqual(['deliveryEnabled', 'resetWorktreeOnStart']);
     // A change of the label alone records no setting change, and no event carries the label text.
-    expect(third.changes ?? {}).toEqual({});
+    expect(third.changes).toEqual({});
     expect(JSON.stringify([first, second, third])).not.toContain('Studio');
   });
 
@@ -126,5 +126,53 @@ describe('#9345 resetWorktreeOnStart', () => {
     await update({ hostId: 'mac1', resetWorktreeOnStart: true });
     await update({ hostId: 'mac1', label: 'Mac2' });
     expect((await stored('mac1')).resetWorktreeOnStart).toBe(true);
+  });
+
+  it('a no-op update and one repeating the current value record no change', async () => {
+    await join({ hostId: 'mac1' });
+    await update({ hostId: 'mac1', resetWorktreeOnStart: true });
+    await update({ hostId: 'mac1' });
+    await update({ hostId: 'mac1', resetWorktreeOnStart: true });
+    // null over a never-set setting is no change either.
+    await update({ hostId: 'mac1', deliveryEnabled: null });
+    const events = await updatedEvents();
+    expect(events.map((e) => e.changes)).toEqual([{ resetWorktreeOnStart: { old: null, new: true } }, {}, {}, {}]);
+  });
+
+  it('clearing a setting to null records new: null', async () => {
+    await join({ hostId: 'mac1' });
+    await update({ hostId: 'mac1', resetWorktreeOnStart: true, pollIntervalSeconds: 30 });
+    await update({ hostId: 'mac1', resetWorktreeOnStart: null, pollIntervalSeconds: null });
+    const [, cleared] = await updatedEvents();
+    expect(cleared.changes).toEqual({ resetWorktreeOnStart: { old: true, new: null }, pollIntervalSeconds: { old: 30, new: null } });
+  });
+
+  it('a refused update leaves no host.updated event and no change to the row', async () => {
+    const key = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
+    expect(await code(update({ hostId: 'mac1', resetWorktreeOnStart: true }, ctx(member.id)))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    expect(await code(update({ hostId: 'mac1', resetWorktreeOnStart: true }, keyCtx(key)))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    expect(await code(update({ hostId: 'mac1', pollIntervalSeconds: 0, resetWorktreeOnStart: true }))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
+    expect(await code(update({ hostId: 'nosuch', resetWorktreeOnStart: true }))).toBe('HOST_NOT_FOUND');
+    expect(await updatedEvents()).toEqual([]);
+    expect(await stored('mac1')).toMatchObject({ resetWorktreeOnStart: null, pollIntervalSeconds: null });
+  });
+
+  it('a removed host that joins again starts with all three settings off, not only the new one', async () => {
+    await join({ hostId: 'mac1' });
+    await update({ hostId: 'mac1', resetWorktreeOnStart: true, pollIntervalSeconds: 30, deliveryEnabled: false });
+    await remove({ hostId: 'mac1' });
+    const back = await join({ hostId: 'mac1' });
+    expect(back.host).toMatchObject({ resetWorktreeOnStart: null, pollIntervalSeconds: null, deliveryEnabled: null });
+    expect(await stored('mac1')).toMatchObject({ resetWorktreeOnStart: null, pollIntervalSeconds: null, deliveryEnabled: null });
+  });
+
+  it('an App key is refused before its input is judged: invalid or missing input answers NOT_PERMITTED, never BAD_ARGS', async () => {
+    const key = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
+    expect(await code(update({ hostId: 'mac1', pollIntervalSeconds: 0 }, keyCtx(key)))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    expect(await code(update({ hostId: '' }, keyCtx(key)))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    expect(await code(M.updateAgentTeamHost({}, { input: undefined }, keyCtx(key)))).toBe('AGENT_TEAM_HOST_NOT_PERMITTED');
+    // The same invalid input from a manager is judged, so the pin above is about the order and not about valid input.
+    expect(await code(update({ hostId: 'mac1', pollIntervalSeconds: 0 }))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
+    expect(await code(M.updateAgentTeamHost({}, { input: undefined }, ctx(manager.id)))).toBe('BAD_AGENT_TEAM_HOST_ARGS');
   });
 });

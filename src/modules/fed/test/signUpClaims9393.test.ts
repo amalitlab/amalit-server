@@ -58,7 +58,9 @@ describe('the GitHub claim-race retry is bounded to one', () => {
         return typeof v === 'function' ? v.bind(t) : v;
       },
     }) as typeof db;
-    await expect(resolveGithubUser(racing, { id: 939301, login: 'race9393', name: null, avatar_url: 'https://example.test/a.png' })).rejects.toThrow();
+    const error = await resolveGithubUser(racing, { id: 939301, login: 'race9393', name: null, avatar_url: 'https://example.test/a.png' }).then(() => null, (e: unknown) => e);
+    // The class is not exported and carries no message: name the one error that ends the retry, so another failure cannot pass for it.
+    expect((error as Error | null)?.constructor.name).toBe('ClaimRaceError');
     expect(reads).toBe(2); // the first try and its one retry
     expect(await db.user.count({ where: { githubId: 939301 } })).toBe(0);
     expect(fake.calls().filter((c) => c.path.includes('/v1/names/'))).toEqual([]);
