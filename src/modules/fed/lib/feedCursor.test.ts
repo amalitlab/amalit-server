@@ -8,7 +8,7 @@ import { pullFeed, pullFeedIfSilent } from './pullFeed.js';
 import { CopiesStale, directoryCopy, refreshDirectory } from './directoryCopy.js';
 import { DIRECTORY_REFRESH_INTERVAL_MS, FEED_CHECK_INTERVAL_MS, startDirectoryLoop, startFeedLoop } from '../jobs/feedJobs.js';
 import { reserveRoot } from './rootClaims.js';
-import { ageDirectory, ageWord, cursorOf, identityOf, joinFake, leaveFake, setCursor, type JoinedFake } from '../test/registryFixture.js';
+import { ageDirectory, ageWord, cursorOf, identityOf, joinFake, leaveFake, pendingLinkFor, setCursor, type JoinedFake } from '../test/registryFixture.js';
 
 let ctx: JoinedFake;
 const feedCalls = () => ctx.requests.filter((r) => r.startsWith('GET /v1/identities/changes'));
@@ -35,6 +35,13 @@ describe('the cursor (item 2)', () => {
     await pullFeed(db);
     expect((await db.user.findFirstOrThrow({ where: { identityId: id } })).registrySuspendedAt).not.toBeNull();
     expect(await cursorOf()).toBe(7);
+  });
+
+  it('a server whose only identity id is in a pending link also starts at 0', async () => {
+    await pendingLinkFor(identityOf(2), 'only-pending');
+    await ensureFeedCursor(db);
+    expect(await cursorOf()).toBe(0);
+    expect(feedCalls()).toEqual([]);
   });
 
   it('a set cursor makes no call', async () => {

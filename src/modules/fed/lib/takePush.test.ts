@@ -146,6 +146,19 @@ describe('what a push may not do', () => {
     }
   });
 
+  it('a token that is not a JWT at all is 401 (not a 503 the registry would retry)', async () => {
+    expect((await post({ changes: ['not-a-token', 'x.y'] })).status).toBe(401);
+    expect(await cursorOf()).toBeNull();
+  });
+
+  it("a fault of this server's own (a damaged stored directory) is 503, not the 401 that tells the registry its token is bad", async () => {
+    const token = (() => { block(identityOf(5)); return ctx.fake.pendingPush('eu'); })();
+    await db.$executeRaw`UPDATE registry_state SET directory = '{"registryKeys": null}'::jsonb, directory_fetched_at = clock_timestamp() AT TIME ZONE 'UTC'`;
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect((await post({ changes: token })).status).toBe(503);
+    expect(await cursorOf()).toBeNull();
+  });
+
   it('more than 100 tokens, or none, is 400', async () => {
     const { good } = await heldAndGood();
     expect((await post({ changes: [] })).status).toBe(400);
