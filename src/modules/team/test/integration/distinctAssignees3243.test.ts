@@ -36,6 +36,21 @@ const row=(id:string)=>db.agentTask.findUniqueOrThrow({where:{id}});
 const item=(task:any={})=>({task:{title:'Seat',source:'https://example.test/seat',...task}});
 const batch=(tasks:any[], distinctAssignees?:boolean|null)=>M.createAgentTasks({}, {appRef:app.id,tasks,distinctAssignees},ctx);
 const matched=(requirements:any={})=>item({match:true,requirements});
+/**
+ * A db whose every `$transaction` reports the backend it ran on (#9644). A createAgentTasks call opens more than one transaction
+ * (the WRITES limiter's admission, #9605, then the write itself), and which pooled connection each one gets is not fixed. The
+ * lock-wait probes therefore look for a waiter among ALL of the call's backends, never the first one it opened.
+ */
+function observeBackends(){
+ const pids:number[]=[];
+ const observed=new Proxy(db,{get(target,key){
+  if(key==='$transaction')return (body:any,options:any)=>target.$transaction(async(tx:any)=>{
+   const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;pids.push(pid);return body(tx);
+  },options);
+  const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+ }});
+ return {observed:observed as typeof db,pids};
+}
 const snapshot=async()=>({tasks:await db.agentTask.findMany({where:{appId:app.id},orderBy:{id:'asc'}}),events:await db.agentTeamEvent.findMany({where:{appId:app.id},orderBy:{id:'asc'}})});
 it('distinct option: two eligible workers get different seats, preserving their requirements',async()=>{
  const a=await worker('Alpha'), b=await worker('Beta');
@@ -126,24 +141,18 @@ it('automatic matcher holds graph shared before a distinct batch takes its pool 
  const queued=await create({requirements:{role:'reviewer'}});
  const alpha=await worker('Alpha'), beta=await worker('Beta');
  const latch=<T,>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(r=>{resolve=r;});return{promise,resolve};};
- const paused=latch<void>(),release=latch<void>(),entered=latch<number>();
- const observedDb=new Proxy(db,{get(target,key){
-  if(key==='$transaction')return (body:any,options:any)=>target.$transaction(async(tx:any)=>{
-   const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;entered.resolve(pid);return body(tx);
-  },options);
-  const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
- }});
+ const paused=latch<void>(),release=latch<void>();
+ const {observed:observedDb,pids}=observeBackends();
  const automatic=matchQueuedTasks(db,new Date(),{appId:app.id,hooks:{afterWorkerCheck:async()=>{paused.resolve();await release.promise;}}});
  let batchRun:Promise<any>|undefined;
  try {
   await paused.promise;
   batchRun=M.createAgentTasks({}, {appRef:app.id,distinctAssignees:true,tasks:[matched({role:'reviewer'})]}, {...ctx,db:observedDb})
    .then((value:any)=>({value}),(error:any)=>({error}));
-  const pid=await entered.promise;
   let graphWait=false;const deadline=Date.now()+2000;
   while(Date.now()<deadline){
    const [lock]=await db.$queryRaw<{waiting:boolean}[]>`
-    SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=${pid} AND locktype='advisory' AND NOT granted
+    SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=ANY(${pids}::int[]) AND locktype='advisory' AND NOT granted
      AND mode='ExclusiveLock' AND objsubid=1
      AND classid::bigint=((hashtextextended(${'task-blockers:'+app.id},0)>>32)&4294967295)
      AND objid::bigint=(hashtextextended(${'task-blockers:'+app.id},0)&4294967295)) AS waiting`;
@@ -185,24 +194,19 @@ it('distinct option still rejects match with an explicit assignee or backlog bef
 
 it('a matched distinct batch takes every pool worker lock before inserting any task',async()=>{
  const alpha=await worker('Alpha'),beta=await worker('Beta');
- let held!:()=>void,release!:()=>void,entered!:(pid:number)=>void;
- const ready=new Promise<void>(r=>{held=r;}),free=new Promise<void>(r=>{release=r;}),started=new Promise<number>(r=>{entered=r;});
+ let held!:()=>void,release!:()=>void;
+ const ready=new Promise<void>(r=>{held=r;}),free=new Promise<void>(r=>{release=r;});
  const holding=db.$transaction(async(tx)=>{await lockWorkersForAssignment(tx,[beta.id]);held();await free;},{timeout:15000});
- const observedDb=new Proxy(db,{get(target,key){
-  if(key==='$transaction')return (body:any,options:any)=>target.$transaction(async(tx:any)=>{
-   const [{pid}]=await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;entered(pid);return body(tx);
-  },options);
-  const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
- }});
+ const {observed:observedDb,pids}=observeBackends();
  let operation:Promise<any>|undefined;
  try{
   await ready;
   operation=M.createAgentTasks({}, {appRef:app.id,distinctAssignees:true,tasks:[matched()]},{...ctx,db:observedDb})
    .then((value:any)=>({value}),(error:any)=>({error}));
-  const pid=await started;let waiting=false;const deadline=Date.now()+2000;
+  let waiting=false;const deadline=Date.now()+2000;
   while(Date.now()<deadline){
    const [lock]=await db.$queryRaw<{waiting:boolean}[]>`
-    SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=${pid} AND locktype='advisory' AND NOT granted
+    SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=ANY(${pids}::int[]) AND locktype='advisory' AND NOT granted
      AND mode='ExclusiveLock' AND objsubid=2
      AND classid::bigint=(hashtext('agent-task-matcher:worker')::bigint&4294967295)
      AND objid::bigint=(hashtext(${beta.id})::bigint&4294967295)) AS waiting`;
