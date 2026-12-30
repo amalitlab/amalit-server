@@ -98,7 +98,10 @@ describe('#8928 in registry mode the registry\'s list decides', () => {
   it('`hadron` is refused because the registry says NAME_TAKEN', async () => {
     expect(fake.nameState('hadron')).toBe('reserved');
     await expect(claimOrgRoot('hadron')).rejects.toBeInstanceOf(RootNameTakenError);
-    expect(fake.calls().map((c) => c.path)).toEqual(['/v1/names/reserve']);
+    // The first claim of a server with no cursor reads the feed's position first (amalit-server#8929); the name is asked once, last.
+    const paths = fake.calls().map((c) => c.path);
+    expect(paths.filter((p) => p === '/v1/names/reserve')).toEqual(['/v1/names/reserve']);
+    expect(paths.at(-1)).toBe('/v1/names/reserve');
     expect(await db.principal.count({ where: { name: 'hadron' } })).toBe(0);
   });
 
