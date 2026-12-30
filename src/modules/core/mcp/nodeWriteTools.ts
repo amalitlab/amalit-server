@@ -58,7 +58,7 @@ import { nodesUsed } from '../lib/nodeUse.js';
 import { assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed } from '../lib/ownedNodeFamilies.js';
 import { promotePendingEdgeForTarget } from '../lib/pendingEdgePromotion.js';
 import { LocProtectedError, assertLocWritable } from '../lib/protectedLoc.js';
-import { renderReverseEdgeAdvice, type NewLink } from '../lib/reverseEdgeWarning.js';
+import { renderReverseEdgeAdvice, type WrittenLink } from '../lib/reverseEdgeWarning.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { assertSpecPlacement } from '../lib/specPlacement.js';
 import { nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
@@ -266,7 +266,7 @@ export function registerNodeWriteTools(
       // ID-shape value via spec 007 dispatch). Pre-validate so short-loc
       // targets reject at the API boundary, before resolveEdgeRefs.
       let resolvedEdges: ResolvedEdge[] | null = null;
-      const createdLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
+      const createdLinks: WrittenLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (edges) {
         for (const edge of edges) {
           try {
@@ -955,7 +955,7 @@ export function registerNodeWriteTools(
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
       // edges of THIS node by the identifier amalit_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
-      const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
+      const updatedLinks: WrittenLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
         for (const edge of addEdges) {
           try {
