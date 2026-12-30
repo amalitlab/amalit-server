@@ -13,8 +13,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Repo-relative production files that may write the two tables. Empty on purpose. */
-export const ALLOWED_WRITERS: readonly string[] = [];
+/**
+ * Repo-relative production files that may write the two tables, each with why it meets the rule.
+ *
+ * - `applyChange.ts` (#9457): the registry feed's `suspended` change sets `flaggedAt` on the pending links of an identity id. It is keyed by
+ *   the identity id (rule 1). It creates and removes no row and changes no column the unlinked check reads (`registrySourceUnlinked`
+ *   counts a pending link whether or not it is flagged), so the merge refusal sees the same rows before and after it, and there is nothing
+ *   for the account row's lock to order (rule 2). Pinned below: this file writes `registryPendingLink` only by `updateMany` of `flaggedAt`.
+ */
+export const ALLOWED_WRITERS: readonly string[] = ['src/modules/fed/lib/applyChange.ts'];
 
 const RULE = 'the rule in the header of src/modules/fed/lib/registrySourceUnlinked.ts: a writer carries the account\'s identity id and serializes with the account row';
 const WRITE_CALL = /\b(?:registryLinkTarget|registryPendingLink)\s*\.\s*(?:create|createMany|createManyAndReturn|update|updateMany|upsert)\b/;
@@ -46,5 +53,15 @@ describe('#9595 (2) no production code writes a link target or a pending link ou
     const unlisted = writers.filter((f) => !ALLOWED_WRITERS.includes(f));
     expect(unlisted, `these files write registryLinkTarget or registryPendingLink; follow ${RULE}, then list them in ALLOWED_WRITERS`).toEqual([]);
     expect(ALLOWED_WRITERS.filter((f) => !writers.includes(f)), 'a listed writer that no longer writes').toEqual([]);
+  });
+
+  it('the one listed writer only flags pending links: no create, no delete, no other column', () => {
+    const file = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../lib/applyChange.ts'), 'utf8');
+    const code = withoutComments(file);
+    const calls = [...code.matchAll(/registryPendingLink\s*\.\s*(\w+)\s*\(\s*\{([^}]*(?:\{[^}]*\}[^}]*)*)\}\s*\)/g)];
+    expect(calls.map((c) => c[1])).toEqual(['updateMany']);
+    expect(calls[0]![2]).toMatch(/data:\s*\{\s*flaggedAt:\s*now\s*\}/);
+    expect(code).not.toMatch(/registryLinkTarget/);
+    expect(linkWriteIn(file)).toBe('registryPendingLink.updateMany');
   });
 });
