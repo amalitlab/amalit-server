@@ -9546,18 +9546,18 @@ model AccountLogin {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:agt:070:01. Rules: hrn:node:hadronmemory.com:specs:cor:agt:070:04,
 /// hrn:node:hadronmemory.com:specs:cor:agt:070:07. Background: #5209, #5259.
 model AgentTeamHost {
-  id                  String    @id
-  appId               String    @map("app_id")
-  hostId              String    @map("host_id")
-  label               String
-  pollIntervalSeconds Int?      @map("poll_interval_seconds")
-  deliveryEnabled     Boolean?  @map("delivery_enabled")
-  resetWorktreeOnStart Boolean? @map("reset_worktree_on_start")
-  createdByUserId     String?   @map("created_by_user_id")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @default(now()) @map("updated_at")
-  removedAt           DateTime? @map("removed_at")
-  removedByUserId     String?   @map("removed_by_user_id")
+  id                   String    @id
+  appId                String    @map("app_id")
+  hostId               String    @map("host_id")
+  label                String
+  pollIntervalSeconds  Int?      @map("poll_interval_seconds")
+  deliveryEnabled      Boolean?  @map("delivery_enabled")
+  resetWorktreeOnStart Boolean?  @map("reset_worktree_on_start")
+  createdByUserId      String?   @map("created_by_user_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @map("updated_at")
+  removedAt            DateTime? @map("removed_at")
+  removedByUserId      String?   @map("removed_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
