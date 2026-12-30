@@ -10,6 +10,9 @@
  * two blanks after a break, a closed top-level fence, a closer under a bare `[b]:`) is brought in the same way.
  * #7708 (three closing lines where CommonMark and marked each hold a fence of the other character: a tab or a tilde after a closer) is brought in the same way.
  * #9514 (a fence opened in a list item and ended with it: `closePastItemFence`, and `topFenceOpenPastItems`' `strict` reading) is brought in the same way.
+ * #9524 and #9634 (a fence that stands after an ended item: `closeFenceAfterEndedItem`) are brought in the same way, so `referencePass(body) === neutraliseBodyEnd(body)` compares a copy with
+ * its original and proves nothing about the output; what makes a comparison an ORACLE is the three-reader assertions of the tests that call both (`losers(out)` is empty in commonmark.js,
+ * markdown-it and marked), together with the pins that fix the output byte for byte.
  *
  * REMOVAL CONDITION (hadron-internal#167): until then every change to the pass that alters what it writes is made here as well, unchanged. This file and the
  * comparison in `bodyEndLookups153.test.ts` ("the output is the one the pass gave before", and the reference halves of its work tests) go together,
@@ -3060,11 +3063,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
     // The text's fences are all closed: it is this pass's own output (or a body that ends with its closer). A second pass leaves it as it is when
     // the readers keep the next anchor with the item's fences placed as the item holds them.
     if (open !== null) return text;
+    // The flag's previous value comes back, as {@link liveInItemReading} does it (#9634): no caller sets it here today, and a nested reading would not clear the outer one's.
+    const previous = itemContinuationFences;
     itemContinuationFences = true;
     try {
       return !hidden(text, 'commonmark') && !hidden(text, 'marked') ? SETTLED : text;
     } finally {
-      itemContinuationFences = false;
+      itemContinuationFences = previous;
     }
   }
   if (open === null) return text;

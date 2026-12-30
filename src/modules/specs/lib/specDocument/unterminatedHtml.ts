@@ -3145,12 +3145,14 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
   // An HTML block (types 1 to 6, or a lone tag of type 7 that follows no paragraph text) that a line of this run starts runs to a blank line, or to its
   // end marker: a fence line in it is its text, whatever marker lines stand between.
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
+    itemLinesScanned += 1;
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
     if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)))) return false;
   }
   let endIndent = Infinity; // the least indent of a line above that ends an item: it ends the item only where it stands left of its content
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) {
+    itemLinesScanned += 1;
     const l = lines[j]!;
     if (SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l)) { endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0])); continue; }
     const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(l);
@@ -3236,11 +3238,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
     // The text's fences are all closed: it is this pass's own output (or a body that ends with its closer). A second pass leaves it as it is when
     // the readers keep the next anchor with the item's fences placed as the item holds them.
     if (open !== null) return text;
+    // The flag's previous value comes back, as {@link liveInItemReading} does it (#9634): no caller sets it here today, and a nested reading would not clear the outer one's.
+    const previous = itemContinuationFences;
     itemContinuationFences = true;
     try {
       return !hidden(text, 'commonmark') && !hidden(text, 'marked') ? SETTLED : text;
     } finally {
-      itemContinuationFences = false;
+      itemContinuationFences = previous;
     }
   }
   if (open === null) return text;
