@@ -22,7 +22,7 @@ import type { RunToolContext } from './types.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-let orgId: string, userId: string, appId: string, agentId: string;
+let orgId: string, userId: string, appId: string, agentId: string, memoryId: string;
 const memoryUrn = 'caller9594.example:notes';
 
 beforeEach(async () => {
@@ -36,7 +36,8 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId, userId, role: 'member' } });
   // The App's own memory, which the run's Agent reads and writes: every door below admits, so each one reaches its gate and acts.
   const memory = await db.memory.create({ data: { id: generateId(), urn: memoryUrn, name: 'notes', organizationId: orgId, class: 'app', appId } });
-  await db.agentMemoryItem.create({ data: { agentId, memoryId: memory.id, role: 'read-write' } });
+  memoryId = memory.id;
+  await db.agentMemoryItem.create({ data: { agentId, memoryId, role: 'read-write' } });
   await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'cellar', name: 'cellar note', content: 'cellar body' } });
 });
 
@@ -91,7 +92,7 @@ describe('#9594 one caller for every run door', () => {
     }
     for (const name of ['search', 'update', 'store'] as const) expect(doors[name].fromBuilder, name).toBe(true);
     // The doors really ran: the update and the store both wrote.
-    expect(await db.node.findFirst({ where: { loc: 'cellar' }, select: { content: true } })).toEqual({ content: 'cellar body, updated' });
-    expect(await db.node.count({ where: { loc: 'stored', nodeType: 'reference' } })).toBe(1);
+    expect(await db.node.findUnique({ where: { loc_memoryId: { loc: 'cellar', memoryId } }, select: { content: true } })).toEqual({ content: 'cellar body, updated' });
+    expect(await db.node.count({ where: { memoryId, loc: 'stored', nodeType: 'reference' } })).toBe(1);
   });
 });
