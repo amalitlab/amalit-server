@@ -74,22 +74,27 @@ describe('#9465 split tests use withSplitRefusalReport', () => {
   });
 
   // #9536: the executor import in any spelling is parsed, and a file that mentions the apply with no import that parses is a problem.
+  // The sources are built from parts: written whole, the repository's line scanner (#6962) would count them as this file's imports.
+  const named = (spec: string, binding = 'applyMemberSplitGroup') => ['import', `{ ${binding} }`, 'from', spec].join(' ') + ';\n';
+  const namespace = (spec: string) => ['import', '* as exec', 'from', spec].join(' ') + ';\n';
+  const call = 'await applyMemberSplitGroup(db, i);';
+  const wrapped = 'const apply = withSplitRefusalReport(applyMemberSplitGroup, T);';
+
   it('reads the import in double quotes, with no .js, and as a namespace', () => {
-    expect(rawApplyProblems('import { applyMemberSplitGroup } from "./appMemberSplitExecutor.js";\nawait applyMemberSplitGroup(db, i);')).not.toEqual([]);
-    expect(rawApplyProblems("import { applyMemberSplitGroup } from './appMemberSplitExecutor';\nawait applyMemberSplitGroup(db, i);")).not.toEqual([]);
-    expect(rawApplyProblems("import * as exec from './appMemberSplitExecutor.js';\nawait exec.applyMemberSplitGroup(db, i);")).not.toEqual([]);
+    expect(rawApplyProblems(named('"./appMemberSplitExecutor.js"') + call)).not.toEqual([]);
+    expect(rawApplyProblems(named("'./appMemberSplitExecutor'") + call)).not.toEqual([]);
+    expect(rawApplyProblems(namespace("'./appMemberSplitExecutor.js'") + 'await exec.applyMemberSplitGroup(db, i);')).not.toEqual([]);
   });
 
   it('passes each spelling when the apply is wrapped', () => {
-    const wrapped = 'const apply = withSplitRefusalReport(applyMemberSplitGroup, T);';
-    expect(rawApplyProblems('import { applyMemberSplitGroup } from "./appMemberSplitExecutor";\n' + wrapped)).toEqual([]);
-    expect(rawApplyProblems("import * as exec from './appMemberSplitExecutor';\nconst apply = withSplitRefusalReport(exec.applyMemberSplitGroup, T);")).toEqual([]);
-    expect(rawApplyProblems('import * as exec from "./appMemberSplitExecutor.js";\nconst apply = withSplitRefusalReport(exec.applyMemberSplitGroup, T);')).toEqual([]);
+    expect(rawApplyProblems(named('"./appMemberSplitExecutor"') + wrapped)).toEqual([]);
+    expect(rawApplyProblems(namespace("'./appMemberSplitExecutor'") + 'const apply = withSplitRefusalReport(exec.applyMemberSplitGroup, T);')).toEqual([]);
+    expect(rawApplyProblems(namespace('"./appMemberSplitExecutor.js"') + 'const apply = withSplitRefusalReport(exec.applyMemberSplitGroup, T);')).toEqual([]);
   });
 
   it('fails a file that mentions the apply but has no import that parses', () => {
-    // A re-exporting helper, a dynamic import and an import the scan cannot read all leave the apply unchecked.
-    expect(rawApplyProblems("import { applyMemberSplitGroup } from './splitHelpers.js';\nawait applyMemberSplitGroup(db, i);")).not.toEqual([]);
-    expect(rawApplyProblems("const { applyMemberSplitGroup } = await import('./appMemberSplitExecutor.js');")).not.toEqual([]);
+    // A re-exporting helper and a dynamic import both leave the apply unchecked.
+    expect(rawApplyProblems(named("'./splitHelpers.js'") + call)).not.toEqual([]);
+    expect(rawApplyProblems(['const { applyMemberSplitGroup } = await', 'import', "('./appMemberSplitExecutor.js');"].join(' '))).not.toEqual([]);
   });
 });
