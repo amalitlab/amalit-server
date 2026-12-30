@@ -23,7 +23,7 @@ describe('#9517 statementDiff', () => {
     const idx = (s: string) => lines.findIndex((l) => l.includes(s));
     expect(idx('SELECT a')).toBeLessThan(idx('SELECT b'));
     expect(idx('SELECT b')).toBeLessThan(idx('SELECT c'));
-    expect(lines.filter((l) => l.startsWith('only in lists: ')).map((l) => l.slice(14))).toEqual(['SELECT b']);
+    expect(lines.filter((l) => l.startsWith('only in lists: ')).map((l) => l.slice("only in lists: ".length))).toEqual(['SELECT b']);
     expect(lines.filter((l) => l.startsWith('only in pages (limit: 200): '))).toEqual([]);
   });
 
