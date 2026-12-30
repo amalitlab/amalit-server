@@ -123,8 +123,13 @@ export interface NodeRewrite {
   residue: boolean;
 }
 
-/** Text with every e-mail address taken out: an address at the former domain is left as written, so it is no residue. */
-export const withoutMailAddresses = (text: string): string => text.replace(/[^\s@<>()"'`,;]+@[^\s@<>()"'`,;]+/g, '');
+/**
+ * Text with every e-mail address taken out: an address at the former domain is left as written, so it is no residue. A match
+ * starts only at the beginning of a run (the lookbehind): unanchored, a long run with no `@` is retried from every position,
+ * which is quadratic (#8274 BLIND N1).
+ */
+export const withoutMailAddresses = (text: string): string =>
+  text.replace(/(?<![^\s@<>()"'`,;])[^\s@<>()"'`,;]+@[^\s@<>()"'`,;]+/g, '');
 
 /** One node's rewrite, or null when it holds no token. A fresh abstract fingerprint stays fresh; a stale one stays stale. */
 export function rewriteNode(n: NodeRow, bareSlugs: ReadonlySet<string>, bootPromptIds: ReadonlySet<string>): NodeRewrite | null {
