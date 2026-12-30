@@ -35,7 +35,7 @@ import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionC
  * live CONTRIBUTOR+ membership AND subscription).
  * The app class is shape-aware: only team/free-standing rows grant
  * standing App-participant read/write, Worker rows grant their current holder
- * and App managers, and session rows need their binding. We never reveal access
+ * and owner, and session rows need their binding. We never reveal access
  * a per-table query wouldn't.
  *
  * Capabilities are derived from the grants, so an empty grant list always
@@ -44,6 +44,7 @@ import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionC
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
+import { isWorkerMemoryOwnerRole } from './workingMemoryReach.js';
 // The pure half — grant/capability vocabulary, isPlatformAdmin, and the
 // assemble() roll-up — lives in the shared package so every consumer
 // (server, portal, CLI, clients) renders identical results.
@@ -386,7 +387,9 @@ async function memoryGrants(
         source: 'ORG_ROLE',
         role: memberRole,
         via: await orgUrn(db, memory.organizationId),
-        caps: isAppScopedShared ? MANAGE_WITHOUT_CONTENT : FULL,
+        // hadron-internal#130: a Worker's own working memory is read by its holder and its owner only (R2, R6): the
+        // organization's OWNER is its owner, an ADMIN manages and deletes it and reads nothing inside.
+        caps: isAppScopedShared || (isWorkerRow && !isWorkerMemoryOwnerRole(memberRole)) ? MANAGE_WITHOUT_CONTENT : FULL,
       });
     } else if (memberRole === 'CONTRIBUTOR' && !isAppScopedShared && !isWorkerRow) {
       grants.push({

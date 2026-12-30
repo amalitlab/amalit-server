@@ -9,6 +9,7 @@ import { authNeeds } from '../auth/needs.js';
 import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
 import { provideRootClaimSlots } from './lib/rootClaims.js';
 import { FEED_SILENCE_SECONDS, registryStateAges } from './lib/registryState.js';
+import { registryRowsWithoutSettings } from './lib/registryBootCheck.js';
 
 export function fillFedSlots(): void {
   authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
@@ -25,4 +26,6 @@ export function fillFedSlots(): void {
     return wordAgeSeconds === null || wordAgeSeconds > FEED_SILENCE_SECONDS;
   });
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);
+  // amalit-server#8925: a host script that writes a name asks this first.
+  authNeeds.provide('registryRowsWithoutSettings', 'fed', (db) => registryRowsWithoutSettings(db));
 }

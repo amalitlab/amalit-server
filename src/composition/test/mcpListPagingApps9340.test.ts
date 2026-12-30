@@ -119,7 +119,7 @@ describe('#9340 amalit_list_apps is paged; each caller\'s total is the list it c
     expect(text).toContain('1 accessible app:');
     expect(appsOf(text)).toEqual([made[3]!.label]);
     expect(cutLine(text)).toEqual([]);
-    expect(await srv.callToolText('amalit_list_apps', { offset: 5 })).toContain('offset 5 is past the end of this list (1 apps)');
+    expect(await srv.callToolText('amalit_list_apps', { offset: 5 })).toContain('offset 5 is past the end of this list (1 entry)');
   }, 120_000);
 
   it('limit above the cap is the cap, below 1 is 1; an offset past the Int bound is refused', async () => {

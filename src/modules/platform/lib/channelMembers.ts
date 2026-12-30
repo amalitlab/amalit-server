@@ -10,7 +10,7 @@
  *   people too, so a newcomer is not handed the whole history as unread).
  */
 import { GraphQLError } from 'graphql';
-import { Prisma, type ChannelMember, type ChannelNotify } from '../../../generated/prisma/index.js';
+import type { ChannelMember, ChannelNotify, Prisma } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
@@ -43,6 +43,12 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * removal cannot land between them. A restoring write that matches nothing means another writer got to the row first, and
  * the answer is that writer's row only when it is active. A first join that meets a row another write just made takes the same path: the row is read again and restored if it was ended. A row found removed after a restore that was not ours is tried once
  * more, then refused with the retryable `CHANNEL_MEMBER_RESTORE_RACE`: a join is never answered with a removed row.
+ *
+ * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
+ * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
+ * then removed, or one who left, comes back paused. Only `updateChannelMember` ends a pause, under its rule. The database
+ * holds the same rule for every writer of a return (`channel-member-pause-invariants.sql`), and brings a row only a read
+ * mark made back active: that row's `active = false` is not a pause.
  */
 export async function ensureChannelMember(
   db: DbClient,
@@ -81,7 +87,6 @@ async function restore(
       data: {
         removedAt: null,
         removedBy: null,
-        active: true,
         canPost: settings.canPost,
         ...(settings.notify ? { notify: settings.notify } : {}),
         addedBy: settings.addedBy,
@@ -104,22 +109,24 @@ async function createMember(
   who: Participant,
   settings: { notify?: ChannelNotify; canPost: boolean; addedBy: string | null },
 ): Promise<ChannelMember | null> {
-  try {
-    return await db.channelMember.create({
-      data: {
-        channelId: head.channelId,
-        ...(who.userId ? { userId: who.userId } : { workerId: who.workerId! }),
-        canPost: settings.canPost,
-        ...(settings.notify ? { notify: settings.notify } : {}),
-        lastSeenSeq: head.lastSeq,
-        channelIncarnation: head.incarnation,
-        addedBy: settings.addedBy,
-      },
-    });
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return null;
-    throw e;
-  }
+  // #9401: the doors call this inside their transaction, under the host memory's structure key and its row FOR SHARE
+  // (`addUnderHostLocks` in `resolvers.channelMembers.ts`). In a transaction a failed INSERT ends it, so the unique decides
+  // with ON CONFLICT DO NOTHING instead of a caught P2002. The table's only unique keys are the id (generated, never given)
+  // and the two participant pairs, so the only insert this skips is the participant's own row (#9414 BLIND F2).
+  const { count } = await db.channelMember.createMany({
+    data: [{
+      channelId: head.channelId,
+      ...(who.userId ? { userId: who.userId } : { workerId: who.workerId! }),
+      canPost: settings.canPost,
+      ...(settings.notify ? { notify: settings.notify } : {}),
+      lastSeenSeq: head.lastSeq,
+      channelIncarnation: head.incarnation,
+      addedBy: settings.addedBy,
+    }],
+    skipDuplicates: true,
+  });
+  if (count === 0) return null;
+  return db.channelMember.findUniqueOrThrow({ where: participantWhere(head.channelId, who) });
 }
 
 /** End a membership, keeping the row (and its read mark). False when there was no active row to end. */
