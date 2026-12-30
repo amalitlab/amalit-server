@@ -13,18 +13,35 @@ const RAW_APPLY_ALLOWED: Record<string, string> = {
   'appMemberSplitTablesBusy9361.test.ts': 'pins the typed SPLIT_TABLES_BUSY refusal itself, which the wrapper would re-wrap',
 };
 
-/** The problems in one test file's source: an unwrapped use of the imported apply, or an import with no wrapper call. */
+/** The executor module as a test imports it: either quote style, with or without the `.js`. */
+const EXECUTOR = `['"]\\./appMemberSplitExecutor(?:\\.js)?['"]`;
+const NAMED_IMPORT = new RegExp(`import\\s*(?:type\\s+)?\\{([^}]*)\\}\\s*from\\s*${EXECUTOR}`, 'g');
+const NAMESPACE_IMPORT = new RegExp(`import\\s*\\*\\s*as\\s+(\\w+)\\s*from\\s*${EXECUTOR}`, 'g');
+const escaped = (name: string) => name.replace(/\./g, '\\.');
+
+/**
+ * The problems in one test file's source: an unwrapped use of the imported apply, an import with no wrapper call, or a mention
+ * of the apply with no executor import that parses (a re-exporting helper, a dynamic import, a spelling this scan cannot read).
+ */
 export function rawApplyProblems(src: string): string[] {
-  const imp = /import\s*\{([^}]*)\}\s*from\s*'\.\/appMemberSplitExecutor\.js'/.exec(src);
-  const binding = imp && /\bapplyMemberSplitGroup(?:\s+as\s+(\w+))?/.exec(imp[1]);
-  if (!imp || !binding) return [];
-  const name = binding[1] ?? 'applyMemberSplitGroup';
-  const rest = src.replace(imp[0], '');
-  const uses = [...rest.matchAll(new RegExp(`(?<![\\w.])${name}\\b`, 'g'))];
-  const wrapped = [...rest.matchAll(new RegExp(`withSplitRefusalReport\\(\\s*${name}\\b`, 'g'))];
+  // Each way the apply can be bound: its own or an aliased name (named import), or `<namespace>.applyMemberSplitGroup`.
+  const bound: Array<{ name: string; statement: string }> = [];
+  for (const m of src.matchAll(NAMED_IMPORT)) {
+    const binding = /\bapplyMemberSplitGroup(?:\s+as\s+(\w+))?/.exec(m[1]);
+    if (binding) bound.push({ name: binding[1] ?? 'applyMemberSplitGroup', statement: m[0] });
+  }
+  for (const m of src.matchAll(NAMESPACE_IMPORT)) bound.push({ name: `${m[1]}.applyMemberSplitGroup`, statement: m[0] });
+  if (bound.length === 0) {
+    return /\bapplyMemberSplitGroup\b/.test(src) ? ['mentions applyMemberSplitGroup but no import from ./appMemberSplitExecutor parses'] : [];
+  }
   const problems: string[] = [];
-  if (wrapped.length === 0) problems.push(`imports ${name} but never calls withSplitRefusalReport(${name}, …)`);
-  if (uses.length > wrapped.length) problems.push(`uses ${name} outside withSplitRefusalReport(…)`);
+  for (const { name, statement } of bound) {
+    const rest = src.replace(statement, '');
+    const uses = [...rest.matchAll(new RegExp(`(?<![\\w.])${escaped(name)}\\b`, 'g'))];
+    const wrapped = [...rest.matchAll(new RegExp(`withSplitRefusalReport\\(\\s*${escaped(name)}\\b`, 'g'))];
+    if (wrapped.length === 0) problems.push(`imports ${name} but never calls withSplitRefusalReport(${name}, …)`);
+    if (uses.length > wrapped.length) problems.push(`uses ${name} outside withSplitRefusalReport(…)`);
+  }
   return problems;
 }
 
