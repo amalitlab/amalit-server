@@ -23,7 +23,14 @@ import {
 
 const REFUSED = { extensions: { code: 'MERGE_SOURCE_LINKED' } };
 
-beforeEach(async () => { await cleanDb(db); await joinRegistry(); });
+beforeEach(async () => {
+  await cleanDb(db);
+  await joinRegistry();
+  // The fixture gives every account with an id a registry suspension flag, to show the merge clears it. A server that blocks (the default,
+  // amalit-server#8929) refuses to merge a suspended account, which mergeUsers.registrySuspended.test.ts pins; these cases are about the
+  // columns, so the policy is `ignore` here.
+  vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'ignore');
+});
 afterEach(() => { vi.unstubAllEnvs(); fillFedSlots(); });
 
 async function pair(sourceState: AccountState, targetState: AccountState = {}) {
