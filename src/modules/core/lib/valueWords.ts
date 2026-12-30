@@ -54,7 +54,7 @@ export function valueWordRefOf(path: string): ValueWordRef | null {
 }
 
 /** A Mustache variable or section tag's name: `{{x}}`, `{{{x}}}`, `{{&x}}`, `{{#x}}`, `{{^x}}`, with spaces allowed. */
-const TAG_NAME = /\{\{\{?\s*[#^&]?\s*([A-Za-z0-9_.-]+)\s*\}?\}\}/g;
+const TAG_NAME = /\{\{\{?[\s#^&]*([A-Za-z0-9_.-]+)\s*\}?\}\}/g; // one class for the gap: no quadratic backtracking
 
 /** Every value a template names, each once, in the order first named. */
 export function templateValueWordRefs(content: string): ValueWordRef[] {

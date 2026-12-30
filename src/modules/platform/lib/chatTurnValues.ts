@@ -94,6 +94,15 @@ export interface TurnWho {
 }
 
 /**
+ * #6332 A3: the turn's person, derived once per turn for its save, its prompt, its tool context and its routing alike, so
+ * the same turn never reads as two people: the signed-in sender; nobody in a turn an App key takes (until A5), whatever
+ * the request's user says, with the person the key was admitted for kept apart.
+ */
+export function turnWhoOf(userId: string | null | undefined, sentByApp: { forUserId?: string | null } | null): TurnWho {
+  return { speakerId: sentByApp ? null : userId ?? null, admittedForUserId: sentByApp?.forUserId ?? null };
+}
+
+/**
  * What the model is shown for the stage's fields: the handles of the chat's people when there is more than one and the
  * stage declares a field about a person (with one there is nothing to name), and each list's item keys, read through the
  * turn's own access.
@@ -160,25 +169,54 @@ export function turnValueWords(db: Db, chat: TurnChat, who: TurnWho): ValueWords
   };
 }
 
+/** Who starts a chat and for whom, derived once per start for its entry conditions and its first prompt alike. */
+export interface ChatStarter {
+  /** The person starting it; null for an App key and for a visitor. */
+  starterId: string | null;
+  /** The person the chat is started for (the App key's acting user, or the starter). */
+  memberId: string | null;
+}
+
 /**
- * #6332 A3: the reader for a chat's start (its first prompt and its entry conditions), before the chat and its Channel
+ * #6332 A3: the reader for a chat's start (its entry conditions and its first prompt), before the chat and its Channel
  * exist: the App's values and the starter's own. The chat will have one person, the one it is started for, so a value the
  * starter has not shared is read only when the starter is that person. No `channel.` value exists yet; `task.` is empty
  * until #6854.
+ *
+ * The entry conditions are judged before the start provisions its home, so `memoryId` may still be null there while the
+ * prompt, after it, names the made memory. Both read the same values: a shared start keeps the person's values with the
+ * App whichever holding it lands in, and a personal or private memory still to be made keeps none yet, so only the App's
+ * are read for it.
  */
-export function startValueWords(db: Db, start: { memoryId: string; starterId: string | null; memberId: string | null }): ValueWordsReader {
+export function startValueWords(db: Db, start: ChatStarter & {
+  /** The App the start belongs to. */
+  appId: string | null;
+  /** The chat's home when it exists; null when the start has yet to make it. */
+  memoryId: string | null;
+  /** Whether the chat goes in the App's shared memory. */
+  shared: boolean;
+}): ValueWordsReader {
   let turn: Promise<ChatbotValueReadTurn | null> | null = null;
   return async refs => {
     turn ??= (async () => {
-      const memory = await db.memory.findUnique({ where: { id: start.memoryId }, select: { id: true, appId: true, class: true } });
-      if (!memory?.appId) return null;
+      let appId = start.appId;
+      // undefined: a home still to be made, which keeps no person value yet.
+      let keptMemoryId: string | null | undefined = start.shared ? null : undefined;
+      if (start.memoryId) {
+        const memory = await db.memory.findUnique({ where: { id: start.memoryId }, select: { id: true, appId: true, class: true } });
+        if (!memory?.appId) return null;
+        appId = memory.appId;
+        keptMemoryId = memory.class === 'app' ? null : memory.id;
+      }
+      if (!appId) return null;
+      const personId = keptMemoryId === undefined ? null : start.starterId;
       return {
-        appId: memory.appId,
+        appId,
         channelId: null,
-        keptMemoryId: memory.class === 'app' ? null : memory.id,
+        keptMemoryId: keptMemoryId ?? null,
         taskId: null,
-        personId: start.starterId,
-        personAlone: start.starterId !== null && start.memberId === start.starterId,
+        personId,
+        personAlone: personId !== null && start.memberId === personId,
       };
     })();
     const resolved = await turn;

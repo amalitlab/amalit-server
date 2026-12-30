@@ -1037,7 +1037,7 @@ export const coreTypeDefs = `#graphql
     agent.*, message.data.*, and (#6332) the chatbot's saved values app.*,
     task.*, channel.*, user.*, which read only in a chat's turn and are
     empty elsewhere (VALID_SCOPE_PREFIXES; anything else is UNKNOWN_SCOPE). The time builtins now() and today() are a SEPARATE
-    constant, not a fifth scope: they are whole references rather than
+    constant, not a ninth scope: they are whole references rather than
     prefixes, and the evaluator pre-resolves them from the request clock.
     Until #1246 this said "five variable scopes" and listed the builtins as
     one of them — a count and a category error in one sentence.

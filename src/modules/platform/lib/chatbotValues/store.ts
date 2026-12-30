@@ -102,7 +102,14 @@ export async function readTurnValueWords(
     if (row.isEncrypted) {
       const sealing = row.memoryId ? sealingFor(row.memoryId) : 'locked';
       if (sealing === 'locked') continue;
-      value = sealing.open(row.value);
+      try {
+        value = sealing.open(row.value);
+      } catch {
+        // A sealed value that does not open under the memory's key (a corrupt or foreign envelope) is left out like a
+        // locked one, so one bad row never fails the prompt. Named by its field only, never its value or row.
+        log.error({ event: 'chatbot_value_unopenable', word, key: row.key }, 'a sealed chatbot value does not open; the turn reads it as absent');
+        continue;
+      }
     }
     if (row.shape === 'LOG') {
       try {
@@ -115,8 +122,9 @@ export async function readTurnValueWords(
       }
     }
     const [top, person] = word.split('.') as ['app' | 'task' | 'channel' | 'user', 'user' | undefined];
-    const bag = (view[top] ??= {});
-    const into = person ? ((bag.user ??= {}) as Record<string, unknown>) : bag;
+    // Null-prototype bags: a stored key `__proto__` is a key like any other, never the bag's prototype.
+    const bag = (view[top] ??= Object.create(null) as Record<string, unknown>);
+    const into = person ? ((bag.user ??= Object.create(null)) as Record<string, unknown>) : bag;
     if (row.shape === 'LIST_ITEM') {
       const name = `${word}\u0000${row.key}`;
       let items = lists.get(name);

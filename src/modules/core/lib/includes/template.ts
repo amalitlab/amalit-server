@@ -12,6 +12,7 @@ import {
 } from '../memoryDataView.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { readValueWords, templateValueWordRefs, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
+import { log } from '../../../../shared/lib/log/index.js';
 
 /**
  * Compile a Mustache template against node data.
@@ -124,7 +125,15 @@ export async function compileTemplate(
     const valueRefs = templateValueWordRefs(content);
     if (valueRefs.length > 0 && includes.valueWords) budget.chargeLookup();
     const words = await readValueWords(includes.valueWords, valueRefs);
-    for (const word of VALUE_WORDS) view[word] = words[word as keyof typeof words];
+    for (const word of VALUE_WORDS) {
+      // An authored field named like a word is no longer read by `{{word.x}}` or `{{#word}}` (#6332 acceptance 11, item 16:
+      // the authors rewrite those chatbots). Said once per compile, by word and memory, never by value, so the chatbots
+      // still holding one can be found.
+      if (Object.prototype.hasOwnProperty.call(view, word)) {
+        log.warn({ event: 'template_value_word_shadows_authored_field', word, memoryId }, 'an authored field is named like a value word; the word reads the saved values');
+      }
+      view[word] = words[word as keyof typeof words];
+    }
     if (valueRefs.length > 0) budget.chargeLoaded(JSON.stringify(words));
 
     // 3. Find cross-node references ({{node-name.field}})
