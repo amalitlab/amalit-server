@@ -5,14 +5,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  decide, escalationFor, observe, run, scanTail, thresholdFor, withLock,
+  decide, escalationFor, observe, run, scanTail, thresholdFor, vetTranscript, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,6 +38,7 @@ function box(over: { configEnv?: boolean } = {}): Box {
   return { root, home, config, projects, stateDir, env, transcript: join(projects, `${SID}.jsonl`) };
 }
 
+const statRealpath = (p: string) => realpathSync(p);
 const iso = (ms: number) => new Date(ms).toISOString();
 const asst = (tokens: number, o: { model?: string; ts?: number; input?: unknown; read?: unknown; create?: unknown; text?: string } = {}) => JSON.stringify({
   type: 'assistant', timestamp: iso(o.ts ?? NOW - 5_000),
@@ -714,7 +715,7 @@ describe('Juliet, Bindi, Rook (#2231 review): stdin, pruning, write failure, tak
     const target = join(b.stateDir, 'reminder', `${SID}.json`);
     mkdirSync(join(target, 'blocker'), { recursive: true }); // a non-empty directory where the state file goes: rename fails
     expect(call(b)).toBeNull();
-    expect(logOf(b)).toContain('skip: error');
+    expect(logOf(b)).toMatch(/ skip: error event=UserPromptSubmit$/m);
   });
 
   it('a stale lock is taken over by rename; a live lock that replaced it meanwhile is put back and the body never runs', () => {
@@ -849,6 +850,61 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       expectNoPathBytes(b);
     });
 
+    // #9520 item 1: a missing file is "not written yet" only where Claude Code would write it.
+    it('no-transcript-yet: a missing file directly in <config>/projects (its directory is the root itself)', () => {
+      const b = box();
+      expect(reason(b, { transcript_path: join(b.config, 'projects', `${CANARY}.jsonl`) }, event)).toMatch(expected('no-transcript-yet'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:outside-root: a MISSING file whose directory is outside <config>/projects is not "not yet"', () => {
+      const b = box();
+      const elsewhere = join(b.root, `${CANARY}-dir`); mkdirSync(elsewhere);
+      expect(reason(b, { transcript_path: join(elsewhere, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: a missing file whose directory is missing too is not "not yet"', () => {
+      const b = box();
+      expect(reason(b, { transcript_path: join(b.projects, `${CANARY}-nodir`, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('a dangling symlink in a project directory is a transcript not written yet, whatever it points at', () => {
+      const b = box();
+      const link = join(b.projects, `${CANARY}.jsonl`);
+      symlinkSync(join(b.root, `${CANARY}-gone`, 'x.jsonl'), link);
+      expect(reason(b, { transcript_path: link }, event)).toMatch(expected('no-transcript-yet'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: ENOTDIR (a path that goes through a file)', () => {
+      const b = box();
+      write(b, [asst(occ(10_000))]);
+      expect(reason(b, { transcript_path: join(b.transcript, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expectNoPathBytes(b);
+    });
+
+    it.skipIf(process.getuid?.() === 0)('bad-transcript-path:realpath-file: EACCES (a directory the user cannot search)', () => {
+      const b = box();
+      const locked = join(b.projects, `${CANARY}-locked`); mkdirSync(locked);
+      chmodSync(locked, 0o000);
+      try {
+        expect(reason(b, { transcript_path: join(locked, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      } finally { chmodSync(locked, 0o700); }
+      expectNoPathBytes(b);
+    });
+
+    // #9520 item 3: decided as "documented, not changed": the root cannot be told fresh from wrong without trusting the path.
+    it('bad-transcript-path:realpath-root: a missing <config>/projects stays realpath-root when the transcript is missing too', () => {
+      const b = box();
+      b.env.CLAUDE_CONFIG_DIR = join(b.root, `${CANARY}-no-config`);
+      expect(reason(b, { transcript_path: join(b.root, `${CANARY}-no-config`, 'projects', 'p', 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-root'));
+      expectNoPathBytes(b);
+    });
+
     it('transcript-stat-failed: the stat of a resolved transcript throws, with its own reason and not skip: error', () => {
       const b = box();
       write(b, [asst(occ(200_000))]);
@@ -863,13 +919,53 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     const b = box();
     write(b, [asst(occ(10_000))]);
     expect(call(b)).toBeNull();
-    expect(logOf(b)).not.toContain('transcript');
+    expect(logOf(b)).not.toMatch(/no-transcript-yet|bad-transcript-path|transcript-stat-failed/);
   });
 
-  it('the other skip lines carry the event too', () => {
+  // #9520 item 4: every reachable skip reason, on both events, ends with the event.
+  describe.each(EVENTS)('every skip reason carries event=%s', (event) => {
+    const line = (b: Box, over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}) => {
+      expect(run(hook({ transcript_path: b.transcript, hook_event_name: event, ...over }), b.env, { now: NOW, ...opts })).toBeNull();
+      return lastLine(b);
+    };
+    const CASES: Array<[string, (b: Box) => string]> = [
+      ['bad-session-id', (b) => { write(b, [asst(occ(200_000))]); return line(b, { session_id: 'short' }); }],
+      ['empty-transcript', (b) => { writeFileSync(b.transcript, ''); return line(b); }],
+      ['no-usage', (b) => { write(b, [JSON.stringify({ type: 'user', message: { content: 'hi' } })]); return line(b); }],
+      ['bad-usage', (b) => { write(b, [asst(occ(200_000), { input: 'x' })]); return line(b); }],
+      ['stale', (b) => { write(b, [asst(occ(200_000), { ts: NOW + 10 * 86_400_000 })]); return line(b); }],
+      ['unknown-model', (b) => { write(b, [asst(occ(200_000), { model: 'mystery-1' })]); return line(b); }],
+      ['bad-boundary', (b) => { write(b, [boundary('B1', Number.NaN)]); return line(b); }],
+      ['lock-timeout', (b) => {
+        write(b, [asst(occ(200_000))]);
+        mkdirSync(join(b.stateDir, 'reminder', `${SID}.lock`), { recursive: true });
+        let clock = Date.now();
+        return line(b, {}, { nowMs: () => (clock += 700) });
+      }],
+      ['error', (b) => {
+        write(b, [asst(occ(200_000))]);
+        mkdirSync(join(b.stateDir, 'reminder', `${SID}.json`, 'blocker'), { recursive: true });
+        return line(b);
+      }],
+    ];
+    it.each(CASES)('%s', (reason, make) => {
+      expect(make(box())).toMatch(new RegExp(`^\\S+ demo-wt skip: ${reason} event=${event}$`));
+    });
+  });
+});
+
+describe('vetTranscript, called directly (#9520)', () => {
+  const uid = process.getuid?.();
+  it('answers the resolved path for a regular own file under <config>/projects, and null for every refusal', () => {
     const b = box();
-    write(b, [asst(occ(200_000))]);
-    run(hook({ transcript_path: b.transcript, hook_event_name: 'Stop', session_id: 'short' }), b.env, { now: NOW });
-    expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
+    write(b, [asst(occ(10_000))]);
+    expect(vetTranscript(b.transcript, b.env, uid)).toBe(statRealpath(b.transcript));
+    expect(vetTranscript(join(b.projects, 'missing.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript(join(b.projects, 'nodir', 'x.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript(join(b.transcript, 'x.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript('', b.env, uid)).toBeNull();
+    const outside = join(b.root, 'elsewhere.jsonl'); writeFileSync(outside, 'x\n');
+    expect(vetTranscript(outside, b.env, uid)).toBeNull();
+    expect(vetTranscript(b.transcript, b.env, (uid ?? 1000) + 1)).toBeNull();
   });
 });
