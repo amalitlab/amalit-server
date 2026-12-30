@@ -2,7 +2,7 @@
  * #9576 part A (cor:dmo:140:01, :05, :09; Holger's QAQA to QAQD, 2026-12-30): a question can be addressed to any person who is
  * a member of the App; the App has ONE list of default deciders; an addressed member is checked again when they answer; "awaiting
  * me" leaves out what is assigned to someone else and counts it; the log can be renamed with its address and codes kept.
- * Part B (private questions) and the authorizing-question rule beyond the refusal below are not here (QAQV, QAQW).
+ * Part B (private questions in a personal memory, QAQV) is not here. The refusal of an authorizing question for a member who is not a default decider is a standing rule (QAQW a).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -56,7 +56,6 @@ beforeEach(async () => {
     { organizationId: org.id, userId: asker.id, role: 'CONTRIBUTOR' },
     { organizationId: org.id, userId: holger.id, role: 'CONTRIBUTOR' },
     { organizationId: org.id, userId: rupali.id, role: 'CONTRIBUTOR' },
-    { organizationId: org.id, userId: reader.id, role: 'READER' },
     { organizationId: org.id, userId: stranger.id, role: 'CONTRIBUTOR' },
   ] });
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: 'team9576.example:team', questionDefaultDeciders: [holger.id] } });
@@ -85,12 +84,18 @@ describe('#9576 addressing a member (cor:dmo:140:05, S11)', () => {
     expect((await dataOf(q.row.id)).assignee).toBe(rupali.id);
   });
 
-  it('S12: a member who can only read the log\'s memory is refused, with the reason, and no question is made', async () => {
-    const before = await questionCount();
-    const e = await errorOf(ask(simple({ assignee: reader.id })));
+  it('S12: a member who cannot write the log\'s memory is refused, with the reason, and no question is made', async () => {
+    // A team App's shared memory is written by every App member, so the member who cannot write is built where that holds: a log in Holger's own
+    // personal memory in the App, which only he writes. Rupali is a member of the App and cannot write there.
+    const agent = await db.agent.create({ data: { organizationId: orgId, name: 'Personal host', urn: 'team9576.example:host' } });
+    await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const personal = await db.memory.create({ data: { id: generateId(), name: 'holger-personal', urn: 'team9576.example:holger-personal', class: 'personal', userId: holger.id, appId, userMemoryOfAgentId: agent.id, organizationId: orgId } });
+    const log = await M.createQuestionLog(null, { memoryRef: personal.id, loc: 'questions', defaultDeciders: [holger.id] }, as(holger.id));
+    const before = await db.node.count({ where: { memoryId: personal.id, role: 'question' } });
+    const e = await errorOf(M.askQuestion(null, { logRef: log.row.id, input: simple({ assignee: rupali.id }) }, as(holger.id)));
     expect(e.extensions.code).toBe('QUESTION_ASSIGNEE_CANNOT_WRITE');
-    expect(e.message).toMatch(/write/i);
-    expect(await questionCount()).toBe(before);
+    expect(e.message).toMatch(/cannot write/i);
+    expect(await db.node.count({ where: { memoryId: personal.id, role: 'question' } })).toBe(before);
   });
 
   it('a person who is not a member of the App is refused, and no question is made', async () => {
@@ -99,10 +104,10 @@ describe('#9576 addressing a member (cor:dmo:140:05, S11)', () => {
     expect(await questionCount()).toBe(before);
   });
 
-  it('only people: an App id, a worker session id and an unknown id are refused as not a member', async () => {
+  it('only people: an App id, an Agent id and an unknown id are refused as not a member', async () => {
     await createDbWorkerAttribution(db, holger.id, 'worker-9576');
-    const worker = await db.agentWorker.findFirst({ where: {} }).catch(() => null);
-    for (const id of [appId, worker?.id ?? generateId(), 'worker-9576', generateId()]) {
+    const agent = await db.agent.findFirstOrThrow({});
+    for (const id of [appId, agent.id, generateId()]) {
       expect(await codeOf(ask(simple({ assignee: id })))).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
     }
     expect(await questionCount()).toBe(0);
@@ -133,10 +138,14 @@ describe('#9576 the member is checked again when they answer (S13)', () => {
     expect(await codeOf(answerAs(q.row.id, holger.id))).toBe('NO_ERROR');
   });
 
-  it('Rupali loses write access to the memory before answering: refused', async () => {
-    const q = await ask(simple({ assignee: rupali.id }));
-    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: rupali.id } }, data: { role: 'READER' } });
+  it('an authorizing question never takes the addressed-member arm: once Rupali leaves the log\'s eligible list she cannot answer it, though she is a member and its assignee', async () => {
+    const log = await db.node.findUniqueOrThrow({ where: { id: logId } });
+    await M.setQuestionLogDeciders(null, { logRef: logId, defaultDeciders: [holger.id], eligibleDeciders: [rupali.id], expectedRevision: log.revSeq, reason: 'x' }, as(admin.id));
+    const q = await ask(simple({ authorizes: true, grant: { kind: 'x' }, deciders: [holger.id, rupali.id], assignee: rupali.id }));
+    const after = await db.node.findUniqueOrThrow({ where: { id: logId } });
+    await M.setQuestionLogDeciders(null, { logRef: logId, defaultDeciders: [holger.id], eligibleDeciders: [], expectedRevision: after.revSeq, reason: 'x' }, as(admin.id));
     expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('QUESTION_NOT_DECIDER');
+    expect(await codeOf(answerAs(q.row.id, holger.id))).toBe('NO_ERROR');
   });
 
   it('a member who was never addressed cannot answer', async () => {
@@ -181,6 +190,15 @@ describe('#9576 the App\'s one list of default deciders (cor:dmo:140:01)', () =>
     const q = await ask(simple());
     await M.setAppQuestionDeciders(null, { appRef: appId, deciders: [rupali.id], reason: 'x' }, as(admin.id));
     expect((await dataOf(q.row.id)).deciders).toEqual([holger.id]);
+  });
+});
+
+describe('#9576 the log "Questions" of an App', () => {
+  it('a log made with no deciders named takes the App\'s list; with no App list it is refused', async () => {
+    const log = await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'more', name: 'More' }, as(admin.id));
+    expect(log.data.defaultDeciders).toEqual([holger.id]);
+    await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [] } });
+    expect(await codeOf(M.createQuestionLog(null, { memoryRef: memory.id, loc: 'again' }, as(admin.id)))).toBe('QUESTION_INVALID');
   });
 });
 

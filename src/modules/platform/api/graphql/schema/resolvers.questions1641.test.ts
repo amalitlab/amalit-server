@@ -120,7 +120,7 @@ describe('createQuestionLog (§3.3, §6.1)', () => {
     const log = await createLog({ name: 'Team questions' });
     expect(L.prefix(log, {}, as())).toBe('Q');
     expect(L.lastCode(log, {}, as())).toBe(0);
-    expect(L.defaultDeciderIds(log, {}, as())).toEqual([holger.id]);
+    expect(await L.defaultDeciderIds(log, {}, as())).toEqual([holger.id]);
     const row = await rowOf(log.row.id);
     expect(row).toMatchObject({ role: 'question.log', loc: 'questions', name: 'Team questions' });
     expect(row.content).toContain('A question log.');
@@ -158,7 +158,7 @@ describe("the log gate admits whoever manages the App (Holger's ruling, team cha
     const log = await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'questions', defaultDeciders: [holger.id] }, asPlatform());
     const next = await M.setQuestionLogDeciders(null,
       { logRef: log.row.id, defaultDeciders: [admin.id], expectedRevision: 1, reason: 'platform' }, asPlatform());
-    expect(L.defaultDeciderIds(next, {}, as())).toEqual([admin.id]);
+    expect(await L.defaultDeciderIds(next, {}, as())).toEqual([admin.id]);
   });
 
   it("an owner-role member of the memory's App creates a log and replaces its deciders", async () => {
@@ -414,7 +414,7 @@ describe('askQuestion (§4, §5, §7; #4426)', () => {
     expect(await invalid({ title: 't', options: opts, yesno: true, noRecommendation: { reason: 'r' } })).toBe('QUESTION_INVALID');
     expect(await invalid({ title: 't', authorizes: true, tier: 'ANSWERED', noRecommendation: undefined })).toBe('QUESTION_TIER_TOO_LOW');
     expect(await invalid(simple({ authorizes: true, tier: 'APPROVED' }))).toBe('QUESTION_TIER_TOO_LOW');
-    expect(await invalid(simple({ assignee: writer.id }))).toBe('QUESTION_ASSIGNEE_NOT_DECIDER');
+    expect(await invalid(simple({ assignee: writer.id }))).toBe('QUESTION_ASSIGNEE_NOT_MEMBER'); // #9576: an assignee outside the deciders is addressed; the log's memory has no App
     const auth = await ask(log.row.id, simple({ authorizes: true }));
     expect(D.tier(auth, {}, as())).toBe('SIGNED');
     expect(await invalid(simple({ deciders: [writer.id] }))).toBe('QUESTION_DECIDER_NOT_ELIGIBLE');
@@ -587,7 +587,7 @@ describe('setQuestionLogDeciders (Q6) and purgeUnansweredQuestion (Q8)', () => {
     const before = await ask(log.row.id);
     expect(await codeOf(M.setQuestionLogDeciders(null, { logRef: log.row.id, defaultDeciders: [admin.id], expectedRevision: 1, reason: 'r' }, as(writer.id)))).toBe('QUESTION_FORBIDDEN');
     const next = await M.setQuestionLogDeciders(null, { logRef: log.row.id, defaultDeciders: [admin.id], eligibleDeciders: [holger.id], expectedRevision: 1, reason: 'Holger delegates' }, as());
-    expect(L.defaultDeciderIds(next, {}, as())).toEqual([admin.id]);
+    expect(await L.defaultDeciderIds(next, {}, as())).toEqual([admin.id]);
     expect(L.eligibleDeciderIds(next, {}, as())).toEqual([holger.id]);
     const revs = await db.nodeRevision.findMany({ where: { nodeId: log.row.id } });
     expect(revs.map((r) => r.revLabel)).toEqual(['Holger delegates']);
@@ -1002,7 +1002,7 @@ describe('#1715 — merge-aware identity: stored ids follow mergeUsers, and no r
     expect(L.eligibleDeciderIds(next, {}, as())).toEqual([survivor.id]);
     // A new log naming the merged-away account names its survivor.
     const fresh2 = await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'later', defaultDeciders: [writer.id] }, as());
-    expect(L.defaultDeciderIds(fresh2, {}, as())).toEqual([survivor.id]);
+    expect(await L.defaultDeciderIds(fresh2, {}, as())).toEqual([survivor.id]);
   });
 });
 
@@ -1012,7 +1012,7 @@ it('old decision-role rows are not questions and a memory writer can edit them',
   const node = await db.node.create({ data: { memoryId: memory.id, loc: 'old:DA', name: 'Old ask', role: 'decision', nodeType: 'info' } });
   expect(Q.question).toBeTypeOf('function');
   expect(await Q.question(null, { ref: node.id }, as(writer.id))).toBeNull();
-  expect(await Q.questions(null, { logRef: log.id }, as(writer.id))).toEqual({ items: [], total: 0 });
+  expect(await Q.questions(null, { logRef: log.id }, as(writer.id))).toEqual({ items: [], total: 0, assignedToOthers: 0 });
   await M.updateNode(null, { input: { ref: node.id, name: 'Ordinary editable node' } }, as(writer.id));
   expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).name).toBe('Ordinary editable node');
 });
@@ -1115,7 +1115,7 @@ describe('#4426 — nodes and logs in the old format', () => {
     expect(D.code(q, {}, as())).toBe('DA');
     expect((await rowOf(log.row.id)).data).toMatchObject({ codec: 'hadron.dev/decision-log/v1', kind: 'decision.log', lastCode: 1 });
     const next = await M.setQuestionLogDeciders(null, { logRef: log.row.id, defaultDeciders: [admin.id], expectedRevision: (await rowOf(log.row.id)).revSeq, reason: 'r' }, as());
-    expect(L.defaultDeciderIds(next, {}, as())).toEqual([admin.id]);
+    expect(await L.defaultDeciderIds(next, {}, as())).toEqual([admin.id]);
     expect((await rowOf(log.row.id)).data).toMatchObject({ codec: 'hadron.dev/decision-log/v1', kind: 'decision.log' });
   });
 });
