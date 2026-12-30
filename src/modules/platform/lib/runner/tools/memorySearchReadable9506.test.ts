@@ -70,9 +70,9 @@ describe('#9506 search and open agree for a canonical holding, whichever door as
     for (const named of [false, true]) expect(await doors(await runFor(true), m, named)).toEqual({ found: true, opened: true, gate: true });
   });
 
-  it.each([['a member with no subscription', async () => undefined],
-    ['a subscription that expired', async () => { await subscribe({ expiresAt: new Date(Date.now() - 86_400_000) }); }],
-    ['a subscription that was revoked', async () => { await subscribe({ revokedAt: new Date() }); }],
+  it.each([['a member with no subscription', async (): Promise<void> => undefined],
+    ['a subscription that expired', async (): Promise<void> => { await subscribe({ expiresAt: new Date(Date.now() - 86_400_000) }); }],
+    ['a subscription that was revoked', async (): Promise<void> => { await subscribe({ revokedAt: new Date() }); }],
   ] as const)('owner %s: not found, not opened', async (_label, setup) => {
     const m = await holding('unlicensed'); await setup();
     for (const named of [false, true]) expect(await doors(await runFor(true), m, named)).toEqual({ found: false, opened: false, gate: false });
