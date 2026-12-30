@@ -331,9 +331,10 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if(data?.scope==='shared')block('CHAT_SCOPE_DISPOSITION_REQUIRED',[n.id]);
     const isChat=n.nodeType==='chat' || data?.scope==='private';
     if(isChat && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
-    // #8859 D1 (QAPL = B): the apply stamps the chat with its source home's Agent. A chat that already persists a different Agent
+    // #8859 D1: the apply stamps the chat with its source home's Agent. A chat that already persists a different Agent
     // (or a value that is not an Agent id) is refused here, never restamped silently; the operator resolves it and previews again.
-    // An absent or null agentId is a legacy chat and takes the stamp, as before.
+    // An absent or null agentId is a legacy chat and takes the stamp, as before. `memory.userMemoryOfAgentId` is never null here: the source query
+    // selects `userMemoryOfAgentId: {not: null}` and `chk_memory_personal_agent_id` requires it on an App-scoped personal or private memory.
     if(isChat && data?.agentId!==undefined && data.agentId!==null && data.agentId!==memory.userMemoryOfAgentId)block('CHAT_PERSISTED_AGENT_CONFLICT',[n.id]);
   }
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});

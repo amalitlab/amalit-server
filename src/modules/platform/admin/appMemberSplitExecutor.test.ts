@@ -472,7 +472,7 @@ it('pins the persisted chat App conflict before any promotion',async()=>{
  expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
 });
 
-// #8859 D1 (QAPL = B, Holger 2026-12-30): a chat whose persisted data.agentId differs from its source home's Agent is a blocker in the
+// #8859 D1: a chat whose persisted data.agentId differs from its source home's Agent is a blocker in the
 // preview, as a differing persisted App is. Nothing is restamped silently; the operator resolves the conflict and previews again.
 it.each([['another Agent id','agent-other'],['a value that is not an id',42]])('blocks the preview when a chat persists %s as data.agentId, and applies nothing',async(_label,persisted)=>{
  await db.node.update({where:{id:root},data:{data:{scope:'private',agentId:persisted} as never}});
@@ -492,6 +492,7 @@ it('blocks a persisted Agent conflict on a chat-typed root, and previews clean o
  const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
  expect(blocked.manifest.blockers).toContainEqual(expect.objectContaining({code:'CHAT_PERSISTED_AGENT_CONFLICT',ids:[root]}));
  const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
+ expect(agentId).toBeTruthy();
  await db.node.update({where:{id:root},data:{data:{agentId}}});
  const again=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
  expect(again.manifest.blockers).toEqual([]);
@@ -500,12 +501,23 @@ it('blocks a persisted Agent conflict on a chat-typed root, and previews clean o
 
 it('splits as today a chat whose persisted data.agentId is its source home\'s Agent,',async()=>{
  const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
+ expect(agentId).toBeTruthy();
  await db.node.update({where:{id:root},data:{data:{scope:'private',agentId}}});
  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
  expect(p.manifest.blockers).toEqual([]);
  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
  expect((await db.node.findUniqueOrThrow({where:{id:root}})).data).toMatchObject({appId:b,agentId});
  expect((await db.chatRootCounter.findUniqueOrThrow({where:{chatRootNodeId:root}})).agentId).toBe(agentId);
+});
+
+it.each([['no agentId',{scope:'private'}],['a null agentId',{scope:'private',agentId:null}]])('treats a chat with %s as a legacy chat: no blocker, and the apply stamps the source home\'s Agent',async(_label,persisted)=>{
+ await db.node.update({where:{id:root},data:{data:persisted as never}});
+ const agentId=(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!;
+ expect(agentId).toBeTruthy();
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers).toEqual([]);
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).data).toMatchObject({appId:b,agentId});
 });
 
 it('blocks a persisted Agent conflict inside an encrypted source chat (the decrypted value is judged)',async()=>{
