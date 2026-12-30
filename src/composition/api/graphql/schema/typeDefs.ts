@@ -10567,6 +10567,14 @@ const restTypeDefs = `#graphql
     authorizeContextResetStop(input: AuthorizeContextResetStopInput!): ContextResetStep!
     "#2162 / #3255 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): the old agent stopped; its resetting mark now lasts until the relaunched agent's first activity. Optional lateStopMs records the host's late signal once. For an ended reset, a positive annotation from the collected host holding its stop-grant epoch records telemetry only and changes no reset, task, outcome, availability or alarm state."
     reportContextResetAgentStopped(input: ContextResetStepInput!): ContextResetStep!
+    """
+    #9333 (amalit-server; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 3) — the host cleared the worker's conversation in the same process: nothing was
+    stopped and nothing relaunched, so process is the claim's own. Taken after the claim (with or without a registered
+    recovery) while the claim lease runs and the worker has not acted since. Report it BEFORE typing the recovery line. The
+    operation's SUCCEEDED needs only this. Refused with the claim's usual typed reasons (CLAIM_LAPSED, NOT_IDLE,
+    PROCESS_CHANGED), a replay returns the same step. The CLI schema snapshot (schema/SOURCE) moves in lockstep.
+    """
+    reportContextResetCleared(input: ReportContextResetClearedInput!): ContextResetStep!
     "#2162 — the agent was relaunched under its wrapper."
     reportContextResetRelaunched(input: ReportContextResetRelaunchedInput!): ContextResetStep!
     "#2162 — a failure after the claim that the host saw; the reset ends and the mark is released."
@@ -15988,6 +15996,8 @@ const restTypeDefs = `#graphql
     workers: [HostRegistrationWorker!]!
     "#4222 — on registerHost's own answer only (empty on every read): the workers the host listed that were left out because the App's hostSetupSource is SERVER and the platform did not assign them to this host. The registration itself succeeded with the rest."
     refusedWorkers: [HostRegistrationRefusal!]!
+    "#9333 — on registerHost's own answer only (empty on every read): the capabilities the host declared that were left out, because the host's setting for them is off (today worker.reset-context, off unless whoever manages the App turns it on). The registration itself succeeded."
+    capabilitiesNotAccepted: [String!]!
   }
 
   "#4222 — one worker a checked registration left out. code is HOST_WORKER_NOT_ASSIGNED, whatever the reason (unassigned, assigned to another host, retired, of another App, or naming nothing)."
@@ -16434,6 +16444,14 @@ const restTypeDefs = `#graphql
     resetId: ID!
     epoch: Int!
     "The agent process about to be stopped: the one the claim observed."
+    process: ObservedProcessInput!
+  }
+
+  input ReportContextResetClearedInput {
+    appRef: String!
+    resetId: ID!
+    epoch: Int!
+    "The agent process the claim observed: a clear never changes it."
     process: ObservedProcessInput!
   }
 
@@ -17595,11 +17613,13 @@ const restTypeDefs = `#graphql
     relaunchAlarmMinutes: Int!
     "#6207 — the latest a task's waiting mark may end, in minutes from when it is set, and the end of a mark set with no until (hrn:node:hadronmemory.com:specs:cor:agt:050:15): 1 to 10080, default 1440 (24 hours). A change applies to marks set after it; a mark already set keeps its end."
     waitingMaxMinutes: Int!
+    "#9338 (a setting for each team, off by default; hrn:node:hadronmemory.com:specs:cor:agt:060:06) — how many minutes a queued task waits for a busy worker of a lower sufficient tier before the matcher gives it to a higher tier: 0 to 10080, default 0, which is no wait. It applies only while a worker of a lower tier could take the task and is merely busy at its open-task limit; with none, the task goes up at once. It counts from the task's couldn't-be-assigned clock (a stop hold does not use it up) and always ends before that alarm: the setter refuses more than assignmentMinutes less 2, and the matcher limits it the same way on read. The matcher runs every 60 seconds, so a task is assigned at the first pass after the wait ends, up to about a minute late. A match asked for when a task is created, an atomic batch create, the recovery of an interrupted match and a match preview ignore the wait. Added in #9338; additive, existing clients read 0."
+    escalationWaitMinutes: Int!
     "When the App last changed them; null while every window is the default."
     updatedAt: DateTime
   }
 
-  "An omitted field keeps its value; null returns it to the platform default. Each window is 1 to 10080 minutes; hostLapseCheckIns is 2 to 10; sessionEndGraceMinutes is 1 to 1440; hostReportTimeoutMinutes is 5 to 1440; relaunchAlarmMinutes is 1 to 10080; waitingMaxMinutes is 1 to 10080."
+  "An omitted field keeps its value; null returns it to the platform default. Each window is 1 to 10080 minutes; hostLapseCheckIns is 2 to 10; sessionEndGraceMinutes is 1 to 1440; hostReportTimeoutMinutes is 5 to 1440; relaunchAlarmMinutes is 1 to 10080; waitingMaxMinutes is 1 to 10080; escalationWaitMinutes is 0 to 10080 and at most assignmentMinutes less 2 once the edit is applied (BAD_USER_INPUT otherwise, whichever of the two the edit changes; #9338)."
   input AgentTaskStallScheduleInput {
     notStartedMinutes: Int
     noProgressMinutes: Int
@@ -17610,6 +17630,7 @@ const restTypeDefs = `#graphql
     hostReportTimeoutMinutes: Int
     relaunchAlarmMinutes: Int
     waitingMaxMinutes: Int
+    escalationWaitMinutes: Int
   }
 
   input SetWorkerAvailabilityInput {

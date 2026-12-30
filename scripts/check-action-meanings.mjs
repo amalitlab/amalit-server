@@ -28,7 +28,13 @@ function entries(text, label) {
   if (!Array.isArray(parsed) || !parsed.every((e) => e && typeof e === 'object' && typeof e.name === 'string')) {
     throw new Error(`the ${label} record is not a list of named entries`);
   }
-  return new Map(parsed.map((e) => [e.name, e]));
+  const byName = new Map();
+  for (const e of parsed) {
+    // amalit-server#9392: `new Map(...)` would collapse two entries of one name into the last, hiding the first from the comparison.
+    if (byName.has(e.name)) throw new Error(`the ${label} record names ${e.name} twice`);
+    byName.set(e.name, e);
+  }
+  return byName;
 }
 
 /** The decision, with no I/O: the record's text at the base (null when it has none) and at the head (null when it has none). */

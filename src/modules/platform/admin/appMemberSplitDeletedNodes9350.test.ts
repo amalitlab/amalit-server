@@ -3,7 +3,11 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { previewMemberSplitGroup, applyMemberSplitGroup, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
+
+// #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
+const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 
 
 // #9350 (QAOC = A, QAOD = a): soft-deleted nodes of an old memory stay on the retired old memory. The plan no longer blocks

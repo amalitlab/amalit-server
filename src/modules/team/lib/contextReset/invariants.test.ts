@@ -17,7 +17,9 @@ import { HOST_CAPABILITIES } from '../hostOperations/types.js';
 const SOURCE_NOW = readFileSync(new URL('../../../../../prisma/context-reset-invariants.sql', import.meta.url), 'utf8');
 // amalit-server#8997 (S6 of #1880): the capability CHECK gained worker.relaunch, carried by 20261228130000; every older
 // copy is compared with the file as it was before.
-const SOURCE = SOURCE_NOW.replace(", 'worker.relaunch']::text[]", "]::text[]");
+// #9333: the file as it was before the `cleared` phase (carried by the older migrations); 20261229120000 carries the change.
+const BEFORE_9333 = readFileSync(new URL('./__fixtures__/invariants.before9333.sql', import.meta.url), 'utf8');
+const SOURCE = BEFORE_9333.replace(", 'worker.relaunch']::text[]", "]::text[]");
 
 let app: { id: string };
 let kit: { id: string };
@@ -51,6 +53,15 @@ beforeEach(async () => {
 });
 
 describe('the invariants file', () => {
+  it('#9333: the cleared-phase migration carries the file\'s shape CHECK and forward-only function, byte for byte', () => {
+    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261229120000_reset_cleared/migration.sql', import.meta.url), 'utf8');
+    const shape = SOURCE_NOW.slice(SOURCE_NOW.indexOf('ALTER TABLE context_resets DROP CONSTRAINT IF EXISTS chk_context_resets_shape;'), SOURCE_NOW.indexOf('-- A reset is for a worker of its own App.'));
+    const fn = SOURCE_NOW.slice(SOURCE_NOW.indexOf('CREATE OR REPLACE FUNCTION context_reset_forward_only()'), SOURCE_NOW.indexOf('DROP TRIGGER IF EXISTS trg_context_resets_forward_only'));
+    expect(migration).toContain(shape);
+    expect(migration).toContain(fn);
+  });
+
+
   it('the migration carries a byte-identical copy, and post-push includes it', () => {
     const migration = readFileSync(new URL('../../../../../prisma/migrations/20261024100000_context_reset/migration.sql', import.meta.url), 'utf8');
     // #4225: the file grew a block at its end; the original migration carries everything before it, the new one the block.

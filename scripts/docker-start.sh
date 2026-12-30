@@ -122,12 +122,19 @@ ACTIONS_REFUSED_FILE=$actions_refused_file
 export ACTIONS_REFUSED_FILE
 if ! run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/upsert-actions.ts; then
   # Only well-formed action and field names are printed (the helper's own output, which a URL could reach, is never shown).
+  # amalit-server#9392: when it names none (the upsert failed for another reason, or the refused file could not be written), say
+  # what to do with a fixed line instead of stopping with nothing.
+  actions_refused_printed=0
   while read -r refused_action refused_field refused_rest; do
     [ -z "$refused_rest" ] || continue
     case $refused_action in ''|*[!A-Za-z0-9._-]*) continue ;; esac
     case $refused_field in source|parameters|tool|enforcement|issuerRule|summaryTemplate|maxUses|lifetimeSeconds) ;; *) continue ;; esac
     echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image; a code change ships under a new name, a stored row changed outside a deploy is restored by a recorded decision (register grant)" >&2
+    actions_refused_printed=1
   done <"$actions_refused_file"
+  if [ "$actions_refused_printed" = 0 ]; then
+    echo 'db.actions_upsert.no_refusal_named: the actions step failed and named no action; nothing was written. Run scripts/db/check-action-drift.ts read-only against the database to see whether a stored row differs from the code; otherwise the database was unreachable or refused the write, so check it and boot again (the previous image also boots against this table)' >&2
+  fi
   exit 1
 fi
 unset ACTIONS_REFUSED_FILE
