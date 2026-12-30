@@ -4,7 +4,7 @@
  * code path writes a grant or an action (S1a has no writer).
  */
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
-import { PLATFORM_ACTIONS, upsertPlatformActions } from '../lib/grants/actions.js';
+import { ActionMeaningChangedError, PLATFORM_ACTIONS, upsertPlatformActions } from '../lib/grants/actions.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
 
@@ -47,7 +47,19 @@ export async function seedWorld(): Promise<World> {
  */
 export async function ensureTestAction(name = TEST_ACTION): Promise<void> {
   const shipped = PLATFORM_ACTIONS.find((a) => a.name === name);
-  if (shipped) { await upsertPlatformActions(db, [shipped]); return; }
+  if (shipped) {
+    try {
+      await upsertPlatformActions(db, [shipped]);
+    } catch (e) {
+      // amalit-server#9392: a test that set up drift on this action and then asked for the fixture meets the deploy's refusal here.
+      if (e instanceof ActionMeaningChangedError) {
+        throw new Error(`ensureTestAction(${name}): the stored row of this shipped action differs from the code (${e.changes.map((c) => c.field).join(', ')}), `
+          + 'so the deploy writer refuses it. Restore the row (upsertPlatformActions after resetting the fields) before using a fixture that needs this action.', { cause: e });
+      }
+      throw e;
+    }
+    return;
+  }
   await db.$executeRawUnsafe(
     `INSERT INTO actions (name, source, parameters, enforcement, issuer_rule, summary_template, created_at, updated_at)
      VALUES ($1, 'PLATFORM', '[]'::jsonb, 'RECORDED_ONLY', 'TEST_ONLY', 'test', ${DB_NOW}, ${DB_NOW}) ON CONFLICT (name) DO NOTHING`, name);

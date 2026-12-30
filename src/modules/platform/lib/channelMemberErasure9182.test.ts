@@ -86,12 +86,13 @@ describe('#9182 erasure replaces the erased person in added_by and removed_by on
 
   it('uses the same marker for every erased person, and the marker is no user id', async () => {
     const [c, g1, g2, w1, w2] = [await channel(), await user('gone-c1'), await user('gone-c2'), await worker(), await worker()];
-    await member(c.id, { workerId: w1.id }, { addedBy: g1.id });
-    await member(c.id, { workerId: w2.id }, { addedBy: g2.id });
+    await member(c.id, { workerId: w1.id }, { addedBy: g1.id, removedAt: new Date(), removedBy: g1.id });
+    await member(c.id, { workerId: w2.id }, { addedBy: g2.id, removedAt: new Date(), removedBy: g2.id });
     await erase(g1.id);
     await erase(g2.id);
     const rows = await db.channelMember.findMany();
     expect(new Set(rows.map((r) => r.addedBy))).toEqual(new Set([CHANNEL_MEMBER_ERASED_MARKER]));
+    expect(new Set(rows.map((r) => r.removedBy))).toEqual(new Set([CHANNEL_MEMBER_ERASED_MARKER]));
     expect(CHANNEL_MEMBER_ERASED_MARKER).toBe('erased');
     expect(await db.user.count({ where: { id: CHANNEL_MEMBER_ERASED_MARKER } })).toBe(0);
   });

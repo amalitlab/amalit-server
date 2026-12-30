@@ -29,6 +29,10 @@ async function atPhase(phase: string): Promise<Stage> {
     resetId: s.resetId, epoch: 1, checkpointNode: (await f.checkpoint()).id, sessionId: f.session.id, taskId: s.taskId,
   })).refused).toBeNull();
   if (phase === 'checkpointed') return s;
+  if (phase === 'cleared') {
+    expect((await f.step('reportContextResetCleared', { resetId: s.resetId, epoch: 1, process: PROC })).refused).toBeNull();
+    return s;
+  }
   expect((await f.step('authorizeContextResetStop', { resetId: s.resetId, epoch: 1, process: PROC })).refused).toBeNull();
   if (phase === 'stop-granted') return s;
   expect((await f.step('reportContextResetAgentStopped', { resetId: s.resetId, epoch: 1 })).refused).toBeNull();
@@ -112,7 +116,7 @@ describe('settled operation sweep uses the same phase boundary', () => {
     } });
     expect(await sweepContextResets(db)).toBe(1);
     const expected = phase === 'requested' ? 'HOST_UNSUPPORTED'
-      : phase === 'stop-granted' || phase === 'agent-stopped' ? 'RELAUNCH_UNVERIFIED' : 'REPORT_TIMEOUT';
+      : phase === 'stop-granted' || phase === 'agent-stopped' ? 'RELAUNCH_UNVERIFIED' : phase === 'cleared' ? 'CLEAR_UNVERIFIED' : 'REPORT_TIMEOUT';
     expect(await reset(s)).toMatchObject({ phase: 'failed', reason: expected });
     expect(await db.agentTeamEvent.count({ where: { taskId: s.taskId, type: CONTEXT_RESET_FAILED_EVENT } })).toBe(1);
   });

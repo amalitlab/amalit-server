@@ -141,6 +141,17 @@ describe('createApp — user-owned (no orgId), installing a PUBLIC agent', () =>
     ).rejects.toThrow(/non-empty organization/i);
   });
 
+  // #9412: the refusal names every form the org resolver takes (ID, slug or URN), as the SDL does. Only the words changed:
+  // the code stays BAD_USER_INPUT, and a blank orgRef is refused the same way on createAppWithGrantReport (it runs createApp).
+  it.each(['createApp', 'createAppWithGrantReport'] as const)('%s: a blank orgRef is BAD_USER_INPUT and names ID, slug or URN', async (name) => {
+    const err = await (resolvers.Mutation as any)[name]({}, { orgRef: '  ', agentRef: publicAgentId, name: 'X' }, ctx({ userId: ownerId })).then(
+      () => null,
+      (e: any) => e,
+    );
+    expect(err?.message).toBe('orgRef must be a non-empty organization ID, slug or URN — omit it entirely to create a personal App.');
+    expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
+  });
+
   it('requires an authenticated user', async () => {
     await expect(
       resolvers.Mutation.createApp({}, { agentRef: publicAgentId, name: 'X' }, ctx({})),

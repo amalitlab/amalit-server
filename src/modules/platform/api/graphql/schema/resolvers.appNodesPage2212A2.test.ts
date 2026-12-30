@@ -227,6 +227,8 @@ describe('appNodesPage — inheritance (pin 4)', () => {
     const shipBase = await nodeIn(baseMem, 'tasks:b-ship');
     const lateBase = await nodeIn(baseMem, 'tasks:c-late');
     const shipOverride = await nodeIn(childMem, 'tasks:b-ship'); // overrides the base: base copy excluded now
+    // hadron-internal#129: the lens shows the Agents' definitions to App participants, so the org reader joins the App.
+    await db.appMember.create({ data: { appId, userId: member, role: 'member' } });
     const c = asUser(member);
     const all = await Q.appNodesPage({}, { appRef: appId, limit: 200, filter: { locPrefix: 'tasks:' } }, c);
     expect(ids(all.items)).not.toContain(shipBase.id);

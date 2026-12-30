@@ -10567,6 +10567,14 @@ const restTypeDefs = `#graphql
     authorizeContextResetStop(input: AuthorizeContextResetStopInput!): ContextResetStep!
     "#2162 / #3255 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): the old agent stopped; its resetting mark now lasts until the relaunched agent's first activity. Optional lateStopMs records the host's late signal once. For an ended reset, a positive annotation from the collected host holding its stop-grant epoch records telemetry only and changes no reset, task, outcome, availability or alarm state."
     reportContextResetAgentStopped(input: ContextResetStepInput!): ContextResetStep!
+    """
+    #9333 (amalit-server; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 3) — the host cleared the worker's conversation in the same process: nothing was
+    stopped and nothing relaunched, so process is the claim's own. Taken after the claim (with or without a registered
+    recovery) while the claim lease runs and the worker has not acted since. Report it BEFORE typing the recovery line. The
+    operation's SUCCEEDED needs only this. Refused with the claim's usual typed reasons (CLAIM_LAPSED, NOT_IDLE,
+    PROCESS_CHANGED), a replay returns the same step. The CLI schema snapshot (schema/SOURCE) moves in lockstep.
+    """
+    reportContextResetCleared(input: ReportContextResetClearedInput!): ContextResetStep!
     "#2162 — the agent was relaunched under its wrapper."
     reportContextResetRelaunched(input: ReportContextResetRelaunchedInput!): ContextResetStep!
     "#2162 — a failure after the claim that the host saw; the reset ends and the mark is released."
@@ -12531,11 +12539,15 @@ const restTypeDefs = `#graphql
     deleteChannel(ref: ID!): Boolean!
 
     """
-    #8888 (#6382 C4), #9244: join a Channel yourself. Only someone who may write the host memory joins; one who
-    can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED), and one who cannot read it gets CHANNEL_NOT_FOUND.
-    A Worker never joins by itself (CHANNEL_MEMBER_WORKER_CANNOT_JOIN). In a private memory only its owner joins.
-    Joining again is a no-op that returns the row; after leaving or a removal by anyone, it restores the row and
-    keeps the read mark.
+    Join a Channel yourself. The checks run in this order: a caller who cannot read the host memory gets CHANNEL_NOT_FOUND;
+    in a private memory only its owner may join (CHANNEL_MEMBER_PRIVATE_MEMORY); then only someone who may write the host
+    memory joins, and one who can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED). A Worker never joins by itself
+    (CHANNEL_MEMBER_WORKER_CANNOT_JOIN).
+    Joining again is a no-op that returns the row. After leaving, or after a removal by anyone, joining restores the row and
+    keeps the read mark; a removal is no sanction, because blocking a person is not built. Whether a person who returns keeps
+    a muted state (canPost false) they had before is not decided yet. The answer is always the row as it stands: if the
+    membership changes while it is being restored, the call is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, and
+    sending it again is safe.
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
@@ -12740,7 +12752,7 @@ const restTypeDefs = `#graphql
       Provide to create an ORG-owned App (requires org ADMIN). OMIT to create a
       USER-OWNED App owned by the caller — rooted on the caller's bare handle
       (hrn:app:<handle>:<slug>, grammar v2 — no @ sigil), owner-only. Accepts the
-      org's ID or URN.
+      org's ID, slug or URN.
       """
       orgRef: ID
       """
@@ -15798,7 +15810,7 @@ const restTypeDefs = `#graphql
 
     Other events: availability.changed; assignment.queued, assignment.matched (the platform's assignment,
     hrn:node:hadronmemory.com:specs:cor:agt:060:06); host.registered, host.lost; host.joined, host.updated, host.removed (#5259: payload is hostId, and for host.joined whether it replaced a live
-    key; never the label or a key); host.operation.succeeded, host.operation.failed
+    key, and for host.updated "changes": each setting that changed with its old and new value (#9345); never the label or a key); host.operation.succeeded, host.operation.failed
     (hrn:node:hadronmemory.com:specs:cor:agt:070:02); question.answered, question.answer-retracted (#4431: a question that blocks the task was answered, or its answer
     taken back; payload is questionId, code, revision and state only, never the answer; only question.answered wakes
     the task's assignee).
@@ -15984,6 +15996,8 @@ const restTypeDefs = `#graphql
     workers: [HostRegistrationWorker!]!
     "#4222 — on registerHost's own answer only (empty on every read): the workers the host listed that were left out because the App's hostSetupSource is SERVER and the platform did not assign them to this host. The registration itself succeeded with the rest."
     refusedWorkers: [HostRegistrationRefusal!]!
+    "#9333 — on registerHost's own answer only (empty on every read): the capabilities the host declared that were left out, because the host's setting for them is off (today worker.reset-context, off unless whoever manages the App turns it on). The registration itself succeeded."
+    capabilitiesNotAccepted: [String!]!
   }
 
   "#4222 — one worker a checked registration left out. code is HOST_WORKER_NOT_ASSIGNED, whatever the reason (unassigned, assigned to another host, retired, of another App, or naming nothing)."
@@ -16169,6 +16183,8 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Whether the host delivers wakes to its workers. Null: the default, on."
     deliveryEnabled: Boolean
+    "amalit-server#9345 — whether the host brings a worker's existing worktree back to a clean base when it starts the worker (hrn:node:hadronmemory.com:specs:cor:agt:070:06). Null and false both mean off. Set by whoever manages the App, never by a host key; it never lifts that rule's refusals."
+    resetWorktreeOnStart: Boolean
     createdAt: DateTime!
     updatedAt: DateTime!
   }
@@ -16198,6 +16214,8 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Null for the default."
     deliveryEnabled: Boolean
+    "Null for the default, off. Whoever manages the App sets it; a host key is refused."
+    resetWorktreeOnStart: Boolean
   }
 
   "amalit-server#8997 — redeemRelaunchGrant's input: the grant, the host that relaunches, and the session it is bound to."
@@ -16426,6 +16444,14 @@ const restTypeDefs = `#graphql
     resetId: ID!
     epoch: Int!
     "The agent process about to be stopped: the one the claim observed."
+    process: ObservedProcessInput!
+  }
+
+  input ReportContextResetClearedInput {
+    appRef: String!
+    resetId: ID!
+    epoch: Int!
+    "The agent process the claim observed: a clear never changes it."
     process: ObservedProcessInput!
   }
 
@@ -17587,11 +17613,13 @@ const restTypeDefs = `#graphql
     relaunchAlarmMinutes: Int!
     "#6207 — the latest a task's waiting mark may end, in minutes from when it is set, and the end of a mark set with no until (hrn:node:hadronmemory.com:specs:cor:agt:050:15): 1 to 10080, default 1440 (24 hours). A change applies to marks set after it; a mark already set keeps its end."
     waitingMaxMinutes: Int!
+    "#9338 (a setting for each team, off by default; hrn:node:hadronmemory.com:specs:cor:agt:060:06) — how many minutes a queued task waits for a busy worker of a lower sufficient tier before the matcher gives it to a higher tier: 0 to 10080, default 0, which is no wait. It applies only while a worker of a lower tier could take the task and is merely busy at its open-task limit; with none, the task goes up at once. It counts from the task's couldn't-be-assigned clock (a stop hold does not use it up) and always ends before that alarm: the setter refuses more than assignmentMinutes less 2, and the matcher limits it the same way on read. The matcher runs every 60 seconds, so a task is assigned at the first pass after the wait ends, up to about a minute late. A match asked for when a task is created, an atomic batch create, the recovery of an interrupted match and a match preview ignore the wait. Added in #9338; additive, existing clients read 0."
+    escalationWaitMinutes: Int!
     "When the App last changed them; null while every window is the default."
     updatedAt: DateTime
   }
 
-  "An omitted field keeps its value; null returns it to the platform default. Each window is 1 to 10080 minutes; hostLapseCheckIns is 2 to 10; sessionEndGraceMinutes is 1 to 1440; hostReportTimeoutMinutes is 5 to 1440; relaunchAlarmMinutes is 1 to 10080; waitingMaxMinutes is 1 to 10080."
+  "An omitted field keeps its value; null returns it to the platform default. Each window is 1 to 10080 minutes; hostLapseCheckIns is 2 to 10; sessionEndGraceMinutes is 1 to 1440; hostReportTimeoutMinutes is 5 to 1440; relaunchAlarmMinutes is 1 to 10080; waitingMaxMinutes is 1 to 10080; escalationWaitMinutes is 0 to 10080 and at most assignmentMinutes less 2 once the edit is applied (BAD_USER_INPUT otherwise, whichever of the two the edit changes; #9338)."
   input AgentTaskStallScheduleInput {
     notStartedMinutes: Int
     noProgressMinutes: Int
@@ -17602,6 +17630,7 @@ const restTypeDefs = `#graphql
     hostReportTimeoutMinutes: Int
     relaunchAlarmMinutes: Int
     waitingMaxMinutes: Int
+    escalationWaitMinutes: Int
   }
 
   input SetWorkerAvailabilityInput {

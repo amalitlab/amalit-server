@@ -21,7 +21,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  *   |-----------------------|-----------------------|---------------------|----------|----------|
  *   | Team space (adopted)  | set                   | null                | none     | YES      |
  *   | Team space (legacy)   | null                  | null                | none     | YES      |
- *   | Worker working memory | null                  | null                | one      | holder/managers only |
+ *   | Worker working memory | null                  | null                | one      | holder/owner only |
  *   | Session memory        | null                  | SET                 | none     | NO       |
  *
  * The legacy row is why the predicate does not key on
@@ -528,14 +528,30 @@ describe('#1003 — App members can read the App team space', () => {
       await expect(requireMemoryWriteAccess({ db, ...auth } as Context, id)).rejects.toThrow('Forbidden');
     }
 
-    // The current holder and an org ADMIN manage this Worker's memory;
-    // ordinary App membership never grants that working-state access.
+    // The current holder and the organization's OWNER (its owner, R6) reach this Worker's memory; an org ADMIN does
+    // not by the role (hadron-internal#130), and ordinary App membership never grants working-state access.
     const holder = await db.user.create({ data: { id: generateId(), name: 'holder' } });
     await db.worker.update({ where: { id: worker.id }, data: { heldByUserId: holder.id } });
     const manager = await db.user.create({ data: { id: generateId(), name: 'manager' } });
     const managerRole = await db.orgMember.create({ data: {
-      id: generateId(), organizationId: orgId, userId: manager.id, role: 'ADMIN',
+      id: generateId(), organizationId: orgId, userId: manager.id, role: 'OWNER',
     } });
+    const admin = await db.user.create({ data: { id: generateId(), name: 'org-admin' } });
+    await db.orgMember.create({ data: {
+      id: generateId(), organizationId: orgId, userId: admin.id, role: 'ADMIN',
+    } });
+    const adminAuth = { workerCredential: null, userId: admin.id, roles: [] } as AuthContext;
+    expect(await getWorkerMemoryAccess(db, adminAuth)).not.toContain(workerMemory.id);
+    expect(await canReadMemory(db, adminAuth, workerMemory.id)).toBe(false);
+    expect(await canWriteToMemory(db, adminAuth, workerMemory.id)).toBe(false);
+    expect(await getAccessibleMemoryIds({ db, ...adminAuth } as Context, workerMemory.id))
+      .not.toContain(workerMemory.id);
+    await expect(requireMemoryWriteAccess({ db, ...adminAuth } as Context, workerMemory.id))
+      .rejects.toThrow('Forbidden');
+    const adminRow = await db.memory.findUniqueOrThrow({ where: { id: workerMemory.id }, include: { workerOf: true } });
+    const adminAccess = await computeEffectiveAccess(db, { id: admin.id, roles: [] }, { kind: 'memory', memory: adminRow });
+    expect(adminAccess.canRead).toBe(false);
+    expect(adminAccess.canWrite).toBe(false);
     const contributor = await db.user.create({ data: { id: generateId(), name: 'contributor' } });
     await db.orgMember.create({ data: {
       id: generateId(), organizationId: orgId, userId: contributor.id, role: 'CONTRIBUTOR',
@@ -564,7 +580,7 @@ describe('#1003 — App members can read the App team space', () => {
         { kind: 'memory', memory: row })).canWrite).toBe(true);
       expect(await canWriteToMemory(db, principal, sessionMemory.id)).toBe(false);
     }
-    // Retirement ends the recorded holder's grant, but the App manager keeps
+    // Retirement ends the recorded holder's grant, but the organization's OWNER keeps
     // access to the casting's working memory.
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
     const retiredHolder = { workerCredential: null, userId: holder.id, roles: [] } as AuthContext;

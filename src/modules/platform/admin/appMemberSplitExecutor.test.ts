@@ -5,40 +5,19 @@ import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js'
 import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { makeKeyVerifier } from '../../core/lib/memoryUnlock.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitUntilTablesUnlocked } from '../../../shared/test/tableLocks.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
-import { describeLockHolders } from '../../../shared/test/lockWait.js';
+import { withSplitRefusalReport } from '../../../shared/test/splitApplyReport.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 import { emitAssetUrnV2 } from '../../../shared/lib/urnEmit.js';
 
-vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 
-// #9356: the executor's NOWAIT table lock refuses when a writer holds a listed table. Since #9361 that refusal is the typed
-// SPLIT_TABLES_BUSY, which carries no detail on purpose, so a failure here would not say who held what. Every apply here reports
-// the holders on a separate connection: for each locked table the backends that hold or wait on it (the first query adds the
-// transaction, tuple and advisory rows once). On any other Prisma error it reports the code, meta and cause (vitest cuts a Prisma
-// error to its first line). It reports; it does not retry, wait or change the refusal (the lock stays NOWAIT).
-const applyMemberSplitGroup=(d:typeof db,input:Parameters<typeof applySplitRaw>[1])=>
- applySplitRaw(d,input).catch(async(e:any)=>{
-  if(e?.message==='SPLIT_TABLES_BUSY'){
-   let holders:string;
-   try{
-    const rows:unknown[]=[];let truncated=false;
-    for(const [i,t] of SPLIT_LOCKED_TABLES.entries()){
-     const found=await describeLockHolders(d,t);truncated=truncated||found.truncated;
-     rows.push(...found.rows.filter((r:any)=>i===0||r.relation===t));
-    }
-    holders=JSON.stringify(rows,null,1)+(truncated?'\n(truncated)':'');
-   }catch(captureErr){holders=`(capture failed: ${String((captureErr as Error)?.message??captureErr)})`;}
-   throw new Error(`${e.message}\nlock holders on ${SPLIT_LOCKED_TABLES.join(', ')} at the refusal (#9356):\n${holders}`,{cause:e});
-  }
-  if(e?.code===undefined&&e?.meta===undefined)throw e;
-  throw new Error(`${e.message}\nprisma code=${e.code} meta=${JSON.stringify(e.meta)} cause=${String(e.cause)}`,{cause:e});
- });
+// #9356: every apply here reports the lock holders (and the Prisma code) on a failure; see withSplitRefusalReport.
+const applyMemberSplitGroup=withSplitRefusalReport(applySplitRaw,SPLIT_LOCKED_TABLES);
 let owner: string, source: string, a: string, b: string, root: string, child: string;
 let proofs: any[];
 beforeEach(async()=>{
