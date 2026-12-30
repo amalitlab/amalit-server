@@ -79,6 +79,12 @@ export async function reportOpenClaim(db: PrismaClient, claim: RegistryClaim): P
 async function lateClaim(db: PrismaClient, claim: RegistryClaim): Promise<OpenClaimResult> {
   if (!claim.principalId) return bump(db, claim, { giveUp: true });
   const rename = claim.previousPrincipalId;
+  let account: Account;
+  try {
+    account = await accountOf(db, claim);
+  } catch (err) {
+    return failed(db, claim, err);
+  }
   let again: RootClaim;
   try {
     again = await reserveRootClaim(claim.name, rename ? { renameOfPrincipalId: rename, replacesClaimId: claim.id } : {});
@@ -89,8 +95,12 @@ async function lateClaim(db: PrismaClient, claim: RegistryClaim): Promise<OpenCl
     return bump(db, claim, { giveUp: true });
   }
   try {
-    const minted = await mintedOf(db, claim);
+    const minted: MintedRoot = account.kind === 'user'
+      ? { kind: 'user', userId: account.id, principalId: claim.principalId }
+      : { kind: 'org', principalId: claim.principalId };
     await db.$transaction(async (tx) => {
+      // The lock order of deleteUser and mergeUsers: the account row, then the claim row.
+      await lockAccount(tx, account);
       await lockClaim(tx, claim.id);
       // The claim row is replaced: the old one goes, the new reservation's row comes with the confirm (the last statement).
       await tx.registryClaim.delete({ where: { id: claim.id } });
@@ -107,15 +117,16 @@ async function lateClaim(db: PrismaClient, claim: RegistryClaim): Promise<OpenCl
 /** A first claim whose name is gone: the account gets a new generated name, by a normal claim of it. */
 async function replaceRoot(db: PrismaClient, claim: RegistryClaim): Promise<OpenClaimResult> {
   let again: RootClaim | null = null;
+  let committed = false;
   try {
     if (claim.kind === 'user') {
       const user = await db.user.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, handle: true, email: true } });
-      if (!user) return bump(db, claim, { giveUp: true });
+      if (!user) return 'gone';
       again = await reserveGeneratedHandle(db, { seeds: [claim.name] });
       const fresh = again;
-      const out = await db.$transaction(async (tx) => {
-        await lockClaim(tx, claim.id);
+      await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+        await lockClaim(tx, claim.id);
         const renamed = await renameUserHandleInTx(tx, {
           userId: user.id,
           oldHandle: normalizeHandleOrNull(user.handle),
@@ -126,14 +137,14 @@ async function replaceRoot(db: PrismaClient, claim: RegistryClaim): Promise<Open
         await confirmClaimInTx(tx, fresh, { kind: 'user', userId: user.id, principalId: renamed.newPrincipalId });
         return renamed;
       });
-      void out;
+      committed = true;
       await settleReport(db, again);
       log.error({ event: 'fed.claim.root_replaced', claimId: claim.id, kind: claim.kind });
       await tell(user.email ? [user.email] : [], { kind: 'replaced', of: 'handle', oldName: claim.name, newName: again.name });
       return 'renamed';
     }
     const org = await db.organization.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, urn: true, name: true } });
-    if (!org) return bump(db, claim, { giveUp: true });
+    if (!org) return 'gone';
     for (let i = 0; i < 5 && !again; i++) {
       try {
         again = await reserveRootClaim(`${claim.name.slice(0, 40)}-${randomBytes(4).toString('hex')}`);
@@ -144,8 +155,8 @@ async function replaceRoot(db: PrismaClient, claim: RegistryClaim): Promise<Open
     if (!again) return bump(db, claim, { giveUp: true });
     const fresh = again;
     await db.$transaction(async (tx) => {
-      await lockClaim(tx, claim.id);
       await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR UPDATE`;
+      await lockClaim(tx, claim.id);
       const renamed = await renameOrganizationRootInTx(tx, {
         organizationId: org.id,
         oldUrn: org.urn,
@@ -157,11 +168,17 @@ async function replaceRoot(db: PrismaClient, claim: RegistryClaim): Promise<Open
       await tx.registryClaim.delete({ where: { id: claim.id } });
       await confirmClaimInTx(tx, fresh, { kind: 'org', principalId: renamed.newPrincipalId });
     });
+    committed = true;
     await settleReport(db, again);
     log.error({ event: 'fed.claim.root_replaced', claimId: claim.id, kind: claim.kind });
     await tell(await ownerEmails(db, org.id), { kind: 'replaced', of: 'organization', oldName: claim.name, newName: again.name, organizationName: org.name });
     return 'renamed';
   } catch (err) {
+    // After the commit the reservation is confirmed locally: it is never released, and the claim row to report is the new one.
+    if (committed) {
+      log.warn({ event: 'fed.claim.after_commit_failed', claimId: claim.id, error: (err as Error)?.name });
+      return 'renamed';
+    }
     if (again) await releaseClaim(again);
     return failed(db, claim, err);
   }
@@ -190,10 +207,10 @@ async function settleTakenRename(db: PrismaClient, claim: RegistryClaim, previou
 async function revertRename(db: PrismaClient, claim: RegistryClaim, previousPrincipalId: string, oldName: string): Promise<OpenClaimResult> {
   if (claim.kind === 'user') {
     const user = await db.user.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, handle: true, email: true } });
-    if (!user) return bump(db, claim, { giveUp: true });
+    if (!user) return 'gone';
     await db.$transaction(async (tx) => {
-      await lockClaim(tx, claim.id);
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+      await lockClaim(tx, claim.id);
       await renameUserHandleInTx(tx, {
         userId: user.id,
         oldHandle: normalizeHandleOrNull(user.handle),
@@ -208,10 +225,10 @@ async function revertRename(db: PrismaClient, claim: RegistryClaim, previousPrin
     return 'reverted';
   }
   const org = await db.organization.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, urn: true, name: true } });
-  if (!org) return bump(db, claim, { giveUp: true });
+  if (!org) return 'gone';
   await db.$transaction(async (tx) => {
-    await lockClaim(tx, claim.id);
     await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR UPDATE`;
+    await lockClaim(tx, claim.id);
     await renameOrganizationRootInTx(tx, {
       organizationId: org.id,
       oldUrn: org.urn,
@@ -228,11 +245,24 @@ async function revertRename(db: PrismaClient, claim: RegistryClaim, previousPrin
   return 'reverted';
 }
 
-async function mintedOf(db: PrismaClient, claim: RegistryClaim): Promise<MintedRoot> {
-  if (claim.kind !== 'user') return { kind: 'org', principalId: claim.principalId! };
-  const user = await db.user.findFirst({ where: { principalId: claim.principalId! }, select: { id: true } });
-  if (!user) throw new ClaimGone();
-  return { kind: 'user', userId: user.id, principalId: claim.principalId! };
+type Account = { kind: 'user' | 'org'; id: string };
+
+/** The account a claim names, read before the transaction (it is deleted together with its claim rows: gone then). */
+async function accountOf(db: PrismaClient, claim: RegistryClaim): Promise<Account> {
+  if (claim.kind === 'user') {
+    const user = await db.user.findFirst({ where: { principalId: claim.principalId! }, select: { id: true } });
+    if (!user) throw new ClaimGone();
+    return { kind: 'user', id: user.id };
+  }
+  const org = await db.organization.findFirst({ where: { principalId: claim.principalId! }, select: { id: true } });
+  if (!org) throw new ClaimGone();
+  return { kind: 'org', id: org.id };
+}
+
+/** The account row first, then the claim row: the order account deletion and merge take, so the two never deadlock. */
+async function lockAccount(tx: Prisma.TransactionClient, account: Account): Promise<void> {
+  if (account.kind === 'user') await tx.$queryRaw`SELECT id FROM users WHERE id = ${account.id} FOR UPDATE`;
+  else await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${account.id} FOR UPDATE`;
 }
 
 /** The new claim's own report, after its transaction committed. A failure leaves its row to the next run. */
@@ -252,7 +282,7 @@ function failed(db: PrismaClient, claim: RegistryClaim, err: unknown): Promise<O
   return bump(db, claim, { giveUp: true });
 }
 
-async function ownerEmails(db: PrismaClient, organizationId: string): Promise<string[]> {
+export async function ownerEmails(db: PrismaClient, organizationId: string): Promise<string[]> {
   const rows = await db.orgMember.findMany({
     where: { organizationId, role: 'OWNER', ...LIVE_ORG_MEMBERSHIP, user: { email: { not: null } } },
     select: { user: { select: { email: true } } },

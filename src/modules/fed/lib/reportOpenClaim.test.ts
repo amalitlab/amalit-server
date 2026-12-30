@@ -10,7 +10,6 @@ vi.mock('resend', () => ({ Resend: class { emails = { send: sent }; } }));
 
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
 import { redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { provisionEmailUser } from '../../auth/auth/userProvision.js';
@@ -26,6 +25,7 @@ let restoreLog: () => void;
 
 const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] }) as Context;
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
+const subOf = (receipt: string): string => JSON.parse(Buffer.from(receipt.split('.')[1]!, 'base64url').toString()).sub;
 const onlyClaim = async () => (await db.registryClaim.findMany()).at(0)!;
 
 beforeEach(async () => {
@@ -87,6 +87,7 @@ describe('the report of an open claim', () => {
     expect(receipt.holderServer).toBe('eu');
     const after = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(after.identityId).toBe(user.identityId);
+    expect(after.identityId).toBe(subOf(receipt.receipt));
     expect(fake.nameState(user.handle!)).toBe('active');
   });
 
@@ -135,7 +136,7 @@ describe('the report comes after the commit window', () => {
     expect(after.identityId).toBeTruthy();
     expect(after.identityId).not.toBe(user.identityId);
     const stored = await db.registryReceipt.findUniqueOrThrow({ where: { principalId: user.principalId! } });
-    expect(JSON.parse(Buffer.from(stored.receipt.split('.')[1]!, 'base64url').toString()).sub).toBe(after.identityId);
+    expect(subOf(stored.receipt)).toBe(after.identityId);
     expect(await db.user.count({ where: { identityId: user.identityId } })).toBe(0);
   });
 
@@ -181,6 +182,21 @@ describe('the report comes after the commit window', () => {
     expect(row.urn).toMatch(/^acme8927-[0-9a-f]{8}$/);
     expect(fake.nameState(row.urn)).toBe('active');
     expect(await db.registryReceipt.count({ where: { principalId: row.principalId! } })).toBe(1);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(sent.mock.calls[0]![0].to).toBe('orgowner8927@example.test');
+  });
+
+  it('a slug of more than 40 characters is cut to 40 before the suffix', async () => {
+    const owner = await provisionEmailUser(db, 'longowner8927@example.test');
+    const slug = 'a-very-long-organization-slug-of-forty-five-chars';
+    fake.failNext('/v1/names/commit', 'network');
+    const org = await M.createOrganization({}, { name: 'Long', urn: slug }, ctxOf(owner.id));
+    const claim = await onlyClaim();
+    fake.advance(901);
+    await takeAtOtherServer(slug, 'org');
+    expect(await reportOpenClaim(db, claim)).toBe('renamed');
+    const row = await db.organization.findUniqueOrThrow({ where: { id: org.id } });
+    expect(row.urn).toMatch(new RegExp(`^${slug.slice(0, 40)}-[0-9a-f]{8}$`));
   });
 });
 
@@ -249,11 +265,10 @@ describe('an account that is gone', () => {
 
 describe('the batch and the logs', () => {
   it('one failing claim does not stop the others (each has its own result)', async () => {
-    const a = await signUpWithOpenClaim('a8927@example.test');
-    const b = await signUpWithOpenClaim('b8927@example.test');
+    await signUpWithOpenClaim('a8927@example.test');
+    await signUpWithOpenClaim('b8927@example.test');
     const claims = await db.registryClaim.findMany({ orderBy: { createdAt: 'asc' } });
     expect(claims).toHaveLength(2);
-    void a; void b;
     fake.failNext('/v1/names/commit', 'network');
     const results = await Promise.all(claims.map((c) => reportOpenClaim(db, c).catch(() => 'error')));
     expect(results.filter((r) => r === 'reported')).toHaveLength(1);
@@ -271,4 +286,153 @@ describe('the batch and the logs', () => {
     expect(text).not.toContain(claim.reservation);
   });
 });
-void generateId;
+
+/** Runs `onCall` before the fake answers a call whose path contains `path`. */
+function hookRoute(path: string, onCall: () => Promise<void>): void {
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    if (String(input instanceof Request ? input.url : input).includes(path)) await onCall();
+    return fake.fetch(input, init);
+  }) as typeof fetch;
+}
+
+describe('the registry down never gives up a claim (amalit-server#8927, blind F3)', () => {
+  it('after more than 20 attempts with the registry unreachable the claim is not stuck', async () => {
+    const { claim } = await signUpWithOpenClaim('downlong8927@example.test');
+    await db.registryClaim.update({ where: { id: claim.id }, data: { attempts: MAX_CLAIM_ATTEMPTS + 10 } });
+    fake.setDown(true);
+    expect(await reportOpenClaim(db, await onlyClaim())).toBe('later');
+    const row = await onlyClaim();
+    expect(row.stuckAt).toBeNull();
+    expect(row.attempts).toBe(MAX_CLAIM_ATTEMPTS + 11);
+  });
+});
+
+describe('a claim deleted while the registry is being asked stores nothing, on every recovery path (blind F4)', () => {
+  it('the same name claimed again: no new claim row, no identity change', async () => {
+    const { user, claim } = await signUpWithOpenClaim('glate8927@example.test');
+    fake.advance(901);
+    hookRoute('/v1/names/reserve', async () => { await db.registryClaim.deleteMany(); });
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    expect(await db.registryClaim.count()).toBe(0);
+    expect(await db.registryReceipt.count()).toBe(0);
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).identityId).toBe(user.identityId);
+  });
+
+  it('a name replaced: the account keeps its handle and principal, no claim row is made', async () => {
+    const { user, claim } = await signUpWithOpenClaim('grepl8927@example.test');
+    fake.advance(901);
+    await takeAtOtherServer(user.handle!);
+    hookRoute('/v1/names/reserve', async () => { await db.registryClaim.deleteMany(); });
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    const after = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(after.handle).toBe(user.handle);
+    expect(after.principalId).toBe(user.principalId);
+    expect(await db.registryClaim.count()).toBe(0);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('a rename taken back: the account keeps its new name, nothing is restored', async () => {
+    const { before, claim } = await renameWithOpenClaim('grev8927@example.test', 'newgrev8927');
+    fake.advance(901);
+    await takeAtOtherServer('newgrev8927');
+    hookRoute('/v1/names/check', async () => { await db.registryClaim.deleteMany(); });
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    const after = await db.user.findUniqueOrThrow({ where: { id: before.id } });
+    expect(after.handle).toBe('newgrev8927');
+    expect((await db.principal.findUniqueOrThrow({ where: { id: before.principalId! } })).status).toBe('released');
+    expect(sent).not.toHaveBeenCalled();
+  });
+});
+
+describe('the lock order matches account deletion (local review P2, blind F2)', () => {
+  it('a deletion that holds the user row and then removes the claim row does not deadlock with a name being replaced', async () => {
+    const { user, claim } = await signUpWithOpenClaim('dead8927@example.test');
+    fake.advance(901);
+    await takeAtOtherServer(user.handle!);
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => { locked = r; });
+    // What deleteUser does: the user row FOR UPDATE first, then the claim rows of the person.
+    const deletion = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+      locked();
+      await new Promise((r) => setTimeout(r, 1500));
+      await tx.registryClaim.deleteMany({ where: { id: claim.id } });
+    });
+    await holding;
+    const [job, del] = await Promise.allSettled([reportOpenClaim(db, claim), deletion]);
+    expect(del.status).toBe('fulfilled');
+    expect(job).toEqual({ status: 'fulfilled', value: 'gone' });
+    expect(await db.registryClaim.count()).toBe(0);
+  }, 30_000);
+});
+
+describe('a confirm that lands at the registry after the 3-second local timeout (acceptance point of #9393)', () => {
+  it('the sign-up fails with nothing local and no claim row; the name is free after the window and a retry succeeds', async () => {
+    const { CONFIRM_TIMEOUT_MS } = await import('./rootClaims.js');
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const res = await fake.fetch(input, init); // the confirm takes effect at the registry
+      if (!String(input instanceof Request ? input.url : input).includes('/v1/names/confirm')) return res;
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, CONFIRM_TIMEOUT_MS + 2_000);
+        init?.signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+      });
+      throw new Error('answer arrived too late');
+    }) as typeof fetch;
+    await expect(provisionEmailUser(db, 'slow8927@example.test')).rejects.toBeDefined();
+    expect(await db.user.findUnique({ where: { email: 'slow8927@example.test' } })).toBeNull();
+    expect(await db.registryClaim.count()).toBe(0);
+    expect(await db.principal.count()).toBe(0);
+    // Nothing for the job to pick up, and nothing the registry will keep: a confirmed name that was not committed is free again.
+    globalThis.fetch = fake.fetch;
+    fake.advance(901);
+    const again = await provisionEmailUser(db, 'slow8927@example.test');
+    expect(again.email).toBe('slow8927@example.test');
+  }, 30_000);
+});
+
+describe('the notice mail escapes tenant input (blind F12)', () => {
+  it('an organization name with markup is escaped', async () => {
+    const { rootNoticeEmail } = await import('../../auth/auth/email.js');
+    const { html } = rootNoticeEmail({ kind: 'replaced', of: 'organization', oldName: 'a', newName: 'b"<i>', organizationName: '<script>x</script> & co' });
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<i>');
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt; &amp; co');
+  });
+});
+
+describe('the one door from released back to active (security P3-3)', () => {
+  it('restores only a principal released by a rename, with its own name', async () => {
+    const { restoreReleasedPrincipal } = await import('../../auth/lib/principal/mintPrincipal.js');
+    const mk = (name: string, releaseReason: string | null) =>
+      db.principal.create({ data: { kind: 'user', name, status: 'released', releasedAt: new Date(), releaseReason } as never });
+    const byRename = await mk('rest-rename8927', 'rename');
+    const byDeletion = await mk('rest-deleted8927', 'deletion');
+    await expect(db.$transaction((tx) => restoreReleasedPrincipal(tx, byDeletion.id, 'rest-deleted8927'))).rejects.toThrow();
+    await expect(db.$transaction((tx) => restoreReleasedPrincipal(tx, byRename.id, 'another-name8927'))).rejects.toThrow();
+    await db.$transaction((tx) => restoreReleasedPrincipal(tx, byRename.id, 'rest-rename8927'));
+    expect((await db.principal.findUniqueOrThrow({ where: { id: byRename.id } })).status).toBe('active');
+    expect((await db.principal.findUniqueOrThrow({ where: { id: byDeletion.id } })).status).toBe('released');
+  });
+});
+
+describe('the organization notice goes to live owners of a live organization only (security P3-2)', () => {
+  it('not to admins, removed owners, owners without an address, or any member of a deleted organization', async () => {
+    const mkUser = (email: string | null) => db.user.create({ data: { email, identityProvider: 'EMAIL', roles: ['READER'] } as never });
+    const owner = await mkUser('owner8927o@example.test');
+    const admin = await mkUser('admin8927o@example.test');
+    const removed = await mkUser('removed8927o@example.test');
+    const noMail = await mkUser(null);
+    const live = await db.organization.create({ data: { name: 'Live', urn: 'live8927o' } });
+    const dead = await db.organization.create({ data: { name: 'Dead', urn: 'dead8927o', deletedAt: new Date() } });
+    const member = (organizationId: string, userId: string, role: string, deletedAt: Date | null = null) =>
+      db.orgMember.create({ data: { organizationId, userId, role, deletedAt } as never });
+    await member(live.id, owner.id, 'OWNER');
+    await member(live.id, admin.id, 'ADMIN');
+    await member(live.id, removed.id, 'OWNER', new Date());
+    await member(live.id, noMail.id, 'OWNER');
+    await member(dead.id, owner.id, 'OWNER');
+    const { ownerEmails } = await import('./reportOpenClaim.js');
+    expect(await ownerEmails(db, live.id)).toEqual(['owner8927o@example.test']);
+    expect(await ownerEmails(db, dead.id)).toEqual([]);
+  });
+});

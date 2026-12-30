@@ -297,4 +297,12 @@ describe('hasOpenClaim (amalit-server#8927)', () => {
     await reportRoot(db, { name: claim!.name, token: claim!.reservation });
     expect(await hasOpenClaim(db, row.principalId!)).toBe(false);
   });
+
+  it('is true for the old principal of a rename while its claim is open', async () => {
+    const user = await provisionEmailUser(db, 'prev8927@example.test');
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    await db.registryClaim.create({ data: { reservation: 'rsv_prev8927', name: 'x8927', kind: 'user', principalId: 'p-new', previousPrincipalId: row.principalId } });
+    expect(await hasOpenClaim(db, row.principalId!)).toBe(true);
+    expect(await hasOpenClaim(db, 'someone-else')).toBe(false);
+  });
 });

@@ -335,12 +335,12 @@ export type ReleaseReason = 'rename' | 'deletion' | 'displacement';
 
 /**
  * Puts a `released` principal back to `active` (amalit-server#8927, S3b): the one place a released principal comes back, for the account
- * that held it, when a rename the registry never took is undone. It must be released and carry `name`; the release reason goes in the same
+ * that held it, when a rename the registry never took is undone. It must be released by a rename (`releaseReason` 'rename': a deletion or merge never comes back) and carry `name`; the release reason goes in the same
  * statement (`chk_principals_release_reason`). Throws when no such row exists, so the transaction fails whole.
  */
 export async function restoreReleasedPrincipal(db: PrincipalDb, principalId: string, name: string): Promise<{ id: string }> {
   const { count } = await db.principal.updateMany({
-    where: { id: principalId, status: 'released', name },
+    where: { id: principalId, status: 'released', releaseReason: 'rename', name },
     data: { status: 'active', releasedAt: null, releaseReason: null },
   });
   if (count !== 1) throw new Error('restoreReleasedPrincipal: the principal is not a released one of this name');

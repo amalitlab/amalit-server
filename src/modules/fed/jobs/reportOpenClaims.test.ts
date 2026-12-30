@@ -2,6 +2,19 @@
  * amalit-server#8927 (S3b) — the job that reports the open claims: its selection, its switch and its lock.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const order = vi.hoisted(() => ({ ids: [] as string[], failFirst: false }));
+vi.mock('../lib/reportOpenClaim.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lib/reportOpenClaim.js')>();
+  return {
+    ...real,
+    reportOpenClaim: async (...args: Parameters<typeof real.reportOpenClaim>) => {
+      order.ids.push(args[1].id);
+      if (order.failFirst && order.ids.length === 1) throw new Error('boom');
+      return real.reportOpenClaim(...args);
+    },
+  };
+});
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -16,6 +29,8 @@ const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
 
 beforeEach(async () => {
+  order.ids = [];
+  order.failFirst = false;
   await cleanDb(db);
   fake = new FakeRegistry();
   const { privateJwk, kid } = await fake.addServer({ id: 'eu' });
@@ -74,5 +89,25 @@ describe('reportOpenClaims', () => {
     const held = await withSweepLock(REPORT_OPEN_CLAIMS_LOCK, async () => reportOpenClaims(db));
     expect(held.ran && held.value).toEqual({ ran: false });
     expect(await db.registryClaim.count()).toBe(1);
+  });
+
+  it('it takes the oldest first, and one claim that throws does not stop the others', async () => {
+    const newer = await openClaim('newer8927@example.test', 30);
+    const oldest = await openClaim('oldest8927@example.test', 120);
+    const middle = await openClaim('middle8927@example.test', 60);
+    order.failFirst = true;
+    const out = await reportOpenClaims(db);
+    expect(order.ids).toEqual([oldest.id, middle.id, newer.id]);
+    expect(out).toEqual({ ran: true, value: { reported: 2 } });
+    expect(await db.registryClaim.findMany({ select: { id: true } })).toEqual([{ id: oldest.id }]);
+  });
+
+  it('it takes at most 100 claims a run', async () => {
+    const reservation = (i: number) => `rsv_batch8927_${i}`;
+    await db.registryClaim.createMany({
+      data: Array.from({ length: 101 }, (_, i) => ({ reservation: reservation(i), name: `batch${i}`, kind: 'user', createdAt: new Date(Date.now() - (1000 - i) * 1000) })),
+    });
+    await reportOpenClaims(db);
+    expect(order.ids).toHaveLength(100);
   });
 });
