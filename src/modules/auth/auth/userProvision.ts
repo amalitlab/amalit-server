@@ -54,6 +54,14 @@ export class MagicLinkSpentError extends Error {
 }
 
 /**
+ * #8923 (D-2026-12-25-003): the one writer of the stamp. The person completed a sign-in email this server mailed to this
+ * address; no provider or App sign-in comes here.
+ */
+async function stampEmailCodeVerified(tx: Prisma.TransactionClient, userId: string, email: string) {
+  await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${userId} AND email = ${email}`;
+}
+
+/**
  * The verified-email user, created on first contact.
  *
  * amalit-server#8924: only a NEW account claims a name. A user that exists is returned with no claim (and, on a server that has
@@ -76,17 +84,14 @@ export async function provisionEmailUser(
     try {
       const existing = await db.user.findUnique({ where: { email } });
       if (existing) {
-        // #692: an island gives a user that has none its principal; a joined server leaves that to the backfill (S3c, S6).
-        // The use of the link is inside that transaction (amalit-server#9393), as it is inside the creating one: a mint that fails
-        // rolls the use back, so the person may try again with the same link.
-        if (isIsland()) {
-          await db.$transaction(async (tx) => {
-            if (opts.spend && !(await opts.spend(tx))) throw new MagicLinkSpentError();
-            await ensureUserPrincipal(tx, existing);
-          });
-        } else if (opts.spend && !(await opts.spend(db))) {
-          throw new MagicLinkSpentError();
-        }
+        // The use of the link is inside the transaction (amalit-server#9393), as it is inside the creating one: a write that
+        // fails rolls the use back, so the person may try again with the same link.
+        await db.$transaction(async (tx) => {
+          if (opts.spend && !(await opts.spend(tx))) throw new MagicLinkSpentError();
+          // #692: an island gives a user that has none its principal; a joined server leaves that to the backfill (S3c, S6).
+          if (isIsland()) await ensureUserPrincipal(tx, existing);
+          await stampEmailCodeVerified(tx, existing.id, email);
+        });
         return existing;
       }
       const claim = await reserveGeneratedHandle(db);
@@ -94,6 +99,7 @@ export async function provisionEmailUser(
         if (opts.spend && !(await opts.spend(tx))) throw new MagicLinkSpentError();
         const u = await tx.user.create({ data: { email, handle: claimed.name, identityProvider: 'EMAIL', roles: ['READER'] } });
         const principalId = await ensureUserPrincipal(tx, u);
+        await stampEmailCodeVerified(tx, u.id, email);
         return { value: u, minted: principalId ? { kind: 'user' as const, userId: u.id, principalId } : null };
       }, { regenerate: () => reserveGeneratedHandle(db) });
     } catch (err) {

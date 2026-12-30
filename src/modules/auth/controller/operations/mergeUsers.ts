@@ -11,6 +11,7 @@ import { Prisma, type PrismaClient, type User } from '../../../../generated/pris
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { mergeBlockedBySuspension } from '../../lib/registry/signInGate.js';
+import { authNeeds } from '../../needs.js';
 import { isDeadlock, waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
 import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock.js';
@@ -582,6 +583,12 @@ async function runMergeTxn(
       throw new GraphQLError('The source account still holds a passkey. Revoke its passkeys before merging.',
         { extensions: { code: 'MERGE_SOURCE_HAS_PASSKEYS', passkeyCount: livePasskeys } });
     }
+    // #8923 (cor:api:010:02; QAMJ, QAMK): an account that was ever connected to another server is never merged away.
+    // Judged under the account locks, before the consent is consumed, so a refusal spends no approval.
+    if (source.identityId && !(await authNeeds.use('registrySourceUnlinked')(tx, sourceUserId, source.identityId))) {
+      throw new GraphQLError('The source account is connected to another server, so it cannot be merged into another account.',
+        { extensions: { code: 'MERGE_SOURCE_LINKED' } });
+    }
     // amalit-server#8929 (cor:api:010:02, Decided): a suspended account is not merged, on a server whose policy is `block`. Judged on the two rows held
     // FOR UPDATE above, so a suspension that arrives between the approval and now refuses the merge; before the consent is consumed, so a
     // refusal spends no approval (it rolls the whole transaction back in any case).
@@ -606,6 +613,9 @@ async function runMergeTxn(
     // handle is NOT NULL (spec 047), so instead of nulling it we give the
     // tombstone a fresh random handle — that RELEASES the original value (so the
     // target can adopt it below) while satisfying the constraint.
+    // #8923: the source's registry rows go and nothing of them moves to the target. Before its principal is released.
+    await authNeeds.use('erasePersonRegistryRows')(tx, sourceUserId, source.principalId, source.identityId);
+
     await tx.user.update({
       where: { id: sourceUserId },
       data: {
@@ -615,6 +625,9 @@ async function runMergeTxn(
         googleId: null,
         appleId: null,
         email: null,
+        identityId: null,
+        registrySuspendedAt: null,
+        emailCodeVerifiedAt: null,
         externalAppId: null,
         externalId: null,
         linkedAt: null,

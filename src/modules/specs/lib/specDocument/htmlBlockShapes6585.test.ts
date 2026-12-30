@@ -103,8 +103,8 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['an indented run shorter than the opener is no closer (#7583)', '```\ncode\n  ``\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ``\n</x>\n- a\n\n  ~~~\n```'],
     ['an indented run of the other character is no closer (#7583)', '```\ncode\n  ~~~\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ~~~\n</x>\n- a\n\n  ~~~\n```'],
     ['a body the pass closed before keeps its closer: an indented closer, then a block with no marker line (#7583)', '```\ncode\n   ```\n</x>\n\n  ~~~', all, 7, [], '```\ncode\n   ```\n</x>\n\n  ~~~\n~~~'],
-    ['KNOWN LIMIT: a tab after the closer closes for CommonMark, not for marked (#7583)', '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~', all, 7, all, null],
-    ['KNOWN LIMIT: a tilde after a backtick closer closes for marked, not for CommonMark (#7583)', '```\ncode\n  ```~\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['a tab after the closer closes for CommonMark, not for marked: a backtick run closes marked\'s fence, then a tilde fence brings the two together (#7708)', '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~', all, 7, [], '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~\n```\n~~~x\n~~~'],
+    ['a tilde after a backtick closer closes for marked, not for CommonMark: the same three lines (#7708)', '```\ncode\n  ```~\n</x>\n- a\n\n  ~~~', all, 0, [], '```\ncode\n  ```~\n</x>\n- a\n\n  ~~~\n```\n~~~x\n~~~'],
     ['an info-string fence closed by a longer run (four backticks) (#7376, blind F7)', '```js\ncode\n````\n</x>\n- a\n\n  ~~~', all, 7, [], '```js\ncode\n````\n</x>\n- a\n\n  ~~~\n~~~~x\n~~~~'],
     ['a shorter would-be closer does not close an info-string fence: not the shape (#7376, blind F7)', '```js\ncode\n``\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n``\n</x>\n- a\n\n  ~~~\n```'],
     ['the other fence character does not close an info-string fence: not the shape (#7376, blind F7)', '```js\ncode\n~~~\n</x>\n- a\n\n  ~~~', all, 0, [], '```js\ncode\n~~~\n</x>\n- a\n\n  ~~~\n```'],
@@ -185,5 +185,48 @@ describe('#7453 topFenceOpenPastItems', () => {
       expect(losers(text)).toContain('commonmark');
       expect(losers(`${text}\n${run}`)).toEqual([]);
     }
+  });
+});
+
+// #9514 (cor:spc:030:02 (b)): a fence opened in a list item, then a run at a column left of the item's content. The run ends the item, and the
+// item's fence with it, and opens a top-level fence that nothing closes. The pass read the item's fence at the top level and paired the two runs:
+// it added nothing, or it closed the item's fence, which every reader had already ended. Each row: the body, the readers that lose the anchor on
+// the raw body, the output (null: unchanged), and the readers that lose it after the pass. The pass only appends: it never cuts a character.
+// "The readers" are commonmark.js, markdown-it and marked themselves, each page read back by linkedom (losers()), not the pass's own model of them.
+describe('#9514 a fence opened in a list item, ended with the item', () => {
+  it.each<[string, string, string[], string | null, string[]]>([
+    // [name, body, lost on the raw body, output, lost after]
+    ['the issue\'s first row: a column-0 run after the item\'s fence', '- i\n  ```\n```', all, '- i\n  ```\n```\n```', []],
+    ['the issue\'s second row: an ordered item, a tilde run after its backtick fence', '1. i\n   ```\n~~~', all, '1. i\n   ```\n~~~\n~~~', []],
+    ['a blank line between the marker and the fence (#9516 shape I)', '- a\n\n  ```\n```', all, '- a\n\n  ```\n```\n```', []],
+    ['the same, where main appended the item fence\'s closer (#9516 shape I)', '- b\n\n  ~~~\n```', all, '- b\n\n  ~~~\n```\n```', []],
+    ['a lazy line between the marker and the fence (#9516 shape I)', '- b\np\n   ~~~\n~~~', all, '- b\np\n   ~~~\n~~~\n~~~', []],
+    ['a code line after the item\'s fence ends the item first', '- i\n  ```\ncode\n```', all, '- i\n  ```\ncode\n```\n```', []],
+    ['a body ending in a line feed', '1. i\n   ```\n~~~\n', all, '1. i\n   ```\n~~~\n~~~', []],
+    ['CRLF line ends', '- i\r\n  ```\r\n```', all, '- i\r\n  ```\r\n```\n```', []],
+    // Not certain: a fence run right under an item's paragraph line is read on in the item by marked (#9523's shape), so main's closer stands.
+    ['a column-0 fence right under an item, marked keeps the anchor raw: main\'s output stands', '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~', ['commonmark', 'markdownIt'], '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~\n```~\n```', []],
+    ['the same under an info-string fence: main\'s output stands', '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b', ['commonmark', 'markdownIt'], '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b\n```~\n```', []],
+    // KNOWN LIMIT: a type 7 line in the item is no plain line, so topFenceOpenPastItems gives no answer; the residue is its own issue.
+    ['KNOWN LIMIT: a type 7 line between the marker and the fence', '- a\n</x>\n  ~~~\n````', all, '- a\n</x>\n  ~~~\n````\n~~~~', all],
+  ])('%s', (_name, body, lost, output, lostAfter) => {
+    expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(output ?? body);
+    expect(out.startsWith(body)).toBe(true);
+    expect(losers(out)).toEqual(lostAfter);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+
+  // With onlyCertain the walk names no run where marked may read a fence run under an item's paragraph line as the item's.
+  it.each<[string, string, string | null, string | null]>([
+    // [name, text, run, run with onlyCertain]
+    ['a column-0 run after the item\'s fence', '- i\n  ```\n```', '```', '```'],
+    ['a column-0 fence right under the item\'s paragraph line', '- b\n~~~\nx', '~~~', null],
+    ['the same after a lazy line', '- b\np\n~~~\nx', '~~~', null],
+    ['after a blank line the item has no paragraph: certain', '- b\n\n~~~\nx', '~~~', '~~~'],
+  ])('topFenceOpenPastItems, onlyCertain: %s', (_name, text, run, certainRun) => {
+    expect(topFenceOpenPastItems(text)).toBe(run);
+    expect(topFenceOpenPastItems(text, true)).toBe(certainRun);
   });
 });
