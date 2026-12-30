@@ -47,7 +47,7 @@ BEGIN
              (SELECT array_agg(d ORDER BY d) FROM jsonb_array_elements_text(n.data -> 'defaultDeciders') AS d) AS deciders
         FROM nodes n
         JOIN memories m ON m.id = n.memory_id
-       WHERE n.role = 'question.log'
+       WHERE n.data ->> 'kind' IN ('question.log', 'decision.log')
          AND n.deleted_at IS NULL
          AND m.app_id IS NOT NULL
     ), per_app AS (
