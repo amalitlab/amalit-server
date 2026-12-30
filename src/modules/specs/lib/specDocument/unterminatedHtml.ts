@@ -2991,8 +2991,8 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
   return open !== null ? 'open' : 'not-open';
 }
 
-/** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
-const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
+/** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. #9515: a line may also open with the `&lt;` the first pass writes for an escaped start, then `!`, `?` or `/` (`&lt;!--`, `&lt;?php`, `&lt;/x`), as {@link PLAIN_LINE_TEXT} lets it (#7543): no reader starts a block at a `&`, so such a line continues a paragraph, an item's too, as a letter does. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
+const PLAIN_TEXT_LINE = /^(?:(?:[A-Za-z]|&lt;[!?/]?)[A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
 
 /**
  * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two

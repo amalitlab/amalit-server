@@ -9,7 +9,7 @@
  * them is read the same way. Every body also keeps all its characters (the pass only escapes a character or appends lines: it never cuts one).
  * The bodies whose output a second pass changes are counted too, with a ceiling: each of them is one where #9514's step did not act, and its
  * output is the one main gives (#9512's: main closes a fence an item's end already closed, so its closer opens a fence and the anchor is lost;
- * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 51 bodies, every one with main's output; an output
+ * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 53 bodies (51 before #9515), every one with main's output; an output
  * of #9514's step is left as it is by a second pass ({@link closePastItemFence}). The output is never parsed again, and #9512's fix lowers that
  * count. Each seed runs in about a second; the timeout is headroom for a loaded runner.
  *
@@ -95,11 +95,14 @@ describe('#9514 the bounded corpus run', () => {
   it.each<[number, number, number, number, number, number]>([
     // [seed, ceilings: bodies that lose the anchor after the pass, of them in the item-fence family, outputs a second pass changes,
     //  #9512: bodies kept as written and lost after the pass, bodies kept as written and changed]
-    [9101, 137, 63, 0, 0, 10],
-    [424242, 118, 48, 0, 0, 8],
-    [7777, 117, 51, 0, 0, 12],
-    [31337, 139, 56, 0, 2, 17],
-    [88, 132, 61, 0, 0, 15],
+    // #9515 (an escaped opener is a plain line to topFenceOpenPastItems) lowered the counts and moved one second-pass change to seed 31337: a body
+    // that loses the anchor on main and there, with main's output, which a second pass now closes (two in the full run: 51 became 53).
+    // #9512 (its item reading drops a closer for a fence an item's end already closed) lowered every count and took the second-pass changes to 0.
+    [9101, 122, 61, 0, 0, 10],
+    [424242, 105, 43, 0, 0, 7],
+    [7777, 98, 49, 0, 0, 11],
+    [31337, 121, 52, 0, 2, 17],
+    [88, 107, 50, 0, 0, 15],
   ])('seed %i', (seed, lost, familyLost, secondPass, keptThenLost, keptThenChanged) => {
     const next = generator(seed);
     let lostAfter = 0;

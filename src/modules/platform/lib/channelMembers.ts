@@ -165,9 +165,53 @@ export async function lockMembershipWriters(tx: Prisma.TransactionClient, caller
   }
 }
 
-/** End a membership, keeping the row (and its read mark). False when there was no active row to end. A person's stamp is written under the caller's `users` lock (#9473). */
+/**
+ * #9487 / #9585: the bounds of a member write's transaction. `MEMBER_TX_TIMEOUT_MS` equals the merge's per-Channel transaction bound
+ * (`BATCH_TX_OPTS`), so a write never outlives the act it waits for; `MEMBER_TX_MAX_WAIT_MS` bounds the wait for a pooled
+ * connection. `MEMBER_LOCK_TIMEOUT_MS` bounds EACH lock wait inside the transaction: a write that waits longer answers the retryable
+ * `CHANNEL_MEMBER_BUSY` (nothing written) and gives its connection back, instead of holding it to the transaction bound and surfacing
+ * as an internal error (P2028). The add, the update and the end share these.
+ */
+export const MEMBER_TX_TIMEOUT_MS = 60_000;
+export const MEMBER_TX_MAX_WAIT_MS = 15_000;
+export const MEMBER_LOCK_TIMEOUT_MS = 5_000;
+
+/** Bound every lock wait of this transaction (`SET LOCAL lock_timeout`); the first statement of a member write's transaction. */
+export async function boundMemberLockWaits(tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${MEMBER_LOCK_TIMEOUT_MS}ms`}, true)`;
+}
+
+/** A lock wait that ran past `lock_timeout` (SQLSTATE 55P03), however the driver wraps it. */
+export function isLockTimeout(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown; meta?: { code?: unknown; message?: unknown; driverAdapterError?: unknown } } | null;
+  if (!err) return false;
+  return [err.code, err.meta?.code].some((c) => c === '55P03')
+    || /\b55P03\b|lock timeout|could not obtain lock/i.test(`${String(err.message)} ${String(err.meta?.message ?? '')} ${JSON.stringify(err.meta?.driverAdapterError ?? '')}`);
+}
+
+/** The retryable refusal of a member write that waited past `MEMBER_LOCK_TIMEOUT_MS`; nothing was written. */
+export function memberBusyError(): GraphQLError {
+  return new GraphQLError('The Channel is busy (a merge, a transfer, an erasure or a delete of its memory is running). Try again shortly.', {
+    extensions: { code: 'CHANNEL_MEMBER_BUSY', retryable: true },
+  });
+}
+
+/** Run a member write's transaction with bounded lock waits; a lock timeout answers `CHANNEL_MEMBER_BUSY`. */
+export async function memberWriteTransaction<T>(db: PrismaClient, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  try {
+    return await db.$transaction(async (tx) => {
+      await boundMemberLockWaits(tx);
+      return fn(tx);
+    }, { timeout: MEMBER_TX_TIMEOUT_MS, maxWait: MEMBER_TX_MAX_WAIT_MS });
+  } catch (e) {
+    if (isLockTimeout(e)) throw memberBusyError();
+    throw e;
+  }
+}
+
+/** End a membership, keeping the row (and its read mark). False when there was no active row to end. A person's stamp is written under the caller's `users` lock (#9473). A long wait on a lock answers `CHANNEL_MEMBER_BUSY` (#9585). */
 export async function endChannelMember(db: PrismaClient, memberId: string, removedBy: string | null): Promise<boolean> {
-  return db.$transaction(async (tx) => {
+  return memberWriteTransaction(db, async (tx) => {
     if (removedBy) await lockMembershipWriters(tx, removedBy);
     const { count } = await tx.channelMember.updateMany({
       where: { id: memberId, removedAt: null },
