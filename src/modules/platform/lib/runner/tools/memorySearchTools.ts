@@ -14,6 +14,10 @@ import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { emitNodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import type { RunToolContext, RunToolDef } from './types.js';
 import { orgIdOf, ownedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
+import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
+import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../../core/lib/auth/publicKnowledgeRead.js';
+import { grantReadReachFor } from '../../grants/readGrant.js';
+import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 20;
@@ -149,7 +153,19 @@ export const amalitFindNodes: RunToolDef = {
       namedId = memory.id;
     }
     // Named PUBLIC memories follow the canonical point-read exception; broad search does not enumerate them.
-    const readable = await getAccessibleMemoryIds(principal, namedId);
+    const accessible = await getAccessibleMemoryIds(principal, namedId);
+    // #9506: search shows only what the run can open. The GraphQL set above does not ask the rules the MCP row gate asks (an owner's
+    // licence on a canonical holding), so each id is judged by the same gate `runReadsNode` uses to open a node, in one batch:
+    // the shared row gate, a userless run's PUBLIC knowledge, and the App's signed read grant. It only narrows the set.
+    const auth: AuthContext = { workerCredential: null, clientId: principal.clientId, userId: principal.userId, appId: principal.appId, organizationId: principal.organizationId };
+    const gated = await filterReadableMemoryIds(ctx.db, auth, accessible);
+    const open = new Set(gated);
+    const rest = accessible.filter(id => !open.has(id));
+    if (rest.length > 0) {
+      if (readsPublicKnowledgeWithoutUser(auth)) for (const id of await publicKnowledgeAmong(ctx.db, rest)) open.add(id);
+      for (const id of await grantReadReachFor(ctx.db, auth, rest.filter(id => !open.has(id)))) open.add(id);
+    }
+    const readable = accessible.filter(id => open.has(id));
     const scope = await ctx.db.memory.findMany({
       where: { ...fence, id: { in: namedId ? readable.filter(id => id === namedId) : readable } }, select: { id: true },
     });
