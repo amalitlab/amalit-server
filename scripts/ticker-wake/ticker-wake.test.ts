@@ -274,6 +274,12 @@ const go = (opts: { dry?: boolean; now?: () => number } = {}) => pass(cfg(), f.r
 const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
+// #9556: this file's 435 cases run real files, processes and locks. Alone on one pinned CPU it takes 8 s (slowest case 4.0 s,
+// 'simultaneous starters'); with 10, 20 and 40 busy loops on that CPU the file takes 23, 35 and 55 s and the slowest case 4.7,
+// 5.9 and 8.3 s, and at 40 loops 'refuses every time: ten fresh live holders' timed out at the 5 s default (5.3 s). The CI shard
+// that failed ran the file in 46.9 s, with the afterEach hook at its 10 s default and a case at 5 s. 60 s is the budget for a
+// slow shard, not a hung case; it covers the hooks as well as the cases.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-')); f = fake(); lines = []; });
 afterEach(() => { resetNeedsPersonSkips(); fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = false; fsFault.fired = 0; rmSync(dir, { recursive: true, force: true }); });
 
