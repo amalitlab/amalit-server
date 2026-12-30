@@ -9,6 +9,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
+import * as reference from '../../test/bodyEndReference.js';
 import { neutraliseBodyEnd } from './unterminatedHtml.js';
 
 // The judge of htmlBlockShapes6585.test.ts, as the issue gives it.
@@ -124,6 +125,14 @@ describe('#9596 an empty item with trailing spaces, then a paragraph and its und
   it('CRLF: unchanged, and every reader loses the anchor (the limit)', () => {
     expect(pass(crlf(body))).toBe(crlf(body));
     expect(losers(pass(crlf(body)))).toEqual(ALL);
+  });
+});
+
+describe('#9596 the reference pass writes the same output', () => {
+  // bodyEndLookups153 compares the two passes on its own corpus, which never reaches the item-quote branch (QA: 0 of 150,000); these are the bodies of this file.
+  it('over every row above, in LF and CRLF', () => {
+    const bodies = [...NOT_UNDERLINED.map(([, above, eq]) => withTail(above, eq)), ...UNDERLINES.map(([, lines]) => `${lines}\n</x>\n${FENCE}`), '*  \nq\n=\n</x>\n  ~~~\n<!--'];
+    for (const body of bodies) for (const shape of [body, crlf(body)]) expect(reference.neutraliseBodyEnd(shape, quiet), JSON.stringify(shape)).toBe(pass(shape));
   });
 });
 
