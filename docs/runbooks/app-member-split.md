@@ -122,6 +122,11 @@ An in-flight writer causes a fail-fast refusal rather than queued migration.
 Ordinary MVCC reads continue to see the pre-commit state. Pair and loc locks use
 the shared resolved-key ordering before mover re-entry.
 
+Split first, then link. While a user holds an unmarked App-scoped personal or private
+holding, `startChat`, first-use provisioning and an encrypting `linkMemoryToUser` (one
+with a key) all refuse `APP_MEMBER_HOLDING_MIGRATION_REQUIRED`, judged under the same
+per-user fence and before any write (#8859 D2). The link without a key is not affected.
+
 Fresh targets are unmarked and inherit no grants or integrations; their only shares are those a creating App keeps (see below).
 The shared mover retains ids, schema/role checks, revision snapshots, aliases,
 source-owned edges and indexing behavior. Its offline capability validates the
