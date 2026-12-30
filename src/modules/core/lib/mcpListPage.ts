@@ -41,9 +41,10 @@ export function pageOfList<T>(all: readonly T[], limit?: number | null, offset?:
   };
 }
 
-/** What a page past the end says. */
-export function pastEndLine(page: McpListPage<unknown>, noun = 'entries'): string {
-  return `offset ${page.offset} is past the end of this list (${page.total} ${noun}); send an offset below ${page.total}.`;
+/** What a page past the end says. #9395: a total of 1 says `singular` (default "entry"), never the plural noun ("1 apps"). */
+export function pastEndLine(page: McpListPage<unknown>, noun = 'entries', singular = 'entry'): string {
+  const what = page.total === 1 ? singular : noun;
+  return `offset ${page.offset} is past the end of this list (${page.total} ${what}); send an offset below ${page.total}.`;
 }
 
 /**
