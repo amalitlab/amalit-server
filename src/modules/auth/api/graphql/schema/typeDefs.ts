@@ -126,14 +126,22 @@ export const authTypeDefs = `#graphql
 
   """
   The server that holds a name's registry receipt when it is not this one (amalit-server#8926): the only server that may rename the
-  name. \`state\` is the server's state in the directory this server last stored; \`unknown\` when it does not list it, and
-  \`revoked\` means the name cannot be renamed until it has been re-homed.
+  name. \`state\` is the server's state in the directory this server last stored; \`UNKNOWN\` when it does not list it, and
+  \`REVOKED\` means the name cannot be renamed until it has been re-homed.
   """
   type RenameServer {
     id: String!
     "The server's address in the stored directory; null when the directory does not list it."
     url: String
-    state: String!
+    state: RenameServerState!
+  }
+
+  "A server's state in the registry directory (amalit-server#9563). \`UNKNOWN\`: the stored directory does not list it."
+  enum RenameServerState {
+    JOINED
+    SUSPENDED
+    REVOKED
+    UNKNOWN
   }
 
   type User {
