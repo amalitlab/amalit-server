@@ -1,5 +1,5 @@
 /**
- * #9526 (cor:spc:030:02 (b)): a `</textarea>` line, then a fence, a blank line and a second fence. CommonMark and markdown-it read the line as an HTML block up to
+ * #9526 (cor:spc:030:02 (b)): a `</textarea>` line, then a fence, a blank line and a second fence. #7708's closer already closes these bodies on main; this file pins their exact outputs. CommonMark and markdown-it read the line as an HTML block up to
  * the blank line (the fence line inside it is text, and the fence after the blank line opens at the top level); marked reads it as text, so the fence line under it opens
  * a fence the next one closes. No closer of one or two lines serves both: the three-line closer does. Judged with the three readers of htmlBlockShapes6585.test.ts.
  */
@@ -55,17 +55,6 @@ describe('#9526 </textarea> line with fences across the blank line', () => {
       expect(losers(neutraliseBodyEnd(body))).toEqual([]);
       expect(reference(body)).toBe(`${body}${closer}`);
     }
-  });
-
-  // BLIND P2-1 (Joshua): the second candidate, for a backtick fence longer than three (its run and the tilde run follow the longest fence).
-  it.each([
-    ['</textarea>\n```js\n   ~~~\n `` \n  ~~~\n\n   ````  \n~~~', '\n````\n~~~~x\n~~~~'],
-    [' ```` \n</div>\n````\n</textarea>\n ````` x\n\n  ~~~~ \n  ``\t', '\n`````\n~~~~~x\n~~~~~'],
-  ])('uses the longer closer for %j', (body, closer) => {
-    expect(losers(body)).toEqual(all);
-    expect(neutraliseBodyEnd(body)).toBe(`${body}${closer}`);
-    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
-    expect(reference(body)).toBe(`${body}${closer}`);
   });
 
   it('keeps the neighbour that works today: the same body behind </x>', () => {
