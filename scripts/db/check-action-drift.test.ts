@@ -3,6 +3,8 @@
  * a deploy whether it would refuse. Names each drifted action and its fields and each missing one, exits 3 on drift, prints no URL, writes
  * nothing; on a fresh seeded database it finds none.
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
 import { db } from '../../src/shared/integrations/db/client.js';
@@ -103,6 +105,14 @@ describe('#9262 the read-only drift check', () => {
     expect(compareNames('a', 'a')).toBe(0);
     expect(compareNames('a', 'b')).toBe(-1);
     expect(compareNames('b', 'a')).toBe(1);
+  });
+
+  it('both sorts of the check use compareNames (the call sites, not only the exported comparator; #9466)', () => {
+    const src = readFileSync(fileURLToPath(new URL('./check-action-drift.ts', import.meta.url)), 'utf8');
+    expect(src).toContain('.sort((a, b) => compareNames(a.action, b.action))');
+    expect(src).toContain('.sort(compareNames)');
+    // No third sort with its own inline comparator: every `.sort(` in the file is one of the two above.
+    expect(src.split('.sort(').length - 1).toBe(2);
   });
 
   it('with no database URL it exits 2 and reads nothing', async () => {

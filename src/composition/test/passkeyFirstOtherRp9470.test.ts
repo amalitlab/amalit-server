@@ -58,6 +58,10 @@ const post = (path: string, body: unknown, cookie?: string) =>
     body: JSON.stringify(body ?? {}),
   });
 
+/** #9582: a status assertion that names the step, so a failure says which route broke (options or finish), not only "403 to be 200". */
+const expectStep = (res: Response, step: 'options (/passkeys/register/start)' | 'finish (/passkeys/register/finish)') =>
+  expect(res.status, `the ${step} step answered ${res.status}, not 200`).toBe(200);
+
 /** A confirmed GitHub fresh sign-in in one browser; returns that browser's sign-in cookie. */
 async function signInLeg(): Promise<string> {
   const start = await realFetch(`${base}/passkeys/sign-in/github/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
@@ -84,7 +88,7 @@ describe('a first passkey over HTTP for a user whose only passkey is under anoth
 
     // Options: the route asks bindFirstRegistration under the current RP ID, so the stale passkey does not count.
     const start = await post('/passkeys/register/start', { ceremonyId }, cookies);
-    expect(start.status).toBe(200);
+    expectStep(start, 'options (/passkeys/register/start)');
     const opts = await start.json() as { publicKey: { challenge: string; rp: { id: string }; excludeCredentials: unknown[] }; account: { handle: string } };
     expect(opts.account.handle).toBe('rp-http-ana');
     expect(opts.publicKey).toMatchObject({ rp: { id: RP }, excludeCredentials: [] });
@@ -93,7 +97,7 @@ describe('a first passkey over HTTP for a user whose only passkey is under anoth
     const key = softPasskey();
     const response = key.create({ rawChallenge: Buffer.from(opts.publicKey.challenge, 'base64url'), origin: ORIGIN, rpId: RP });
     const fin = await post('/passkeys/register/finish', { ceremonyId, response, label: 'Laptop' }, cookies);
-    expect(fin.status).toBe(200);
+    expectStep(fin, 'finish (/passkeys/register/finish)');
     expect(await fin.json()).toMatchObject({ ok: true, kind: 'first' });
 
     const rows = await db.$queryRaw<Array<{ enrollment_rp_id: string }>>`
