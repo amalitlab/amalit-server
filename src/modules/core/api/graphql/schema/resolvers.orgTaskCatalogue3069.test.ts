@@ -165,10 +165,12 @@ describe('#3069 what the portal filter relies on', () => {
     // these types at the second level (Agent's own are read in full through the outer `agent` selection).
     // App.agentInstallation(agentRef:) (#3464) is reached through Agent.apps and returns only `usable` and an enum `reason`, no node text.
     expect(skipped.filter((x) => !x.endsWith('(below the first level)') && !x.startsWith('App.agentInstallation '))).toEqual([]);
+    // #9342: and the pages of the lists (each one level below its list's parent, read to their leaf fields).
     expect([...new Set(skipped.map((x) => x.split('.')[0]))].sort()).toEqual([
-      'Agent', 'AgentExtensionPage', 'AgentImport', 'AgentMemoryItem', 'AgentOfferReadiness', 'AgentOrgGrant',
-      'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryAppLinksPage', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
-      'MemorySubscription', 'Organization',
+      'Agent', 'AgentAppAgentsPage', 'AgentExtensionPage', 'AgentImport', 'AgentImportedByPage', 'AgentImportsPage', 'AgentMemoryItem',
+      'AgentMemoryItemsPage', 'AgentOfferReadiness', 'AgentOrgGrant', 'AgentOrgGrantsPage', 'AgentTickerTemplate', 'App', 'AppAgent',
+      'BootPromptServeOutcome', 'MemoryAppLinksPage', 'MemoryConfig', 'MemoryMember', 'MemoryShare', 'MemorySharesPage', 'MemorySubscription',
+      'MemorySubscriptionsPage', 'Organization',
     ]);
     const api = new ApolloServer<Context>({ typeDefs, resolvers });
     const res = await api.executeOperation({ query, variables: { ref: agentMemoryId } }, { contextValue: context('admin') });

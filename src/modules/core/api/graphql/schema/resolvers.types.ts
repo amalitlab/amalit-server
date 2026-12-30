@@ -14,6 +14,7 @@ import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganizati
 import { attachOrganizationMembers } from '../../../../auth/lib/auth/userOrganizationMemberships.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
+import { createdAtThen, pageOfField, sameValueThen } from '../../../../../shared/api/graphql/pageBounds.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import type { TaskUsedRecord } from '../../../../../shared/lib/taskUsedScope.js';
@@ -893,6 +894,16 @@ export const coreTypeResolvers = {
       const now = (await databaseNow(ctx.db)).getTime();
       return rows.map((r) => ({ ...r, ended: r.endsAt !== null && r.endsAt.getTime() <= now }));
     },
+    /**
+     * #9342 (cor:api:120:04): a page of `shares` itself (called at request time, so the guarded resolver), in its order
+     * (createdAt) with the grantee id breaking a tie. Everyone `shares` answers empty gets an empty page with total 0.
+     */
+    sharesPage: pageOfField('shares', (): unknown => coreTypeResolvers.Memory.shares, createdAtThen('granteeId')),
+    /**
+     * #9342: a page of `subscriptions`, which has no resolver of its own (the parent's preloaded rows, MEMORY_INCLUDE): the page
+     * reads the same property, in its order (createdAt) with the subscription id breaking a tie.
+     */
+    subscriptionsPage: pageOfField('subscriptions', (): unknown => (coreTypeResolvers.Memory as Record<string, unknown>).subscriptions, createdAtThen('id')),
     // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
     canSeeShares: async (
       g: { id: string; class?: string; userId?: string | null },
@@ -1025,6 +1036,10 @@ export const coreTypeResolvers = {
       const readableIds = new Set(readable.map(memory => memory.id));
       return rows.filter(row => readableIds.has(row.memoryId));
     },
+    /** #9342 (cor:api:120:04): a page of `subscriptions` itself, in its order (createdAt) with the id breaking a tie. */
+    subscriptionsPage: pageOfField('subscriptions', (): unknown => coreTypeResolvers.Organization.subscriptions, createdAtThen('id')),
+    /** #9342: a page of `memories` itself, in its order (name) with the id breaking a tie. */
+    memoriesPage: pageOfField('memories', (): unknown => coreTypeResolvers.Organization.memories, sameValueThen('name', 'id')),
     /** Every org-list record uses the point-read gate (cor:acl:010:01, #1626). */
     memories: async (
       org: { id: string; memories?: Prisma.MemoryGetPayload<{ include: typeof ORG_INCLUDE.memories.include }>[] },

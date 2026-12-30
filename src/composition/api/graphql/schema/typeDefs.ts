@@ -132,6 +132,97 @@ const restTypeDefs = `#graphql
     ATTACHED
   }
 
+  "#9342 — one page of Session.events, read to the last event. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type SessionEventsPage {
+    items: [UsageEvent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of App.attachedMemories. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AppAttachedMemoriesPage {
+    items: [AppAttachedMemory!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of App.members. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AppMembersPage {
+    items: [AppMember!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of App.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AppAppAgentsPage {
+    items: [AppAgent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of App.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AppAgentsPage {
+    items: [Agent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Organization.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationAgentsPage {
+    items: [Agent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Organization.apps. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationAppsPage {
+    items: [App!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Organization.agentOrgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationAgentOrgGrantsPage {
+    items: [AgentOrgGrant!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Agent.memoryItems. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AgentMemoryItemsPage {
+    items: [AgentMemoryItem!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Agent.imports. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AgentImportsPage {
+    items: [AgentImport!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Agent.importedBy. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AgentImportedByPage {
+    items: [AgentImport!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Agent.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AgentAppAgentsPage {
+    items: [AppAgent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#9342 — one page of Agent.orgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AgentOrgGrantsPage {
+    items: [AgentOrgGrant!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   type AgentsPage {
     items: [Agent!]!
     total: Int!
@@ -1175,6 +1266,14 @@ const restTypeDefs = `#graphql
     The newest activity event of a session that is still open is kept, so its last activity is unchanged.
     """
     events: [UsageEvent!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): every event of this session, a page at a time: the rows events
+    reads (the same session and memory filter, and the same limited fields for another person's events), newest first,
+    then by id, read to the last one instead of stopping at 50. 'total' counts every stored row that filter serves; read
+    events already folded away (see events) are not in it. The first 50 equal events. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. A session the caller
+    may not read answers an empty page with total 0. Never changes what events answers.
+    """
+    eventsPage(limit: Int, offset: Int): SessionEventsPage!
     """
     #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: the boot prompt this session was served at its bind. Readable by whoever may read the
     worker's internals; an empty page for anyone else.
@@ -2370,8 +2469,20 @@ const restTypeDefs = `#graphql
     grants the key nothing (it stays listed, inert, until detached).
     """
     attachedMemories: [AppAttachedMemory!]
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of attachedMemories: exactly its entries, in its order
+    (createdAt, memory id, attacher), with 'total' the length of that whole list. null exactly where attachedMemories is
+    null (withheld); an empty page with total 0 where it is empty. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what attachedMemories answers.
+    """
+    attachedMemoriesPage(limit: Int, offset: Int): AppAttachedMemoriesPage
     "The App's members. null means WITHHELD from this caller (#2089): an impersonated caller, or one who reaches a user-owned App only by an outer-object route. Never read null as an empty roster. The App's owning user, a current owner-role member of a user-owned App (#3765), and callers of an org-owned App get the real list (a real empty list included)."
     members: [AppMember!]
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of members: exactly the rows members lists, in its
+    order (createdAt, then user id), with 'total' the length of that whole list. null exactly where members is null
+    (WITHHELD); an empty page with total 0 where it is empty. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what members answers.
+    """
+    membersPage(limit: Int, offset: Int): AppMembersPage
     "Member count. null means WITHHELD from this caller (#2089), never zero; the real count (a real 0 included) for callers who may see the roster, a current owner-role member of a user-owned App among them (#3765)."
     memberCount: Int
     """
@@ -2432,6 +2543,12 @@ const restTypeDefs = `#graphql
     """
     appAgents: [AppAgent!]
     """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of appAgents: exactly its entries, in its order, with
+    'total' the length of that whole list (one entry per install). null exactly where appAgents is null (WITHHELD). limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0.
+    Never changes what appAgents answers.
+    """
+    appAgentsPage(limit: Int, offset: Int): AppAppAgentsPage
+    """
     023-app-shape: convenience list of the installed Agents this caller may
     read: the non-null Agent entries of \`appAgents\`. A withheld install is
     omitted here and appears in \`appAgents\` with \`agent: null\`. Only the
@@ -2445,6 +2562,12 @@ const restTypeDefs = `#graphql
     of a user-owned App reads the list as the owning user does (#3765).
     """
     agents: [Agent!]
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of agents: exactly the Agents it lists (only those this
+    caller may read), in its order, with 'total' the length of that whole list. null exactly where agents is null
+    (WITHHELD). limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what agents answers.
+    """
+    agentsPage(limit: Int, offset: Int): AppAgentsPage
     """
     #3464: whether this Agent is usable in this App and, when it is not, why. Agent.apps and
     apps(filter: {agentRef}) list every install, usable or not; this answers per install.
@@ -3097,6 +3220,16 @@ const restTypeDefs = `#graphql
     Resolvable to ADMIN/OWNER of the org only.
     """
     agentOrgGrants: [AgentOrgGrant!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of agents: exactly the rows agents lists, in its order
+    (name, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. An organization closed to the caller answers
+    an empty page with total 0. Never changes what agents answers.
+    """
+    agentsPage(limit: Int, offset: Int): OrganizationAgentsPage!
+    "#9342: one page of apps (only the Apps this caller may read), in its order (name, then id); see agentsPage."
+    appsPage(limit: Int, offset: Int): OrganizationAppsPage!
+    "#9342: one page of agentOrgGrants, in its order (createdAt, then Agent id). Only an organization ADMIN or OWNER (or a platform one) gets rows; everyone else gets an empty page with total 0, as agentOrgGrants is empty for them. See agentsPage."
+    agentOrgGrantsPage(limit: Int, offset: Int): OrganizationAgentOrgGrantsPage!
     # hadron-server#6153: these are the fields of Organization that point to a module above auth. The type itself is in auth's part
     # (auth/api/graphql/schema/typeDefs.ts); they are added here, so auth's own endpoint does not have them.
   }
@@ -3343,6 +3476,12 @@ const restTypeDefs = `#graphql
     aiApiKeyPreview: String
     properties: JSON
     memoryItems: [AgentMemoryItem!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of memoryItems: exactly the items it lists (only those
+    this caller may read), in its order (createdAt, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0.
+    Never changes what memoryItems answers.
+    """
+    memoryItemsPage(limit: Int, offset: Int): AgentMemoryItemsPage!
     "008-agent-installation: the declared limits for each App that installs this Agent (member cap and member roles)."
     installationPolicy: InstallationPolicy!
     "Spec 049 Phase 5 — the defaults this Agent's install-created register row is made with."
@@ -3350,6 +3489,10 @@ const restTypeDefs = `#graphql
     # 008-agent-installation: dependency edges and installations.
     imports: [AgentImport!]!
     importedBy: [AgentImport!]!
+    "#9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of imports, in its order (position); 'total' is the length of the whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what imports answers."
+    importsPage(limit: Int, offset: Int): AgentImportsPage!
+    "#9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of importedBy (only the rows it lists for this caller), in its order (position, then parent Agent id); 'total' is the length of the whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what importedBy answers."
+    importedByPage(limit: Int, offset: Int): AgentImportedByPage!
     """
     Apps that have this Agent installed (via the AppAgent join). After
     spec 023-app-shape, an App can install multiple Agents; this list
@@ -3371,6 +3514,12 @@ const restTypeDefs = `#graphql
     """
     appAgents: [AppAgent!]!
     """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of appAgents: exactly the rows it lists (the same
+    audience as apps), in its order (createdAt, then App id), with 'total' the length of that whole list, never a count of
+    Apps the caller may not read. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what appAgents answers.
+    """
+    appAgentsPage(limit: Int, offset: Int): AgentAppAgentsPage!
+    """
     Adoption count: the owning tenant's total (#551) of usable installs of this
     Agent: installed, licensed and live. It counts Apps the viewer may not be
     able to read, so it can exceed the length of apps, and it can also be
@@ -3386,6 +3535,13 @@ const restTypeDefs = `#graphql
     otherwise), regardless of the agent's PUBLIC visibility.
     """
     orgGrants: [AgentOrgGrant!]!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of orgGrants, in its order (createdAt, then
+    organization id), with 'total' the length of that whole list. Only members of the Agent's owning organization get
+    rows; everyone else gets an empty page with total 0, as orgGrants is empty for them. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what
+    orgGrants answers.
+    """
+    orgGrantsPage(limit: Int, offset: Int): AgentOrgGrantsPage!
     createdAt: DateTime!
 
     "#2024 — the tickers this Agent declares. Casting a worker from it creates them for the worker (a snapshot: later edits reach only future casts). Readable by anyone who can read the Agent."
@@ -10005,6 +10161,18 @@ const restTypeDefs = `#graphql
     #5961: the full 40-character lowercase hex SHA of the commit this server's image was built from, for a signed-in caller (a person or a key) only (hrn:node:hadronmemory.com:specs:cor:api:020:01). Null for an anonymous caller, and for everyone when the build recorded no commit (a local checkout, a test run) or recorded anything that is not 40 lowercase hex; the raw build value is never returned. Always in the schema, so no capability token gates it. It identifies a build and names nothing else (no branch, tag or repository); never infer a feature from it: test the capability tokens.
     """
     commit: String
+    """
+    amalit-server#9450: for a signed-in caller (a person or a key) only, null to an anonymous caller: one entry for each provider whose sign-in callback is set by an override apart from BASE_URL (today GitHub's GITHUB_OAUTH_APP_AUTH_CALLBACK_URL), saying whether that override's origin is the deployment's own. false means the sign-in is sent to another host and cannot finish: the server warns at boot and keeps the override. Names the provider and a boolean, never the URL or an origin. An empty list means no provider has an override. The providers' own registered redirect URIs are not visible to the server.
+    """
+    providerCallbacks: [ProviderCallbackCheck!]
+  }
+
+  "amalit-server#9450: one provider's callback override checked against the deployment's origin. Never carries the URL."
+  type ProviderCallbackCheck {
+    "The provider's name, as the sign-in pages name it (github)."
+    provider: String!
+    "True when the override's origin is BASE_URL's origin; false when it is another origin or is not a readable http(s) URL."
+    originMatchesBaseUrl: Boolean!
   }
 
   "#3350: terminal per-automation read-only team snapshot grant; no App-wide permission. hrn:node:hadronmemory.com:specs:cor:agt:050:23"
@@ -10415,6 +10583,19 @@ const restTypeDefs = `#graphql
     AGENT_TEAM_HOST_NOT_PERMITTED, BAD_AGENT_TEAM_HOST_ARGS, APP_NOT_FOUND and HOST_NOT_FOUND (not joined, or removed).
     """
     updateAgentTeamHost(input: UpdateAgentTeamHostInput!, instruction: ActInstructionInput): AgentTeamHost!
+    """
+    amalit-server#9407 — turn a host's opt-in to context resets on or off
+    (hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed: off unless whoever manages the App turns it on; a host key never
+    changes it). While it is off the host is issued no reset, whatever it declares, and its registration succeeds without the
+    'worker.reset-context' capability (HostRegistration.capabilitiesNotAccepted names it). Turning it off works at the next
+    issue and the next registration refresh; a reset already issued settles as before. Whoever manages the App for the act
+    that commands a host, as a person or through their held worker on an instruction: a platform ADMIN may on an
+    organization's App, never on a person's own. Never an App key, a host key included. Records a 'host.updated' event with
+    the old and new value, and none when the value does not change.
+    Refused AGENT_TEAM_HOST_NOT_PERMITTED, BAD_AGENT_TEAM_HOST_ARGS, APP_NOT_FOUND and HOST_NOT_FOUND (not joined, removed, or
+    never registered: a host with no registration counts as off, so there is nothing to set).
+    """
+    setHostResetContext(input: SetHostResetContextInput!, instruction: ActInstructionInput): HostResetContextSetting!
     """
     #5259 — remove a host from the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed), in one transaction:
     its keys are revoked, its registration ends (so its workers stop counting as launchable at once), its assignments
@@ -13088,6 +13269,8 @@ const restTypeDefs = `#graphql
     unconditionally sends undefined — present, and read as an assertion nobody
     made. That is a live hazard in this codebase, so a safety precondition does
     not lean on it.
+    A person who force-releases a name and does not own its working memory is refused it by startSession
+    (WORKER_RELEASED_BY_CALLER, hadron-internal#290) until another person has held it.
     """
     releaseWorker(
       workerRef: ID!
@@ -16206,6 +16389,20 @@ const restTypeDefs = `#graphql
     label: String
     "Issue a new key for a host that is already joined, or that a live key already operates as: every live key of the host is revoked."
     replace: Boolean
+  }
+
+  "amalit-server#9407 — setHostResetContext's input: the App, the host, and whether the host carries out context resets."
+  input SetHostResetContextInput {
+    appRef: String!
+    hostId: String!
+    "true turns the opt-in on, false off."
+    enabled: Boolean!
+  }
+
+  "amalit-server#9407 — a host's reset opt-in after setHostResetContext: the host and the new value, nothing else."
+  type HostResetContextSetting {
+    hostId: String!
+    enabled: Boolean!
   }
 
   input UpdateAgentTeamHostInput {

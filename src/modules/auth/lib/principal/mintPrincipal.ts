@@ -13,7 +13,8 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
-import { FORMER_ORG_ROOTS } from '../../../../shared/lib/urnScheme.js';
+import { FORMER_ORG_ROOTS, SCHEME_WORDS } from '../../../../shared/lib/urnScheme.js';
+import { authNeeds } from '../../needs.js';
 
 /**
  * The current root of each former root (hadron-server#8229, security F1 on #8274). Before the move has run, a server
@@ -45,6 +46,29 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // minted under it could ever be addressed. Reserved forever. The move script releases the principal that held it.
   ...FORMER_ORG_ROOTS.keys(),
 ]);
+
+/**
+ * amalit-server#8928 (QAHP, cor:urn:010:01): the five roots that are URN grammar, the three scheme words (from
+ * `urnScheme.ts`, the one place that spells them, #4534) and `platform` and `server`. They are refused in the pool in BOTH modes,
+ * whatever a registry's list says: an operator's list only adds to them. `@amalit/urn-lib-js` refuses them too
+ * (`validateOrgSlug`, `validateUserHandle`); this is the pool's own backstop behind those.
+ */
+export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_WORDS, 'platform', 'server']);
+
+/**
+ * amalit-server#8928 (D-2026-12-25-011, D-2026-12-25-002): is `name` (lower-cased) a word this server refuses by its own list?
+ * The five {@link FIXED_ROOT_NAMES} always. Every other word of {@link RESERVED_ROOT_NAMES} only on an island: on a server that
+ * has joined a registry the registry's list decides, and a word it reserves comes back from the claim as `NAME_TAKEN`
+ * (`RootNameTakenError`). `tmp-` roots are a separate check ({@link isTmpRoot}) and do not depend on the mode.
+ */
+export function isLocallyReservedRoot(name: string): boolean {
+  if (FIXED_ROOT_NAMES.has(name)) return true;
+  // #8229: a former organization root is refused in BOTH modes. The parsers read it as its current root, so a principal
+  // minted under it would answer refs meant for the moved organization; no registry's list can make that safe.
+  if (FORMER_ORG_ROOTS.has(name)) return true;
+  if (authNeeds.use('registryMode')() === 'registry') return false;
+  return RESERVED_ROOT_NAMES.has(name);
+}
 
 /**
  * #8946 (QAHQ = a, cor:urn:010:01): no person or org CLAIMS a root that starts with `tmp-`. The prefix is the server's own
@@ -190,7 +214,8 @@ export type RootAvailability = 'free' | 'invalid' | 'taken';
  * The single availability seam (federation hook, D-2026-07-15-003). It consults the
  * local pool only, also on a server that has joined the name registry: availability
  * stays local, and the claim is what asks the registry (amalit-server#8921, through
- * `auth`'s `reserveRoot` slot). Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
+ * `auth`'s `reserveRoot` slot). The reserved words are local only on an island ({@link isLocallyReservedRoot}, #8928): on a
+ * joined server a word the registry reserves answers 'free' here and is refused by the claim. Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
  * refuses (however free), `'taken'` for a reserved word or a claimed row.
  */
 export async function checkRootAvailable(db: PrincipalDb, name: string): Promise<RootAvailability> {
@@ -199,7 +224,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (RESERVED_ROOT_NAMES.has(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -229,7 +254,7 @@ async function mintUnder(
   // after lower-casing so the rule governs the name AS STORED (`Example` is
   // fine; `İ` is not, because its stored form leaves ASCII).
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
-  if (RESERVED_ROOT_NAMES.has(name)) throw new RootNameTakenError(name);
+  if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
   // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
   if (CURRENT_ROOTS_OF_MOVES.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so

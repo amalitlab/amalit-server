@@ -122,6 +122,7 @@ const PINNED_DOORS = [
   'setAppSweepMode',
   'setAppTickerSettings',
   'setAutomationTeamSnapshotGrant',
+  'setHostResetContext',
   'setHostSetupSource',
   'setHostWorkerAvailability',
   'setHostWorkerTerminals',
