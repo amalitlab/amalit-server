@@ -79,6 +79,37 @@ describe('#9529 marked holds a fence the other readers end with the item', () =>
   });
 });
 
+describe('#9529 how the closer is written', () => {
+  it('follows the body\'s line ending, and a trailing line end', () => {
+    expect(pass('- b\n</div>\n~~~\n')).toBe('- b\n</div>\n~~~\n~~~');
+    expect(pass('- b\r\n</div>\r\n~~~')).toBe('- b\r\n</div>\r\n~~~\r\n~~~');
+    expect(pass('- b\r\n</div>\r\n~~~\r\n')).toBe('- b\r\n</div>\r\n~~~\r\n~~~');
+    expect(losers(pass('- b\r\n</div>\r\n~~~'))).toEqual([]);
+  });
+
+  it('is not written where an earlier fence run is in the body, open or closed: the last line may close it', () => {
+    for (const body of ['```js\n- b\n</div>\n```', `~~~\nx\n~~~\n${'p\n'.repeat(12)}- b\n</div>\n~~~`]) expect(pass(body)).toBe(body);
+  });
+
+  it.each([
+    ['an indented heading line between the item and the tag', '- b\n # h\n</div>\n~~~'],
+    ['an indented quote line', '- b\n > q\n</div>\n~~~'],
+    ['an indented tag line', '- b\n <i>\n</div>\n~~~'],
+    ['an indented rule', '- b\n ---\n</div>\n~~~'],
+    ['a rule that looks like an item', '* * *\n</div>\n~~~'],
+    ['a dash rule that looks like an item', '- - -\n</div>\n~~~'],
+    ['a tab after the marker', '-\tb\n</div>\n~~~'],
+    ['a fence indented into the item (all readers hold it there)', '- b\n</div>\n  ~~~'],
+    ['a fence indented into a numbered item', '1. b\n</div>\n   ~~~'],
+  ])('%s: returned as it came', (_name, body) => {
+    expect(pass(body)).toBe(body);
+  });
+
+  it('every row of the tables above is a fixed point', () => {
+    for (const body of [M1, M2, '- b\n</div>\n```', '1. b\n</div>\n~~~', '- b\n    ~~~~x\n</x>\n ~~~~']) expect(pass(pass(body))).toBe(pass(body));
+  });
+});
+
 describe('#9529 a generic closer does not do it: each wrong line still loses the anchor in marked', () => {
   it.each([
     ['M1 + the other fence character', M1, '\n```'],
