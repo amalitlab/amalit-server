@@ -10,6 +10,11 @@
  *
  * The write of every path locks the claim row `FOR UPDATE` and stores nothing when it is gone (the account was deleted or merged away
  * meanwhile, cor:aut:020:03). Confirm is the last statement of every transaction it is in. Log lines hold no name and no token.
+ *
+ * Isolation (blind F6): the transactions run at the default READ COMMITTED, with no serialization or deadlock retry, on purpose. Every
+ * write is guarded by explicit row locks taken in one order (the account row, then the claim row: the order of deleteUser and
+ * mergeUsers), not by a snapshot, so there is no serialization failure to retry; a lost race ends as `gone` or `later`, and the job
+ * picks the row up again on its next run.
  */
 import { randomBytes } from 'node:crypto';
 import { RegistryClientError } from '@amalit/registry-client';
@@ -121,7 +126,7 @@ async function replaceRoot(db: PrismaClient, claim: RegistryClaim): Promise<Open
   try {
     if (claim.kind === 'user') {
       const user = await db.user.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, handle: true, email: true } });
-      if (!user) return 'gone';
+      if (!user) return dropOrphan(db, claim);
       again = await reserveGeneratedHandle(db, { seeds: [claim.name] });
       const fresh = again;
       await db.$transaction(async (tx) => {
@@ -144,7 +149,7 @@ async function replaceRoot(db: PrismaClient, claim: RegistryClaim): Promise<Open
       return 'renamed';
     }
     const org = await db.organization.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, urn: true, name: true } });
-    if (!org) return 'gone';
+    if (!org) return dropOrphan(db, claim);
     for (let i = 0; i < 5 && !again; i++) {
       try {
         again = await reserveRootClaim(`${claim.name.slice(0, 40)}-${randomBytes(4).toString('hex')}`);
@@ -207,7 +212,7 @@ async function settleTakenRename(db: PrismaClient, claim: RegistryClaim, previou
 async function revertRename(db: PrismaClient, claim: RegistryClaim, previousPrincipalId: string, oldName: string): Promise<OpenClaimResult> {
   if (claim.kind === 'user') {
     const user = await db.user.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, handle: true, email: true } });
-    if (!user) return 'gone';
+    if (!user) return dropOrphan(db, claim);
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
       await lockClaim(tx, claim.id);
@@ -225,7 +230,7 @@ async function revertRename(db: PrismaClient, claim: RegistryClaim, previousPrin
     return 'reverted';
   }
   const org = await db.organization.findFirst({ where: { principalId: claim.principalId! }, select: { id: true, urn: true, name: true } });
-  if (!org) return 'gone';
+  if (!org) return dropOrphan(db, claim);
   await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR UPDATE`;
     await lockClaim(tx, claim.id);
@@ -275,8 +280,18 @@ async function settleReport(db: PrismaClient, claim: RootClaim): Promise<void> {
   }
 }
 
+/**
+ * The account a claim names is gone (or the claim row itself is): there is nothing to report or recover. The row is removed if it is
+ * still there, so no run picks it again (oldest first, 100 a run: a row that stayed would crowd out the others). Unlike the claim
+ * lock this is a plain delete: no account is left to lock before it.
+ */
+async function dropOrphan(db: PrismaClient, claim: RegistryClaim): Promise<'gone'> {
+  await db.registryClaim.deleteMany({ where: { id: claim.id } });
+  return 'gone';
+}
+
 function failed(db: PrismaClient, claim: RegistryClaim, err: unknown): Promise<OpenClaimResult> {
-  if (err instanceof ClaimGone) return Promise.resolve('gone');
+  if (err instanceof ClaimGone) return dropOrphan(db, claim);
   if (err instanceof RegistryUnavailable) return bump(db, claim, { giveUp: false });
   log.warn({ event: 'fed.claim.report_failed', claimId: claim.id, error: (err as Error)?.name });
   return bump(db, claim, { giveUp: true });

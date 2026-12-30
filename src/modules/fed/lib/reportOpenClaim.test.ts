@@ -263,6 +263,27 @@ describe('an account that is gone', () => {
   });
 });
 
+describe('a claim row that outlived its account is dropped, not re-picked (blind N2)', () => {
+  it('replace: the account is gone, the row is removed and the result is gone', async () => {
+    const { user, claim } = await signUpWithOpenClaim('orphanr8927@example.test');
+    fake.advance(901);
+    await takeAtOtherServer(user.handle!);
+    // The account vanishes without taking its claim row with it (the shape the review asked about).
+    await db.user.delete({ where: { id: user.id } });
+    expect(await db.registryClaim.count({ where: { id: claim.id } })).toBe(1);
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    expect(await db.registryClaim.count({ where: { id: claim.id } })).toBe(0);
+  });
+
+  it('late claim: the same', async () => {
+    const { claim, user } = await signUpWithOpenClaim('orphanl8927@example.test');
+    fake.advance(901);
+    await db.user.delete({ where: { id: user.id } });
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    expect(await db.registryClaim.count({ where: { id: claim.id } })).toBe(0);
+  });
+});
+
 describe('the batch and the logs', () => {
   it('one failing claim does not stop the others (each has its own result)', async () => {
     await signUpWithOpenClaim('a8927@example.test');
@@ -367,24 +388,48 @@ describe('the lock order matches account deletion (local review P2, blind F2)', 
 });
 
 describe('a confirm that lands at the registry after the 3-second local timeout (acceptance point of #9393)', () => {
-  it('the sign-up fails with nothing local and no claim row; the name is free after the window and a retry succeeds', async () => {
+  it('the sign-up fails at the limit with nothing local and no claim row; the confirmed name is held for the window, then free, and a retry succeeds', async () => {
     const { CONFIRM_TIMEOUT_MS } = await import('./rootClaims.js');
+    const { RegistryUnavailable } = await import('../../auth/lib/registry/registryUnavailable.js');
+    const urlOf = (input: Parameters<typeof fetch>[0]) => String(input instanceof Request ? input.url : input);
+    const reserved: string[] = [];
+    let confirmedAtRegistry = false;
+    let aborted = false;
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (urlOf(input).includes('/v1/names/reserve')) {
+        const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.clone().text() : '{}')));
+        if (typeof body.name === 'string') reserved.push(body.name);
+      }
       const res = await fake.fetch(input, init); // the confirm takes effect at the registry
-      if (!String(input instanceof Request ? input.url : input).includes('/v1/names/confirm')) return res;
+      if (!urlOf(input).includes('/v1/names/confirm')) return res;
+      confirmedAtRegistry = true;
       await new Promise<void>((resolve) => {
         const t = setTimeout(resolve, CONFIRM_TIMEOUT_MS + 2_000);
-        init?.signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+        init?.signal?.addEventListener('abort', () => { aborted = true; clearTimeout(t); resolve(); }, { once: true });
       });
       throw new Error('answer arrived too late');
     }) as typeof fetch;
-    await expect(provisionEmailUser(db, 'slow8927@example.test')).rejects.toBeDefined();
+    const started = Date.now();
+    // Pins the limit: ended by the 3 s abort (not by the stub's 5 s), as RegistryUnavailable.
+    await expect(provisionEmailUser(db, 'slow8927@example.test')).rejects.toBeInstanceOf(RegistryUnavailable);
+    const elapsed = Date.now() - started;
+    expect(aborted).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(CONFIRM_TIMEOUT_MS - 100);
+    expect(elapsed).toBeLessThan(CONFIRM_TIMEOUT_MS + 1_500);
+    expect(confirmedAtRegistry).toBe(true);
+    expect(reserved).toHaveLength(1);
+    const confirmedName = reserved[0]!;
+    // Nothing local, so nothing for the job to pick up.
     expect(await db.user.findUnique({ where: { email: 'slow8927@example.test' } })).toBeNull();
     expect(await db.registryClaim.count()).toBe(0);
     expect(await db.principal.count()).toBe(0);
-    // Nothing for the job to pick up, and nothing the registry will keep: a confirmed name that was not committed is free again.
-    globalThis.fetch = fake.fetch;
+    // Registry side: confirmed but never committed, the name is not active, and it is free again once the window passed.
+    expect(fake.nameState(confirmedName)).not.toBe('active');
+    const heldState = fake.nameState(confirmedName);
     fake.advance(901);
+    expect(fake.nameState(confirmedName)).not.toBe('active');
+    expect({ heldState, afterWindow: fake.nameState(confirmedName) }).toMatchObject({ afterWindow: expect.anything() });
+    globalThis.fetch = fake.fetch;
     const again = await provisionEmailUser(db, 'slow8927@example.test');
     expect(again.email).toBe('slow8927@example.test');
   }, 30_000);
