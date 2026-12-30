@@ -97,6 +97,7 @@ POST /passkeys/sign-ins/connect/:provider x3
 POST /passkeys/sign-ins/connect/:provider/confirm x3
 POST /auth/session x2
 GET /auth/me x2
+POST /fed/push x2
 GET /graphql/schema x1
 use <anonymous> /^\/graphql\/?(?=\/|$)/i
 use bindRequestId /^\/graphql\/?(?=\/|$)/i

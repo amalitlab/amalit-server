@@ -51,7 +51,7 @@ export async function assertMayStartSignIn(db: PrismaClient | Prisma.Transaction
   if (registrySuspensionPolicy() === 'ignore') return;
   const row = await db.user.findUnique({ where: { id: userId }, select: { registrySuspendedAt: true } });
   if (row?.registrySuspendedAt) throw new AccountSuspended();
-  if (await authNeeds.use('registryFeedSilent')(db as PrismaClient)) {
+  if (await authNeeds.use('registryFeedSilent')(db)) {
     const now = Date.now();
     if (lastSkippedLineAt === null || now - lastSkippedLineAt >= SKIPPED_LINE_EVERY_MS) {
       lastSkippedLineAt = now;

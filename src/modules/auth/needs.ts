@@ -179,7 +179,7 @@ export interface AuthNeeds {
   reportRoot: (db: PrismaClient, reservation: RootReservation | null) => Promise<void>;
   releaseRoot: (reservation: RootReservation | null) => Promise<void>;
   rootHolderServer: (db: PrismaClient, name: string) => Promise<string | null>;
-  registryFeedSilent: (db: PrismaClient) => Promise<boolean>;
+  registryFeedSilent: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
 
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */

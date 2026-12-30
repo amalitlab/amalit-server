@@ -8,11 +8,17 @@
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { log } from '../../../shared/lib/log/index.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 import { withSweepLock } from '../../../shared/lib/sweepLock.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
 import { pullFeed, pullFeedIfSilent } from '../lib/pullFeed.js';
 import { callRegistry } from '../lib/registryClient.js';
 import { setPrefixLength } from '../lib/registryState.js';
+
+/** #7100: the name of each loop's `job.pass` line and pass span (jobLine.ts). A pass that did nothing is counted in the metrics only. */
+export const DIRECTORY_REFRESH_JOB = 'directory-refresh';
+export const PREFIX_LENGTH_JOB = 'prefix-length';
+export const FEED_PULL_JOB = 'feed-pull';
 
 export const DIRECTORY_REFRESH_INTERVAL_MS = 4 * 60 * 1000;
 export const FEED_CHECK_INTERVAL_MS = 60 * 1000;
@@ -45,13 +51,17 @@ function loop(event: string, everyMs: number, pass: () => Promise<void>): () => 
 }
 
 export function startDirectoryLoop(db: PrismaClient): () => void {
-  return loop('directory', DIRECTORY_REFRESH_INTERVAL_MS, async () => { await refreshDirectory(db); });
+  return loop('directory', DIRECTORY_REFRESH_INTERVAL_MS, async () => {
+    await runJobPass(DIRECTORY_REFRESH_JOB, async () => { await refreshDirectory(db); }, { didWork: () => false });
+  });
 }
 
 export function startPrefixLengthLoop(db: PrismaClient): () => void {
   return loop('prefix_length', PREFIX_LENGTH_INTERVAL_MS, async () => {
-    const info = await callRegistry((c) => c.info());
-    await setPrefixLength(db, info.prefixLength);
+    await runJobPass(PREFIX_LENGTH_JOB, async () => {
+      const info = await callRegistry((c) => c.info());
+      await setPrefixLength(db, info.prefixLength);
+    }, { didWork: () => false });
   });
 }
 
@@ -61,9 +71,12 @@ export function startFeedLoop(db: PrismaClient): () => void {
   return loop('feed', FEED_CHECK_INTERVAL_MS, async () => {
     const atBoot = first;
     first = false;
-    await withSweepLock('registry-feed', async () => {
-      if (atBoot) await pullFeed(db);
-      else await pullFeedIfSilent(db);
+    await runJobPass(FEED_PULL_JOB, () => withSweepLock('registry-feed', async () => {
+      if (atBoot) { await pullFeed(db); return true; }
+      return pullFeedIfSilent(db);
+    }), {
+      lockHeld: (result) => !result.ran,
+      didWork: (result) => result.ran && result.value,
     });
   });
 }
