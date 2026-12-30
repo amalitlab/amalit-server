@@ -19,7 +19,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 // #476 — HTML→Markdown conversion is delegated to hadrontool-pdf; mock the
 // client so these tests pin the write-seam behavior without the service.
