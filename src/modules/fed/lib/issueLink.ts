@@ -68,7 +68,7 @@ export async function issueLink(db: PrismaClient, input: { userId: string; targe
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${input.userId} FOR UPDATE`;
     const read = await linkContext(tx, input.userId);
-    if (!read.options.available) {
+    if (!read.ok) {
       if (read.options.reason === 'COPIES_STALE') throw new CopiesStale();
       throw new LinkNotAvailable(read.options.reason as Exclude<LinkUnavailableReason, 'COPIES_STALE'>);
     }

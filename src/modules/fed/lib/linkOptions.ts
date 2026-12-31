@@ -37,8 +37,9 @@ type Reader = PrismaClient | Prisma.TransactionClient;
 
 /** What {@link linkContext} read, for `issueLink` to use without reading it twice: unavailable, or available with everything it read. */
 export type LinkContext =
-  | { options: LinkOptions & { available: false } }
+  | { ok: false; options: LinkOptions & { available: false } }
   | {
+    ok: true;
     options: LinkOptions & { available: true };
     directory: Directory;
     config: RegistryConfig;
@@ -53,20 +54,20 @@ export type LinkContext =
  */
 export async function linkContext(db: Reader, userId: string): Promise<LinkContext> {
   const config = activeRegistryConfig();
-  if (!config) return { options: UNAVAILABLE('ISLAND') };
+  if (!config) return { ok: false as const, options: UNAVAILABLE('ISLAND') };
   const user = await db.user.findFirst({
     where: { id: userId, deletedAt: null },
     select: { principalId: true, identityId: true, googleId: true, githubId: true, appleId: true, email: true, emailCodeVerifiedAt: true, registrySuspendedAt: true },
   });
   if (!user) throw new GraphQLError('Sign in to read this.', { extensions: { code: 'UNAUTHENTICATED' } });
-  if (isSuspendedHere(user)) return { options: UNAVAILABLE('ACCOUNT_SUSPENDED') };
+  if (isSuspendedHere(user)) return { ok: false as const, options: UNAVAILABLE('ACCOUNT_SUSPENDED') };
   const receipt = user.principalId ? await readReceipt(db, user.principalId) : null;
-  if (!receipt || (user.principalId && await hasOpenClaim(db, user.principalId))) return { options: UNAVAILABLE('REGISTRY_CLAIM_OPEN') };
+  if (!receipt || (user.principalId && await hasOpenClaim(db, user.principalId))) return { ok: false as const, options: UNAVAILABLE('REGISTRY_CLAIM_OPEN') };
   let directory: Directory;
   try {
     directory = await directoryCopy(db, LINK_COPY_MAX_AGE_SECONDS);
   } catch (error) {
-    if (error instanceof CopiesStale) return { options: UNAVAILABLE('COPIES_STALE') };
+    if (error instanceof CopiesStale) return { ok: false as const, options: UNAVAILABLE('COPIES_STALE') };
     throw error;
   }
   const proofs: LinkProofMethod[] = [];
@@ -76,7 +77,7 @@ export async function linkContext(db: Reader, userId: string): Promise<LinkConte
   // Only an address this server mailed a code to and saw confirmed: one that Google or Apple supplied proves nothing at this server.
   if (user.email && user.emailCodeVerifiedAt) proofs.push('email');
   const servers = directory.servers.filter((s: DirectoryServer) => s.state === 'joined' && s.id !== config.serverId).map((s) => ({ id: s.id, url: s.url }));
-  return { options: { available: true as const, servers, proofs }, directory, config, user: { ...user, principalId: user.principalId! }, receipt };
+  return { ok: true as const, options: { available: true as const, servers, proofs }, directory, config, user: { ...user, principalId: user.principalId! }, receipt };
 }
 
 /** The options alone. See {@link linkContext}. */
