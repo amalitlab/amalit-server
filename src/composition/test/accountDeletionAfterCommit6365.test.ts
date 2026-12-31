@@ -142,6 +142,7 @@ describe('the slots of `auth`', () => {
       releasePersonHoldsAndSessions: ['platform'],
       erasePersonConnections: ['platform'],
       erasePersonMemberships: ['platform'],
+      erasePersonChatbotValues: ['platform'],
       deleteOwnerSecrets: ['platform'],
       detachOwnerFromLedger: ['billing'],
       endPersonGrants: ['platform'],

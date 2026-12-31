@@ -180,18 +180,15 @@ describe('#9529 the closer never makes a reader lose the anchor it kept', () => 
   });
 });
 
-// #9697 (3), KNOWN LIMIT, not fixed: the pass is applied once (#9542), and a fixed-point rule is a contract change that goes to Holger first (gate,
-// https://github.com/amalitlab/amalit-server/issues/9697#issuecomment-8240433828). Pinned as it is, so a change to it shows here. The body keeps
-// the anchor in all three readers as it is; the first pass appends `~~~~`, after which all three lose it; a second pass appends another `~~~~`,
-// after which none does; a third appends nothing.
-it('#9697 KNOWN LIMIT: `- b`, `  ~~~`, ` ~~~`, `~~~~` takes `~~~~` on the first pass and on the second', () => {
+// #9697 (3) pinned this body as a KNOWN LIMIT: the first pass appended `~~~~`, after which all three readers lost the anchor. #9704 fixed it (the plain
+// walk read ` ~~~` as the line that closes the item's fence; the readers end the item there, open a top-level fence and close it on `~~~~`): the first pass
+// now leaves the body as written, so it is a fixed point. This row changes on purpose, as #9703 said a fix would. The fixed-point rule for the other bodies
+// a second pass still changes is #9697's and stays a contract question for Holger.
+it('#9704 `- b`, `  ~~~`, ` ~~~`, `~~~~` is left as written by the first pass (was #9697\'s KNOWN LIMIT)', () => {
   const body = '- b\n  ~~~\n ~~~\n~~~~';
   const once = pass(body);
-  const twice = pass(once);
   expect(losers(body)).toEqual([]);
-  expect(once).toBe(`${body}\n~~~~`);
-  expect(losers(once)).toEqual(['commonmark', 'markdownIt', 'marked']);
-  expect(twice).toBe(`${once}\n~~~~`);
-  expect(losers(twice)).toEqual([]);
-  expect(pass(twice)).toBe(twice);
+  expect(once).toBe(body);
+  expect(losers(once)).toEqual([]);
+  expect(pass(once)).toBe(once);
 });
