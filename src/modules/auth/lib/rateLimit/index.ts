@@ -5,7 +5,7 @@ import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFinger
 import { normalizeRateAddress, type RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
-import { RATE_MEMORY_CLASSES, RateMemoryCounter, rateAlias, readRateMemorySettings, type MemoryPolicy, type PendingCount, type RateMemorySettings, type RateMemoryStore, type RatePolicyView } from './memoryCounts.js';
+import { RATE_MEMORY_CLASSES, RateMemoryCounter, rateAlias, readRateMemorySettings, type MemoryPolicy, type PendingCount, type RateMemorySettings, type RateMemoryStopResult, type RateMemoryStore, type RatePolicyView } from './memoryCounts.js';
 
 export { RateConfigurationError } from './config.js';
 export type { FieldClass } from './config.js';
@@ -419,8 +419,8 @@ export interface RateMemoryHandle {
   readonly counter: RateMemoryCounter;
   /** Runs one interval now: the policy read, then the write. */
   flushNow(): Promise<number>;
-  /** Stops the timer and counting, then writes what memory holds: the shutdown step. */
-  stop(): Promise<void>;
+  /** Stops the timer and counting, then writes what memory holds: the shutdown step. With `budgetMs` (#9709) it ends in that time and reports what it dropped. */
+  stop(options?: { budgetMs?: number }): Promise<RateMemoryStopResult>;
 }
 
 function errorCode(error: unknown): string {
@@ -452,11 +452,11 @@ export async function startRateMemoryCounting(db: PrismaClient, options: { setti
   return {
     counter,
     flushNow: () => counter.tick(),
-    async stop() {
-      if (stopped) return;
+    async stop(stopOptions) {
+      if (stopped) return { written: 0, dropped: 0, droppedUnits: 0n };
       stopped = true;
       clearTimeout(timer);
-      try { await counter.stop(); }
+      try { return await counter.stop(stopOptions); }
       finally { if (rateMemoryCounters.get(db) === counter) rateMemoryCounters.delete(db); }
     },
   };
@@ -466,10 +466,11 @@ export async function startRateMemoryCounting(db: PrismaClient, options: { setti
  * #9622: what a server calls after `assertRateReadiness`: starts memory counting (not under NODE_ENV=test, where a test starts its
  * own) and returns the shutdown step that writes what memory holds, after the requests have drained. A bad setting refuses the start.
  */
-export async function startServerRateMemoryCounting(db: PrismaClient): Promise<() => Promise<string>> {
+export async function startServerRateMemoryCounting(db: PrismaClient): Promise<(budgetMs?: number) => Promise<string>> {
   if (process.env.NODE_ENV === 'test') return async () => 'ok';
   const handle = await startRateMemoryCounting(db);
-  return () => handle.stop().then(() => 'ok', error => `rejected:${errorCode(error)}`);
+  // Counts dropped inside the budget are reported by the stop itself; they are not a failed step (both classes count LOG_ONLY).
+  return budgetMs => handle.stop(budgetMs === undefined ? undefined : { budgetMs }).then(() => 'ok', error => `rejected:${errorCode(error)}`);
 }
 
 /**

@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ close: vi.fn(), rate: vi.fn(), disconnect: vi.fn(), events: [] as string[] }));
 vi.mock('./instrument.js', () => ({}));
-vi.mock('../modules/platform/lib/automation/config.js', () => ({}));
 vi.mock('./server.js', () => ({ createServer: async () => ({
   listen: () => ({ close: state.close, closeIdleConnections: () => undefined }), locals: { stopEmbeddingWorker: async () => ({ worker: 'ok', publisher: 'ok' }), stopRateMemory: state.rate },
 }) }));
@@ -47,20 +46,17 @@ beforeEach(() => {
 afterEach(() => { delete process.env.STOPPING_DRAIN_WINDOW_MS; vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe('#9709 the drain budgets the rate memory write', { timeout: 30_000 }, () => {
-  it('with no stopping window the step gets a budget below the 10 s hard deadline, with room kept for what follows', async () => {
+  it('with no stopping window the step gets the 10 s hard deadline less the room kept for what follows', async () => {
     let seen: number | undefined;
     await stopWith(0, async budget => { seen = budget; return 'ok'; });
-    expect(typeof seen).toBe('number');
-    expect(seen!).toBeGreaterThan(0);
-    expect(seen!).toBeLessThanOrEqual(8_000);
+        expect(seen).toBe(7_000); // the 10 s deadline less the 3 s kept for the span export and the disconnect
     expect(state.events).toEqual(['exit:0']);
   });
 
   it('a stopping window is not part of the budget: the step starts after it and still has the same room', async () => {
     let seen: number | undefined;
     await stopWith(5_000, async budget => { seen = budget; return 'ok'; }, 5_000);
-    expect(seen!).toBeGreaterThan(0);
-    expect(seen!).toBeLessThanOrEqual(8_000);
+    expect(seen).toBe(7_000);
   });
 
   it('what the requests took from the 10 s is taken from the budget, down to nothing', async () => {

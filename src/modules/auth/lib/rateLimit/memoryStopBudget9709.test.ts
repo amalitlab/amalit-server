@@ -4,7 +4,7 @@
  * only), so a large backlog on a slow database ends the step on time instead of being cut off by the drain's hard deadline.
  * The counter is driven with a fake store and fake timers: no database, no real wait.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { FieldClass } from './config.js';
 import { RateMemoryCounter, rateAlias, type PendingCount, type RateMemorySettings, type RateMemoryStore } from './memoryCounts.js';
 
@@ -22,11 +22,14 @@ function slowStore(ms: number, done: PendingCount[][] = []): RateMemoryStore {
     write: async batch => { await new Promise(r => setTimeout(r, ms)); done.push([...batch]); },
   };
 }
-/** A counter that holds `n` counts of one unit each (one per principal), after one interval has read the policy. */
+/** Units of count `i`: one to three, so a count of entries and a sum of units differ. */
+const weight = (i: number) => BigInt((i % 3) + 1);
+const totalUnits = (n: number) => Array.from({ length: n }, (_, i) => weight(i)).reduce((a, b) => a + b, 0n);
+/** A counter that holds `n` counts (one per principal, `weight(i)` units each), after one interval has read the policy. */
 async function holding(n: number, store: RateMemoryStore): Promise<RateMemoryCounter> {
   const counter = new RateMemoryCounter(store, SETTINGS);
   await counter.tick();
-  for (let i = 0; i < n; i += 1) counter.count('WRITES', { principal: `USER:p${i}`, internal: false }, 1n, false, keys);
+  for (let i = 0; i < n; i += 1) counter.count('WRITES', { principal: `USER:p${i}`, internal: false }, weight(i), false, keys);
   expect(counter.size).toBe(n);
   return counter;
 }
@@ -36,7 +39,7 @@ const stopAfter = async (counter: RateMemoryCounter, budgetMs: number | undefine
   await vi.advanceTimersByTimeAsync(advanceMs);
   return p;
 };
-let warn: ReturnType<typeof vi.spyOn>;
+let warn: MockInstance<typeof console.warn>;
 const stopLines = () => warn.mock.calls.filter(c => c[0] === 'rate-limit-memory-stop-dropped');
 
 beforeEach(() => { vi.useFakeTimers(); warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined); });
@@ -47,7 +50,7 @@ describe('#9709 the stop write has a time budget', () => {
     const done: PendingCount[][] = [];
     const counter = await holding(20, slowStore(10, done));
     const result = await stopAfter(counter, 10_000, 1000);
-    expect(unitsOf(done)).toBe(20n);
+    expect(unitsOf(done)).toBe(totalUnits(20));
     expect(result).toEqual({ written: 20, dropped: 0, droppedUnits: 0n });
     expect(stopLines()).toEqual([]);
   });
@@ -56,21 +59,21 @@ describe('#9709 the stop write has a time budget', () => {
     const done: PendingCount[][] = [];
     const counter = await holding(20, slowStore(10, done));
     await stopAfter(counter, undefined, 1000);
-    expect(unitsOf(done)).toBe(20n);
+    expect(unitsOf(done)).toBe(totalUnits(20));
     expect(stopLines()).toEqual([]);
   });
 
   it('a budget that runs out: the batches that fit are written, the rest is dropped and every count is accounted for', async () => {
     const done: PendingCount[][] = [];
     const counter = await holding(50, slowStore(40, done)); // ten batches of five, 40 ms each
-    const result = await stopAfter(counter, 100, 1000);
+    const result = await stopAfter(counter, 100, 100); // the third batch is still writing when the budget ends
     const written = unitsOf(done);
     expect(done.length).toBeGreaterThanOrEqual(2);
     expect(done.length).toBeLessThan(10);
     expect(result.written).toBe(done.flat().length);
-    expect(BigInt(result.written) + result.droppedUnits).toBe(50n); // nothing is lost without being counted
     expect(result.dropped).toBe(50 - result.written);
-    expect(written + result.droppedUnits).toBe(50n);
+    expect(written + result.droppedUnits).toBe(totalUnits(50)); // nothing is lost without being counted, in units and not only in entries
+    expect(result.droppedUnits).not.toBe(BigInt(result.dropped)); // the weights differ, so units are not entries
     expect(stopLines()).toHaveLength(1);
     expect(stopLines()[0]![1]).toMatchObject({ counts: String(result.dropped), units: String(result.droppedUnits), budgetMs: 100 });
   });
@@ -81,7 +84,7 @@ describe('#9709 the stop write has a time budget', () => {
     const t0 = Date.now();
     const result = await stopAfter(counter, 50, 60);
     expect(Date.now() - t0).toBeLessThan(200);
-    expect(result).toMatchObject({ written: 0, dropped: 12, droppedUnits: 12n });
+    expect(result).toMatchObject({ written: 0, dropped: 12, droppedUnits: totalUnits(12) });
     expect(stopLines()).toHaveLength(1);
   });
 
@@ -90,7 +93,8 @@ describe('#9709 the stop write has a time budget', () => {
     const counter = await holding(7, slowStore(10, done));
     const result = await stopAfter(counter, 0, 100);
     expect(done).toEqual([]);
-    expect(result).toEqual({ written: 0, dropped: 7, droppedUnits: 7n });
+    expect(result).toEqual({ written: 0, dropped: 7, droppedUnits: totalUnits(7) });
+    expect(stopLines()[0]![1]).toMatchObject({ counts: '7', units: String(totalUnits(7)) });
     expect(stopLines()).toHaveLength(1);
   });
 
