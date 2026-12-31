@@ -86,6 +86,7 @@ describe('#9709 the stop write has a time budget', () => {
     expect(Date.now() - t0).toBeLessThan(200);
     expect(result).toMatchObject({ written: 0, dropped: 12, droppedUnits: totalUnits(12) });
     expect(stopLines()).toHaveLength(1);
+    expect(stopLines()[0]![1]).toMatchObject({ inFlight: true, failed: false }); // a write was still running when the budget ended
   });
 
   it('a budget of zero writes nothing and reports all of it', async () => {
@@ -102,6 +103,7 @@ describe('#9709 the stop write has a time budget', () => {
     const counter = await holding(7, slowStore(10));
     await stopAfter(counter, 0, 100);
     expect(stopLines()).toHaveLength(1); // the line exists, so the checks below are not vacuous
+    expect(Object.keys(stopLines()[0]![1] as object)).toEqual(['counts', 'units', 'budgetMs', 'inFlight', 'failed']); // the line's shape: nothing else can ride on it (SECURITY P3-1)
     const text = JSON.stringify(stopLines());
     expect(text).not.toContain('USER:');
     expect(text).not.toContain(rateAlias('k1', KEY, 'WRITES', 'principal', 'USER:p0'));
@@ -116,6 +118,31 @@ describe('#9709 the stop write has a time budget', () => {
     await vi.advanceTimersByTimeAsync(10);
     await settled;
     expect(counter.size).toBe(6);
+    // QA F1 / BLIND F4: the counts that failed inside the budget are lost with the process, and the line says so (numbers only)
+    expect(stopLines()).toHaveLength(1);
+    expect(stopLines()[0]![1]).toMatchObject({ counts: '6', units: String(totalUnits(6)), failed: true, budgetMs: 10_000 });
+  });
+
+  it('with no budget a failed batch throws and keeps every count, and a running interval is waited for (LOCAL P2-2)', async () => {
+    const failing: RateMemoryStore = { readPolicies: async () => ({ policies, clockOffsetMs: 0 }), write: async () => { throw Object.assign(new Error('x'), { code: 'P1001' }); } };
+    const counter = await holding(6, failing);
+    const failure = expect(counter.stop()).rejects.toMatchObject({ code: 'P1001' });
+    await vi.advanceTimersByTimeAsync(10);
+    await failure;
+    expect(counter.size).toBe(6);
+    let release: () => void = () => undefined;
+    const slow: RateMemoryStore = { readPolicies: async () => ({ policies, clockOffsetMs: 0 }), write: () => new Promise<void>(r => { release = r; }) };
+    const second = await holding(3, slow);
+    void second.tick().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1);
+    let stopped = false;
+    const p = second.stop().then(() => { stopped = true; });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(stopped).toBe(false); // no budget: it waits for the running interval, however long
+    release();
+    await vi.advanceTimersByTimeAsync(10);
+    await p;
+    expect(stopped).toBe(true);
   });
 
   it('a running interval is waited for only within the budget', async () => {

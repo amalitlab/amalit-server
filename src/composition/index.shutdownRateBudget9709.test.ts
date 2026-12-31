@@ -1,7 +1,8 @@
 /**
  * amalit-server#9709 item 1: the drain gives the rate memory write a time budget that ends before its hard deadline
  * (the stopping window plus 10 s), leaving room for the disconnect and the span export after it. The step is called with that
- * budget in milliseconds; a step that drops counts inside it is not a failed step (both busy classes count LOG_ONLY).
+ * budget in milliseconds. (That a step which drops counts inside its budget returns ok is pinned on the real step in
+ * memoryStopBudgetDb9709.test.ts.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,7 +50,7 @@ describe('#9709 the drain budgets the rate memory write', { timeout: 30_000 }, (
   it('with no stopping window the step gets the 10 s hard deadline less the room kept for what follows', async () => {
     let seen: number | undefined;
     await stopWith(0, async budget => { seen = budget; return 'ok'; });
-        expect(seen).toBe(7_000); // the 10 s deadline less the 3 s kept for the span export and the disconnect
+    expect(seen).toBe(7_000); // the 10 s deadline less the 3 s kept for the span export and the disconnect
     expect(state.events).toEqual(['exit:0']);
   });
 
@@ -70,11 +71,5 @@ describe('#9709 the drain budgets the rate memory write', { timeout: 30_000 }, (
     await vi.advanceTimersByTimeAsync(9_500);
     await flush();
     expect(seen).toEqual([0]);
-  });
-
-  it('a step that dropped counts inside its budget is not a failed step: no step_failed line, exit 0', async () => {
-    await stopWith(0, async () => 'ok');
-    expect(logged.filter(l => l.startsWith('shutdown.step_failed'))).toEqual([]);
-    expect(state.events).toEqual(['exit:0']);
   });
 });

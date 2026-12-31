@@ -210,6 +210,7 @@ export class RateMemoryCounter {
     const deadline = Date.now() + Math.max(0, budgetMs);
     const left = () => deadline - Date.now();
     let inFlight = false;
+    let failed = false;
     let result: RateMemoryStopResult = { written: 0, dropped: 0, droppedUnits: 0n };
     try {
       if (this.ticking && !(await within(this.ticking.then(() => true, () => true), left()))) inFlight = true;
@@ -217,11 +218,17 @@ export class RateMemoryCounter {
       result = { written: flushed.written, dropped: flushed.cut.length, droppedUnits: flushed.cut.reduce((n, c) => n + c.units, 0n) };
       inFlight ||= flushed.unfinished;
       return result;
+    } catch (error) {
+      // A batch failed inside the budget: it and the ones after it were put back, and the process is ending, so they are lost: say so.
+      failed = true;
+      const held = [...this.pending.values()];
+      result = { written: 0, dropped: held.length, droppedUnits: held.reduce((n, c) => n + c.units, 0n) };
+      throw error;
     } finally {
       this.reportDropped();
       if (result.dropped > 0 || inFlight) {
-        // Privacy-bounded: numbers and a flag, never a subject, alias or class.
-        console.warn('rate-limit-memory-stop-dropped', { counts: String(result.dropped), units: result.droppedUnits.toString(), budgetMs, inFlight });
+        // Privacy-bounded: numbers and flags, never a subject, alias or class.
+        console.warn('rate-limit-memory-stop-dropped', { counts: String(result.dropped), units: result.droppedUnits.toString(), budgetMs, inFlight, failed });
       }
     }
   }
