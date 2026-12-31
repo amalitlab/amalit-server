@@ -37,6 +37,8 @@ const { WORKER_SIGNATURE_DEFAULTS } = await import('../../modules/platform/lib/w
 const { serveAgentBootPrompt } = await import('../../modules/platform/test/servedBootPrompt.js');
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
+const { openConsent } = await import('../../modules/auth/test/oauthConsentFixture.js');
+const { lockAuthorityAnchors } = await import('../../modules/auth/lib/auth/authorityAnchors.js');
 const { closeServerIfStarted, createServerOnCleanDb } = await import('./startServerFixture.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
 
@@ -234,6 +236,39 @@ describe('#9637 (1): the routes that read the sign-in themselves refuse a token 
     expect(await consentForm(await tokenOf(w.sue.id))).toBe(true);
   });
 
+  // SECURITY F1 on #9776: an approve that read its cookie before End access committed waits on the person's anchor, and
+  // then sees the new number under it: no code, so no connected client's key.
+  it('an approve racing End access mints no code', async () => {
+    await db.oAuthClient.create({ data: { clientId: 'client-9637r', clientName: 'R', redirectUris: ['https://r.example/cb'] } });
+    const cookie = `amalit_token=${await tokenOf(w.sue.id)}`;
+    const { post } = await openConsent({ base, clientId: 'client-9637r', redirect: 'https://r.example/cb', resource: `${base}/mcp`, state: 'r' }, cookie);
+    expect(post, 'the consent form opens before the act').toBeDefined();
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    // End access's own order: the person's anchor exclusive, then the number raised, committed only when released.
+    const act = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'user', id: w.sue.id }], 'exclusive');
+      await tx.$executeRaw`UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${w.sue.id}`;
+      locked();
+      await held;
+    }, { timeout: 30_000 });
+    await isLocked;
+    const approve = post!();
+    // The approve has read its cookie (the old number is still the committed one) and waits on the anchor.
+    for (let i = 0; i < 100; i++) {
+      const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+      if (n > 0n) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    release();
+    await act;
+    const res = await approve;
+    expect(res.status).toBe(401);
+    expect(await db.authCode.count({ where: { userId: w.sue.id } })).toBe(0);
+  });
+
   it('POST /auth/<mailbox>/start answers a token from before as it answers an invalid one', async () => {
     const start = (token: string) => fetch(`${base}/auth/gmail/start`, {
       method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ orgId: w.orgId }),
@@ -425,6 +460,8 @@ describe('#9637 (6): the record and the notice', () => {
     const admin = await portalPersonCtx(db, w.admin.id);
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, clientId: 'run:x' }))).toBe('FORBIDDEN');
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, appId: 'a' }))).toBe('FORBIDDEN');
+    // SECURITY F4: a session-bound administrator keeps their roles, so the session arm is what refuses it.
+    expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, sessionId: 's-9637' }))).toBe('FORBIDDEN');
     expect(await Q.userAccessEndRecords({}, {}, admin)).toHaveLength(1);
     // A deleted account's records are still found by its id.
     await db.user.update({ where: { id: w.sue.id }, data: { deletedAt: new Date() } });
