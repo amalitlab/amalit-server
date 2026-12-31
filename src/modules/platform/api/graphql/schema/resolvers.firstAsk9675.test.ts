@@ -252,6 +252,31 @@ describe('#9675 review (blind P2s): the memory choice, the list, the caps, the l
     expect(await questionsIn(orgMem.id)).toHaveLength(2);
   });
 
+  it('an App whose second team space holds the worklog asks there, as App.sharedMemory says, and nowhere else', async () => {
+    const agent2 = await db.agent.create({ data: { id: generateId(), name: 'Second Agent', urn: `first9675.example:second-agent`, organizationId: orgId } });
+    const second = await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: 'second-shared' }, as(orgAdmin.id));
+    await db.memory.update({ where: { id: second.id }, data: { appId: orgApp.id, class: 'app', visibility: null, sharedMemoryOfAgentId: agent2.id, createdAt: new Date('2030-01-01') } });
+    await db.node.create({ data: { id: generateId(), memoryId: second.id, loc: 'worklog', name: 'Worklog' } });
+    const shared = await (resolvers.App as unknown as { sharedMemory: (a: unknown, _: unknown, c: Context) => Promise<{ id: string } | null> }).sharedMemory({ id: orgApp.id }, null, as(orgAdmin.id));
+    expect(shared?.id).toBe(second.id);
+    await askApp(orgApp.id, simple(), asker.id);
+    expect(await logsIn(second.id)).toHaveLength(1);
+    expect(await logsIn(orgMem.id)).toHaveLength(0);
+  });
+
+  it('a creator who left the organization is not the decider (the filter pinned)', async () => {
+    await db.appMember.deleteMany({ where: { appId: orgApp.id, role: 'owner' } });
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: orgAdmin.id } }, data: { deletedAt: new Date() } });
+    expect(await codeOf(askApp(orgApp.id))).toBe('QUESTION_NO_DECIDERS');
+    expect(await nodesIn(orgMem.id)).toBe(0);
+  });
+
+  it('an App with no shared memory answers a participant with the reason and an outsider as a missing log (the oracle arm)', async () => {
+    await db.memory.update({ where: { id: orgMem.id }, data: { appId: null, class: 'knowledge', sharedMemoryOfAgentId: null } });
+    expect(await codeOf(askApp(orgApp.id, simple(), asker.id))).toBe('QUESTION_APP_NO_SHARED_MEMORY');
+    expect(await codeOf(askApp(orgApp.id, simple(), outsider.id))).toBe('QUESTION_LOG_NOT_FOUND');
+  });
+
   it('a stored list whose people are all gone is replaced, and the audit says what was stored', async () => {
     const gone = await db.user.create({ data: { githubId: 967599, githubUsername: 'fa-gone', handle: 'fa-gone', roles: [], deletedAt: new Date() } });
     await db.app.update({ where: { id: orgApp.id }, data: { questionDefaultDeciders: [gone.id] } });

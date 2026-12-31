@@ -122,7 +122,7 @@ import {
 import { evaluateQuestion, type QuestionEvaluation, type QuestionNodeRow, type QuestionState } from '../../../lib/questions/evaluate.js';
 import { firstDeciders } from '../../../lib/questions/firstDeciders.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
-import { resolveAppTeamSpaceMemoryIds } from './resolvers.helpers.app.js';
+import { resolveAppSharedMemoryId } from './resolvers.helpers.app.js';
 import { appDefaultDecidersOfMemory, appIdOfMemory, effectiveDefaultDeciders, isAppMemberOfMemory, MAX_APP_DECIDERS } from '../../../lib/questions/appDeciders.js';
 import { DEFAULT_QUESTION_PREFIX, QUESTION_PREFIX_RE, questionCode, questionLoc, parseQuestionCitation } from '../../../lib/questions/codes.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -1103,9 +1103,9 @@ async function resolveAskAppHome(ctx: Context, appRef: string): Promise<AskAppHo
   }
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app) throw logMissing(appRef);
-  // The App's shared memory is its ONE team space: the oldest, as `App.sharedMemory` picks it, whoever asks. Taking "the first one the
-  // caller can read" would let two callers land in two memories and make two logs "Questions".
-  const [memoryId] = await resolveAppTeamSpaceMemoryIds(ctx.db, app.id);
+  // The App's shared memory is the ONE `App.sharedMemory` names (the one holding the worklog root, else the oldest team space),
+  // whoever asks. Taking "the first one the caller can read" would let two callers land in two memories and make two logs "Questions".
+  const memoryId = await resolveAppSharedMemoryId(ctx.db, app.id);
   if (memoryId && (await isMemoryReadableCached(ctx, memoryId))) return { appId: app.id, memoryId };
   if (!memoryId && (await isAppParticipant(ctx, app))) {
     throw questionError('QUESTION_APP_NO_SHARED_MEMORY', 'This App has no shared memory to hold its questions. Ask in an existing log with logRef, or ask a manager of the App to give it a shared memory.');
