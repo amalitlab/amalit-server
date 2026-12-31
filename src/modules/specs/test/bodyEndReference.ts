@@ -3934,10 +3934,20 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let itemFence: OpenFence | null = null;
   let itemClosingTag = false; // a closing type 6 tag line stands under the paragraph of the item the walk is in
   let itemFenceRun = '';
+  // #9701: the top-level paragraph the walk is in holds a line indented four or more. Marked's setext heading refuses such a paragraph, so a `===`
+  // under it is text, and a type 7 closing tag after it is one more line of the paragraph (a type 7 tag interrupts no paragraph in marked).
+  let paragraphOpen = false;
+  let paragraphIndented = false;
+  // A list marker or a fence run on an earlier line: the walk's reading of what follows may differ from marked's, so the rule above is not applied.
+  let markerOrFenceSeen = false;
+  // The rule took a tag line as paragraph text: a later `<` or list marker line is read differently by the readers and by this walk (a second pass could write again): not modelled.
+  let paragraphTagTaken = false;
   const textLines = text.split('\n');
   for (let at = 0; at < textLines.length; at += 1) {
     const line = textLines[at]!.replace(/\r$/, '');
     const blank = line.trim() === '';
+    if (paragraphTagTaken && (line.includes('<') || ANY_MARKER.test(line))) return null;
+    if (!markerOrFenceSeen && (ANY_MARKER.test(line) || /`{3}|~{3}/.test(line))) markerOrFenceSeen = true;
     if (open !== null && itemFence !== null && !blank && /^ */.exec(line)![0].length < itemColumn) {
       const breaker = stepFence(line, null);
       const breakerRun = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -3954,7 +3964,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       blankAbove = false;
       continue;
     }
-    if (blank) { htmlBlock = false; blankAbove = true; continue; }
+    if (blank) { htmlBlock = false; blankAbove = true; paragraphOpen = false; paragraphIndented = false; continue; }
     // An HTML block runs to the next blank line, and every fence line in it is raw HTML (a type 1 to 5 block has its own end: not modelled).
     if (htmlBlock) { blankAbove = false; continue; }
     // An indented setext underline (an item's paragraph) ends it, so an HTML line after it opens a block of its own; a column-0 `===` is paragraph text, which the rows pin: not modelled, like a quote or an HTML block of types 1 to 5.
@@ -3977,6 +3987,10 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       itemColumn = 0;
     } else if (tag && blankAbove) {
       htmlBlock = true;
+    // Only a closing tag line: an opening type 7 tag (`<x>`, `<x/>`) takes the path below as before (not modelled; pinned in markedSetextContinuation9701.test.ts).
+    } else if (tag && itemColumn === 0 && paragraphIndented && !markerOrFenceSeen && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
+      // #9701: one more line of the paragraph.
+      paragraphTagTaken = true;
     } else if (tag) {
       // Under an item's paragraph marked takes a closing type 6 tag, or a tag that opens no block of types 1 to 6, as one of its lines (#9529;
       // CommonMark ends the item at the first, and the block runs on). Anywhere else a tag that follows a line is not modelled.
@@ -3994,7 +4008,17 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
+      if (itemColumn === 0) {
+        // #9701: a heading or a break ends the paragraph; any other line is a line of it.
+        // A `=` or `-` line over a paragraph with no indented line is a real setext underline: the heading ends the paragraph (a later indented line is code, a tag line a block of its own).
+        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
+        else {
+          if (paragraphOpen && indent >= 4) paragraphIndented = true;
+          paragraphOpen = true;
+        }
+      }
     }
+    if (opener.open !== null) { paragraphOpen = false; paragraphIndented = false; }
     blankAbove = false;
   }
   return open !== null && itemFence === null ? run : null;

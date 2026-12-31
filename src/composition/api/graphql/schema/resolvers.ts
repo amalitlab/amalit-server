@@ -28,6 +28,7 @@ export type { Context };
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { typeResolvers } from './resolvers.types.js';
 import { coreResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.js';
+import { fedResolvers } from '../../../../modules/fed/api/graphql/schema/resolvers.js';
 import { moduleManifests } from '../../../modules.js';
 import { objectTypeNames, withComposedResolvers } from './composedResolvers.js';
 import { typeDefs } from './typeDefs.js';
@@ -147,6 +148,7 @@ const ownResolvers = {
   // auth's types first: User and Organization in typeResolvers hold auth's fields and add the ones that point to
   // the modules above; Query and Mutation below do the same for the root fields.
   ...auth,
+  AccountLinkOptions: fedResolvers.AccountLinkOptions,
   // core's maps as its endpoint serves them, once (#7871): core's field resolvers; its queries and mutations join the roots below.
   // typeResolvers comes after and holds core's type maps (it spreads coreTypeResolvers) with the fields a module above adds.
   ...coreResolvers,
@@ -200,6 +202,7 @@ const ownResolvers = {
     ...endUserAccessQueries,
     ...chatbotAiConfigQueries,
     ...coreResolvers.Query,
+    ...fedResolvers.Query,
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...questionQueries,
@@ -279,6 +282,7 @@ const ownResolvers = {
   Mutation: {
     ...auth.Mutation,
     ...coreResolvers.Mutation,
+    ...fedResolvers.Mutation,
     ...googleDocMutations,
     ...dashboardMutations,
     ...appRunMutations,

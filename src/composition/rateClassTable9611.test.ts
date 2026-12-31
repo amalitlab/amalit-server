@@ -93,6 +93,7 @@ describe('#9611 what the rows say', () => {
     'Mutation.createAgentTasks',
     'Mutation.createSecret',
     'Mutation.deleteSecret',
+    'Mutation.issueAccountLink', // #8931: its own in-memory hourly limit (lib/linkRate.ts).
     'Mutation.issueSecretReadClient',
     'Mutation.judgeChatReply',
     'Mutation.recordAppAction',
