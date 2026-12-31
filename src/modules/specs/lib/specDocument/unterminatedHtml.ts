@@ -3345,10 +3345,12 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
     itemLinesScanned += 1;
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
+    // A lone type-7 tag right after a thematic break starts an HTML block (a rule is no paragraph text for it to interrupt): #7716, pinned in fenceAfterListColumn0_9523.test.ts.
     if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!) && !SPACED_BREAK_LINE.test(lines[j - 1]!))) return false;
   }
   // #9523: a fence at column 0 or 1 is no item's (an item's content starts at column 2 or later): it stands outside when a list item stands above it.
   if (/^ {0,1}\S/.test(lines[k]!)) {
+    // No stop at a blank line: a blank line does not end the list above, and stopping there loses the anchor (#9843).
     for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) if (LIST_MARKER_LINE.test(lines[j]!)) return true;
     return false;
   }
