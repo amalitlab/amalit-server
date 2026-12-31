@@ -127,7 +127,9 @@ export const authTypeDefs = `#graphql
   """
   The server that holds a name's registry receipt when it is not this one (amalit-server#8926): the only server that may rename the
   name. \`state\` is the server's state in the directory this server last stored; \`UNKNOWN\` when it does not list it, and
-  \`REVOKED\` means the name cannot be renamed until it has been re-homed.
+  \`REVOKED\` means the name cannot be renamed until it has been re-homed. The refusal \`RENAME_ON_HOME_SERVER\` carries the same server
+  as \`extensions.homeServer\`, \`homeServerUrl\` and \`homeServerState\`; that \`homeServerState\` is lowercase on purpose (\`joined\`,
+  \`suspended\`, \`revoked\`, \`unknown\`), a deployed wire value that is not remapped to this enum's words.
   """
   type RenameServer {
     id: String!
