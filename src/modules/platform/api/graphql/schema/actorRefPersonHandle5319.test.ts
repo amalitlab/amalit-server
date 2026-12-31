@@ -100,7 +100,7 @@ describe('#5319 Ticker.owner names a person by handle and URN', () => {
   });
 
   it('pin 3b: a person owner with no handle reads null handle and null urn', async () => {
-    const stub = { user: { findUnique: async () => ({ id: 'u-none', name: 'No Handle', handle: null }) } };
+    const stub = { user: { findUnique: async () => ({ id: 'u-none', name: 'No Handle', handle: null, deletedAt: null, mergedInto: null }) } };
     const owner = await (resolvers as any).Ticker.owner({ ownerWorkerId: null, ownerUserId: 'u-none' }, {}, { db: stub } as unknown as Context);
     // The stub has only user.findUnique: with no caller user, canSeeUserPersonalFieldsMany answers before it queries anything.
     // No caller user here, so the name is withheld (hadron-internal#139, cor:acl:070:01); this pin is about handle and urn.

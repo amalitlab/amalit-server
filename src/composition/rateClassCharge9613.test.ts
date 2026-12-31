@@ -208,11 +208,12 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     expect(answers.map((a) => JSON.stringify(a))).toEqual(Array(4).fill(JSON.stringify(answers[0])));
     expect(answers[0]!.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
     const many = () => post(`query { effectiveAccesses(user:"${userId}", resources:["missing"]) { __typename } }`);
-    const codes: unknown[] = [];
-    for (let i = 0; i < 3; i += 1) codes.push((await many()).errors?.[0]?.extensions?.code);
-    expect(codes.slice(0, 2)).not.toContain('RATE_LIMITED');
-    expect(codes.slice(0, 2)).toEqual([undefined, undefined]); // no error at all, so no code to be wrong
-    expect(codes[2]).toBe('RATE_LIMITED');
+    const results: Array<Awaited<ReturnType<typeof many>>> = [];
+    for (let i = 0; i < 3; i += 1) results.push(await many());
+    // The first two calls are served: no error at all (a code-less error would pass a check on the code alone).
+    expect(results[0]!.errors).toBeUndefined();
+    expect(results[1]!.errors).toBeUndefined();
+    expect(results[2]!.errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call with no person, App or address is not counted and reaches its own sign-in check', async () => {

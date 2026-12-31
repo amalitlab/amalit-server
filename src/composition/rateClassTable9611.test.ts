@@ -89,10 +89,14 @@ describe('#9611 what the rows say', () => {
     'MCP.amalit_list_secrets',
     'MCP.amalit_match_paths',
     'Mutation.beginMergeUsersConsent',
+    'Mutation.createAgentTask',
+    'Mutation.createAgentTasks',
     'Mutation.createSecret',
     'Mutation.deleteSecret',
+    'Mutation.issueAccountLink', // #8931: its own in-memory hourly limit (lib/linkRate.ts).
     'Mutation.issueSecretReadClient',
     'Mutation.judgeChatReply',
+    'Mutation.recordAppAction',
     'Mutation.recordPiiAccess',
     'Mutation.revealSecret',
     'Mutation.runChatTurn',
@@ -128,17 +132,18 @@ describe('#9611 what the rows say', () => {
   it('three rows are charged elsewhere: no class charges them', () => {
     expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
   });
-  it('the four session rows are charged to SESSION_CREDENTIALS since #9631, and the seven that wait for QAQM are not charged yet', () => {
+  it('the four session rows are charged to SESSION_CREDENTIALS since #9631, and the seven mailbox rows of QAQM are WRITES (#9614)', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
-    for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
+    for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toMatchObject({ status: 'charged', fieldClass: 'WRITES' });
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, and no other class is charged', () => {
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, #9614 419 WRITES rows, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     expect(byClass('CREDENTIALS')).toHaveLength(9);
     expect(byClass('OUTBOUND')).toHaveLength(15);
     expect(byClass('FAN_OUT_READS')).toHaveLength(86);
     expect(byClass('SESSION_CREDENTIALS')).toHaveLength(4);
-    expect(rows('charged')).toHaveLength(9 + 15 + 86 + 4);
+    expect(byClass('WRITES')).toHaveLength(419);
+    expect(rows('charged')).toHaveLength(9 + 15 + 86 + 4 + 419);
   });
 });
 

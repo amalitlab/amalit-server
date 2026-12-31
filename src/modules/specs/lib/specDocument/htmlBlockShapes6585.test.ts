@@ -254,8 +254,9 @@ describe('#9515 an escaped start on an item\'s lazy line, then a fence', () => {
     // Where the body's own last run closes the fence the walk names, the pass leaves the body after the escape: main appended a closer pair
     // there, which no reader needed (the anchor is kept either way).
     ['a body whose last run closes the fence: nothing appended', '<!--\n1. i\n   ```\n ```\t\n  ```\n1. a\n ```\t\n```', all, '&lt;!--\n1. i\n   ```\n ```\t\n  ```\n1. a\n ```\t\n```', []],
-    // KNOWN LIMIT: the rest of the line is not plain (`*`), so the walk still gives no answer (#7593's deliberate character list).
-    ['KNOWN LIMIT: emphasis after the opener', '- a\n<!-- *b*\n~~~js\n  ```', all, '- a\n&lt;!-- *b*\n~~~js\n  ```', all],
+    // The rest of the line is not plain (`*`), so the walk gave no answer (#7593's deliberate character list): this was a known limit. #9523's step reads the
+    // body by its lines (a column-0 fence with a list item above it, an indented fence line after it) and closes the fence.
+    ['emphasis after the opener (was the known limit until #9523)', '- a\n<!-- *b*\n~~~js\n  ```', all, '- a\n&lt;!-- *b*\n~~~js\n  ```\n~~~', []],
   ])('%s', (_name, body, lost, output, lostAfter) => {
     expect(losers(body)).toEqual(lost);
     const out = neutraliseBodyEnd(body);

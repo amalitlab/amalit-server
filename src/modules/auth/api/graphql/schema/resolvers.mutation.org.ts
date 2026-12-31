@@ -464,7 +464,11 @@ export const orgMutations = {
         // line is then the only thing that keeps that call from going on to the deletion with the exception's hook.
         // What it stops would only equal the switches-off behaviour, so it is not a hole; it stays, to keep the
         // exception to oneself.
-        if (targetUserId !== actorId) throw failClosed();
+        // amalit-server#9833: the door reads the switches a third time. Off now, the null is that race: nothing was
+        // deleted, staged or audited, and the call, sent again, is judged afresh, so the answer is the retryable
+        // PASSKEY_STATE_CHANGED (the own-account path's answer, its meaning unchanged). Still on, nothing explains the
+        // null, and the call fails closed with INTERNAL_SERVER_ERROR.
+        if (targetUserId !== actorId) throw actConfirmationEnabled() ? failClosed() : passkeyStateChanged();
         withoutPasskey = true;
       }
       const confirm = cctx.actConfirmation

@@ -76,7 +76,7 @@ export async function endPersonAccessInAuth(
     SELECT email FROM users WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE`;
   if (!target) throw notFoundError('USER_NOT_FOUND', 'User not found');
   const [{ access_epoch: accessEpoch }] = await tx.$queryRaw<Array<{ access_epoch: number }>>`
-    UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${targetUserId} RETURNING access_epoch`;
+    UPDATE users SET access_epoch = access_epoch + 1, updated_at = ${now} WHERE id = ${targetUserId} RETURNING access_epoch`;
 
   // One statement revokes and names what it revoked, so the two counts come from the same rows (a read
   // before the update could count a key another transaction revoked meanwhile, and the difference go negative).
@@ -96,7 +96,7 @@ export async function endPersonAccessInAuth(
     (await tx.pendingEmailSignIn.deleteMany({ where: { userId: targetUserId, completedAt: null } })).count,
     (await tx.freshSignIn.deleteMany({ where: { userId: targetUserId, consumedAt: null } })).count,
     target.email
-      ? (await tx.emailVerificationToken.updateMany({ where: { email: target.email, usedAt: null }, data: { usedAt: now } })).count
+      ? (await tx.emailVerificationToken.updateMany({ where: { OR: [{ email: target.email }, { email: target.email.toLowerCase() }], usedAt: null }, data: { usedAt: now } })).count
       : 0,
   ]);
   const pendingActs = sum([
@@ -117,19 +117,23 @@ export async function endPersonAccessInAuth(
   };
 }
 
-/** The counts of one End access, as the audit row holds them. */
+/** How many of each kind one End access ended: the nine counts the act's answer, the audit row and the GraphQL type share (the audit row adds `organizationAppKeysListed`, see `AccessEndRecordCounts`). */
+export interface AccessEndCounts {
+  apiKeys: number; connectedClientKeys: number; workerCredentials: number; hostLaunchPermissions: number; ownedAppKeys: number;
+  signIns: number; pendingSignIns: number; pendingActs: number; impersonations: number;
+}
+
+/** The counts of one End access, as the audit row holds them: the nine ended, and the keys of an organization's Apps left live and listed. */
+export interface AccessEndRecordCounts extends AccessEndCounts { organizationAppKeysListed: number }
+
 /** The acts the record holds (`chk_user_access_end_audit_shape`). */
 export type AccessAct = 'end-access' | 'suspend' | 'lift';
 
+/** amalit-server#9738: the counts of a suspension or a lift, which ends nothing. */
 export const NO_ACCESS_END_COUNTS: Readonly<AccessEndRecordCounts> = Object.freeze({
   apiKeys: 0, connectedClientKeys: 0, workerCredentials: 0, hostLaunchPermissions: 0, ownedAppKeys: 0,
   signIns: 0, pendingSignIns: 0, pendingActs: 0, impersonations: 0, organizationAppKeysListed: 0,
 });
-
-export interface AccessEndRecordCounts {
-  apiKeys: number; connectedClientKeys: number; workerCredentials: number; hostLaunchPermissions: number; ownedAppKeys: number;
-  signIns: number; pendingSignIns: number; pendingActs: number; impersonations: number; organizationAppKeysListed: number;
-}
 
 /**
  * The never-changed record of one End access and the notice to the person, in the act's transaction (both commit with the

@@ -218,6 +218,10 @@ export class PasskeyNowRequired extends Error {
  * ask for that passkey there was none live any more (revoked again in between). Nothing was deleted and nothing staged;
  * the account's passkeys changed during the call, so the same call, sent again, is judged afresh. Retryable: before
  * #9748 this answered INTERNAL_SERVER_ERROR.
+ *
+ * amalit-server#9833: the same answer, meaning unchanged, when a call that names ANOTHER account finds the gate's null
+ * explained by the switches, read again by the door and now off. A null with the switches still on stays
+ * INTERNAL_SERVER_ERROR. The message speaks to the person whose passkeys changed; the code is what clients branch on.
  */
 export function passkeyStateChanged(): GraphQLError {
   return new GraphQLError('Your passkeys changed while this was being done; nothing was changed. Send the same request again.', {

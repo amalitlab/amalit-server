@@ -1,5 +1,6 @@
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
+import { fedTypeDefs } from '../../../../modules/fed/api/graphql/schema/typeDefs.js';
 import { baseTypeDefs, PAGE_ARGS_TEXT } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
@@ -10314,6 +10315,17 @@ const restTypeDefs = `#graphql
     changed: Boolean!
   }
 
+  """
+  amalit-server#9839: where the notice to the person of an End access stands. PENDING: not sent yet (it is retried); SENT; FAILED:
+  given up, or settled without sending; UNAVAILABLE: the person had no address. A record with no notice row reads UNAVAILABLE.
+  """
+  enum AccessEndNoticeStatus {
+    PENDING
+    SENT
+    FAILED
+    UNAVAILABLE
+  }
+
   """amalit-server#9637: the never-changed record of one End access (since #9738, also of a suspension or a lift). Never a key or a token."""
   type UserAccessEndRecord {
     id: ID!
@@ -10328,8 +10340,8 @@ const restTypeDefs = `#graphql
     ended: AccessEndCounts!
     "How many keys of an organization's Apps the person had made, left live and listed."
     organizationAppKeysListed: Int!
-    "Whether the notice to the person was sent: PENDING, SENT, FAILED or UNAVAILABLE."
-    noticeStatus: String!
+    "Whether the notice to the person was sent (AccessEndNoticeStatus)."
+    noticeStatus: AccessEndNoticeStatus!
     createdAt: DateTime!
   }
 
@@ -11357,9 +11369,9 @@ const restTypeDefs = `#graphql
     #9675 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — give exactly one of logRef and appRef. With appRef the question goes to the log at "questions" in the App's
     shared memory, and the log named Questions is made there with the first question, in the same transaction, when the App has no log: the App's list of default
     deciders is set at the same time if it has none (a person's App: its owner; an organization's App: its owner-role members, at most 20, earliest first, else its
-    creator while a live member); the asker cannot change them here. A refusal leaves nothing behind. The refusals are: QUESTION_NO_DECIDERS, QUESTION_APP_NO_SHARED_MEMORY, QUESTION_LOG_AMBIGUOUS
-    (the App has other logs and none at "questions"; the error lists them), QUESTION_LOG_EXISTS (something else at "questions"), QUESTION_LOG_ENCRYPTED, QUESTION_LOG_MIRRORED, QUESTION_LOG_SYSTEM_MEMORY,
-    QUESTION_LOG_ANONYMOUS_MEMORY and QUESTION_LOG_NOT_FOUND for an App the caller cannot see.
+    creator while a live member), until a manager sets another list; the asker cannot change them here. A refusal leaves nothing behind. The refusals are: QUESTION_NO_DECIDERS, QUESTION_APP_NO_SHARED_MEMORY, QUESTION_LOG_AMBIGUOUS
+    (the App has other logs and none at "questions"; the error lists them), QUESTION_LOG_EXISTS (something else at "questions"), QUESTION_LOG_ENCRYPTED, QUESTION_LOG_MIRRORED
+    and QUESTION_LOG_NOT_FOUND for an App the caller cannot see.
     """
     askQuestion(logRef: ID, appRef: ID, input: AskQuestionInput!): Question!
     """
@@ -13418,7 +13430,7 @@ const restTypeDefs = `#graphql
     made. That is a live hazard in this codebase, so a safety precondition does
     not lean on it.
     A person who force-releases a name and does not own its working memory is refused it by startSession
-    (WORKER_RELEASED_BY_CALLER, hadron-internal#290) until another person has held it.
+    (WORKER_RELEASED_BY_CALLER) until another person has held it.
     """
     releaseWorker(
       workerRef: ID!
@@ -14112,7 +14124,7 @@ const restTypeDefs = `#graphql
     confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
 
-    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hadron-internal#127): where passkey confirmation is
+    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): where passkey confirmation is
     off, a worker session or a run is refused FORBIDDEN and nothing is minted; where it is on, the refusal above answers them.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -14124,8 +14136,8 @@ const restTypeDefs = `#graphql
     Returns the named UserApiKey with its revokedAt. Idempotent for
     already-revoked keys. NOT_FOUND for both unknown and foreign keys;
     UNAUTHENTICATED for AppKey-resolved callers. Only the key's own user, as
-    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12,
-    hadron-internal#127): FORBIDDEN from a worker session or a run, judged before
+    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12):
+    FORBIDDEN from a worker session or a run, judged before
     the key is looked up, so nothing is revoked.
     """
     revokeUserApiKey(id: ID!): UserApiKey!
@@ -18277,4 +18289,4 @@ const restTypeDefs = `#graphql
  * module's part. The uncut text stands before the parts because it holds the definitions of Query and Mutation that
  * the parts extend.
  */
-export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs].join('\n');
+export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs, fedTypeDefs].join('\n');
