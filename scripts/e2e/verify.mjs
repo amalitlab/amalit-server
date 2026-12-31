@@ -48,6 +48,8 @@ for (const [handle, fixture] of Object.entries(users)) {
 for (const cls of ['personal', 'private']) {
   const urn = `hrn:mem:personal-owner:${cls}`;
   const query = `{ memory(ref: "${urn}") { urn } }`;
+  // The server writes `ama:` from #4534 (an older one `hrn:`): `bare` drops only that scheme, so the memory identity (`mem:<org>:<class>`) is still compared exactly,
+  // and a null (the owner refused) still fails on the `.urn` read.
   assert.equal(bare((await graphql(keys['personal-owner'], query)).memory.urn), bare(urn));
   for (const principal of ['platform-admin', 'alpha-admin', 'outsider', 'e2e-alpha:team']) {
     assert.equal((await graphql(keys[principal], query)).memory, null, `${principal} must not read ${urn}`);
@@ -59,9 +61,17 @@ for (const org of ['e2e-alpha', 'e2e-beta']) {
   for (const role of ['coordinator', 'qa-engineer']) {
     const urn = `hrn:mem:${org}:${role}-working`;
     const read = async handle => (await graphql(keys[handle], `{ memory(ref: "${urn}") { urn } }`)).memory;
+    // A null read is a refusal: fail with a message naming who and what, not a TypeError on `.urn`.
+    const readUrn = async (handle, why) => {
+      const memory = await read(handle);
+      assert(memory, `${handle} ${why} ${urn}`);
+      return bare(memory.urn);
+    };
     const prefix = org.replace('e2e-', '');
-    assert.equal(bare((await read(`${prefix}-owner`)).urn), bare(urn), `${prefix}-owner must read ${urn}`);
-    assert.equal(bare((await read(`${prefix}-admin`)).urn), bare(urn), `${prefix}-admin must read the record of ${urn}`);
+    // The LIST side is pinned above, per user, by the exact inventory `deepEqual` against catalog.ts (owner lists both working
+    // memories, admin and member list none); this loop adds the POINT read the list cannot show.
+    assert.equal(await readUrn(`${prefix}-owner`, 'must read'), bare(urn));
+    assert.equal(await readUrn(`${prefix}-admin`, 'must read the record of'), bare(urn));
     assert.equal(await read(`${prefix}-member`), null, `${prefix}-member must not read ${urn}`);
   }
 }
