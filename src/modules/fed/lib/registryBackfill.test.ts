@@ -2,6 +2,7 @@
  * amalit-server#8930 (S6) — the backfill claims every existing name, in random order, can stop and resume, and claims nothing twice. Run against the registry's fake.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { provisionEmailUser } from '../../auth/auth/userProvision.js';
 import { releasePrincipal } from '../../auth/lib/principal/mintPrincipal.js';
@@ -66,6 +67,36 @@ describe('registry backfill', () => {
     expect(j.reserved).not.toEqual(byId);
     expect(j.reserved).not.toEqual(byAge);
     expect(await receiptCount()).toBe(10);
+  });
+
+  it('the run\'s default order is shuffled: twelve claims run with no injected shuffle are not in principal-id order', async () => {
+    for (let i = 0; i < 12; i++) await userWithPrincipal(`order${i}`);
+    const byId = (await db.principal.findMany({ orderBy: { id: 'asc' }, select: { name: true } })).map((p) => p.name);
+    await runRegistryBackfill(db);
+    expect(j.reserved).toHaveLength(12);
+    expect(j.reserved).not.toEqual(byId);
+  });
+
+  it('a user without a principal row whose name was taken since the preflight is skipped and listed, not given another handle', async () => {
+    const u = await userWithoutPrincipal('lostbare');
+    await takeAtOtherServer(j, 'lostbare');
+    const stale = async (names: string[]) => names.map((name) => ({ name, state: 'free' as const }));
+    const s = await runRegistryBackfill(db, { checkNames: stale });
+    expect(s.skipped).toEqual([{ name: 'lostbare', reason: 'taken' }]);
+    const user = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    expect(user.handle).toBe('lostbare');
+    expect(user.principalId).toBeNull();
+    expect(j.confirms()).toBe(0);
+  });
+
+  it('a name another run claimed between the read and the claim is not listed as skipped', async () => {
+    const u = await userWithPrincipal('otherrun');
+    const s = await runRegistryBackfill(db, { beforeClaim: async () => {
+      await takeAtOtherServer(j, 'otherrun'); // the registry now answers taken, as it does for a name the other run holds
+      await db.registryReceipt.create({ data: { principalId: u.principalId, receipt: 'r', hops: [], holderServer: 'eu' } });
+    } });
+    expect(s.skipped).toEqual([]);
+    expect(s.claimed).toBe(0);
   });
 
   it('uses crypto.randomInt for the default shuffle: two runs over the same accounts are not both in id order', async () => {
@@ -190,6 +221,114 @@ describe('registry backfill', () => {
     expect(await receiptCount()).toBe(0);
     expect(await db.registryClaim.count()).toBe(0);
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).identityId).toBeNull();
+  });
+
+  it('is not done while an open claim is unreported: left counts it, and the next run finishes it', async () => {
+    await userWithPrincipal('stuckreport');
+    // The claim's commit fails, and so does the report at the end of the run: the claim row stays, the principal has no receipt.
+    j.fake.failNext('/v1/names/commit', 'network');
+    j.fake.failNext('/v1/names/commit', 'network');
+    const first = await runRegistryBackfill(db);
+    expect(first).toMatchObject({ claimed: 1, reportedOpen: 0, stopped: 'done', left: 1 });
+    expect(await db.registryClaim.count()).toBe(1);
+    expect(await receiptCount()).toBe(0);
+    const second = await runRegistryBackfill(db);
+    expect(second).toMatchObject({ claimed: 0, reportedOpen: 1, stopped: 'done', left: 0 });
+    expect(await receiptCount()).toBe(1);
+    expect(j.reserved).toEqual(['stuckreport']);
+  });
+
+  it('claims at most 100 a minute: with a test clock the 101st claim waits a minute', async () => {
+    for (let i = 0; i < 101; i++) await userWithPrincipal(`pace${i}`);
+    let t = 0;
+    const clock = { now: () => t, sleep: async (ms: number) => { t += ms; } };
+    const at: number[] = [];
+    const s = await runRegistryBackfill(db, { clock, beforeClaim: async () => { at.push(t); } });
+    expect(s).toMatchObject({ claimed: 101, stopped: 'done', left: 0 });
+    expect(at).toHaveLength(101);
+    expect(at[99]).toBe(0);
+    expect(at[100]).toBeGreaterThanOrEqual(60_000);
+  }, 120_000);
+
+  describe('what each claim checks again, under the owner\'s lock, before it confirms', () => {
+    it('a name changed since the work was read is not claimed', async () => {
+      const u = await userWithPrincipal('before1');
+      const s = await runRegistryBackfill(db, { beforeClaim: async () => { await db.principal.update({ where: { id: u.principalId }, data: { name: 'after1' } }); } });
+      expect(s).toMatchObject({ claimed: 0, skipped: [] });
+      expect(j.confirms()).toBe(0);
+      expect(await db.registryClaim.count()).toBe(0);
+    });
+
+    it('a receipt that appeared since the work was read is not claimed again', async () => {
+      const u = await userWithPrincipal('hasreceipt');
+      await runRegistryBackfill(db, { beforeClaim: async () => { await db.registryReceipt.create({ data: { principalId: u.principalId, receipt: 'r', hops: [], holderServer: 'eu' } }); } });
+      expect(j.confirms()).toBe(0);
+      expect(await db.registryClaim.count()).toBe(0);
+    });
+
+    it('an open claim that appeared since the work was read is not claimed again', async () => {
+      const u = await userWithPrincipal('hasclaim');
+      await runRegistryBackfill(db, { beforeClaim: async () => { await db.registryClaim.create({ data: { reservation: 'someone-elses-token', name: 'hasclaim', kind: 'user', principalId: u.principalId } }); } });
+      expect(j.confirms()).toBe(0);
+    });
+  });
+
+  describe('the claim holds the owner\'s row (FOR UPDATE): a concurrent deletion is waited for, then the claim finds the owner gone', () => {
+    const holdThenDelete = async (lock: string, del: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      let locked!: () => void;
+      const hasLock = new Promise<void>((r) => { locked = r; });
+      const holder = db.$transaction(async (tx) => {
+        await tx.$queryRawUnsafe(lock);
+        locked();
+        await gate;
+        await del(tx);
+      });
+      await hasLock;
+      return { holder, release };
+    };
+
+    it('for a user', async () => {
+      const u = await userWithPrincipal('lockeduser');
+      const { holder, release } = await holdThenDelete(`SELECT id FROM users WHERE id = '${u.id}' FOR UPDATE`, (tx) => tx.user.update({ where: { id: u.id }, data: { deletedAt: new Date() } }));
+      let done = false;
+      const run = runRegistryBackfill(db, { checkNames: async (names) => names.map((name) => ({ name, state: 'free' as const })) }).then((r) => { done = true; return r; });
+      await new Promise((r) => setTimeout(r, 700));
+      expect(done).toBe(false); // waiting for the lock
+      release();
+      await holder;
+      expect(await run).toMatchObject({ claimed: 0, left: 0 });
+      expect(j.confirms()).toBe(0);
+      expect(await receiptCount()).toBe(0);
+    }, 30_000);
+
+    it('for an organization with no principal row yet', async () => {
+      const o = await orgWithoutPrincipal('lockedbare');
+      const { holder, release } = await holdThenDelete(`SELECT id FROM organizations WHERE id = '${o.id}' FOR UPDATE`, (tx) => tx.organization.update({ where: { id: o.id }, data: { deletedAt: new Date() } }));
+      let done = false;
+      const run = runRegistryBackfill(db).then((r) => { done = true; return r; });
+      await new Promise((r) => setTimeout(r, 700));
+      expect(done).toBe(false);
+      release();
+      await holder;
+      expect(await run).toMatchObject({ claimed: 0, left: 0 });
+      expect(j.confirms()).toBe(0);
+      expect(await db.principal.count({ where: { name: 'lockedbare' } })).toBe(0);
+    }, 30_000);
+
+    it('for an organization', async () => {
+      const o = await orgWithPrincipal('lockedorg');
+      const { holder, release } = await holdThenDelete(`SELECT id FROM organizations WHERE id = '${o.id}' FOR UPDATE`, (tx) => tx.organization.update({ where: { id: o.id }, data: { deletedAt: new Date() } }));
+      let done = false;
+      const run = runRegistryBackfill(db).then((r) => { done = true; return r; });
+      await new Promise((r) => setTimeout(r, 700));
+      expect(done).toBe(false);
+      release();
+      await holder;
+      expect(await run).toMatchObject({ claimed: 0, left: 0 });
+      expect(j.confirms()).toBe(0);
+    }, 30_000);
   });
 
   it('after the backfill no active principal lacks a receipt, and no live user or organization lacks a principal row', async () => {

@@ -11,6 +11,7 @@ import { db } from '../src/shared/integrations/db/client.js';
 import { createDbOrgMember } from '../src/shared/test/helpers.js';
 import { joinFake, leaveFake, orgWithPrincipal, orgWithoutPrincipal, takeAtOtherServer, userWithPrincipal, userWithoutPrincipal, type Joined } from '../src/modules/fed/test/registryS6Fixture.js';
 import { renameRootCli } from './admin-registry-rename-root.js';
+import { renameRefusedRoot } from '../src/modules/fed/lib/registryRename.js';
 
 let j: Joined;
 beforeEach(async () => {
@@ -97,6 +98,60 @@ describe('admin:registry-rename-root', () => {
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/has-receipt/);
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('claimed1');
+  });
+
+  it('is refused for a principal with an open claim', async () => {
+    const u = await userWithPrincipal('claimopen1');
+    await db.registryClaim.create({ data: { reservation: 'tok-1', name: 'claimopen1', kind: 'user', principalId: u.principalId } });
+    await takeAtOtherServer(j, 'claimopen1');
+    const r = await run(['--principal', u.principalId, '--to', 'other1']);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/open-claim/);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('claimopen1');
+  });
+
+  it('checks again under the owner\'s lock: a receipt or an open claim that lands after the checks refuses the rename, and nothing changes', async () => {
+    const a = await userWithPrincipal('landsreceipt');
+    const b = await userWithPrincipal('landsclaim');
+    await takeAtOtherServer(j, 'landsreceipt');
+    await takeAtOtherServer(j, 'landsclaim');
+    await expect(renameRefusedRoot(db, { principalId: a.principalId }, { to: 'fresha', beforeRename: async () => { await db.registryReceipt.create({ data: { principalId: a.principalId, receipt: 'r', hops: [], holderServer: 'eu' } }); } })).rejects.toMatchObject({ why: 'has-receipt' });
+    await expect(renameRefusedRoot(db, { principalId: b.principalId }, { to: 'freshb', beforeRename: async () => { await db.registryClaim.create({ data: { reservation: 'tok-2', name: 'landsclaim', kind: 'user', principalId: b.principalId } }); } })).rejects.toMatchObject({ why: 'open-claim' });
+    expect((await db.user.findUniqueOrThrow({ where: { id: a.id } })).handle).toBe('landsreceipt');
+    expect((await db.user.findUniqueOrThrow({ where: { id: b.id } })).handle).toBe('landsclaim');
+  });
+
+  it('holds the owner\'s row (FOR UPDATE): a receipt committed by a concurrent transaction is seen, not renamed over', async () => {
+    const u = await userWithPrincipal('lockedrename');
+    await takeAtOtherServer(j, 'lockedrename');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const hasLock = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM users WHERE id = '${u.id}' FOR UPDATE`);
+      locked();
+      await gate;
+      await tx.registryReceipt.create({ data: { principalId: u.principalId, receipt: 'r', hops: [], holderServer: 'eu' } });
+    });
+    await hasLock;
+    let done = false;
+    const rename = renameRefusedRoot(db, { principalId: u.principalId }, { to: 'lockedrenamed', beforeRename: async () => undefined }).then(() => { done = true; }, (e) => { done = true; throw e; });
+    rename.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(done).toBe(false);
+    release();
+    await holder;
+    await expect(rename).rejects.toMatchObject({ why: 'has-receipt' });
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('lockedrename');
+  }, 30_000);
+
+  it('is refused for a user whose stored handle is not URN-legal (it gets a generated handle, it is not a refusal)', async () => {
+    const u = await userWithoutPrincipal('not a handle!');
+    const r = await run(['--user', u.id, '--to', 'whatever']);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/not-listed/);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('not a handle!');
   });
 
   it('is refused for a name the preflight does not list', async () => {

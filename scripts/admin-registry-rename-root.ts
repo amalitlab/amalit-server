@@ -31,7 +31,7 @@ export async function renameRootCli(db: PrismaClient, argv: string[], out: (line
   const to = valueOf(argv, '--to');
   try {
     const r = await renameRefusedRoot(db, target, { ...deps, ...(to !== undefined ? { to } : {}) });
-    out(`renamed (${r.kind}): ${r.oldName} -> ${r.newName}. Nothing was claimed at the registry; the person was told by email where there is an address.`);
+    out(`renamed (${r.kind}): ${r.oldName} -> ${r.newName}. Nothing was claimed at the registry. A notice goes to the account's address where there is one (a send that fails is logged, not retried).`);
     return 0;
   } catch (err) {
     if (err instanceof RegistryRenameRefused) {

@@ -45,7 +45,7 @@ export interface BackfillSummary {
   /** Names that were taken or refused since the preflight: skipped. Exit code 1. */
   skipped: Array<{ name: string; reason: 'taken' | 'invalid' }>;
   stopped: StopReason;
-  /** What is still to claim, read after the run. */
+  /** What is still to finish, read after the run: names to claim and open claims that did not report. */
   left: number;
 }
 
@@ -127,6 +127,15 @@ async function claimOrgWithoutPrincipal(db: PrismaClient, item: Extract<Item, { 
   }
 }
 
+/** The thing to claim has a receipt or an open claim now (a concurrent run got there first), or its account is gone. */
+async function claimedMeanwhile(db: PrismaClient, item: Item): Promise<boolean> {
+  if (item.t === 'principal') {
+    return (await db.registryReceipt.count({ where: { principalId: item.principalId } })) + (await db.registryClaim.count({ where: { principalId: item.principalId } })) > 0;
+  }
+  if (item.t === 'user') return (await db.user.count({ where: { id: item.userId, principalId: null, deletedAt: null } })) === 0;
+  return (await db.organization.count({ where: { id: item.orgId, principalId: null, deletedAt: null } })) === 0;
+}
+
 /** One claim. `true` when something was claimed, `false` when there was nothing to claim any more. Throws `ClaimLimitReached`, `RegistryUnavailable`, `RootNameTakenError`, `RootNameInvalidError`. */
 async function claimOne(db: PrismaClient, item: Item): Promise<boolean> {
   if (item.t === 'principal') return claimExisting(db, item);
@@ -178,6 +187,8 @@ export async function runRegistryBackfill(db: PrismaClient, opts: BackfillOption
         break;
       }
       if (err instanceof RootNameTakenError || err instanceof RootNameInvalidError) {
+        // Another run of this script (there is no run lock: a claim is judged by its own transaction) may have claimed it between the read and now: that is no refusal.
+        if (await claimedMeanwhile(db, item)) continue;
         skipped.push({ name: err.rootName ?? '', reason: err instanceof RootNameTakenError ? 'taken' : 'invalid' });
         continue;
       }
@@ -185,7 +196,9 @@ export async function runRegistryBackfill(db: PrismaClient, opts: BackfillOption
     }
   }
   const reportedOpen = await settleOpenClaims(db);
-  return { claimed, reportedOpen, skipped, stopped, left: claimsLeft(await readClaimWork(db)) };
+  // What is left is what a run has not finished: names still to claim AND open claims that did not report (an open claim has its name but no receipt yet).
+  const after = await readClaimWork(db);
+  return { claimed, reportedOpen, skipped, stopped, left: claimsLeft(after) + after.counts.openClaims };
 }
 
 /** What a run would claim, with no call to the registry and no write. */

@@ -66,6 +66,13 @@ async function resolve(db: PrismaClient, target: RenameTarget): Promise<Resolved
   return { kind: 'org', ownerId: org.id, principalId: org.principalId, name: org.principal?.name ?? org.urn.toLowerCase(), nameLegal: true };
 }
 
+/** No receipt and no open claim: run before the checks, and again in the transaction that holds the owner's row (a claim or a receipt can land in between). */
+async function assertNoReceiptOrClaim(db: Pick<PrismaClient, 'registryReceipt' | 'registryClaim'>, principalId: string | null): Promise<void> {
+  if (!principalId) return;
+  if (await db.registryReceipt.findUnique({ where: { principalId }, select: { principalId: true } })) throw new RegistryRenameRefused('has-receipt');
+  if (await db.registryClaim.findFirst({ where: { OR: [{ principalId }, { previousPrincipalId: principalId }] }, select: { id: true } })) throw new RegistryRenameRefused('open-claim');
+}
+
 async function newNameFor(db: PrismaClient, who: Resolved, to: string | undefined, deps: PreflightDeps): Promise<string> {
   const free = async (name: string) => (await checkNamesPaced([name], deps)).get(name) === null;
   if (to !== undefined) {
@@ -87,23 +94,22 @@ async function newNameFor(db: PrismaClient, who: Resolved, to: string | undefine
   throw new RegistryRenameRefused('no-name');
 }
 
-export async function renameRefusedRoot(db: PrismaClient, target: RenameTarget, opts: PreflightDeps & { to?: string } = {}): Promise<Renamed> {
+export async function renameRefusedRoot(db: PrismaClient, target: RenameTarget, opts: PreflightDeps & { to?: string; /** A seam for a test: runs after the checks, before the transaction. */ beforeRename?: () => Promise<void> } = {}): Promise<Renamed> {
   if (!activeRegistryConfig()) throw new RegistryRenameRefused('island');
   const who = await resolve(db, target);
-  if (who.principalId) {
-    if (await db.registryReceipt.findUnique({ where: { principalId: who.principalId }, select: { principalId: true } })) throw new RegistryRenameRefused('has-receipt');
-    if (await db.registryClaim.findFirst({ where: { principalId: who.principalId }, select: { id: true } })) throw new RegistryRenameRefused('open-claim');
-  }
+  await assertNoReceiptOrClaim(db, who.principalId);
   // The preflight's own check, again, so that this changes only a name the preflight would list.
   if (!who.nameLegal) throw new RegistryRenameRefused('not-listed');
   if (!(await checkNamesPaced([who.name], opts)).get(who.name)) throw new RegistryRenameRefused('not-listed');
 
   const newName = await newNameFor(db, who, opts.to, opts);
+  await opts.beforeRename?.();
   if (who.kind === 'user') {
     const user = await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${who.ownerId} FOR UPDATE`;
-      const row = await tx.user.findFirstOrThrow({ where: { id: who.ownerId, deletedAt: null }, select: { handle: true, principalId: true, email: true } });
-      if (row.principalId !== who.principalId) throw new RegistryRenameRefused('not-found');
+      const row = await tx.user.findFirst({ where: { id: who.ownerId, deletedAt: null }, select: { handle: true, principalId: true, email: true } });
+      if (!row || row.principalId !== who.principalId) throw new RegistryRenameRefused('not-found');
+      await assertNoReceiptOrClaim(tx, who.principalId);
       await renameUserHandleInTx(tx, { userId: who.ownerId, oldHandle: normalizeHandleOrNull(row.handle), oldPrincipalId: row.principalId, newHandle: newName });
       return row;
     });
@@ -112,8 +118,9 @@ export async function renameRefusedRoot(db: PrismaClient, target: RenameTarget, 
   }
   const org = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${who.ownerId} FOR UPDATE`;
-    const row = await tx.organization.findFirstOrThrow({ where: { id: who.ownerId, deletedAt: null }, select: { urn: true, name: true, principalId: true } });
-    if (row.principalId !== who.principalId) throw new RegistryRenameRefused('not-found');
+    const row = await tx.organization.findFirst({ where: { id: who.ownerId, deletedAt: null }, select: { urn: true, name: true, principalId: true } });
+    if (!row || row.principalId !== who.principalId) throw new RegistryRenameRefused('not-found');
+    await assertNoReceiptOrClaim(tx, who.principalId);
     await renameOrganizationRootInTx(tx, { organizationId: who.ownerId, oldUrn: row.urn, oldPrincipalId: row.principalId, newUrn: newName, data: { urn: newName }, actor: null });
     return row;
   });

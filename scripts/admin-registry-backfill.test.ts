@@ -86,6 +86,19 @@ describe('admin:registry-backfill', () => {
     expect(logged.join('\n')).not.toMatch(/logcanary/);
   });
 
+  it('does not say done while an open claim is unreported: exit 2 and the line says what is left', async () => {
+    await userWithPrincipal('openleft');
+    j.fake.failNext('/v1/names/commit', 'network');
+    j.fake.failNext('/v1/names/commit', 'network');
+    const r = await capture((out) => backfillCli(db, [], out));
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/not done: 1 are left/);
+    expect(r.out).not.toMatch(/done: nothing is left/);
+    const again = await capture((out) => backfillCli(db, [], out));
+    expect(again.code).toBe(0);
+    expect(again.out).toMatch(/done: nothing is left to claim/);
+  });
+
   it('exits 1 and lists a name that was taken since the preflight', async () => {
     await userWithPrincipal('taken1');
     await takeAtOtherServer(j, 'taken1');
