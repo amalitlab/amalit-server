@@ -21,6 +21,9 @@ import { stopProcessMinuteLine } from '../../shared/lib/telemetry/processLine.js
 import { shutdownSpanSink } from '../../shared/lib/telemetry/spans.js';
 import { SERVICE_NAME } from '../../shared/lib/serviceName.js';
 
+/** #9709: time the drain keeps for what follows the rate memory write (the span export and the database disconnect) before its hard deadline. */
+const RATE_MEMORY_STOP_RESERVE_MS = 3_000;
+
 /** What the entry point hands to {@link serve}. */
 export interface ServeOptions {
   readonly readiness: Readiness;
@@ -80,7 +83,9 @@ export function serve(app: Express, { readiness, port, announce, startup, startu
     // #446: disconnect only after HTTP and the worker have settled; keep the
     // same deadline active through disconnect, and preserve the drain exit code.
     // #9622: once no request can count any more, write the rate counts memory holds (a server without the hook has none).
-    const rateMemoryWritten: Promise<StepOutcome | undefined> = requestsDrained.then(() => app.locals.stopRateMemory?.());
+    // #9709: that write has a time budget that ends before the hard deadline, leaving room for the disconnect and the span export.
+    const drainDeadlineAt = Date.now() + windowMs + 10_000;
+    const rateMemoryWritten: Promise<StepOutcome | undefined> = requestsDrained.then(() => app.locals.stopRateMemory?.(Math.max(0, drainDeadlineAt - RATE_MEMORY_STOP_RESERVE_MS - Date.now())));
     void Promise.allSettled([requestsDrained, app.locals.stopEmbeddingWorker?.(), rateMemoryWritten]).then(async results => {
       // #3845: when the drain decides 1, say which step failed. The code itself is decided exactly as before.
       const [listener, embedding, rateMemory] = results as [PromiseSettledResult<StepOutcome>, PromiseSettledResult<EmbeddingStopOutcomes | undefined>, PromiseSettledResult<StepOutcome | undefined>];
