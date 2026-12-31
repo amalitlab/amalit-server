@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 
@@ -39,6 +39,8 @@ describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
   beforeAll(async () => {
     await db.registryClaim.create({ data: { reservation: 'tok-9733', name: 'leftover9733', kind: 'user' } });
   });
+  // #9756: only the boot test below removes that claim, so a failed or filtered-out boot test (`-t`) would pass it to the next file.
+  afterAll(async () => { await cleanDb(db); });
 
   it.each(['/', 'https://x.test/path', 'HTTPS://x.test'])('importing the auth manifest and oauth.ts with BASE_URL=%s does not throw', (baseUrl) => {
     const r = inChild(`await import('./src/modules/auth/module.ts'); await import('./src/modules/auth/auth/oauth.ts'); console.log('LOADED');`, { BASE_URL: baseUrl });
