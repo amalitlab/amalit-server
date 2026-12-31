@@ -63,19 +63,8 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
   // LOCAL F2: the list-marker guard of the column 0-1 branch is not observable on a list-free body (main's step closes the same fence with the same
   // run), so no pin tells it from "any column 0-1 fence"; it keeps the branch to its family (a list item above) and nothing more.
 
-  // LOCAL F3: the shapes left of the family (several fences above the opener, an HTML type 1/6 line between the list and the fence) come out unchanged.
-  it.each([`- a\n</x>\n</textarea>\n ${F}\n  ~~~`, `# h\n  ${F} \n1. a\n ${F4.slice(1)}\` \n ${F}`])('the left shape %j stays as main leaves it', (body) => {
-    expect(neutraliseBodyEnd(body, () => {})).toBe(body);
-  });
-
-  // LOCAL F1 (accepted residue): two bodies of 300,000 (seeds 7777 and 31337) are a fixed point on main and not here: their first-pass output ends with
-  // the `-` / `  ~~~~` closer that main writes, and a second pass then adds one more run. Both lose the anchor in every reader before and after the
-  // first pass; the output of the pass is never parsed again (unterminatedHtml9514.test.ts), so no stored body is touched by it.
-  it('residue: a second pass over main\'s `-` / `  ~~~~` closer adds a run', () => {
-    const first = neutraliseBodyEnd(`> q\n- i\n  ${F}\n${F4}\n   ~~~ x\n  ~~~\n</textarea>\n~~~`, () => {});
-    expect(first.endsWith('\n\n-\n  ~~~~')).toBe(true);
-    expect(neutraliseBodyEnd(first, () => {})).toBe(`${first}\n${F4}`);
-  });
+  // The shapes that were left after #9523 (several fences above the opener, an HTML type 1/6 line between the list and the fence) were closed by the
+  // sibling steps that landed after it (#9562, #9599, #9664), so no body is pinned as left here; the corpus rerun on the merge counts what is left.
 
   describe('bodies that keep the anchor come out byte for byte', () => {
     const kept = [
