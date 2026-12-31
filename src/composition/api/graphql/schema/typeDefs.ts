@@ -12513,19 +12513,18 @@ const restTypeDefs = `#graphql
     """
     Process the LLM's tool response (extract data, transition stage, save assistant message)
 
-    NOT atomic: the assistant message and message counter commit first, the extracted data is then judged and
-    written in a separate transaction, and the stage advances last. When the authoring gate refuses the extraction
-    (AUTHORING_ATTESTATION_MISSING, AUTHOR_TASK_BROKEN or its other typed reasons) the call errors with that same
-    code and role, and the error's extensions.partialTurn says what the turn did: persisted = [ASSISTANT_MESSAGE,
-    MESSAGE_COUNTER], refused = [{ component: EXTRACTION, code }], notRun = [STAGE_PROGRESSION]. The target data
-    node is untouched. The report names no id, task or revision. Do NOT treat this as a retry-safe call: repeating
-    it may append another assistant message. Success shapes are unchanged.
+    NOT atomic: the assistant message, the message counter and the extracted values commit first, in one
+    transaction, and the stage advances after. amalit-server#6332 (hrn:node:hadronmemory.com:specs:cor:cht:010:02):
+    the values go to the chatbot's value store at the place each field's words name, never to a node; a value that
+    cannot be saved never fails the turn and is listed in unsavedValues (its field and reason, never the value).
+    When routing is refused after that commit, extensions.partialTurn says what was persisted. Do NOT treat this as
+    a retry-safe call: repeating it may append another assistant message.
 
     #7051: an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
     App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
-    { appId, forUserId }. In a turn taken with the key, extracted values about the person are not saved (declared
-    memory-wide fields are), because no one is signed in to file them under; a chatbot that must remember the person's
-    answers between turns needs the person signed in. The key still cannot create, edit or delete a node in the App's
+    { appId, forUserId }. In a turn taken with the key, values about a person (user., task.user., channel.user.) are
+    not saved and are listed KEY_TURN_PERSONAL (amalit-server#6332, until the key turn's own rule is built); app.,
+    task. and channel. values are saved as in a person's turn. The key still cannot create, edit or delete a node in the App's
     shared space.
 """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
@@ -14243,6 +14242,53 @@ const restTypeDefs = `#graphql
     routingSkipped: Boolean!
     onTrack: Boolean!
     offTrackReason: String
+    "The values this turn returned that were not saved, each with its field name and the reason; never the value. The reply still went back, and nothing was saved anywhere else (hrn:node:hadronmemory.com:specs:cor:cht:010:02, amalit-server#6332). Empty when every value was saved. The assistant message records the same list."
+    unsavedValues: [UnsavedChatValue!]!
+  }
+
+  "A value a chat turn returned and did not save: the field it was returned under and why. It never holds the value."
+  type UnsavedChatValue {
+    "The field name as the stage declares it (or as the model returned it, for a name no stage declares)."
+    field: String!
+    reason: UnsavedChatValueReason!
+  }
+
+  "Why a value a chat turn returned was not saved. amalit-server#6332"
+  enum UnsavedChatValueReason {
+    "The field name has no known word (app., task., channel., user., task.user., channel.user.), for example memory. or an address."
+    UNKNOWN_WORD
+    "The key breaks the key rules: a dot in it, a character outside letters, digits, '_' and '-', more than 64 characters, or 'user'."
+    BAD_KEY
+    "No field of the stage has this name."
+    NOT_DECLARED
+    "The chat has more than one person and the answer did not name whom the value is about."
+    PERSON_NOT_NAMED
+    "A list item key the chat did not show, or no item named and none being talked about."
+    INVENTED_ITEM_KEY
+    "The name is already saved here with another shape or share setting; the first stays."
+    SHAPE_OR_SETTING_CONFLICT
+    "Over a limit: the value's size, a list's items, a log's entries, or the values one turn saves."
+    OVER_LIMIT
+    "A task value in a chat with no task."
+    NO_TASK
+    "An app value in a chat outside the App's shared memory: read there, never saved there."
+    APP_OUTSIDE_SHARED_MEMORY
+    "A task value in a chat outside the App's shared memory."
+    TASK_OUTSIDE_SHARED_MEMORY
+    "About someone who is not a member of the chat."
+    NOT_IN_CHAT
+    "A value that is not shared, about someone other than the person whose words the turn holds."
+    NOT_OWN_WORDS
+    "About a person, in a turn with no person (a visitor)."
+    NO_PERSON
+    "The chat has no App or no channel to save for."
+    NO_PLACE
+    "About a person, in a turn an App key takes: not saved until that is built."
+    KEY_TURN_PERSONAL
+    "The chat's memory is encrypted and its key is not open."
+    MEMORY_LOCKED
+    "The store could not keep it: a stored log that fails its shape check, or the database refused the row. The turn went on."
+    NOT_STORED
   }
 
   "One revision in an Agent's list. #4488"

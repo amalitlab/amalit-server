@@ -159,8 +159,8 @@ async function assertUserGrantSnapshotFresh(
  *    tokens; their ConnectionGrants cascade), grantor-side ConnectionGrants,
  *    PrincipalGrants, MemoryShares (granted and received), MemoryMembers,
  *    AppMembers, AgentSubscriptions, DashboardWidgets, DashboardWidgetPresets,
- *    user-owned MemoryConfigTemplates (with their rules), PendingSetup, and
- *    user-scoped Secrets are deleted.
+ *    user-owned MemoryConfigTemplates (with their rules), PendingSetup, the
+ *    chatbot values about the person (#6332), and user-scoped Secrets are deleted.
  * 4. **Scrubs + soft-deletes the User row:** identity/PII fields nulled, the
  *    handle replaced with a fresh non-identifying `deleted-<12 hex>` value (so
  *    the old handle frees up under the case-insensitive unique index), the
@@ -352,6 +352,11 @@ async function runDeletionTxn(
       // Shares and memberships of memories that survive, App memberships, subscriptions, the dashboard, config
       // templates and pending setups (`platform` and `core`), then the person's own secrets.
       await authNeeds.use('erasePersonMemberships')(tx, targetUserId);
+      // amalit-server#6332 (slot ruling, issue comment 8195079814): every chatbot value about the person, in every App
+      // (`platform`). Here, beside the person's other links to Apps that survive, and before the user row is scrubbed
+      // (step 4), while `userId` still names the person. The values in the person's own Apps and memories went with
+      // them in step 2. A hard delete, so a rerun of the transaction deletes nothing twice; the count is not logged.
+      await authNeeds.use('erasePersonChatbotValues')(tx, targetUserId);
       await authNeeds.use('deleteOwnerSecrets')(tx, 'user', targetUserId);
       limitChanges.push(...(await deleteOwnerLimits(tx, { userId: targetUserId }, 'owner-deleted')));
 

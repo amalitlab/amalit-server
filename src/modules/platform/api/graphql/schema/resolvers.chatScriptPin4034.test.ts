@@ -103,7 +103,7 @@ describe('#4034 a pinned chat reads its script from the pinned revision', () => 
     // The conversation-level spec is the one the builder reads live today (the stage's own comes from the snapshot).
     await db.node.update({
       where: { id: ids['conversations:main'] },
-      data: { data: { stageOrder: ['check'], isSetup: false, extractionSpec: [{ field: 'memory.color', description: 'colour', shape: 'string' }] } },
+      data: { data: { stageOrder: ['check'], isSetup: false, extractionSpec: [{ field: 'channel.color', description: 'colour', shape: 'string' }] } },
     });
     const rule = await seedEdge(ids, 'conversations:main:check', 'conversations:alpha');
     await publish();
@@ -115,12 +115,12 @@ describe('#4034 a pinned chat reads its script from the pinned revision', () => 
     });
     await db.node.update({
       where: { id: ids['conversations:main'] },
-      data: { data: { stageOrder: ['check'], isSetup: false, extractionSpec: [{ field: 'memory.size', description: 'size', shape: 'string' }] } },
+      data: { data: { stageOrder: ['check'], isSetup: false, extractionSpec: [{ field: 'channel.size', description: 'size', shape: 'string' }] } },
     });
 
     const chat = await startMain();
     const props = (chat.tools![0].parameters as any).properties.data.properties;
-    expect(Object.keys(props)).toEqual(['color']);
+    expect(Object.keys(props)).toEqual(['channel.color']);
 
     const turn = await finishStage(chat.chatId);
     expect(turn.conversationHandoff).toBe('alpha');
