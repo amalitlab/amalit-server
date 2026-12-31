@@ -19,6 +19,7 @@ const sharedMemories = (org: string) =>
 // (cor:acl:010:01 R6); an org ADMIN sees its record on a point read but not in its list (hadron-internal#130, "an admin's list
 // is the list they could read without the role"), so only the owners' lists carry it.
 const workingMemories = (org: string) => E2E_STOCK_ROLES.map(role => `${org}:${role}-working`);
+// The memories an org's admin lists, before the personal and private ones (the Workers' working memories are the owners' only).
 const managedMemories = (org: string) => [
   ...sharedMemories(org), ...['group', 'app'].map(slug => `${org}:${slug}`),
 ];

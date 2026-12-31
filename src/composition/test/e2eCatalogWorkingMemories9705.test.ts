@@ -30,7 +30,7 @@ beforeEach(async () => {
   const systemMemoryId = (await db.memory.create({ data: { id: id('system'), organizationId, urn: `${org}:system`, name: 'system', class: 'system' } })).id;
   const appMemoryId = (await db.memory.create({ data: { id: id('app'), organizationId, appId, urn: `${org}:app`, name: 'app', class: 'app' } })).id;
   await seedE2eStockAgents(db, { org, organizationId, appId, systemMemoryId, appMemoryId, id, approvedAt: new Date() });
-  seeded = (await db.memory.findMany({ where: { organizationId, urn: { endsWith: '-working' } } })).map(m => m.urn!).sort();
+  seeded = (await db.memory.findMany({ where: { organizationId, urn: { endsWith: '-working' } } })).flatMap(m => (m.urn ? [m.urn] : [])).sort();
 });
 
 describe('#9705 the catalog and the seed agree on the Workers\' working memories', () => {
@@ -38,8 +38,10 @@ describe('#9705 the catalog and the seed agree on the Workers\' working memories
     expect(seeded).toEqual([`${org}:coordinator-working`, `${org}:qa-engineer-working`]);
   });
 
-  it('the org OWNER expects exactly the seeded working memories', () => {
+  // The hard-coded list above is the independent anchor: adding a stock role breaks it on purpose, to be updated with the catalog.
+  it('each org OWNER expects exactly the seeded working memories (beta is seeded by the same call, with its own org prefix)', () => {
     expect(users['alpha-owner'].memories.filter(m => m.endsWith('-working')).sort()).toEqual(seeded);
+    expect(users['beta-owner'].memories.filter(m => m.endsWith('-working')).sort()).toEqual(seeded.map(u => u.replace(org, 'e2e-beta')));
   });
 
   it('no other user expects one: an ADMIN does not list a Worker\'s working memory by the role', () => {

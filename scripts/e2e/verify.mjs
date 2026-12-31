@@ -53,6 +53,19 @@ for (const cls of ['personal', 'private']) {
     assert.equal((await graphql(keys[principal], query)).memory, null, `${principal} must not read ${urn}`);
   }
 }
+// #9705: a Worker's working memory is the org OWNER's (cor:acl:010:01 R6); an org ADMIN does not list it (the inventory above)
+// but still reads its record on a point read (hadron-internal#130, QAFH), and a member reads neither.
+for (const org of ['e2e-alpha', 'e2e-beta']) {
+  for (const role of ['coordinator', 'qa-engineer']) {
+    const urn = `hrn:mem:${org}:${role}-working`;
+    const read = async handle => (await graphql(keys[handle], `{ memory(ref: "${urn}") { urn } }`)).memory;
+    const prefix = org.replace('e2e-', '');
+    assert.equal(bare((await read(`${prefix}-owner`)).urn), bare(urn), `${prefix}-owner must read ${urn}`);
+    assert.equal(bare((await read(`${prefix}-admin`)).urn), bare(urn), `${prefix}-admin must read the record of ${urn}`);
+    assert.equal(await read(`${prefix}-member`), null, `${prefix}-member must not read ${urn}`);
+  }
+}
+console.log('Working-memory record: owner and admin read it, member does not PASS');
 assert.equal(bare((await graphql(keys['platform-admin'], '{ memory(ref: "hrn:mem:e2e-alpha:knowledge") { urn } }')).memory.urn),
   'mem:e2e-alpha:knowledge', 'Platform admin direct-read reach is distinct from its empty default list');
 console.log('Free-standing strict-owner memory controls and org-less platform admin PASS');
