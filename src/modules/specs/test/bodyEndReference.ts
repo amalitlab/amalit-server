@@ -11,6 +11,7 @@
  * #9515 (a line that opens with an escaped start, `&lt;`, is a plain line to topFenceOpenPastItems) is brought in the same way.
  * #7708 (three closing lines where CommonMark and marked each hold a fence of the other character: a tab or a tilde after a closer) is brought in the same way.
  * #9514 (a fence opened in a list item and ended with it: `closePastItemFence`, and `topFenceOpenPastItems`' `strict` reading) is brought in the same way.
+ * #9560 (a `<!--` after a fence that a list item's end closed is escaped: `escapeLoop` also asks the walk with an item's continuation-line fence placed in the item) is brought in the same way.
  * #9512 (a closer the item reading finds hiding the anchor on a text it finds live is dropped; the item reading ends an item at a fence left of it and
  * at a CRLF closing line, reads an item's fence from the item's column, and, for marked, keeps the item's fence over a lazy line) is brought in the same way.
  * #9526 (a thematic break or setext underline ending in CRLF is read as the break it is: the walk's `innerNoCr`) is brought in the same way.
@@ -2407,10 +2408,27 @@ function loneEqualsAbove(text: string, at: number): boolean {
 /** The one-character escape for `c`: `<` as `&lt;`; a fence character (#5320) as its numeric reference. */
 const ESCAPES: Readonly<Record<string, string>> = { '<': '&lt;', '`': '&#96;', '~': '&#126;' };
 
+/** #9560 — cheap shape test before the item reading: a list marker line and a later indented fence opener; no other body can differ between the two readings. */
+const MAY_HAVE_ITEM_FENCE = (text: string): boolean => /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/m.test(text) && /^[ \t]+(?:`{3}|~{3})/m.test(text);
+
+function firstUnterminatedInItemReading(text: string): number[] {
+  const previous = itemContinuationFences;
+  itemContinuationFences = true;
+  try {
+    // Only a `<` opener: a fence opener the item reading finds is no part of #9560, and escaping it changes a body that lost nothing.
+    return [firstUnterminated(text, 0, 'commonmark'), firstUnterminated(text, 0, 'marked')].filter((at) => text[at] === '<');
+  } finally {
+    itemContinuationFences = previous;
+  }
+}
+
 function escapeLoop(text: string): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
-    const ats = [firstUnterminated(cur, 0, 'commonmark'), firstUnterminated(cur, 0, 'marked')].filter((x) => x !== -1);
+    const ats = [
+      firstUnterminated(cur, 0, 'commonmark'), firstUnterminated(cur, 0, 'marked'),
+      ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur) : []),
+    ].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
     // A text that keeps hiding another construct behind the one just escaped: close the question for every `<` it holds.

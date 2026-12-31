@@ -2492,10 +2492,33 @@ function loneEqualsAbove(text: string, at: number): boolean {
 /** The one-character escape for `c`: `<` as `&lt;`; a fence character (#5320) as its numeric reference. */
 const ESCAPES: Readonly<Record<string, string>> = { '<': '&lt;', '`': '&#96;', '~': '&#126;' };
 
+/** #9560 — cheap shape test before the item reading: a list marker line and a later indented fence opener; no other body can differ between the two readings. */
+const MAY_HAVE_ITEM_FENCE = (text: string): boolean => /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/m.test(text) && /^[ \t]+(?:`{3}|~{3})/m.test(text);
+
+/**
+ * #9560 (cor:spc:030:02 (b)) — the walk's answer in both models with an item's continuation-line fence placed in the item and ended with it, as the readers
+ * have it ({@link itemContinuationFences}, #7593; a 1.1M-body run with {@link itemEndsOnCut} on and off found no difference, so it stays off). The older reading keeps such a fence open to the end of the text, so it
+ * reads a `<!--` at column 0 after it as code and escapes nothing; the item's end closed that fence, so every reader opens an HTML comment there.
+ * Where the older reading finds a construct it is the same index, so the loop's minimum is unchanged; this adds only openers the older reading hid.
+ */
+function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): number[] {
+  const previous = itemContinuationFences;
+  itemContinuationFences = true;
+  try {
+    // Only a `<` opener: a fence opener the item reading finds is no part of #9560, and escaping it changes a body that lost nothing.
+    return [firstUnterminated(text, 0, 'commonmark', meter), firstUnterminated(text, 0, 'marked', meter)].filter((at) => text[at] === '<');
+  } finally {
+    itemContinuationFences = previous;
+  }
+}
+
 function escapeLoop(text: string, meter?: LookupMeter): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
-    const ats = [firstUnterminated(cur, 0, 'commonmark', meter), firstUnterminated(cur, 0, 'marked', meter)].filter((x) => x !== -1);
+    const ats = [
+      firstUnterminated(cur, 0, 'commonmark', meter), firstUnterminated(cur, 0, 'marked', meter),
+      ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur, meter) : []),
+    ].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
     // A text that keeps hiding another construct behind the one just escaped: close the question for every `<` it holds.
