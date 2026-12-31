@@ -230,6 +230,25 @@ describe('internal#29 controls: a person on a fresh portal sign-in', () => {
     expect(await staged()).toHaveLength(1);
     expect(await isLive(me.id)).toBe(true);
   });
+
+  it('switches on, #9719: a person with no passkey deletes their own account on the fresh sign-in alone, nothing staged', async () => {
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
+    vi.stubEnv('PASSKEY_RP_ID', RP); vi.stubEnv('SIGNING_CEREMONY_ORIGINS', ORIGIN);
+    const me = await makeUser();
+    expect(await deleteUser(await portalPersonCtx(db, me.id))).toBe(true);
+    expect(await staged()).toEqual([]);
+    expect(await isLive(me.id)).toBe(false);
+  });
+
+  it('switches on, #9719: with no passkey, a sign-in past the ten minutes and an API key are still refused', async () => {
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
+    vi.stubEnv('PASSKEY_RP_ID', RP); vi.stubEnv('SIGNING_CEREMONY_ORIGINS', ORIGIN);
+    const me = await makeUser();
+    expect(await codeOf(deleteUser(await portalPersonCtx(db, me.id, { ageMs: 10 * MINUTE + 1_000 })))).toBe(REFUSAL);
+    expect(await codeOf(deleteUser(await keyCtx((await key(me.id)).rawKey)))).toBe(REFUSAL);
+    expect(await staged()).toEqual([]);
+    expect(await isLive(me.id)).toBe(true);
+  });
 });
 
 describe('internal#29: a passkey completion is judged on its staged credential, not on a sign-in', () => {
