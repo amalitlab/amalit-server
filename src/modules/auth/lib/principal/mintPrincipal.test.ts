@@ -19,7 +19,7 @@ import {
   RootNameTakenError,
   RESERVED_ROOT_NAMES,
 } from './mintPrincipal.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 
 beforeEach(async () => {
   await cleanDb(db);

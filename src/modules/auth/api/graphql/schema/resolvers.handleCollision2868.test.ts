@@ -10,7 +10,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { mintPrincipal } from '../../../lib/principal/mintPrincipal.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 let actorId: string;
 const ctx = (): Context => ({ workerCredential: null, db, userId: actorId, roles: ['READER'] });

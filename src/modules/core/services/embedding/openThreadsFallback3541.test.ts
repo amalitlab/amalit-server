@@ -14,7 +14,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { postgresRetrievalProvider as provider } from '../../lib/retrieval/postgres.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { setVectorSmallScopeRowsForTests as __smallScope } from './vectors.js';
 import { beforeEach as __be, afterEach as __ae } from 'vitest';
 // #2772: these pins are about the ITERATIVE index scan; their small fixtures would otherwise be ranked exactly

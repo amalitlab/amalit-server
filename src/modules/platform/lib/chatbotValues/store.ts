@@ -8,9 +8,12 @@ import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { log } from '../../../../shared/lib/log/index.js';
-import { chatbotValueReadFilter, type ChatbotValuePlace, type ChatbotValueReader, type ChatbotValueTurn } from './access.js';
+import type { ValueWord, ValueWordRef, ValueWordsView } from '../../../core/lib/valueWords.js';
+import {
+  chatbotValueReadFilter, type ChatbotValuePlace, type ChatbotValueReader, type ChatbotValueReadTurn, type ChatbotValueTurn,
+} from './access.js';
 import { activeItemKey, CHATBOT_VALUE_LIMITS, newItemKey, type ValueStore } from './fields.js';
-import { appendLogEntries, emptyLog, LogValueMalformed, parseLogValue } from './logValue.js';
+import { appendLogEntries, emptyLog, lastLogEntry, LogValueMalformed, parseLogValue } from './logValue.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
 
@@ -29,6 +32,7 @@ export const CHATBOT_VALUE_READ_SELECT = {
   shared: true,
   value: true,
   isEncrypted: true,
+  logNextSeq: true,
   updatedAt: true,
 } as const satisfies Prisma.ChatbotValueSelect;
 
@@ -50,6 +54,100 @@ export async function readChatbotValues(
     select: CHATBOT_VALUE_READ_SELECT,
     orderBy: [{ key: 'asc' }, { itemKey: 'asc' }, { id: 'asc' }],
   });
+}
+
+const WORD_PLACE: Record<ValueWord, { scope: 'APP' | 'TASK' | 'CHANNEL'; aboutPerson: boolean }> = {
+  app: { scope: 'APP', aboutPerson: false },
+  task: { scope: 'TASK', aboutPerson: false },
+  channel: { scope: 'CHANNEL', aboutPerson: false },
+  user: { scope: 'APP', aboutPerson: true },
+  'task.user': { scope: 'TASK', aboutPerson: true },
+  'channel.user': { scope: 'CHANNEL', aboutPerson: true },
+};
+
+/**
+ * #6332 A3: what a turn's template or conditions name, read through the turn's own access (`access.ts`, the Agent in its
+ * turn) and nothing else: the App's values, the task's, this chat's, and the turn's person's own, a value that person has
+ * not shared only when they are alone in the chat. The view by word, for `core`'s four words (`valueWords.ts`):
+ *  - a single value reads as itself;
+ *  - a log as `{ last, entries }`: `last` is the newest entry's value (`{{user.weight.last}}`), `entries` every entry with
+ *    its `seq` and `at`, oldest first;
+ *  - a list as its items, `[{ key, value }]` by key (Proposed: the spec names how a list is shown to the model, not how a
+ *    template reads it).
+ * A value kept with an encrypted memory whose key is not open is left out, as is a log whose stored form is broken (logged
+ * by its field name, never its value).
+ */
+export async function readTurnValueWords(
+  db: Reader,
+  turn: ChatbotValueReadTurn,
+  refs: readonly ValueWordRef[],
+  sealingFor: (memoryId: string) => ChatbotValueSealing | 'locked',
+): Promise<ValueWordsView> {
+  const view: ValueWordsView = {};
+  const wanted = refs.filter(ref => !WORD_PLACE[ref.word].aboutPerson || turn.personId);
+  if (wanted.length === 0) return view;
+  const rows = await readChatbotValues(db, { kind: 'turn', turn }, {
+    OR: wanted.map(ref => ({
+      scope: WORD_PLACE[ref.word].scope,
+      key: ref.key,
+      userId: WORD_PLACE[ref.word].aboutPerson ? turn.personId : null,
+    })),
+  });
+  const lists = new Map<string, Array<{ key: string; value: unknown }>>();
+  for (const row of rows) {
+    // The access filter answers no one else's value; a row about anyone but the turn's person is never placed.
+    if (row.userId !== null && row.userId !== turn.personId) continue;
+    const word = (row.userId === null ? { APP: 'app', TASK: 'task', CHANNEL: 'channel' } : { APP: 'user', TASK: 'task.user', CHANNEL: 'channel.user' })[row.scope] as ValueWord;
+    let value: unknown = row.value;
+    if (row.isEncrypted) {
+      const sealing = row.memoryId ? sealingFor(row.memoryId) : 'locked';
+      if (sealing === 'locked') continue;
+      try {
+        value = sealing.open(row.value);
+      } catch {
+        // A sealed value that does not open under the memory's key (a corrupt or foreign envelope) is left out like a
+        // locked one, so one bad row never fails the prompt. Named by its field only, never its value or row.
+        log.error({ event: 'chatbot_value_unopenable', word, key: row.key }, 'a sealed chatbot value does not open; the turn reads it as absent');
+        continue;
+      }
+    }
+    if (row.shape === 'LOG') {
+      try {
+        const parsed = parseLogValue(value, row.logNextSeq ?? 1);
+        value = { last: lastLogEntry(parsed)?.value ?? null, entries: parsed.entries };
+      } catch (e) {
+        if (!(e instanceof LogValueMalformed)) throw e;
+        log.error({ event: 'chatbot_value_log_malformed', word, key: row.key, reason: e.reason }, 'a stored chatbot log is malformed; the turn reads it as absent');
+        continue;
+      }
+    }
+    const [top, person] = word.split('.') as ['app' | 'task' | 'channel' | 'user', 'user' | undefined];
+    // Null-prototype bags: a stored key `__proto__` is a key like any other, never the bag's prototype.
+    const bag = (view[top] ??= Object.create(null) as Record<string, unknown>);
+    const into = person ? ((bag.user ??= Object.create(null)) as Record<string, unknown>) : bag;
+    if (row.shape === 'LIST_ITEM') {
+      const name = `${word}\u0000${row.key}`;
+      let items = lists.get(name);
+      if (!items) lists.set(name, items = []);
+      items.push({ key: row.itemKey!, value });
+      into[row.key] = items;
+    } else {
+      into[row.key] = value;
+    }
+  }
+  // A list reads by item key in code-unit order whatever order the rows came in (the query's order follows the database's
+  // collation, which can differ: `Tram` before `fado` here, after it in en_US). A log needs no sort: `parseLogValue`
+  // refuses entries that are not strictly ascending by `seq`, and such a log is read as absent above.
+  for (const items of lists.values()) items.sort((a, b) => byItemKey(a.key, b.key));
+  return view;
+}
+
+/**
+ * The one order of a list's item keys, for the template's read and the keys the model is shown alike: by UTF-16 code unit
+ * (`"10"` before `"2"`, `"Tram"` before `"fado"`), never the database's collation, so both agree on every cluster.
+ */
+export function byItemKey(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** How a value kept with an encrypted memory is sealed and opened (the node-style envelope under the memory's key). */
@@ -286,7 +384,7 @@ export async function chatbotValueListKeys(
       orderBy: { itemKey: 'asc' },
       take: CHATBOT_VALUE_LIMITS.listItems,
     });
-    keys.set(list.name, rows.map(r => r.itemKey!));
+    keys.set(list.name, rows.map(r => r.itemKey!).sort(byItemKey));
   }
   return keys;
 }

@@ -10,7 +10,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createNodeRevision } from './nodeRevisionSnapshot.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../composition/memoryOnly/resolvers.js';
 import { encryptWithSecret } from '../../platform/test/encryptMemoryWithSecret.js';
 
 let orgId: string;
