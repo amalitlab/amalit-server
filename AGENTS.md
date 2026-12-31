@@ -196,6 +196,10 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
 - **A migration that refuses on data raises SQLSTATE `HDPRF`** (#3770, `RAISE EXCEPTION '...' USING ERRCODE = 'HDPRF'`)
   so boot marks it rolled back and serves; a plain `RAISE EXCEPTION` stops boot and crash-loops (#3236). It still needs
   its read-only production preflight.
+- **A migration must be safe for the previous server version (expand-safe).** A deploy can run the old and the new
+  version side by side, so the previous image must keep working against the new schema. A drop, a rename or a new
+  constraint the old code can violate ships in a later release than the code that stops needing it, or the PR says the
+  deploy must stop the old version first.
 - **A run copies its App's owner** (#5077): `app_runs` has `organization_id` XOR `owner_user_id`. The run path takes one
   `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
   `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.
