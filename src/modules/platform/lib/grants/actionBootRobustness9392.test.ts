@@ -42,7 +42,7 @@ describe('ensureTestAction meets drift it did not set up', () => {
       const error = await ensureTestAction(name).then(() => null, (e: unknown) => e as Error);
       expect(error?.message).toContain(`ensureTestAction(${name})`);
       expect(error?.message).toContain('summaryTemplate');
-      expect(error?.message).toContain('Restore the row');
+      expect(error?.message).toContain('Reset the drifted fields of the stored row directly');
       expect(error?.cause).toBeInstanceOf(ActionMeaningChangedError);
     } finally {
       await db.$executeRawUnsafe(`UPDATE actions SET summary_template = $2 WHERE name = $1`, name, original);
@@ -72,6 +72,7 @@ describe('an install asks registeredDefinition once per action name', () => {
     await M.installAgentIntoApp(null, { appRef: app.id, agentRef: agent.id }, { db, userId: admin, roles: ['READER'], clientId: `user:${admin}` } as Context);
     // The loop asks once per name (without the cache: three times for schedule.create); grant creation asks once more for the
     // one grant written (the other two requests are duplicates of it and write none).
+    // This one passes with or without the cache (one request carries the name); the `schedule.create` count below is what pins it.
     expect(calls.names.filter((n) => n === 'not.a.registered.action')).toHaveLength(1);
     expect(calls.names.filter((n) => n === 'schedule.create')).toHaveLength(2);
   });

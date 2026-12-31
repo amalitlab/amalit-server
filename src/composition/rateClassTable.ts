@@ -1,0 +1,257 @@
+/**
+ * amalit-server#9611 (class issue 1 of 5 under #1793; field inventory #9606): the ONE closed table that names every root GraphQL
+ * field and every MCP tool with its rate class. Both entrances read it: the GraphQL endpoint (`withRootFieldClassCharge`) and the
+ * MCP tool gate (`chargeToolClass`). A test fails when a field or tool of the schema or the tool list is not here, and when this
+ * names one that no longer exists, so no operation is ever unclassified (the promise on #1793).
+ *
+ * `status`:
+ * - `charged`: this table's entrance charges it, one admission per call (per alias in GraphQL), counted by person or App, key and
+ *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
+ * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
+ * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9613 to #9615, the seven mailbox rows of #9614, and the rows that wait for QAQL). A lookup is
+ *   in memory: such a call does no database work.
+ *
+ * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
+ * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
+ */
+import type { FieldClass } from '../modules/auth/lib/rateLimit/config.js';
+
+export type RateStatus = 'charged' | 'own-check' | 'elsewhere' | 'not-charged-yet';
+export type RateWhere = 'Query' | 'Mutation' | 'MCP';
+/** `countOnly`: the row is counted as in LOG_ONLY and never refuses over a limit, whatever its class's mode on a server (#9611). */
+export interface RateRow { readonly status: RateStatus; readonly fieldClass: FieldClass | null; readonly countOnly?: boolean }
+
+type Block = readonly [RateStatus, FieldClass | null, RateWhere, readonly string[]];
+
+const BLOCKS: readonly Block[] = [
+  ['charged', 'CREDENTIALS', 'Mutation', [
+    'acceptInvitation', 'approveMergeUsersConsent', 'createAgentWebhook', 'createAppKey', 'createUserApiKey',
+    'regenerateAppKey', 'rotateAgentWebhook', 'startConnection', 'startImpersonation',
+  ]],
+  ['charged', 'OUTBOUND', 'Mutation', [
+    'calendarCreateEvent', 'calendarDeleteEvent', 'calendarRespondToEvent', 'calendarUpdateEvent', 'createSlackConnection',
+    'createTelegramConnection', 'createUserInvitation', 'emailSendDraft', 'exchangeReply', 'exportNodeToGoogleDoc', 'importNode',
+    'inviteUser', 'pushMemoryToGit', 'testAiServiceConfig', 'testExchangeConnection',
+  ]],
+  ['own-check', 'CREDENTIALS', 'Mutation', [
+    'beginMergeUsersConsent', 'issueSecretReadClient', 'revealSecret',
+  ]],
+  ['own-check', 'FAN_OUT_READS', 'MCP', [
+    'find_nodes', 'find_objects', 'match_paths',
+  ]],
+  ['own-check', 'FAN_OUT_READS', 'Query', [
+    'attachableMemories', 'effectiveAccesses', 'findNodes', 'findObjects', 'matchPaths', 'memoryLocSegments',
+  ]],
+  ['own-check', null, 'Mutation', [
+    'judgeChatReply', 'recordPiiAccess', 'runChatTurn',
+  ]],
+  ['own-check', 'OTHER_READS', 'MCP', [
+    'get_secret', 'list_secrets',
+  ]],
+  ['own-check', 'OTHER_READS', 'Query', [
+    'appPiiAccessList', 'appSecurityReviewers', 'deletedAppsWithPiiAccessRecord', 'mySecretReadClients',
+    'mySecretReadClientsPage', 'piiAccessRecords', 'secret', 'secretEvents', 'secrets',
+  ]],
+  ['own-check', 'WRITES', 'Mutation', [
+    'createSecret', 'deleteSecret', 'setAppPiiAccessList', 'setAppSecurityReviewers', 'setSecretProtected',
+    'updateSecret', 'withdrawSecretChangeRequest',
+  ]],
+  ['elsewhere', null, 'Mutation', [
+    'joinWaitingList', 'sendContactMessage',
+  ]],
+  ['elsewhere', null, 'Query', [
+    'invitation',
+  ]],
+  ['not-charged-yet', 'CREDENTIALS', 'Mutation', [
+    'redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession',
+  ]],
+  ['not-charged-yet', 'FAN_OUT_READS', 'MCP', [
+    'agent_boot_prompt', 'agent_tasks', 'get_instructions', 'get_next_node', 'get_nodes', 'list_nodes',
+    'list_recovery_edges', 'list_recovery_nodes', 'run_action', 'scope_explain', 'search', 'sync_graph', 'validate',
+    'web_poll_list',
+  ]],
+  ['not-charged-yet', 'FAN_OUT_READS', 'Mutation', [
+    'planNodeMove', 'syncMemory',
+  ]],
+  ['not-charged-yet', 'FAN_OUT_READS', 'Query', [
+    'accountUsageAccounts', 'accountUsageProjection', 'accountUseByWorker', 'actionRegisterIndex',
+    'agentInstructions', 'agentServedBootPrompt', 'agentTaskList', 'agentTaskListPage', 'agentTaskTree',
+    'agentTaskTreePage', 'aiSpend', 'appNodes', 'appNodesPage', 'calendarEvent', 'calendarEvents', 'calendarSchedule',
+    'calendars', 'calendarsPage', 'channelMessageSearch', 'compiledPromptPartChanges', 'dashboardWidgetData',
+    'dashboardWidgetDataPage', 'deleteWorkerPreview', 'driveFile', 'driveFileExport', 'driveFiles', 'edges',
+    'effectiveAccess', 'exchangeFolders', 'exchangeFoldersPage', 'exchangeMessages', 'globalSearch', 'mcpServerTools',
+    'mcpServerToolsPage', 'memoryEdges', 'memoryNodes', 'memoryUsageSummary', 'memoryUsageSummaryPage', 'nodeBatch',
+    'nodeExport', 'orgBootPromptSigningPreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
+    'recoveryNodes', 'registerRoleCandidates', 'registerRolePick', 'renderRunNode', 'reviewQualityReport',
+    'scopeExplain', 'selectedSkillFilePlan', 'sessionBootPrompt', 'skillPlan', 'specBacklinksPage', 'specDocument',
+    'specUnresolvedReferencesPage', 'teamAvailability', 'teamChatSearch', 'teamComposition', 'teamHealth',
+    'teamMetrics', 'teamRoster', 'teamUtilization', 'teamWorkerLoad', 'usageActivity', 'validateMemory',
+    'verifyMemoryNodes', 'webPolls', 'webPollsPage', 'workerHistoryCounts',
+  ]],
+  ['not-charged-yet', 'OTHER_READS', 'MCP', [
+    'agent_processes', 'agent_task_lint', 'agent_ticker_subscription_list', 'check_node_schema',
+    'get_automation_team_snapshot_grant', 'get_comment', 'get_node', 'get_object', 'get_question',
+    'get_recovery_node', 'get_run', 'get_signing_request', 'list_apps', 'list_automation_team_snapshot_grants',
+    'list_comments', 'list_memories', 'list_question_logs', 'list_questions', 'list_scopes', 'preview_automation',
+    'server_info', 'set_active_app', 'set_active_memory', 'set_active_org', 'set_active_scope', 'whoami',
+  ]],
+  ['not-charged-yet', 'OTHER_READS', 'Query', [
+    'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
+    'agentProcessList', 'agentProcessListPage', 'agentRevisions', 'agentSchedules', 'agentSubscriptions',
+    'agentSubscriptionsPage', 'agentTask', 'agentTaskExternalIdChanges', 'agentTaskLint', 'agentTaskStallSchedule',
+    'agentTasks', 'agentTasksPage', 'agentTeamEvents', 'agentTeamEventsPage', 'agentTeamHost', 'agentTeamHosts',
+    'agentTeamHostsPage', 'agentTickerSubscriptions', 'agentTickerSubscriptionsPage', 'agentTickerTemplates',
+    'agentWebhooks', 'agents', 'aiModelPrice', 'aiModelPrices', 'aiProviderEndpoints', 'aiServiceConfig',
+    'aiServiceConfigs', 'app', 'appDeliverySettings', 'appQuestionDeciders', 'appGrants', 'appKeyScopeCatalogue', 'appKeys', 'appKeysPage',
+    'appMemoryScope', 'appRoleLists', 'appRun', 'appRuns', 'appTickerSettings', 'appWorkerGrants', 'apps',
+    'assetDownloadUrl', 'assets', 'attendeeRegister', 'attendeeRegisterPage', 'authContext', 'authenticationStatus',
+    'automationApproval', 'automationApprovals', 'automationTeamSnapshotGrant', 'automationTeamSnapshotGrants',
+    'castWorkerPreview', 'channel', 'channelMessages', 'channelReadState', 'channels', 'chatAiConfigChoices',
+    'chatAiConfigChoicesPage', 'chatEffectiveToolChoice', 'chatHistory', 'chatHistoryPage', 'chatServedPrompts',
+    'chatToolChoiceFor', 'chatTurnLimitMaximums', 'checkNodeSchema', 'comment', 'commentThreads',
+    'compiledPromptProvenance', 'connectionFlow', 'connectionGrant', 'connectionGrants', 'contextReset',
+    'creditBalance', 'creditLedgerEntries', 'dashboardWidgetPresets', 'dashboardWidgetPresetsPage',
+    'dashboardWidgets', 'dashboardWidgetsPage', 'deliveryBatches', 'dueWakes', 'edge', 'effectiveActionPolicy',
+    'effectiveModelGroups', 'effectiveModelGroupsPage', 'exchangeConnections', 'exchangeConnectionsPage',
+    'externalTasksReport', 'grant', 'grantActions', 'grantSigningRequest', 'grantSigningSelection', 'grants',
+    'heldWorkers', 'homeAssistantInstance', 'homeAssistantInstanceOps', 'homeAssistantInstances', 'hostDesiredState',
+    'hostOperations', 'hostRegistrations', 'hostRegistrationsPage', 'hostSetup', 'hostSweepRuns', 'hostSweepRunsPage',
+    'hostWorkerView', 'impersonationSession', 'impersonationSessions', 'installMemory', 'latestAppRun',
+    'marketplaceAgents', 'marketplaceMemories', 'marketplaceOrganizations', 'mcpServer', 'mcpServers', 'me',
+    'memories', 'memory', 'memoryAssets', 'memoryConfig', 'memoryConfigTemplate', 'memoryConfigTemplates',
+    'memoryMembers', 'mergeUsersPreview', 'myAgentSubscriptions', 'myAgentSubscriptionsPage', 'myApp',
+    'myChannelMembership', 'myChannels', 'myChats', 'myChatsPage', 'myGrants', 'myHostLaunchConsents',
+    'myHostLaunchConsentsPage', 'myPasskeys', 'myPasskeysPage', 'mySignIns', 'myUserApiKeys', 'myUserApiKeysPage',
+    'nextNode', 'node', 'nodeAuthoringCheck', 'nodeEdgeRemovals', 'nodeEdgeRemovalsPage', 'nodeRevision',
+    'nodeRevisions', 'nodeRevisionsPage', 'nodeUsage', 'object', 'orgBootPromptSigning', 'organization',
+    'organizations', 'ownerLimits', 'previewAgentSchedule', 'previewAutomation', 'principalGrant', 'principalGrants',
+    'publicAgents', 'publicOrganization', 'question', 'questionLog', 'questionLogs', 'questionLogsPage', 'questions',
+    'quotaCounters', 'rateLimitPolicies', 'recoveryNode', 'registerEntries', 'registerEntry', 'resendSender',
+    'resendSenders', 'resolveAIConfig', 'resolveAiServiceConfigs', 'resolveAiServiceConfigsPage', 'resolveUrn',
+    'saturationAlarmWakeRoles', 'scope', 'scopes', 'secretChangeRequest', 'secretChangeRequests',
+    'secretChangeRequestsPage', 'serverInfo', 'session', 'sessions', 'sessionsPage', 'signingRequest',
+    'slackConnection', 'slackConnections', 'teamChatMessages', 'teamRoles', 'teamSpecSchema', 'teamStopSignals',
+    'teamWorkItems', 'telegramConnection', 'telegramConnections', 'ticker', 'tickers', 'tickersPage', 'usageEvents',
+    'usageEventsPage', 'user', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
+  ]],
+  ['not-charged-yet', 'OUTBOUND', 'Mutation', [
+    'emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft',
+    'exchangeMoveMessage',
+  ]],
+  ['not-charged-yet', 'WRITES', 'MCP', [
+    'agent_set_base', 'agent_set_index_refs', 'agent_ticker_subscription_add', 'agent_ticker_subscription_remove',
+    'amend_question', 'answer_question', 'ask_question', 'create_app_memory', 'create_comment', 'create_edge',
+    'create_grant', 'create_memory', 'create_node', 'create_object', 'create_parent_node', 'create_review',
+    'create_scope', 'create_task', 'delete_comment', 'delete_edge', 'delete_node', 'delete_object', 'delete_scope',
+    'edit_comment', 'end_session', 'lock_memory', 'move_node', 're_adopt_automation', 'record_content_validation',
+    'record_grant_use', 'reopen_comment_thread', 'replace_text', 'reply_to_comment', 'request_signature',
+    'resolve_comment_thread', 'restore_node', 'retire_spec', 'retract_question_answer',
+    'revoke_automation_team_snapshot_grant', 'run_task', 'set_asset_public_link',
+    'set_automation_team_snapshot_grant', 'start_session', 'unlock_memory', 'update_edge', 'update_node',
+    'update_node_data', 'update_nodes', 'update_object', 'update_review', 'update_scope', 'update_task',
+    'web_poll_cancel', 'withdraw_question', 'withdraw_signing_request',
+  ]],
+  ['not-charged-yet', 'WRITES', 'Mutation', [
+    'acknowledgeAlarm', 'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'acquireEditorLock', 'addAgentTaskBlocker',
+    'addAgentTickerSubscription', 'addAgentToApp', 'addAgentToAppWithGrantReport', 'addChannelMember',
+    'addMemoryMember', 'addMemoryToAgent', 'addOrgMember', 'adjustCredits', 'advanceChannelReadState',
+    'allocateSpecNode', 'amendQuestion', 'answerQuestion', 'applyAgentTickerTemplates', 'applyMemoryConfigTemplate',
+    'applyMemoryConfigTemplateToMemories', 'approveAutomation', 'approveMemoryNodes', 'approveNode', 'askQuestion',
+    'assignAgentTask', 'assignHostWorker', 'assignReviewSeat', 'attachMemoryToApp', 'authorizeContextResetStop',
+    'beginAssetUploadV2', 'blankGrantUseNote', 'cancelAgentTask', 'cancelAppRun', 'cancelWebPoll', 'castWorker',
+    'changeWorkerAgent', 'claimContextReset', 'clearAgentAIConfig', 'clearAgentTaskWaiting', 'clearAppAIConfig',
+    'clearNodeHistory', 'clearOwnerLimits', 'cloneAgent', 'cloneAgentTask', 'cloneAgentWithGrantReport',
+    'cloneMemory', 'cloneNode', 'collectHostOperations', 'compileAgentBootPrompt', 'compileAppAgentBootPrompt',
+    'compileWorkerBootPrompt', 'completeAssetUpload', 'correctUsageCosts', 'createAgent', 'createAgentOrgGrant',
+    'createAgentOrgGrantWithGrantReport', 'createAgentSchedule', 'createAgentTask', 'createAgentTasks',
+    'createAgentTickerTemplate', 'createAiServiceConfig', 'createApp', 'createAppMemory', 'createAppUser',
+    'createAppWithGrantReport', 'createAssetReferenceNode', 'createChannel', 'createChannelMessage', 'createComment',
+    'createConnectionGrant', 'createDashboardWidgetPreset', 'createEdge', 'createGrant',
+    'createHomeAssistantInstance', 'createMcpServer', 'createMemory', 'createMemoryConfigTemplate',
+    'createMemoryInApp', 'createMemoryShare', 'createMemorySubscription', 'createNode', 'createNodeRoleRule',
+    'createObject', 'createOrganization', 'createPrincipalGrant', 'createQuestionLog', 'createRegisterEntry',
+    'createResendSender', 'createResumeClaim', 'createReviewNode', 'createRevision', 'createScope', 'createSpecNode',
+    'createTaskNode', 'createTeamChatMessage', 'createTeamRole', 'createTicker', 'declineAutomation', 'deleteAgent',
+    'deleteAgentModelGroup', 'deleteAgentRevision', 'deleteAgentSchedule', 'deleteAgentTickerTemplate',
+    'deleteAgentWebhook', 'deleteAiServiceConfig', 'deleteApp', 'deleteAppModelGroup', 'deleteChannel', 'deleteChat',
+    'deleteComment', 'deleteCommentThread', 'deleteDashboardWidgetPreset', 'deleteEdge', 'deleteExchangeConnection',
+    'deleteHomeAssistantInstance', 'deleteMcpServer', 'deleteMemory', 'deleteMemoryConfigTemplate',
+    'deleteMemoryShare', 'deleteMemorySubscription', 'deleteNode', 'deleteNodeRevision', 'deleteNodeRoleRule',
+    'deleteObject', 'deleteOrganization', 'deleteRegisterEntry', 'deleteResendSender', 'deleteScope',
+    'deleteSlackConnection', 'deleteTeamRole', 'deleteTelegramConnection', 'deleteTicker', 'deleteUser',
+    'deleteUserApiKey', 'deleteWorker', 'detachMemoryFromApp', 'disposeAgentTaskFinding', 'editComment',
+    'encryptMemory', 'endAgentSession', 'endAgentlessSession', 'endSession', 'ensureAppMember',
+    'extractParentNodeToMemory', 'finishAgentTask', 'freezePullRequestHead', 'giveHostLaunchConsent', 'grantApp',
+    'grantAppKeyScope', 'grantCredits', 'handBackAgentTask', 'installAgentIntoApp', 'issueHostOperation',
+    'joinAgentTeamHost', 'joinApp', 'joinChannel', 'leaveApp', 'leaveChannel', 'liftTeamStopSignal',
+    'linkDefectToPullRequest', 'linkGithubApp', 'linkMemoryToUser', 'makeAgentTaskReady', 'markOwnTeamChatRead',
+    'mergeMemories', 'mergeNodes', 'mergeUsers', 'mintActionTickets', 'moveNode', 'parkAgentTask',
+    'processChatResponse', 'publishAgentImport', 'publishAgentImportWithGrantReport', 'publishRevision',
+    'purgeDeletedAgents', 'purgeUnansweredQuestion', 'reAdoptAutomation', 'reassignAgentTask',
+    'recordAgentTaskProgress', 'recordAppAction', 'recordGrantUse', 'recordHostSweepRun',
+    'recordNodeContentValidationReport', 'recordReadyCall', 'recordReviewVerdict', 'recordSessionOutcome',
+    'recordTeamWork', 'recordUsage', 'registerContextResetRecovery', 'registerHost', 'registerSessionCheckpoint',
+    'reinstallApp', 'reinstallAppWithGrantReport', 'rejectAgentTask', 'releaseAgentTaskExternalId',
+    'releaseEditorLock', 'releaseWorker', 'removeAccountLogin', 'removeAgentFromApp', 'removeAgentImport',
+    'removeAgentTaskBlocker', 'removeAgentTeamHost', 'removeAgentTickerSubscription', 'removeAppMember',
+    'removeChannelMember', 'removeEdge', 'removeMemoryFromAgent', 'removeMemoryMember', 'removeOrgMember',
+    'renameQuestionLog', 'renameWorker', 'renumberSpec', 'reopenCommentThread', 'repairAgentSystemMemory', 'replaceSubtree',
+    'replyToComment', 'reportAccountLoginExpiry', 'reportContextResetAgentStopped', 'reportContextResetCleared',
+    'reportContextResetRelaunchFailed', 'reportContextResetRelaunched', 'reportExternalTasks', 'reportHostOperation',
+    'reportHostSessionModel', 'requestGrantSelectionSignature', 'requestGrantSignature', 'requestNodeSignature',
+    'reserveSpecCitation', 'resolveCommentThread', 'restartWorkerSession', 'restoreAsset', 'restoreNode',
+    'restoreNodeRevision', 'restoreRevision', 'retireSpec', 'retireWorker', 'retractQuestionAnswer',
+    'retryFailedEmbeddings', 'revokeAgentOrgGrant', 'revokeAgentSubscription', 'revokeAppGrant', 'revokeAppKey',
+    'revokeAppKeyScope', 'revokeAutomationTeamSnapshotGrant', 'revokeConnectionGrant', 'revokeGrant',
+    'revokePrincipalGrant', 'revokeUserApiKey', 'runTask', 'saveChatSummary', 'searchReplaceInNodes',
+    'searchReplaceInSpecNodes', 'sendChatMessage', 'setAccountOwner', 'setAgentAssetUploadEnabled', 'setAgentBase',
+    'setAgentBootPrompt', 'setAgentIndexRefs', 'setAgentModelGroup', 'setAgentTaskPriority',
+    'setAgentTaskStallSchedule', 'setAgentTaskWaiting', 'setAgentTaskWeight', 'setAiModelPrice',
+    'setAppAgentBootPrompt', 'setAppChatbotAiConfig', 'setAppDeliverySettings', 'setAppMainAgent', 'setAppModelGroup',
+    'setAppProperties', 'setAppRoleList', 'setAppSweepMode', 'setAppTickerSettings', 'setAssetPublicLink',
+    'setAutomationTeamSnapshotGrant', 'setDashboardWidgets', 'setHostResetContext', 'setHostSetupSource',
+    'setHostWorkerAvailability', 'setHostWorkerTerminals', 'setMemoryAuthoredRemoteImages', 'setMemorySourceToken',
+    'setModelFamilyAvailability', 'setOrgBootPromptSigning', 'setOwnerLimits', 'setAppQuestionDeciders', 'setQuestionLogDeciders',
+    'setQuotaLimit', 'setRateLimitPolicy', 'setReviewSchedule', 'setSaturationAlarmWakeRoles', 'setTeamPause',
+    'setTeamStopSignal', 'setUserApiKeyHidden', 'setWorkerAvailability', 'setWorkerBootPrompt', 'setWorkerLeaveAlone',
+    'setWorkerLifecycle', 'setWorkerOpenTaskLimit', 'setWorkerReportsTo', 'setWorkerWakeSettings', 'softDeleteAsset',
+    'startAgentSession', 'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'subscribeWorker',
+    'takeSessionCheckpoint', 'transferMemoryOwnership', 'triggerAppRun', 'unassignHostWorker',
+    'uninstallAgentFromApp', 'uninstallApp', 'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker',
+    'updateAgent', 'updateAgentMemoryRole', 'updateAgentSchedule', 'updateAgentTask', 'updateAgentTeamHost',
+    'updateAgentTickerTemplate', 'updateAiServiceConfig', 'updateApp', 'updateChannel', 'updateChannelMember',
+    'updateChatTitle', 'updateDashboardWidgetPreset', 'updateEdge', 'updateHomeAssistantInstance', 'updateMcpServer',
+    'updateMemory', 'updateMemoryConfigTemplate', 'updateMemoryMemberRole', 'updateMemoryShareRole',
+    'updateMemorySubscription', 'updateMyPolicy', 'updateMyProfile', 'updateNode', 'updateNodeData',
+    'updateNodeProperties', 'updateNodeRevision', 'updateNodeRoleRule', 'updateNodes', 'updateObject',
+    'updateOrgGithubApp', 'updateOrgMember', 'updateOrganization', 'updateRegisterEntry', 'updateResendSender',
+    'updateReviewNode', 'updateScope', 'updateSession', 'updateSpecNode', 'updateTaskNode', 'updateTeamCollections',
+    'updateTeamRole', 'updateTicker', 'updateUserRoles', 'updateWorker', 'withdrawGrant',
+    'withdrawGrantSigningRequest', 'withdrawGrantSigningSelection', 'withdrawHostLaunchConsent', 'withdrawQuestion',
+    'withdrawReviewVerdict', 'withdrawSigningRequest',
+  ]],
+];
+
+/** The table key of a root field (`Query.x`, `Mutation.x`) or a tool (`MCP.amalit_x`). */
+export const rateKey = (where: RateWhere, name: string): string => (where === 'MCP' ? `MCP.${name}` : `${where}.${name}`);
+
+function build(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
+  const table = new Map<string, RateRow>();
+  for (const [status, fieldClass, where, names] of blocks) {
+    for (const name of names) {
+      const key = rateKey(where, where === 'MCP' ? `amalit_${name}` : name);
+      if (table.has(key)) throw new Error(`rate class table: ${key} is named twice`);
+      table.set(key, Object.freeze(status === 'charged' ? { status, fieldClass, countOnly: true } : { status, fieldClass }));
+    }
+  }
+  return table;
+}
+
+/** The table, built once. */
+export const RATE_CLASS_TABLE: ReadonlyMap<string, RateRow> = build(BLOCKS);
+
+/** What a table says about one name, or undefined when it is not in it. In memory only. */
+export function rateRowOf(where: RateWhere, name: string): RateRow | undefined {
+  return RATE_CLASS_TABLE.get(rateKey(where, name));
+}

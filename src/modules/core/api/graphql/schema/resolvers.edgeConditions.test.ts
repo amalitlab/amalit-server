@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 // #322: createEdge resolves each endpoint through resolveNodeRef (accepts an
 // ID-shape PK or a fully-qualified URN). These pure-mock tests use ID-shape

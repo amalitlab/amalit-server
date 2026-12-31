@@ -1,6 +1,6 @@
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
-import { baseTypeDefs } from '../../../../shared/api/graphql/schema/typeDefs.js';
+import { baseTypeDefs, PAGE_ARGS_TEXT } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
  * The #3340 run-refusal sentence shared by the app-key surfaces (appKeys,
@@ -132,91 +132,91 @@ const restTypeDefs = `#graphql
     ATTACHED
   }
 
-  "#9342 — one page of Session.events, read to the last event. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Session.events, read to the last event. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type SessionEventsPage {
     items: [UsageEvent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.attachedMemories. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.attachedMemories. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppAttachedMemoriesPage {
     items: [AppAttachedMemory!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.members. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.members. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppMembersPage {
     items: [AppMember!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of App.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AppAppAgentsPage {
     items: [AppAgent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of App.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
-  type AppAgentsPage {
+  "One page of App.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  type AppInstalledAgentsPage {
     items: [Agent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.agents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type OrganizationAgentsPage {
     items: [Agent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.apps. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.apps. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type OrganizationAppsPage {
     items: [App!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Organization.agentOrgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Organization.agentOrgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type OrganizationAgentOrgGrantsPage {
     items: [AgentOrgGrant!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.memoryItems. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.memoryItems. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentMemoryItemsPage {
     items: [AgentMemoryItem!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.imports. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.imports. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentImportsPage {
     items: [AgentImport!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.importedBy. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.importedBy. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentImportedByPage {
     items: [AgentImport!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.appAgents. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentAppAgentsPage {
     items: [AppAgent!]!
     total: Int!
     hasMore: Boolean!
   }
 
-  "#9342 — one page of Agent.orgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
+  "One page of Agent.orgGrants. 'total' is the whole list the field answers; 'hasMore' is whether rows remain past this page."
   type AgentOrgGrantsPage {
     items: [AgentOrgGrant!]!
     total: Int!
@@ -1267,11 +1267,12 @@ const restTypeDefs = `#graphql
     """
     events: [UsageEvent!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): every event of this session, a page at a time: the rows events
-    reads (the same session and memory filter, and the same limited fields for another person's events), newest first,
-    then by id, read to the last one instead of stopping at 50. 'total' counts every stored row that filter serves; read
-    events already folded away (see events) are not in it. The first 50 equal events. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. A session the caller
-    may not read answers an empty page with total 0. Never changes what events answers.
+    Every event of this session, a page at a time: the rows events reads (the same session and memory filter, and the
+    same limited fields for another person's events), newest first, then by id, read to the last one instead of stopping
+    at 50. 'total' counts every stored row that filter serves; read events already folded away (see events) are not in
+    it. The first 50 equal events. ${PAGE_ARGS_TEXT} Its default limit is 20 where events returns 50: pass limit when
+    moving from events to this page. A session the caller may not read answers an empty page with total 0. Never changes
+    what events answers.
     """
     eventsPage(limit: Int, offset: Int): SessionEventsPage!
     """
@@ -2136,6 +2137,15 @@ const restTypeDefs = `#graphql
     items: [Question!]!
     "Matching questions before paging."
     total: Int!
+    "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09): with awaitingMe, how many open questions the caller decides are assigned to someone else. They are left out of items; assignedToOthers: true lists them. 0 otherwise."
+    assignedToOthers: Int!
+  }
+
+  "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — the App's one list of default question deciders: a setting of the App, not of a log."
+  type AppQuestionDeciders {
+    appId: ID!
+    deciderIds: [ID!]!
+    deciders: [CommentActorRef!]!
   }
 
   type QuestionPurge {
@@ -2163,7 +2173,7 @@ const restTypeDefs = `#graphql
     lastCode: Int!
     defaultDeciderIds: [ID!]!
     eligibleDeciderIds: [ID!]!
-    "Who decides a question asked without naming deciders."
+    "Who decides a question asked without naming deciders: the App's list (#9576, appQuestionDeciders) when it has one, else this log's own."
     defaultDeciders: [CommentActorRef!]!
     "Who else a question may name as a decider. A question's deciders are narrowed from these, never widened."
     eligibleDeciders: [CommentActorRef!]!
@@ -2231,7 +2241,7 @@ const restTypeDefs = `#graphql
     grant: JSON
     "Narrows the log\'s default deciders; never widens past its eligible set."
     deciders: [ID!]
-    "Who the question is routed to: a user id or an hrn:user: URN (anything else is URN_NOT_QUALIFIED); must be one of its deciders (QUESTION_ASSIGNEE_NOT_DECIDER, which names no user)."
+    "Who the question is routed to: a user id or an hrn:user: URN (anything else is URN_NOT_QUALIFIED). #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): a person who is a member of the App and can write the log's memory may be named whether or not the log's lists name them; they become the assignee and one of the deciders, beside the App's default deciders. Refused with no question made: QUESTION_ASSIGNEE_NOT_MEMBER (not a person who is a member of the App: a worker, an Agent, an App key or a person outside it), QUESTION_ASSIGNEE_CANNOT_WRITE (named only to a caller who manages the App; any other log writer gets QUESTION_ASSIGNEE_NOT_MEMBER for it, so a user id cannot be probed for membership), and QUESTION_AUTHORIZING_NOT_ADDRESSABLE (authorizes: true, for a member who is not a default decider). None names the user."
     assignee: ID
     neededBy: DateTime
     "Needs neededBy."
@@ -2470,17 +2480,17 @@ const restTypeDefs = `#graphql
     """
     attachedMemories: [AppAttachedMemory!]
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of attachedMemories: exactly its entries, in its order
-    (createdAt, memory id, attacher), with 'total' the length of that whole list. null exactly where attachedMemories is
-    null (withheld); an empty page with total 0 where it is empty. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what attachedMemories answers.
+    One page of attachedMemories: exactly its entries, in its order (createdAt, memory id, attacher), with 'total' the
+    length of that whole list. null exactly where attachedMemories is null (withheld); an empty page with total 0 where
+    it is empty. ${PAGE_ARGS_TEXT} Never changes what attachedMemories answers.
     """
     attachedMemoriesPage(limit: Int, offset: Int): AppAttachedMemoriesPage
     "The App's members. null means WITHHELD from this caller (#2089): an impersonated caller, or one who reaches a user-owned App only by an outer-object route. Never read null as an empty roster. The App's owning user, a current owner-role member of a user-owned App (#3765), and callers of an org-owned App get the real list (a real empty list included)."
     members: [AppMember!]
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of members: exactly the rows members lists, in its
-    order (createdAt, then user id), with 'total' the length of that whole list. null exactly where members is null
-    (WITHHELD); an empty page with total 0 where it is empty. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what members answers.
+    One page of members: exactly the rows members lists, in its order (createdAt, then user id), with 'total' the length
+    of that whole list. null exactly where members is null (WITHHELD); an empty page with total 0 where it is empty.
+    ${PAGE_ARGS_TEXT} Never changes what members answers.
     """
     membersPage(limit: Int, offset: Int): AppMembersPage
     "Member count. null means WITHHELD from this caller (#2089), never zero; the real count (a real 0 included) for callers who may see the roster, a current owner-role member of a user-owned App among them (#3765)."
@@ -2543,9 +2553,11 @@ const restTypeDefs = `#graphql
     """
     appAgents: [AppAgent!]
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of appAgents: exactly its entries, in its order, with
-    'total' the length of that whole list (one entry per install). null exactly where appAgents is null (WITHHELD). limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0.
-    Never changes what appAgents answers.
+    One page of appAgents (its items are AppAgent installs): exactly its entries, in its order (the install's
+    createdAt, then Agent id; the Agent id alone for a caller who cannot read every installed Agent; an Agent id is unique
+    within an App), with 'total' the length of that whole
+    list (one entry per install). null exactly where appAgents is null (WITHHELD). ${PAGE_ARGS_TEXT} Never changes what
+    appAgents answers.
     """
     appAgentsPage(limit: Int, offset: Int): AppAppAgentsPage
     """
@@ -2563,11 +2575,12 @@ const restTypeDefs = `#graphql
     """
     agents: [Agent!]
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of agents: exactly the Agents it lists (only those this
-    caller may read), in its order, with 'total' the length of that whole list. null exactly where agents is null
-    (WITHHELD). limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what agents answers.
+    One page of agents (its items are Agent rows, not installs): exactly the Agents it lists (only those this caller may
+    read), in its order (the install's createdAt, then Agent id; the Agent id alone for a caller who cannot read every
+    installed Agent; an Agent id is unique within an App), with 'total' the length of that whole list. null exactly where agents is null
+    (WITHHELD). ${PAGE_ARGS_TEXT} Never changes what agents answers.
     """
-    agentsPage(limit: Int, offset: Int): AppAgentsPage
+    agentsPage(limit: Int, offset: Int): AppInstalledAgentsPage
     """
     #3464: whether this Agent is usable in this App and, when it is not, why. Agent.apps and
     apps(filter: {agentRef}) list every install, usable or not; this answers per install.
@@ -3221,14 +3234,22 @@ const restTypeDefs = `#graphql
     """
     agentOrgGrants: [AgentOrgGrant!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of agents: exactly the rows agents lists, in its order
-    (name, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. An organization closed to the caller answers
-    an empty page with total 0. Never changes what agents answers.
+    One page of agents: exactly the rows agents lists, in its order (name, then id), with 'total' the length of that
+    whole list. ${PAGE_ARGS_TEXT} An organization closed to the caller answers an empty page with total 0. Never changes
+    what agents answers.
     """
     agentsPage(limit: Int, offset: Int): OrganizationAgentsPage!
-    "#9342: one page of apps (only the Apps this caller may read), in its order (name, then id); see agentsPage."
+    """
+    One page of apps (only the Apps this caller may read), in its order (name, then id), with 'total' the length of that
+    whole list. ${PAGE_ARGS_TEXT} An organization closed to the caller answers an empty page with total 0. Never changes what
+    apps answers.
+    """
     appsPage(limit: Int, offset: Int): OrganizationAppsPage!
-    "#9342: one page of agentOrgGrants, in its order (createdAt, then Agent id). Only an organization ADMIN or OWNER (or a platform one) gets rows; everyone else gets an empty page with total 0, as agentOrgGrants is empty for them. See agentsPage."
+    """
+    One page of agentOrgGrants, in its order (createdAt, then Agent id), with 'total' the length of that whole list.
+    Only an organization ADMIN or OWNER (or a platform one) gets rows; everyone else gets an empty page with total 0, as
+    agentOrgGrants is empty for them. ${PAGE_ARGS_TEXT} Never changes what agentOrgGrants answers.
+    """
     agentOrgGrantsPage(limit: Int, offset: Int): OrganizationAgentOrgGrantsPage!
     # hadron-server#6153: these are the fields of Organization that point to a module above auth. The type itself is in auth's part
     # (auth/api/graphql/schema/typeDefs.ts); they are added here, so auth's own endpoint does not have them.
@@ -3477,9 +3498,8 @@ const restTypeDefs = `#graphql
     properties: JSON
     memoryItems: [AgentMemoryItem!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of memoryItems: exactly the items it lists (only those
-    this caller may read), in its order (createdAt, then id), with 'total' the length of that whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0.
-    Never changes what memoryItems answers.
+    One page of memoryItems: exactly the items it lists (only those this caller may read), in its order (createdAt, then
+    id), with 'total' the length of that whole list. ${PAGE_ARGS_TEXT} Never changes what memoryItems answers.
     """
     memoryItemsPage(limit: Int, offset: Int): AgentMemoryItemsPage!
     "008-agent-installation: the declared limits for each App that installs this Agent (member cap and member roles)."
@@ -3489,9 +3509,15 @@ const restTypeDefs = `#graphql
     # 008-agent-installation: dependency edges and installations.
     imports: [AgentImport!]!
     importedBy: [AgentImport!]!
-    "#9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of imports, in its order (position); 'total' is the length of the whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what imports answers."
+    """
+    One page of imports, in its order (position, which is unique per Agent, so the order is total); 'total' is the
+    length of the whole list. ${PAGE_ARGS_TEXT} Never changes what imports answers.
+    """
     importsPage(limit: Int, offset: Int): AgentImportsPage!
-    "#9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of importedBy (only the rows it lists for this caller), in its order (position, then parent Agent id); 'total' is the length of the whole list. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what importedBy answers."
+    """
+    One page of importedBy (only the rows it lists for this caller), in its order (position, then parent Agent id);
+    'total' is the length of the whole list. ${PAGE_ARGS_TEXT} Never changes what importedBy answers.
+    """
     importedByPage(limit: Int, offset: Int): AgentImportedByPage!
     """
     Apps that have this Agent installed (via the AppAgent join). After
@@ -3514,9 +3540,9 @@ const restTypeDefs = `#graphql
     """
     appAgents: [AppAgent!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of appAgents: exactly the rows it lists (the same
-    audience as apps), in its order (createdAt, then App id), with 'total' the length of that whole list, never a count of
-    Apps the caller may not read. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what appAgents answers.
+    One page of appAgents (its items are AppAgent installs): exactly the rows it lists (the same audience as apps), in
+    its order (createdAt, then App id), with 'total' the length of that whole list, never a count of Apps the caller may
+    not read. ${PAGE_ARGS_TEXT} Never changes what appAgents answers.
     """
     appAgentsPage(limit: Int, offset: Int): AgentAppAgentsPage!
     """
@@ -3536,10 +3562,9 @@ const restTypeDefs = `#graphql
     """
     orgGrants: [AgentOrgGrant!]!
     """
-    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of orgGrants, in its order (createdAt, then
-    organization id), with 'total' the length of that whole list. Only members of the Agent's owning organization get
-    rows; everyone else gets an empty page with total 0, as orgGrants is empty for them. limit defaults to 20 (0 counts only, over 200 is served as 200); offset defaults to 0. Never changes what
-    orgGrants answers.
+    One page of orgGrants, in its order (createdAt, then organization id), with 'total' the length of that whole list.
+    Only members of the Agent's owning organization get rows; everyone else gets an empty page with total 0, as
+    orgGrants is empty for them. ${PAGE_ARGS_TEXT} Never changes what orgGrants answers.
     """
     orgGrantsPage(limit: Int, offset: Int): AgentOrgGrantsPage!
     createdAt: DateTime!
@@ -4269,8 +4294,12 @@ const restTypeDefs = `#graphql
   into an App: 'Iris', the backend-engineer agent cast into the eng-team App.
   The Agent carries the reusable persona dressing; the Worker is the local
   named identity that does attributable work. Names are unique per App,
-  case-insensitively, forever (retirement and uninstall never free them —
-  cor:agt:020:02); rows survive the agent's uninstall. A Worker is addressable
+  case-insensitively, among the App's live Workers (#8884): a retired Worker's
+  name, and a name given up in a rename, are free for another Worker. Renaming
+  re-mints the slug and the URN, and the old URN resolves to nothing (no alias);
+  a retired Worker keeps its slug and URN. Rows survive the agent's uninstall,
+  and a reinstall revives them: one whose name a live Worker took meanwhile
+  comes back nameless (hrn:node:hadronmemory.com:specs:cor:agt:020:02). A Worker is addressable
   by its id or by the computed \`urn\` below (#991).
   """
   type Worker {
@@ -4590,7 +4619,7 @@ const restTypeDefs = `#graphql
     createdAt: DateTime!
     "Who cast this worker. WORKING-STATE field (#1149): null for a caller who may see only the worker's profile."
     createdBy: String
-    "Retirement instant — a retired worker stops authoring and takes no new sessions; the name stays reserved."
+    "Retirement instant — a retired worker stops authoring and takes no new sessions; its name is free for another Worker (#8884), and its slug and URN stay with it."
     retiredAt: DateTime
     "Who retired this worker. WORKING-STATE field (#1149), masked like createdBy."
     retiredBy: String
@@ -4735,7 +4764,7 @@ const restTypeDefs = `#graphql
   type CastWorkerPreview {
     teamPlacement: WorkerTeamPlacement!
     reportsToWorkerId: ID
-    "The name the cast would take — the caller's, checked free against the App's FULL roster (retired names stay taken). Required since #1050; a nameless preview refuses exactly where the cast would."
+    "The name the cast would take — the caller's, checked free among the App's live Workers (a retired Worker's name is free again, #8884). Required since #1050; a nameless preview refuses exactly where the cast would."
     name: String!
     "The casting's role: the agent's personaRole (it cannot be overridden)."
     role: String
@@ -8410,6 +8439,8 @@ const restTypeDefs = `#graphql
       assigneeRef: ID
       "#4428 — true: no effective assignee. With assigneeRef, either match is kept; false alone: has one."
       unassigned: Boolean
+      "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09) — with awaitingMe: true, list the open questions the caller decides that are assigned to someone else, instead of the ones left in their list (QuestionPage.assignedToOthers counts them)."
+      assignedToOthers: Boolean
       "#4428 — the caller asked it (same worker with a person behind it, same user, or same bare App key)."
       askedByMe: Boolean
       "#5280 — asked by this worker (id or URN; a retired worker still matches). A worker that does not exist and one the caller may not read both match no question."
@@ -8426,6 +8457,8 @@ const restTypeDefs = `#graphql
     ): QuestionPage!
     "#4428 — the question logs in the memories of this App the caller can read, or in this memory. Give exactly one of appRef and memoryRef; an unknown or unreadable one is an empty list. At most 200 logs: more refuses with QUESTION_LOG_TOO_LARGE_FOR_FILTER, never truncates."
     questionLogs(appRef: ID, memoryRef: ID): [QuestionLog!]!
+    "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — the App's one list of default question deciders. null: an unknown or unreadable App, or one whose managers have not chosen a list yet (each log then keeps its own)."
+    appQuestionDeciders(appRef: ID!): AppQuestionDeciders
     """
     #9341 (#2213 S5) - \`questionLogs\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same scope rules (exactly one of
     appRef and memoryRef; an unknown or unreadable one is an empty page) and the same logs in the same order, without the cap of 200:
@@ -11215,9 +11248,20 @@ const restTypeDefs = `#graphql
     system memory (QUESTION_LOG_SYSTEM_MEMORY), an anonymous one (QUESTION_LOG_ANONYMOUS_MEMORY), at a loc occupied by a live or deleted node at or beneath it (QUESTION_LOG_EXISTS), or inside a question's subtree. Deciders are user ids, each able
     to write the memory (QUESTION_DECIDER_NOT_ELIGIBLE; hrn:node:hadronmemory.com:specs:cor:dmo:130:09).
     """
-    createQuestionLog(memoryRef: ID!, loc: String!, name: String, prefix: String, defaultDeciders: [ID!]!, eligibleDeciders: [ID!]): QuestionLog!
+    createQuestionLog(memoryRef: ID!, loc: String!, name: String, prefix: String, "#9576: left out, the App's default deciders (setAppQuestionDeciders); refused when the App has none." defaultDeciders: [ID!], eligibleDeciders: [ID!]): QuestionLog!
     "#1641 — replace a log's default (and, when given, other eligible) deciders, as an audited revision of the log. Existing questions keep theirs. Needs management rights on the memory, or the owner role in its App."
     setQuestionLogDeciders(logRef: ID!, defaultDeciders: [ID!]!, eligibleDeciders: [ID!], expectedRevision: Int!, reason: String!): QuestionLog!
+    """
+    #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — replace the App's ONE list of default question deciders: 1 to 20 live people, each once, as a recorded change
+    (who, before, after, why). Whoever manages the App; never under impersonation. Questions already asked keep their deciders.
+    Refusals: QUESTION_FORBIDDEN (also for an unknown App), QUESTION_INVALID, QUESTION_DECIDER_NOT_ELIGIBLE.
+    """
+    setAppQuestionDeciders(appRef: ID!, deciders: [ID!]!, reason: String!): AppQuestionDeciders!
+    """
+    #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — rename a question log as a revision of the log. Its loc, codes and
+    questions stay, so an old link and an old code still open the same question. Whoever may change a log's deciders; never under impersonation.
+    """
+    renameQuestionLog(logRef: ID!, name: String!, expectedRevision: Int!, reason: String!): QuestionLog!
     """
     #1641 — ask a question in a log: the server issues the next code using the log prefix (QA, QB, … with default Q) and renders the
     content. Any writer of the log's memory, agents included, outside impersonation. Refusals: QUESTION_INVALID (with JSON
@@ -12728,7 +12772,7 @@ const restTypeDefs = `#graphql
     in a private memory only its owner may join (CHANNEL_MEMBER_PRIVATE_MEMORY); then only someone who may write the host
     memory joins, and one who can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED). A Worker never joins by itself
     (CHANNEL_MEMBER_WORKER_CANNOT_JOIN).
-    When a merge, a transfer or a delete of the host memory holds it longer than a few seconds, the call is refused with
+    When another change holds what this call needs for more than a few seconds, the call is refused with
     CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe.
     Joining again is a no-op that returns the row. After leaving, or after a removal by anyone, joining restores the row and
     keeps the read mark; a removal is no sanction, because blocking a person is not built. Whether a person who returns keeps
@@ -12738,15 +12782,17 @@ const restTypeDefs = `#graphql
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
-    "#8888: leave a Channel. NOT_CHANNEL_MEMBER when you are not a member. The row keeps your read mark."
+    "#8888: leave a Channel. NOT_CHANNEL_MEMBER when you are not a member. The row keeps your read mark. When another change holds what this call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe."
     leaveChannel(channelRef: ID!): Boolean!
 
     """
     #8888 (#6382 C4): add a person (\`userRef\`) or a Worker (\`workerRef\`), exactly one, to a Channel. You must be
     able to write the host memory. A person must be able to read it, and is added with \`canPost\` false if they can
     only read it. In a private memory only Workers, or the owner, may be added (CHANNEL_MEMBER_PRIVATE_MEMORY).
-    A person erased while the call waited answers USER_NOT_FOUND and no row is written. When a merge, a transfer or a delete of the
-    host memory holds it longer than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true);
+    Adding a member whose row was removed restores it. As with joinChannel, if the membership changes while it is being
+    restored, the call is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, and sending it again is safe.
+    A person erased while the call waited answers USER_NOT_FOUND and no row is written. When another change holds what this
+    call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true);
     nothing was written, and calling again is safe.
     """
     addChannelMember(channelRef: ID!, userRef: ID, workerRef: ID, notify: ChannelNotify, canPost: Boolean): ChannelMember!
@@ -12756,11 +12802,11 @@ const restTypeDefs = `#graphql
     memory may; a person who cannot write it cannot set their own \`canPost\` to true. #9212: \`active\` false pauses
     the member. A pause someone else made is ended (\`active\` true) only by another person who may write the host
     memory, never by the member (CHANNEL_MEMBER_PAUSED, and nothing in the call is written); a member who paused
-    themself may end that pause. Leaving and joining again keeps a pause.
+    themself may end that pause. Leaving and joining again keeps a pause. When another change holds what this call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe.
     """
     updateChannelMember(memberId: ID!, notify: ChannelNotify, canPost: Boolean, active: Boolean): ChannelMember!
 
-    "#8888: remove a member row: your own, or anyone's if you can write the host memory. The row keeps its read mark."
+    "#8888: remove a member row: your own, or anyone's if you can write the host memory. The row keeps its read mark. When another change holds what this call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe."
     removeChannelMember(memberId: ID!): Boolean!
 
     """
@@ -13151,8 +13197,8 @@ const restTypeDefs = `#graphql
 
     The name (cor:agt:020:02) is REQUIRED since #1050 — one attempt, and
     WORKER_NAME_TAKEN is the answer. There is no register to fall back to: a
-    name stays bound to its worker within the App, so it is chosen and never
-    derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
+    name is the worker's identity within the App while it is live, so it is
+    chosen and never derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
     an identifier nobody picked. The database's unique constraints ARE the
     arbiter. Names are unique per App among live workers, case-insensitively
     (two Apps may each have an Iris). #8884 (#6382 W10): a retired worker's
@@ -13214,11 +13260,11 @@ const restTypeDefs = `#graphql
 ): Worker!
 
     """
-    #974 — retire a Worker (cor:agt:020:02): end the casting while reserving
-    its name FOREVER. A retired worker stops authoring team chat at once (the
+    #974 — retire a Worker (hrn:node:hadronmemory.com:specs:cor:agt:020:02): end the casting. Its name is free
+    again for another Worker (#8884); the row, its slug and its URN survive. A
+    retired worker stops authoring team chat at once (the
     worker-App pin checks retirement at post time), takes no new work records,
-    and refuses new session bindings; the row and its name reservation
-    survive. Idempotent — retiring an already-retired worker returns it
+    and refuses new session bindings. Idempotent — retiring an already-retired worker returns it
     unchanged; an instructed no-op records its claim only. Same instruction/grant authorization as castWorker. workerRef is the worker's id
     or its URN (#991). Retiring clears the worker's own reportsTo (#1726);
     workers that report to it keep theirs and read reportsToRetired.
@@ -13254,8 +13300,8 @@ const restTypeDefs = `#graphql
     unreachable chat never blocks the release.
 
     Releasing does NOT retire the worker, free the name for a different
-    casting, or touch its history — the name stays permanently allocated to
-    this casting, and the handoff sequence and worklog travel with the worker
+    casting, or touch its history — the name stays with this casting while it
+    is live, and the handoff sequence and worklog travel with the worker
     to whoever holds it next. Idempotent: releasing an unheld worker returns
     it unchanged.
 
@@ -13534,7 +13580,7 @@ const restTypeDefs = `#graphql
     no second write to compensate for.
 
     What that machinery protected is unchanged, and was never the register's
-    doing: a name stays bound to its Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
+    doing: a name is held by its live Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
     enforced by unique constraints irrespective of any role), so deleting a role can no
     more free a taken name than it could before. Superseding a role is now
     create-the-successor then delete-the-old; the names were never the thing

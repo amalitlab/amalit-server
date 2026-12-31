@@ -362,6 +362,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.agentWebhook.deleteMany();
   await db.rateLimitBucket.deleteMany();
   await db.rateLimitPolicyAudit.deleteMany();
+  await db.appQuestionDeciderAudit.deleteMany(); // #9576: FK-free, so deleting its App leaves it
   await db.rateLimitPolicy.deleteMany();
   await db.rateLimitManifest.deleteMany();
   await db.quotaCounter.deleteMany();

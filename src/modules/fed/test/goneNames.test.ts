@@ -34,6 +34,8 @@ const receiptNaming = (name: string) => `e30.${Buffer.from(JSON.stringify({ name
 
 async function withReceipt(handle: string, { holder = HERE, hops = [] as string[], receipt = receiptNaming(handle) } = {}) {
   const a = await account(handle, { identity: handle.length });
+  // The fixture marks an account with an identity id suspended; these cases are not about suspension (#8929).
+  await db.user.update({ where: { id: a.id }, data: { registrySuspendedAt: null } });
   await db.registryReceipt.create({ data: { principalId: a.principalId, receipt, hops, holderServer: holder } });
   return a;
 }

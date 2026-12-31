@@ -9,7 +9,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isWaitingBehind } from '../../../../../shared/test/lockWait.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import * as revision from '../../../lib/nodeRevisionSnapshot.js';
 

@@ -379,6 +379,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
   rate_limit_policy_audits: 'none',
+  app_question_decider_audits: 'none', // #9576: the record of an App's default question deciders; a kept App starts its own
   rate_limit_buckets: 'none',
   rate_limit_manifests: 'none',
   quota_counters: 'none',

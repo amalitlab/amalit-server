@@ -11,6 +11,8 @@ import { resolveActionAnswer } from '../../../../platform/lib/needsCalls.js';
 import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
+import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { finishFindings, countFindings, type TaskFinding } from '../../../../platform/lib/agentTasks/findings.js';
 import { finishRoleTaskRefs } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -1995,6 +1997,9 @@ async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: 
     propertiesCopied: !named('properties'),
     requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
   };
+  // #9635 (follow-up of #9609): a clone is a create, so a root clone (no parent) is charged one unit in WRITES and a sub-task clone
+  // none, as `createAgentTask`. Asked after every check that refuses the call above, so a refused clone is not charged.
+  await admitTeamWrite(ctx, p.parentTaskId === null ? 1 : 0);
   const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
     // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
     // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
@@ -2009,6 +2014,21 @@ async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: 
   const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
   if (p.actor.kind === 'worker' && ctx.sessionId) await touchSessionIfLive(ctx.db as never, ctx.sessionId, p.actor.workerId);
   return created;
+}
+
+/**
+ * #9605 (slice 1 of #1793; ruling 0167, Holger 2026-11-05): the team writes that had no per-call volume bound are admitted by
+ * the shared limiter in the WRITES class, keyed per principal (these are not the chat limits of cor:agt:020:14). `units` is
+ * what the call spends: one for recordAppAction and for a root task, never charged for a sub-task. The mode is the class's
+ * own: LOG_ONLY counts and never refuses, and an unreadable policy serves the write (the 2026-10-31 condition on #1793).
+ * Called after the caller's own gate and its validation have passed (the App gate, the code and payload checks, the task
+ * preparation), so a call refused there is not charged. It is called BEFORE the write transaction, as the App secret writes admit
+ * before theirs: a refusal raised inside that transaction (a lock, a blocker, a position of a batch) has been charged, one unit
+ * for a call, one per root task for a batch. ENFORCING and the numbers are not set here.
+ */
+async function admitTeamWrite(ctx: Context, units: number): Promise<void> {
+  if (units < 1) return;
+  await admitOperationRate(ctx, ctx.db, 'WRITES', ctx.limiterIdentity ?? transportRateIdentity(ctx), units);
 }
 
 export const agentTaskMutations = {
@@ -2030,6 +2050,7 @@ export const agentTaskMutations = {
     if (Buffer.byteLength(serialized, 'utf8') > 4096) throw badInput('payload must be a JSON object of at most 4096 bytes.');
     const value = JSON.parse(serialized) as Prisma.InputJsonObject;
     assertNoReservedJsonKey({ payload: value }); // #5733: after the App gate, before the event is written
+    await admitTeamWrite(ctx, 1); // #9605: WRITES, once the App gate and the call's own validation have passed, before the write
     const eventId = await inTaskWriteTx(ctx, app, actor, () => appNotFound(args.appRef), async (tx, txCtx, fresh) => {
       requireAppActionCode(fresh.urn, args.code);
       let taskId: string | null = null;
@@ -2189,6 +2210,7 @@ export const agentTaskMutations = {
       : await prepareTaskCreate(ctx, input);
     // #3323: the direction arm a create may need (naming its priority, blockers or properties for another owner).
     p.actor = withInstruction(p.actor, instruction);
+    await admitTeamWrite(ctx, p.parentTaskId === null ? 1 : 0); // #9605: a root task is charged, a sub-task is not
     const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
       const created = await applyTaskCreate(tx, txCtx, app, p);
       await recordInstructedManagerAct(tx, app.id, p.actor, 'task.create', { taskId: created.id });
@@ -2250,6 +2272,9 @@ export const agentTaskMutations = {
       }
     }
     if (prepared.length === 0) throw refusedBeforeWrite;
+    // #9605: each root task of the call is one unit, as a single createAgentTask is, so a batch is no way round the limit. A
+    // task that names a parent is a sub-task and is free; no task of a call is the parent of another (positions only block).
+    await admitTeamWrite(ctx, prepared.filter(p => p.parentTaskId === null).length);
     const distinct = distinctAssignees === true;
     const workerPool = new Set<string>();
     const matchedFamilies = new Map<string, string>();

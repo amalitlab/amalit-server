@@ -9,11 +9,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockMemoryConfigExclusive, lockMemoryConfigShared } from '../../../lib/governedRole.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/memoryOnly/resolvers.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 
 let admin: { id: string };

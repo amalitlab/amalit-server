@@ -8,7 +8,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * ("Iris") that does attributable work. `castWorker` mints nothing: it casts
  * an EXISTING installed agent under a name, allocating the name against the
  * `workers_app_name_uniq` constraint (the allocation primitive — advance past
- * WORKER_NAME_TAKEN in register mode). Workers retire (name reserved forever);
+ * WORKER_NAME_TAKEN in register mode). Workers retire (the name is free again, #8884);
  * `deleteWorker` is the only removal escape, for a never-used miscast.
  *
  * The auth matrix is tested one case per PRINCIPAL SHAPE
@@ -607,7 +607,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
       await cast({ role: 'backend-engineer' });
       expect.fail('expected WORKER_NAME_REQUIRED');
     } catch (e) {
-      expect((e as GraphQLError).message).toMatch(/stays bound to its worker within the App/);
+      expect((e as GraphQLError).message).toMatch(/identity of its worker within the App while that worker is live/);
     }
   });
 
