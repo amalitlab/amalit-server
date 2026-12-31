@@ -3331,7 +3331,10 @@ function htmlBlockNoBlankEnd(lead: string): { end: RegExp; close: string; bogus:
   if (lead.startsWith('<![CDATA[')) return { end: /\]\]>/, close: ']]>', bogus: true };
   if (/^<![A-Za-z]/.test(lead)) return { end: />/, close: '>', bogus: false };
   const raw = /^<(script|style|textarea)(?=[ \t>]|$)/i.exec(lead);
-  return raw === null ? null : { end: /<\/(?:script|pre|style|textarea)>/i, close: `</${raw[1]!.toLowerCase()}>`, bogus: false };
+  if (raw === null) return null;
+  // The readers end the block at any of four closing tags, a browser leaves the text of its element only at its own: the walk ends it at its own.
+  const name = raw[1]!.toLowerCase();
+  return { end: new RegExp(`</${name}>`, 'i'), close: `</${name}>`, bogus: false };
 }
 
 /**

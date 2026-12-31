@@ -46,6 +46,12 @@ describe('#9766 an HTML block no blank line ends, opened after the fence of an e
   rows.push(['a declaration', `+\n  ${F}\n<!X`, '>']);
   rows.push(['a CDATA section', `2)\n   ${F}\n<![CDATA[`, ']]>']);
   rows.push(['text lines between the block start and the end of the body are inside it', `-\n  ${F}\n<!--\ntext\nmore`, '-->']);
+  // A browser leaves a script, a style or a textarea only at its own closing tag, the readers end the block at any of four (#9829, blind seat).
+  for (const open of ['script', 'style', 'textarea']) {
+    for (const other of ['script', 'pre', 'style', 'textarea']) {
+      if (other !== open) rows.push([`a ${open} block that a closing ${other} tag does not end for a browser`, `-\n  ${F}\n<${open}>\n</${other}>`, `</${open}>`]);
+    }
+  }
   for (const [name, body, closer] of rows) {
     for (const [way, shape] of [['LF', (b: string) => b], ['CRLF', crlf]] as const) {
       it(`${name} (${way}): every reader loses the anchor as written, none after the pass, which appends exactly the closing line`, () => {
