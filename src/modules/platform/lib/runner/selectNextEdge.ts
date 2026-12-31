@@ -5,9 +5,10 @@
  * next — or null, which terminates the run COMPLETED (D-2026-05-09-007:
  * "no firing edge" is the normal end of a flow, not an error).
  *
- * #721 slice 3: an edge ALSO routes when its `type` is `next` (see `routesNext`); the grammar below stays until slice 4.
+ * Routing (#721 slice 3, the dual read): an edge participates when its `type` is `next` (see `routesNext`) OR it follows the
+ * D7 + D-MN-4 grammar below. Slice 4 drops the grammar half.
  *
- * Routing grammar (D7 + D-MN-4): ONLY edges named `next` or
+ * Routing grammar (D7 + D-MN-4): edges named `next` or
  * `next.<index>[.<name>]` participate. Everything else — `documents`,
  * `depends-on`, abstract-of — is invisible to routing, so graph authors
  * can annotate flow nodes freely without the walker wandering into a
@@ -85,7 +86,10 @@ function routesNext(e: { type: string; routingName: string }): boolean {
   return e.type === ROUTING_EDGE_TYPE || isRoutingName(e.routingName);
 }
 
-/** Numeric `<index>` from `next.<index>[...]`; missing/non-numeric sorts last. */
+/**
+ * Numeric `<index>` from `next.<index>[...]`; missing/non-numeric sorts last. The name is read whatever the edge's type: a
+ * `type = next` edge named `foo.2` sorts as index 2 (slice 4 orders by priority, then loc, and drops this).
+ */
 function routingIndexOf(name: string): number {
   const second = name.split('.')[1];
   return second != null && /^\d+$/.test(second) ? Number(second) : Number.POSITIVE_INFINITY;

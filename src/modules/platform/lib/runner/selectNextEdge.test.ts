@@ -267,7 +267,7 @@ describe('#721 slice 3: the runner dual-reads (type = next OR a routing name)', 
     expect(sel!.targetUrn).toBe(urnOf('flow:act'));
   });
 
-  it('other types with a non-routing name never route, condition-less or not', async () => {
+  it('other types with a non-routing name never route, though they have no condition and so would always fire', async () => {
     for (const [i, type] of ['relation', 'depends_on', 'documents', 'Next', 'next.1'].entries()) {
       const t = await makeNode(`flow:other${i}`);
       await makeEdge({ targetId: t, name: `label-${i}`, type });
@@ -318,5 +318,21 @@ describe('#721 slice 3: the runner dual-reads (type = next OR a routing name)', 
       await db.edge.update({ where: { id: sel!.edgeId }, data: { deletedAt: new Date() } });
     }
     expect(order).toEqual([urnOf('flow:a'), urnOf('flow:b'), urnOf('flow:c')]);
+  });
+
+  it('same priority: a typed edge with a label (no name index) fires after a name-only indexed edge, and ties go by loc', async () => {
+    const labelled = await makeNode('flow:labelled');
+    const indexed = await makeNode('flow:indexed');
+    await makeEdge({ targetId: labelled, name: 'a-label', type: 'next', loc: 'flow:classify:a-label:t-1' });
+    await makeEdge({ targetId: indexed, name: 'next.3', type: 'relation', loc: 'flow:classify:next.3:t-2' });
+    const first = await selectNextEdge(db, { sourceNode: source, view: {} });
+    expect(first!.targetUrn).toBe(urnOf('flow:indexed'));
+    await db.edge.update({ where: { id: first!.edgeId }, data: { deletedAt: new Date() } });
+
+    // two index-less edges at one priority (a typed label and a bare `next`) are ordered by loc, as before
+    const bare = await makeNode('flow:bare');
+    await makeEdge({ targetId: bare, name: 'next', type: 'relation', loc: 'flow:classify:zz-after:t-3' });
+    const second = await selectNextEdge(db, { sourceNode: source, view: {} });
+    expect(second!.targetUrn).toBe(urnOf('flow:labelled')); // 'flow:classify:a-label…' sorts before 'flow:classify:zz-after…'
   });
 });
