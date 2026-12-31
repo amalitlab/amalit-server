@@ -2410,6 +2410,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_user_merge_consent_guard",
+      "kind": "function",
+      "file": "user-merge-record-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_users_clear_email_stamp",
       "kind": "function",
       "file": "registry-stamp-invariants.sql",
@@ -4201,6 +4207,12 @@
       "name": "user_deletion_audits.user_deletion_audits_immutable",
       "kind": "trigger",
       "file": "post-push.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "user_merge_consents.user_merge_consents_guard",
+      "kind": "trigger",
+      "file": "user-merge-record-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

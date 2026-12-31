@@ -11,6 +11,23 @@ import {
   multiHumanDataView,
 } from '../memoryDataView.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
+import { readValueWords, templateNamedValueWords, templateValueWordRefs, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
+import { log } from '../../../../shared/lib/log/index.js';
+
+/**
+ * #6332 A3: the (memory, word) pairs already logged as hiding an authored field. Once per process is the intent: a finding
+ * for the authors, not an audit, so each process (and each restart) says it again, and at the bound the set starts over
+ * and says each again once, rather than grow in a long-lived process.
+ */
+const loggedShadows = new Set<string>();
+const LOGGED_SHADOWS_MAX = 10_000;
+function firstShadowOf(memoryId: string, word: string): boolean {
+  const key = `${memoryId}\u0000${word}`;
+  if (loggedShadows.has(key)) return false;
+  if (loggedShadows.size >= LOGGED_SHADOWS_MAX) loggedShadows.clear();
+  loggedShadows.add(key);
+  return true;
+}
 
 /**
  * Compile a Mustache template against node data.
@@ -31,6 +48,11 @@ import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
  * it when there is no attributable person: such a compile reads memory-wide
  * values only. Single-human memories ignore it.
  *
+ * amalit-server#6332 A3: `{{app.x}}`, `{{task.x}}`, `{{channel.x}}` and `{{user.x}}` (and `task.user.x`,
+ * `channel.user.x`) are reserved (`valueWords.ts`): they read only `includes.valueWords`, the view a chat's turn hands in,
+ * never the `data` node, a node of that name or the node's own data. With no view they are empty. A bare `{{x}}` reads
+ * what the authors wrote.
+ *
  * hadron-internal#40: the whole compile (splice, data and reference lookups, render) runs under
  * one `ResolutionBudget` — `includes.budget`, or a fresh default one, so no caller compiles
  * unbounded. Over a limit it throws `ContentResolutionLimitError`; it never returns partial text.
@@ -43,7 +65,7 @@ export async function compileTemplate(
   accessFilter: Record<string, unknown>,
   personId?: string | null,
   /** `includer` names the node being compiled so a cycle back through it is caught at once (#2041). */
-  includes: SpliceOptions & { includer?: { id?: string } } = {},
+  includes: SpliceOptions & { includer?: { id?: string }; valueWords?: ValueWordsReader } = {},
 ): Promise<string> {
   if (!rawContent.includes('{{')) return rawContent;
   const content = rawContent;
@@ -112,6 +134,27 @@ export async function compileTemplate(
     if (nodeData && typeof nodeData === 'object' && !('__enc' in nodeData)) {
       Object.assign(view, nodeData as Record<string, unknown>);
     }
+
+    // #6332 A3: the four words read the turn's values only, never a field of that name in the data above, and (being in
+    // the view now) never a node of that name below. The whole spliced text is scanned, includes too.
+    const valueRefs = templateValueWordRefs(content);
+    if (valueRefs.length > 0 && includes.valueWords) budget.chargeLookup();
+    // As in a condition (`scope-resolver.ts`): a value that cannot be read (locked, malformed, a seal that does not open) is
+    // absent, as one never saved is; a failure of the read itself (the database) is thrown on purpose, so the prompt is
+    // not compiled as though nothing were saved.
+    const words = await readValueWords(includes.valueWords, valueRefs);
+    const named = templateNamedValueWords(content);
+    for (const word of VALUE_WORDS) {
+      // An authored field named like a word is no longer read by `{{word.x}}` or `{{#word}}` (#6332 acceptance 11, item 16:
+      // the authors rewrite those chatbots). Said only for a word the template names, once per memory and word in a
+      // process, by word and memory, never by value, so the chatbots still holding one can be found without a line on
+      // every prompt.
+      if (named.has(word) && Object.prototype.hasOwnProperty.call(view, word) && firstShadowOf(memoryId, word)) {
+        log.warn({ event: 'template_value_word_shadows_authored_field', word, memoryId }, 'an authored field is named like a value word; the word reads the saved values');
+      }
+      view[word] = words[word as keyof typeof words];
+    }
+    if (valueRefs.length > 0) budget.chargeLoaded(JSON.stringify(words));
 
     // 3. Find cross-node references ({{node-name.field}})
     // Mustache uses dot paths — we need to pre-populate referenced nodes
