@@ -12,7 +12,7 @@ import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { requireMemoryWriteAccess, canWriteMemoryRecord, isMemoryWriteRefusal, memoryWriteForbidden } from './resolvers.helpers.js';
 
 const M = resolvers.Memory as unknown as { canWrite: (m: { id: string }, a: unknown, c: Context) => Promise<boolean | null> };

@@ -170,7 +170,7 @@ describe('#4430 refusals keep the resolver\'s code and write nothing', () => {
     expect(code(await mcp(holder.id).callToolText('amalit_ask_question', { logRef: logId, title: 'No rec', options: ASK.options })))
       .toBe('question_recommendation_missing');
     expect(code(await mcp(holder.id).callToolText('amalit_ask_question', { logRef: logId, ...ASK, assignee: reader.id })))
-      .toBe('question_assignee_not_decider');
+      .toBe('question_assignee_not_member'); // #9576: addressing, and the log's memory has no App
     expect(await db.node.count()).toBe(before);
     const { text, urn } = await workerAsks();
     const stale = await asWorker(() => mcp(holder.id).callToolText('amalit_amend_question', {

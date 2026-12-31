@@ -276,8 +276,8 @@ export const workerKind: UrnKind = {
     }
     // #8878: the same licence read filter `worker(ref)` applies; resolveUrn is a Worker door too.
     if (await isUnlicensedDerivedWorker(ctx.db, id)) return null;
-    // A RETIRED worker still resolves: retirement never frees the name or
-    // slug (cor:agt:020:02), and history — PR trailers, chat archives —
+    // A RETIRED worker still resolves: retirement keeps the slug and the
+    // URN (the name is free again since #8884; cor:agt:020:02), and history — PR trailers, chat archives —
     // must keep resolving.
     return { kind: 'worker', id, organizationId: app.organizationId };
   },

@@ -40,6 +40,7 @@ import {
 } from '../auth/pendingLoginState.js';
 import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../auth/providerNonce.js';
 import { failLoginCallback, type LoginFailureReason } from '../auth/login-error.template.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { googleReauthenticatedSince } from '../auth/google.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
@@ -47,6 +48,18 @@ import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
 import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
 import { completeCeremonyLeg } from './freshSignInRoutes.js';
 import { completeConnectCallback } from './signInLinkRoutes.js';
+
+/** Answers the friendly failure page (403) and returns true when the account is suspended and this server blocks; false otherwise. */
+async function answerIfSuspended(res: express.Response, provider: string, userId: string): Promise<boolean> {
+  try {
+    await assertMayStartSignIn(db, userId);
+    return false;
+  } catch (err) {
+    if (!(err instanceof AccountSuspended)) throw err;
+    failLoginCallback(res, provider, 'account_suspended', { status: 403 });
+    return true;
+  }
+}
 
 export function mountProviderSignInRoutes(app: Express): void {
   // #4675: the sign-in navigations may answer a refusal with the page; the API routes never do.
@@ -245,6 +258,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       const isNew = user.createdAt.getTime() >= startedAt;
 
       // Issue JWT
+      // amalit-server#8929: the sign-in is proven; a suspended account may not start one on a server that blocks.
+      if (await answerIfSuspended(res, 'github', user.id)) return;
       const login = await verifiedLoginEvidence(db, 'github');
       const jwt = await signJwt({
         login,
@@ -427,6 +442,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       const isNew = user.createdAt.getTime() >= startedAt;
 
       // Same claim shape POST /auth/session rebuilds from the user row.
+      // amalit-server#8929: the sign-in is proven; a suspended account may not start one on a server that blocks.
+      if (await answerIfSuspended(res, 'google', user.id)) return;
       const login = await verifiedLoginEvidence(db, 'google');
       const jwt = await signJwt({
         login,
@@ -599,6 +616,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       const isNew = user.createdAt.getTime() >= startedAt;
 
       // Same claim shape POST /auth/session rebuilds from the user row.
+      // amalit-server#8929: the sign-in is proven; a suspended account may not start one on a server that blocks.
+      if (await answerIfSuspended(res, 'apple', user.id)) return;
       const login = await verifiedLoginEvidence(db, 'apple');
       const jwt = await signJwt({
         login,

@@ -390,7 +390,7 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
     }
     if (p.type === 'worker-ref') {
       // #4855: each worker the grant names shows as its canonical worker URN (the App's root and slug, the worker's stored slug). A worker
-      // that is gone or of another App makes the sentence unsignable, never a guess. Retired workers still resolve (a name is never freed).
+      // that is gone or of another App makes the sentence unsignable, never a guess. Retired workers still resolve (retirement keeps the slug and URN).
       const value = values[p.name];
       let app: ReturnType<typeof parseUrnV2>;
       try { app = parseUrnV2(appUrn); } catch { return null; }

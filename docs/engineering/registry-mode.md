@@ -44,11 +44,14 @@ All set or all unset; production refuses to boot otherwise.
 | `REGISTRY_SERVER_ID` | This server's id there: 1 to 32 lower-case letters, digits or hyphens, no hyphen at either end |
 | `REGISTRY_SERVER_KEYRING` | A JSON array of one or two Ed25519 private JWKs with their `kid`; the first signs. A secret |
 
+One more setting is optional: `REGISTRY_SUSPENSION_POLICY` (`block`, the default, or `ignore`), which says what this
+server does with an identity the registry suspended (see "Suspensions" below).
+
 ## Joining
 
 1. `pnpm admin:registry-key new`. Keep the private key as the keyring's one entry: `[<private JWK>]`.
 2. Send Amalit the server id you want, the server's address, the address the registry may push to, and the **public**
-   key.
+   key. The push address is this server's own address plus `/fed/push` (for example `https://api.example.org/fed/push`).
 3. Amalit adds and approves the server by hand. Then set the three variables and restart.
 
 ## Changing the key
@@ -60,6 +63,62 @@ A change retires the old key. Only the registry's operator revokes a key.
 3. `pnpm admin:registry-key add` registers it, signed with the first key.
 4. Move it **first** in the keyring and restart.
 5. `pnpm admin:registry-key retire --kid <old kid>`, then drop the old key from the keyring.
+
+## Suspensions
+
+The registry suspends an identity (S10 is the way a server asks for one). Every joined server learns of it:
+
+- **The push.** The registry posts `{ "changes": [<token>, ...] }` (1 to 100 signed change tokens) to `POST /fed/push`, and
+  retries until it gets a 204. The tokens' signatures are the only authentication: no session, no cookie. The route is
+  limited to 120 calls a minute per client address, answers 404 on an island, and answers the same 204 whether this server
+  holds the identity or not. A push is applied only on a copy of the registry's directory at most 5 minutes old (an older
+  copy is fetched first; if the fetch fails the answer is 503 and nothing is applied). A token that does not verify makes the
+  whole push a 401 and moves no cursor.
+- **The cursor and the pull.** One cursor records the last change applied. A push that skips a number, a boot, and 15
+  minutes without word from the registry each make the server pull the feed from the cursor and apply every change in order.
+  The directory copy is refreshed at boot and every 4 minutes.
+- **What it stores.** One flag on the account (`users.registry_suspended_at`), a flag on a pending link of the same id,
+  and the cursor. Nothing is deleted and no session ends (what the flag refuses while it is set is below).
+- **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a suspension stops every sign-in and every credential of the
+  person on this server (amalit-server#9623, decided by Holger as QAQS, answer a, 2026-12-30); the scheduled runs and
+  webhooks of an App they own are not stopped yet (see "Not stopped yet" below):
+  - **A new sign-in** is refused. The person sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's
+    callback, a passkey), never when asking for a link.
+  - **Every credential that already exists** is refused from the next request on, with HTTP 403 and the code
+    `ACCOUNT_SUSPENDED`, on `/graphql` (a GraphQL error), `/mcp` and the HTTP routes. That covers an MCP connection that is
+    already open. The credentials are:
+    - the sign-in session: the bearer token, and the cookie of the server's own pages (the OAuth consent page);
+    - the person's API keys, including one a connected client got through OAuth;
+    - a worker session's credential, judged on its holder;
+    - the key of an App the person owns themselves.
+  - **An admin acting as someone else** is refused on the admin's own suspension.
+  - **Pending work gives nothing.** An OAuth code a client got before the suspension gives no key during it. A mailbox
+    connection started before it is refused at its callback (`not_authorized`).
+  - **What keeps working:** the keys of an organization's Apps, even one a suspended person made; everything other people
+    do; and an admin acting as a suspended person, so support can still help them.
+  - **Only a valid credential is told.** A wrong, ended or revoked credential gets the answer it gets today.
+  - **Nothing is ended, revoked or deleted.** The same session, key and connection work again on the request after the
+    lift arrives. A refused key is not stamped as used.
+  - **Signing out keeps working.** It is local to the client: the CLI's `amalit auth logout` deletes its stored key, and
+    the portal drops its token.
+  - **The lift always arrives.** The push and the pull present no person's credential, so they are never refused.
+  - **Cost:** each check reads the flag on the user row its credential's check already reads, so a sign-in session, an API
+    key, a worker credential, an impersonation and an organization App's key cost no extra query. The key of a
+    person-owned App costs one query, its owner's row, and only on a registry server set to `block`.
+
+  A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
+  **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
+  lost with that account, so it stays missing even if the server later switches to `block`.
+  **Not stopped yet:** scheduled runs and webhooks of an App a suspended person owns keep running until Holger answers
+  QAQU. A suspended person cannot delete their own account (every credential is refused); support does it on request.
+- **When the server's only admin is suspended.** Every credential of theirs is refused, so no admin can act until the lift.
+  To recover, set `REGISTRY_SUSPENSION_POLICY=ignore` and restart the server. The suspension then blocks nothing here, and
+  the admin can work. Nothing was deleted, so nothing has to be restored. Set it back to `block` (or unset it) and restart
+  once the matter is settled. While it is `ignore`, a merge of a suspended account is not refused (see "`ignore` costs
+  this" above).
+- **No registry call at sign-in.** A sign-in reads the local flag only. With the registry down it is accepted unless the
+  account is flagged; after 15 minutes without word from the registry one line a minute,
+  `auth.sign_in.suspension_check_skipped`, says the check ran on old word (it names no identity).
 
 ## When the registry cannot serve
 

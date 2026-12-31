@@ -157,7 +157,9 @@ describe('defineModule and route-like names (#6363)', () => {
     const exactRoots = new Set(scanned.filter((r) => r.exact).map((r) => r.root));
     for (const root of ['health', 'mcp', 'capabilities']) expect(exactRoots, root).toContain(root);
     const missing = scanned
-      .filter(({ exact, root }) => exact && MODULE_SEGMENT.test(root) && root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(root))
+      .filter((route) => route.exact && MODULE_SEGMENT.test(route.root) && route.root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(route.root)
+        // A module's own literal route, declared by its own folder under its own name (amalit-server#8929: fed's `/fed/push`), reads like no one else's.
+        && !ownModuleRoot(route))
       .map(({ file, path }) => `${file}: ${path}`);
     expect(missing).toEqual([]);
   });
