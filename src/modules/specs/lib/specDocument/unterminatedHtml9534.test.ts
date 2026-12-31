@@ -78,8 +78,6 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
     ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```', all],
     ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```', all],
-    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n````', '- a\n<x a="b">\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
-    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n````', '- a\n<x/>\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a heading that ENDS the item (marked reads a hash line there as its own, #6204): left alone', '- a\n##\n  ~~~\n````', '- a\n##\n  ~~~\n````\n~~~~', []],
   ])('KNOWN LIMIT: %s', (_name, body, out, lost) => {
@@ -104,13 +102,23 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   // Guards, each a body from the generated old-against-new run: returned as main returns it, the same readers losing the anchor (but the first two rows, which #9681 closes).
   it.each<[string, string, string, string[]]>([
     ['a type 6 tag line (`</div>`) interrupts a paragraph, and the last line is an item\'s fence: its run, then the run marked holds open (#9681)', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```\n```\n````', []],
-    ['KNOWN LIMIT (#9529, #9530): a fence marked closes at a run and a tilde (CommonMark reads it as code), after a heading', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', ['commonmark', 'markdownIt']],
-    ['KNOWN LIMIT (#9529, #9530): the same after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', ['commonmark', 'markdownIt']],
-    ['KNOWN LIMIT (#9529, #9530): the same for a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', ['commonmark', 'markdownIt']],
     ['KNOWN LIMIT (#9529, #9530): a closer that closes nothing stays where the walk (with the item ended by a cut fence) would not take the run: main\'s closer', '- a\n  ~~~\n````\n  `````~\n  `````  \n```', '- a\n  ~~~\n````\n  `````~\n  `````  \n```\n```', ['marked']],
     ['a type 6 tag line under an item paragraph, the item\'s fence, then the run marked holds open (#9681)', '- a\n</div>\n  ~~~\n````', '- a\n</div>\n  ~~~\n````\n````', []],
   ])('%s', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
     expect(losers(out)).toEqual(lost);
+  });
+  // #9682 (only G): the fence CommonMark and markdown-it hold open is not the one marked holds open; the pass appends Gx, then G (Victor's rule on #9679).
+  it.each<[string, string, string]>([
+    ['after a heading, a run and a tilde (CommonMark reads it as code)', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '\n````\n`````'],
+    ['after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '\n````\n`````'],
+    ['a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '\n~~~~\n~~~\n~~~~'],
+    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n`````', '\n`````'],
+    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n`````', '\n`````'],
+  ])('only G holds a fence open (#9682): %s', (_name, body, append) => {
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}${append}`);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
   });
 });
