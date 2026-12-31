@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { saidNothing } from '../../../lib/chatbotValues/fields.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
@@ -185,5 +186,16 @@ describe('#9820 a wrapped null is nothing said (the rule: a wrapped null is a nu
     // A row that already holds the JSON null (from before this change) is read as before: the fix changes what is written, not what is read.
     await db.$executeRaw`UPDATE chatbot_values SET value = 'null'::jsonb WHERE app_id = ${appId}`;
     expect((await rows()).map(r => [r.key, r.value])).toEqual([['topic', null]]);
+  });
+});
+
+describe('#9820 saidNothing, the one decision', () => {
+  it('null and undefined, bare or wrapped (with or without a person or item), are nothing; anything else said is not', () => {
+    for (const nothing of [null, undefined, { value: null }, { value: undefined }, { value: null, person: '@a' }, { value: null, item: 'new' }, { value: null, person: '@a', item: 'new' }]) {
+      expect(saidNothing(nothing), JSON.stringify(nothing)).toBe(true);
+    }
+    for (const said of [0, false, '', [], {}, { value: 0 }, { value: false }, { value: '' }, { value: [] }, { value: {} }, { value: 'x', person: '@a' }, { other: null }, { value: null, extra: 1 }]) {
+      expect(saidNothing(said), JSON.stringify(said)).toBe(false);
+    }
   });
 });

@@ -9,7 +9,7 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { chatbotValueTurnPlace, type ChatbotValueTurn } from './access.js';
 import { Prisma as PrismaRuntime } from '../../../../generated/prisma/index.js';
-import { CHATBOT_VALUE_LIMITS, readFieldAnswer, valueBytes, isItemKey, UNSAVED_REASONS, type TurnField, type UnsavedReason, type UnsavedValue } from './fields.js';
+import { CHATBOT_VALUE_LIMITS, readFieldAnswer, saidNothing, valueBytes, isItemKey, UNSAVED_REASONS, type TurnField, type UnsavedReason, type UnsavedValue } from './fields.js';
 import { LogValueMalformed } from './logValue.js';
 import {
   chatbotValueLockNames, lockChatbotValueNames, saveChatbotValueInTurn, type ChatbotValueSealing, type ChatbotValueTurnWrite,
@@ -97,8 +97,8 @@ export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSa
   const several = severalPeople(input.people);
   const writes: Array<{ name: string; write: ChatbotValueTurnWrite }> = [];
   for (const [name, raw] of Object.entries(input.data)) {
-    // Nothing said: nothing to save, and nothing to report.
-    if (raw === null || raw === undefined) continue;
+    // Nothing said, bare or wrapped (#9820): nothing to save, and nothing to report.
+    if (saidNothing(raw)) continue;
     const refuse = (reason: UnsavedReason) => {
       if (unsaved.length < UNSAVED_RECORD_LIMIT) unsaved.push({ field: recordedName(name), reason });
       else left++;
