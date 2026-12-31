@@ -17,6 +17,7 @@ import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.
 import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
 const M = resolvers.Mutation as any;
+const DAY_MS = 24 * 60 * 60 * 1000;
 let appId: string, ownerId: string, memberId: string, outsiderId: string;
 const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const single = (input: Record<string, unknown> = {}, c = ctx()) =>
@@ -114,10 +115,13 @@ describe('#9635 cloneAgentTask in the WRITES class', () => {
     ['an assignee who is not a member of the App', () => clone(root.id, { assignee: { user: outsiderId } }), 'TASK_ASSIGNEE_INVALID'],
     // #9685: an owner who is no member is refused as the assignee is, with the owner's own code (resolveParty).
     ['an owner who is not a member of the App', () => clone(root.id, { owner: { user: outsiderId } }), 'TASK_OWNER_INVALID'],
-    ['a startBy after its finishBy', () => clone(root.id, { startBy: '2027-02-01T00:00:00Z', finishBy: '2027-01-01T00:00:00Z' }), 'BAD_USER_INPUT'],
-  ])('a clone refused inside the write transaction (%s) has been charged one unit, as createAgentTask', async (_name, run, code) => {
+    // #9855: both dates come from the clock, a startBy after a finishBy and both ahead of now. A fixed date goes stale: once it has passed,
+    // the call is refused for "finishBy is in the past" (also BAD_USER_INPUT) and the row stops pinning start-after-finish. The message
+    // names the check, so the row fails if another BAD_USER_INPUT refusal answers in its place.
+    ['a startBy after its finishBy', () => clone(root.id, { startBy: new Date(Date.now() + 2 * DAY_MS).toISOString(), finishBy: new Date(Date.now() + DAY_MS).toISOString() }), 'BAD_USER_INPUT', 'finishBy is earlier than startBy'],
+  ])('a clone refused inside the write transaction (%s) has been charged one unit, as createAgentTask', async (_name, run, code, message?: string) => {
     const rejected = expect((run as () => Promise<unknown>)()).rejects;
-    await rejected.toMatchObject({ extensions: { code } });
+    await rejected.toMatchObject({ extensions: { code }, ...(message ? { message: expect.stringContaining(message) } : {}) });
     expect(await total()).toBe(1);
     expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(2); // the clone was not written
   });
