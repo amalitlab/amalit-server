@@ -8,7 +8,7 @@ import { appInstallationWhere, listAppInstallationCandidates, listAppInstallatio
  */
 
 import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
-import { isLifecycleActive, type LifecycleLike } from '@hadron-memory/access-control';
+import { isLifecycleActive, type LifecycleLike } from '@amalit/access-control';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** Legacy null uses the read default; unknown persisted strings grant nothing. */

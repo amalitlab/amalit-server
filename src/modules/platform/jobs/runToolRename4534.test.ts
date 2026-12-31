@@ -7,7 +7,7 @@
  * it names its tool in stored content, has no model, and is admitted by the same gate as a model's call.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLink } from '@amalit/access-control';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbRunConsentPrincipal } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';

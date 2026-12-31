@@ -4,7 +4,7 @@
  * Action-vocabulary replacement for `requireOrgRole` on the memory
  * management mutations: the caller's effective allow-set is
  * union(role bundle, live individual grants), evaluated by
- * `@hadron-memory/access-control`'s `evaluateActionAuthorization`.
+ * `@amalit/access-control`'s `evaluateActionAuthorization`.
  *
  * Behavior-preserving by construction: `DEFAULT_ROLE_BUNDLES` is a faithful
  * transcription of the `requireOrgRole` ladder this gate replaces
@@ -30,7 +30,7 @@ import {
   evaluateActionAuthorization,
   type OrgRole,
   type PolicyAction,
-} from '@hadron-memory/access-control';
+} from '@amalit/access-control';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { authorizationDenied } from './authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';

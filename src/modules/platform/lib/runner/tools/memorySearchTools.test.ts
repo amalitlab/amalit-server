@@ -1,6 +1,6 @@
 /** #632: memory retrieval is a distinct opt-in, free run capability, not web_search. */
 import { describe, expect, it, vi } from 'vitest';
-import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@amalit/access-control';
 import { admitAndExecuteTool, ToolDeniedError } from '../toolAdmission.js';
 import { resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 

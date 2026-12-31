@@ -40,7 +40,7 @@ import { resolveAgentRef } from '../../../../modules/platform/lib/entityRef/agen
 import { AgentNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../shared/lib/entityRef/errors.js';
 // typeResolvers — GraphQL type-level field resolvers extracted from resolvers.ts
 // (split step 3). No behavior change.
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import { GraphQLError } from 'graphql';
 import {
   getPrimaryAgent,

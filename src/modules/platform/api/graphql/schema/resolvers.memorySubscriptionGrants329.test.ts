@@ -35,7 +35,7 @@ function ctx(overrides: Partial<Context> = {}): Context {
 const call = (user: string, resource: string, caller: Context) =>
   resolvers.Query.effectiveAccess(null, { user, resource }, caller);
 
-// The wire value is new (ahead of the @hadron-memory/access-control union),
+// The wire value is new (ahead of the @amalit/access-control union),
 // so tests compare through the widened string form.
 const subGrants = (res: Awaited<ReturnType<typeof call>>) =>
   res.grants.filter((g) => (g.source as string) === 'MEMORY_SUBSCRIPTION');

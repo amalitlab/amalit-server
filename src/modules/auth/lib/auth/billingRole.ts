@@ -43,7 +43,7 @@ export type ThresholdRole = 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER';
 
 /**
  * Drop BILLING from a platform-roles list before handing it to a consumer typed on the four threshold roles (the
- * shared `@hadron-memory/access-control` `Subject`). BILLING confers no read, write or management access anywhere,
+ * shared `@amalit/access-control` `Subject`). BILLING confers no read, write or management access anywhere,
  * so leaving it out of an effective-access computation changes no answer; it only keeps the four-valued type honest.
  */
 export function thresholdRoles(roles: readonly string[] | undefined): ThresholdRole[] | undefined {

@@ -3,7 +3,7 @@
  * The manager arm preserves the existing Agent ownership gate.
  * Caps report existing writes; callers use presence for record admission.
  */
-import { FULL, NONE, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
+import { FULL, NONE, READ, WRITE, type GrantWithCaps } from '@amalit/access-control';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { getAppMemoryCandidates, participantSystemMemoryFolds } from './appIdFold.js';
 import { getManagedSystemMemoryIds } from './managedSystemMemory.js';
@@ -47,7 +47,7 @@ export async function systemMemoryReadGrants(
     } else if (!principal.impersonation && (principal.roles?.includes('ADMIN') || principal.roles?.includes('OWNER'))) {
       // (#1841, Rook P3-3 — the documented inline pair, deliberately kept:)
       // the shared package's isPlatformAdmin is Role-typed
-      // ((@hadron-memory/access-control).isPlatformAdmin(roles: Role[])),
+      // ((@amalit/access-control).isPlatformAdmin(roles: Role[])),
       // while this principal carries plain strings from the request context;
       // widening the package helper for a no-behavior-change pin was ruled
       // out at #1841. Keep these two lines equivalent to isPlatformAdmin.

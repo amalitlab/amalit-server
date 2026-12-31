@@ -73,7 +73,7 @@ import { assertStorableText } from '../../../../../shared/lib/unstorableTextInpu
 import { normalizeHandleOrNull } from '../../../../auth/lib/userHandle.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { seedAgentSkeleton } from '../../../lib/agentSkeleton.js';
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import { GraphQLError } from 'graphql';
 import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';

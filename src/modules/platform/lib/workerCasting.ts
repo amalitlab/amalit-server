@@ -14,7 +14,7 @@
  */
 import { resolveUnfilteredAppInstallation } from './appInstallations.js';
 import { currentAppPointer } from './bootPrompt/appPointer.js';
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { ensureAgentOrgGrant } from '../controller/operations/ensureAgentOrgGrant.js';

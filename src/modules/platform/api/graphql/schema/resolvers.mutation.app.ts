@@ -67,7 +67,7 @@ import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { deriveSlugFromName, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
-import { parsePolicyLink } from '@hadron-memory/access-control';
+import { parsePolicyLink } from '@amalit/access-control';
 import { GraphQLError } from 'graphql';
 import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';

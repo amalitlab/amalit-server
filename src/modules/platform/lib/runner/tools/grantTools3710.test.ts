@@ -13,7 +13,7 @@
  * Plus the principal guard, closed arguments, a deleted App's concealment and an uninstalled or unlicensed agent.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink } from '@amalit/access-control';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';

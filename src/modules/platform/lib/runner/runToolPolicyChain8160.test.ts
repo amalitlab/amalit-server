@@ -6,7 +6,7 @@
  * chain (7449918939) decides; the other rows compare with the package, so they fail if the two ever part.
  */
 import { describe, it, expect } from 'vitest';
-import { evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLink } from '@amalit/access-control';
 import { explainRunToolPolicy, runToolPolicyAllows } from './runToolNames.js';
 
 type Chain = ReadonlyArray<PolicyLink | null | undefined>;

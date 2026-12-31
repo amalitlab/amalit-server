@@ -1,4 +1,4 @@
-import { parsePolicyLink } from '@hadron-memory/access-control';
+import { parsePolicyLink } from '@amalit/access-control';
 
 /** Parse the saved full-chain or legacy single-link run policy; an absent link imposes no restriction. */
 export function parseRunPolicySnapshot(raw: unknown): Array<{ allow: string[] } | null> {
