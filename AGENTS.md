@@ -200,9 +200,6 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
   `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.
 - **Module boundaries**: see "Modules" above.
-- **A client's URN reaches a lookup only through a `urn.ts` parser** (`parseUrnInput`, `splitNodeUrn`, `splitWholeNodeUrn`);
-  `normalizeUrnForLookup`, `legacyMemoryUrnToCanonical` and `parseFor` take stored values only. A source test fails on a raw
-  read (#9440); the rule, the guard's blind spots and how to add a door: `docs/engineering/client-urn-reads.md`.
 - **Composite-PK models** (`AgentSubscription`, `AppMember`, `AgentImport`, `AgentOrgGrant`) have no `id`; add new ones
   to `MODELS_WITHOUT_ID` in `src/shared/integrations/db/client.ts`.
 

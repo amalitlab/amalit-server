@@ -18,7 +18,7 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
   it('no source file reads a client value raw (the allowlist is empty)', () => {
     const hits = files.flatMap((f) => rawClientUrnReads(f, readFileSync(join(SRC, f), 'utf8')));
     expect(show(hits)).toEqual([]);
-  });
+  }, 120_000); // parses ~1,600 source files: ~1.5 s alone, far more on a loaded CI shard
 
   it('the guard reads the right tree: it sees the doors and the resolvers it is about', () => {
     expect(files).toContain('modules/auth/auth/user-app-resolution.ts');

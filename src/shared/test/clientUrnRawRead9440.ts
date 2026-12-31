@@ -9,6 +9,8 @@
  * Why: a ref that misses on a raw read can fall through to another lookup, so this is an authorization surface
  * (Riana, security seat, on #9440). The three readers are stored-value-only (`src/shared/lib/urn.ts`, `WRITES_NO_SCHEME`).
  *
+ * The rule, how to add a door and the review checklist line: `docs/engineering/client-urn-reads.md`.
+ *
  * CLEAN (the guard does not follow a value past these): the result of a parser (`parseUrnInput`, `splitNodeUrn`,
  * `splitWholeNodeUrn`), a stored value (a row's own `urn`), a server-minted value, and any call result that is not a
  * string pass-through. There is NO allowlist, and there is never an entry for a resolver: a resolver that reads raw is
