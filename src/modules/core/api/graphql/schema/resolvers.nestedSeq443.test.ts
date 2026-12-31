@@ -7,6 +7,9 @@ import { acquireLockSet } from '../../../lib/nodeSubtreeLock.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { countRateInMemory } from '../../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 let memoryId: string, adminId: string;
 const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 beforeEach(async () => {

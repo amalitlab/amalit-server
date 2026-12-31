@@ -27,6 +27,9 @@ import { encryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { revisionStateHashRefreshMarker } from '../lib/nodeRevisionSnapshot.js';
 import * as embeddingEnqueue from '../services/embedding/enqueue.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),

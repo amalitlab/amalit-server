@@ -26,6 +26,9 @@ import { createDbAppWithKey } from '../appWithKey.js';
 import { getPrincipalAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
+import { countRateInMemory } from '../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 type GqlError = { message: string; extensions?: Record<string, unknown> };
 type Gql = { status: number; data: Record<string, any> | null | undefined; errors: GqlError[] | undefined };
