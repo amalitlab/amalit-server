@@ -1,0 +1,78 @@
+/**
+ * #9701 (cor:spc:030:02 (b), #9530's rule: only marked holds a fence open): a paragraph with a line indented four or more, a `===` line, a closing
+ * type 7 tag, then a fence. CommonMark and markdown-it read the `===` as an underline and the tag starts an HTML block that holds the fence; marked
+ * refuses the underline over the indented line (its setext heading takes no paragraph with an indented-code line), reads the tag as one more line of
+ * the paragraph, and the fence opens. The pass wrote nothing there. It now appends the closers of #9530's rule, and only appends.
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import * as reference from '../../test/bodyEndReference.js';
+
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const page = render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${page}</body></html>`);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const quiet = () => {};
+const crlf = (s: string) => s.replace(/\n/g, '\r\n');
+
+describe('#9701 a setext line over a paragraph with a four-space line, then a closing tag and a fence', () => {
+  // [name, body, what the pass appends (LF)]. Marked loses the anchor in every body as written.
+  const rows: Array<[string, string, string]> = [
+    ['the issue\'s body, ending in a blank line: the run alone would open a fence in CommonMark', 'p\n    ``x\np\n===\n</x>\n# h\n````\n\n', '````x\n````'],
+    ['the same without the blank line', 'p\n    ``x\np\n===\n</x>\n# h\n````', '\n````'],
+    ['the indented line last above the underline', 'p\n    x\n===\n</x>\n# h\n````', '\n````'],
+    ['a tilde fence', 'p\n    x\np\n===\n</x>\n# h\n~~~', '\n~~~'],
+    ['a fence with an info string and a line of code', 'p\n    x\np\n===\n</x>\n# h\n````js\ncode', '\n````'],
+  ];
+  it.each(rows)('%s', (_name, body, append) => {
+    expect(losers(body)).toEqual(['marked']);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}${append}`);
+    expect(losers(out)).toEqual([]);
+    expect(out.startsWith(body)).toBe(true);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+  });
+  it.each(rows)('CRLF: %s', (_name, body, append) => {
+    const b = crlf(body);
+    expect(losers(b)).toEqual(['marked']);
+    const out = neutraliseBodyEnd(b, quiet);
+    expect(out).toBe(`${b}${crlf(append)}`);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+  });
+
+  // Unchanged: no reader loses the anchor, or the shape is another issue's.
+  it.each<[string, string]>([
+    ['`---` for `===`: a break in marked, an underline in CommonMark, an HTML block in both', 'p\n    x\np\n---\n</x>\n# h\n````'],
+    ['three spaces for four: every reader underlines', 'p\n   x\np\n===\n</x>\n# h\n````'],
+    ['no indented line', 'p\np\n===\n</x>\n# h\n````'],
+    ['a type 6 tag', 'p\n    x\np\n===\n</div>\n# h\n````'],
+    ['the fence closed', 'p\n    x\np\n===\n</x>\n# h\n````\n````'],
+    ['a blank line after the tag', 'p\n    x\np\n===\n</x>\n\n# h\n````'],
+  ])('unchanged: %s', (_name, body) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(crlf(body), quiet)).toBe(crlf(body));
+  });
+
+  it('the reference the pass is compared with carries the same change', () => {
+    for (const [, body] of rows) expect(reference.neutraliseBodyEnd(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+  });
+});
