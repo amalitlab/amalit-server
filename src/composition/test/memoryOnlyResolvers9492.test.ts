@@ -100,7 +100,11 @@ describe('#9492 the memory-only resolver map', () => {
   it('is auth\'s and core\'s own maps, less only the passkey and signing fields the switches turn off, and nothing above core', () => {
     // The map is built when it is imported, under the test environment: both switches are off there, and must be, or this
     // pin would describe another deployment.
-    expect(signingSurfacePolicy()).toEqual({ signing: false, registration: false });
+    // The map cannot be rebuilt after import, so a shell or CI that turns signing on fails here (#9677): say so.
+    expect(
+      signingSurfacePolicy(),
+      'PASSKEY_SIGNING_ENABLED is set in this environment (registration follows it), and the memory-only map is built at import time with both off: unset PASSKEY_SIGNING_ENABLED and PASSKEY_REGISTRATION_ENABLED to run this test',
+    ).toEqual({ signing: false, registration: false });
     const own = ownEntries();
     // The type is the two maps whole; the value lacks exactly what the switches take off the endpoints (the passkey and
     // signing fields, off unless PASSKEY_SIGNING_ENABLED says otherwise). Calling one throws a TypeError; no moved test does.

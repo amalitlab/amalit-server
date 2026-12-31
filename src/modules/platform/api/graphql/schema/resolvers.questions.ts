@@ -289,6 +289,17 @@ const NOT_A_DECIDER_NOW = 'Only one of this question\'s deciders, acting as them
 const NOT_A_PERSON = 'Only a person acting as themselves can act as a decider: not a worker or agent session, an App key or a run. Sign in as yourself, in a session bound to no worker.';
 
 /**
+ * Whether a person is behind the request and acts as themselves: not a worker or agent session, an App key or a run (#9678, the one
+ * predicate {@link checkActingDecider} and `setAppQuestionDeciders` share). `appKeyId`, not `appId`, decides: a person's own
+ * active-App selection sets `appId` too (appKeyCaller).
+ */
+function actsAsPerson(ctx: ContextBase): boolean {
+  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx)) return false;
+  const actor = currentActor();
+  return actor.workerId == null && actor.agentId == null && currentActorAmbiguity() == null;
+}
+
+/**
  * The reads {@link checkActingDecider} makes about the log and the memory, behind one seam so the read side can share
  * them across the rows of a page (#4569, {@link viewerLogReadsOf}) while every door reads them live in its transaction.
  */
@@ -315,6 +326,19 @@ function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaul
 }
 
 /**
+ * Whether the decider `named` on a question still stands: among the log's default or eligible deciders now, or (#9576, cor:dmo:140:05, S13)
+ * a member the question was addressed to. That member decides this one question while they are still a member (and, in the
+ * caller, still able to write); an authorizing question is never addressed to one, so it never takes this arm. Shared by
+ * {@link checkActingDecider} and the `awaitingMe` list, so a question is listed for exactly the people the answer door admits on this ground.
+ */
+async function namedDeciderStands(named: string, question: Pick<QuestionData, 'assignee' | 'authorizes'>, reads: DeciderReads): Promise<boolean> {
+  const now = await reads.survivorOf(named);
+  if ((await reads.logDeciders()).has(now)) return true;
+  const addressed = !question.authorizes && question.assignee != null && (await reads.survivorOf(question.assignee)) === now;
+  return addressed && (await reads.isAppMember(now));
+}
+
+/**
  * #4427 (cor:dmo:140:05) — whether the caller may act as a decider of `question` right now: the ONE gate
  * for every act reserved for a decider (answer, take an answer back, approve, and the decider arms of amend
  * and withdraw). Never a worker, an Agent, an App key or a run; never under impersonation; and the person
@@ -327,19 +351,11 @@ async function checkActingDecider(ctx: ContextBase, question: Pick<QuestionData,
   if (ctx.impersonation) return { ok: false, code: 'QUESTION_IMPERSONATION_REFUSED', cause: 'impersonation', message: 'Questions cannot be written under impersonation.' };
   // A person is behind the request, and no App key or headless run stands in for them. `appKeyId`, not
   // `appId`, decides: a person's own active-App selection sets `appId` too (appKeyCaller).
-  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx)) return refuse('not-a-person', NOT_A_PERSON);
-  const actor = currentActor();
-  if (actor.workerId != null || actor.agentId != null || currentActorAmbiguity() != null) return refuse('not-a-person', NOT_A_PERSON);
+  if (!actsAsPerson(ctx)) return refuse('not-a-person', NOT_A_PERSON);
   const ids = await callerIdentities(ctx);
   const named = question.deciders.find((id) => ids.has(id));
   if (!named) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
-  const now = await reads.survivorOf(named);
-  if (!(await reads.logDeciders()).has(now)) {
-    // #9576 (cor:dmo:140:05, S13): a member the question was addressed to is not on the App's list. They decide this one question while they
-    // are still a member (and, below, still able to write); an authorizing question is never addressed to one, so it never takes this arm.
-    const addressed = !question.authorizes && question.assignee != null && (await reads.survivorOf(question.assignee)) === now;
-    if (!addressed || !(await reads.isAppMember(now))) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
-  }
+  if (!(await namedDeciderStands(named, question, reads))) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   if (!(await reads.mayWriteAsSelf())) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   return { ok: true };
 }
@@ -661,12 +677,25 @@ async function requireAddressable(txCtx: ContextBase, memoryId: string, userId: 
   if (authorizes) {
     throw questionError('QUESTION_AUTHORIZING_NOT_ADDRESSABLE', 'A question that authorizes something can only be decided by the App\'s default deciders: it cannot be addressed to a further member.');
   }
-  if (!(await isAppMemberOfMemory(txCtx.db, memoryId, userId))) {
-    throw questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
-  }
+  const notAddressable = () => questionError('QUESTION_ASSIGNEE_NOT_MEMBER', ASSIGNEE_NOT_ADDRESSABLE);
+  if (!(await isAppMemberOfMemory(txCtx.db, memoryId, userId))) throw notAddressable();
   if (!(await canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId))) {
+    // #9678 (5): "a member who cannot write" is told apart from "not a member" only to a caller who manages the App's membership;
+    // to any other log writer the two answer alike, so a user id cannot be probed for membership.
+    if (!(await callerManagesAppOfMemory(txCtx, memoryId))) throw notAddressable();
     throw questionError('QUESTION_ASSIGNEE_CANNOT_WRITE', 'That member cannot write the question log\'s memory, so they cannot decide a question there: a decider is a user who can write it.');
   }
+}
+
+/** The one refusal a log writer who does not manage the App gets for an assignee who is not a member or cannot write the log (#9678, 5). */
+const ASSIGNEE_NOT_ADDRESSABLE = 'A question can be addressed only to a member of the App who can write the question log\'s memory.';
+
+/** Whether the caller manages the App of `memoryId` (the memberships' manager, as `setAppQuestionDeciders` judges it); false for a memory with no App. */
+async function callerManagesAppOfMemory(txCtx: ContextBase, memoryId: string): Promise<boolean> {
+  const appId = await appIdOfMemory(txCtx.db, memoryId);
+  if (!appId) return false;
+  const app = await txCtx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+  return !!app && managesApp(txCtx as Parameters<typeof managesApp>[0], app);
 }
 
 /**
@@ -824,7 +853,7 @@ async function lockLog(tx: Tx, logId: string, memoryId: string, ref: string, exp
   await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${logId} FOR NO KEY UPDATE`;
   const seen = await tx.node.findUnique({ where: { id: logId }, select: LOG_ROW_SELECT });
   if (!seen || seen.deletedAt || seen.memoryId !== memoryId || seen.role !== QUESTION_LOG_ROLE) throw logMissing(ref);
-  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision);
+  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision, 'log');
   // Every path, not only the OCC one (Rook's P3-2 on #1690): the counter write
   // that follows asks for a fingerprint refresh, which would otherwise absorb
   // any earlier unrevisioned change to the log, defaultDeciders included,
@@ -898,15 +927,16 @@ async function lockQuestion(tx: Tx, id: string, memoryId: string, ref: string, e
   await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
   const seen = await tx.node.findUnique({ where: { id }, select: { memoryId: true, role: true, deletedAt: true, revSeq: true } });
   if (!seen || seen.deletedAt || seen.memoryId !== memoryId || seen.role !== QUESTION_ROLE) throw questionMissing(ref);
-  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision);
+  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision, 'question');
   await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: memoryId });
   return tx.node.findUniqueOrThrow({ where: { id }, select: QUESTION_ROW_SELECT });
 }
 
-function requireRevision(row: { revSeq: number }, expectedRevision: number): void {
+/** #9678: `what` names the node the revision is of, so a stale log revision does not say "question". */
+function requireRevision(row: { revSeq: number }, expectedRevision: number, what: 'log' | 'question'): void {
   if (row.revSeq !== expectedRevision) {
     throw new GraphQLError(
-      `NODE_WRITE_CONFLICT: the question is at revision ${row.revSeq}, not ${expectedRevision}. Reload and retry.`,
+      `NODE_WRITE_CONFLICT: the ${what} is at revision ${row.revSeq}, not ${expectedRevision}. Reload and retry.`,
       { extensions: { code: 'NODE_WRITE_CONFLICT', currentRevision: row.revSeq } },
     );
   }
@@ -1196,11 +1226,12 @@ export const questionMutations = {
     if (!QUESTION_PREFIX_RE.test(prefix)) invalidQuestion([{ pointer: '/prefix', message: 'a prefix is one to three upper-case letters' }]);
     const name = (args.name ?? '').trim() || 'Questions';
     if (name.length > 300 || name.includes('\n')) invalidQuestion([{ pointer: '/name', message: 'a single line of at most 300 characters' }]);
+    // #9678 (5): the manage check first, so a caller who may not manage the memory learns nothing of whether its App has a list.
+    await requireLogManage(ctx, memoryId, args.memoryRef);
     // #9576: left out, the log takes the App's list, so the log "Questions" of an App is one call with no deciders to name.
     const defaults = uniqueIds(args.defaultDeciders ?? await appDefaultDecidersOfMemory(ctx.db, memoryId), '/defaultDeciders');
     if (defaults.length === 0) invalidQuestion([{ pointer: '/defaultDeciders', message: 'name at least one decider (the App has no list of default deciders to take)' }]);
     const eligible = uniqueIds((args.eligibleDeciders ?? []).filter((u) => !defaults.includes(u)), '/eligibleDeciders');
-    await requireLogManage(ctx, memoryId, args.memoryRef);
 
     const effects: Array<() => void> = [];
     const view = await withQuestionEntry(ctx, memoryId, async () => ({ keys: [...ancestorLocs(args.loc), args.loc] }), (txCtx) => requireLogManage(txCtx, memoryId), async (tx, txCtx) => {
@@ -1315,6 +1346,8 @@ export const questionMutations = {
   setAppQuestionDeciders: async (_: unknown, args: { appRef: string; deciders: string[]; reason: string }, ctx: Context): Promise<AppQuestionDecidersView> => {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
+    // #9678 (8): the App's list is a person's decision, as the answer is: not a worker or agent session, an App key or a run.
+    if (!actsAsPerson(ctx)) throw questionError('QUESTION_FORBIDDEN', 'Changing the App\'s default deciders is done by a person acting as themselves: not a worker or agent session, an App key or a run.');
     const reason = validateReason(args.reason);
     const ids = uniqueIds(args.deciders, '/deciders');
     if (ids.length === 0) invalidQuestion([{ pointer: '/deciders', message: 'name at least one decider' }]);
@@ -2141,6 +2174,17 @@ export const questionQueries = {
     if (args.awaitingMe) {
       const me = await callerIdentities(ctx);
       views = views.filter((v) => v.evaluation.state === 'OPEN' && !!v.evaluation.question?.deciders.some((id) => me.has(id)));
+      // #9678 (1): a question addressed to a member who has since left the App is no longer theirs to answer (QUESTION_NOT_DECIDER), so it
+      // leaves their list, as does one they can no longer write: the same standing and write access the answer door judges, per log, with the reads of a page shared.
+      const standing = await Promise.all(views.map(async (v) => {
+        const q = v.evaluation.question;
+        const named = q?.deciders.find((id) => me.has(id));
+        if (!q || !named) return false;
+        const reads = await viewerLogReadsOf(ctx, v.row);
+        // The answer door ends with the caller's write access to the log's memory; a decider who has lost it is refused there, so the list leaves it out too.
+        return !!reads && (await namedDeciderStands(named, q, reads)) && (await reads.mayWriteAsSelf());
+      }));
+      views = views.filter((_, i) => standing[i]);
       // #9576 (cor:dmo:140:09, S10; QAQD a): what is routed to someone else leaves the list, is counted, and is listed by assignedToOthers: true.
       // The routing is the one every list shows (the stored assignee, else the asking worker's holder), read through the caller's merges.
       const elsewhere = (v: QuestionView): boolean => !!v.effectiveAssigneeId && !me.has(v.effectiveAssigneeId) && !(v.effectiveAssigneeFromId && me.has(v.effectiveAssigneeFromId));
