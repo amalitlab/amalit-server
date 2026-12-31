@@ -1,0 +1,82 @@
+/**
+ * amalit-server#8935 (S10) — the two fields and the read side: who may call them, the fresh sign-in, the island, and `User.registrySuspended`.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { provisionEmailUser } from '../../../../auth/auth/userProvision.js';
+import { joinFake, leaveFake, type JoinedFake } from '../../../test/registryFixture.js';
+
+let fake: JoinedFake;
+let admin: string;
+let person: string;
+
+type Fn = (...a: unknown[]) => Promise<any>;
+const M = resolvers.Mutation as unknown as Record<string, Fn>;
+const U = resolvers.User as unknown as Record<string, Fn>;
+
+const ctxOf = (userId: string, extra: Record<string, unknown> = {}, ageMs = 0, roles: string[] = ['ADMIN']): Context =>
+  ({ workerCredential: null, db, userId, roles, portalHumanUserId: userId, login: { method: 'email', at: Date.now() - ageMs }, ...extra }) as unknown as Context;
+const suspend = (ctx: Context, userId = person) => M.suspendIdentity!(null, { userRef: userId }, ctx);
+
+beforeEach(async () => {
+  fake = await joinFake(undefined, { canSuspend: true });
+  admin = (await db.user.create({ data: { email: 'admin@example.test', handle: 'adm', roles: ['ADMIN'] } })).id;
+  person = (await provisionEmailUser(db, 'person@example.test')).id;
+});
+afterEach(() => { leaveFake(); });
+
+describe('suspendIdentity and unsuspendIdentity', () => {
+  it('a platform admin on a fresh sign-in suspends, then lifts', async () => {
+    expect(await suspend(ctxOf(admin))).toEqual({ userId: person, state: 'suspended' });
+    expect(await M.unsuspendIdentity!(null, { userRef: person }, ctxOf(admin, {}, 9 * 60_000))).toEqual({ userId: person, state: 'active' });
+  });
+
+  it('refuses a reader, an owner of an org only, an impersonation and a worker credential, however fresh their sign-in', async () => {
+    for (const ctx of [
+      ctxOf(admin, {}, 0, ['READER']), ctxOf(admin, {}, 0, []),
+      ctxOf(admin, { impersonation: { actorUserId: 'x' } }), ctxOf(admin, { workerCredential: { workerId: 'w' } }),
+    ]) {
+      await expect(suspend(ctx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+    expect(fake.fake.calls().filter((c) => c.path.includes('suspend'))).toEqual([]);
+  });
+
+  it('needs a fresh sign-in: an 11-minute-old one, an API key, an App key and a session are refused', async () => {
+    for (const ctx of [ctxOf(admin, {}, 11 * 60_000), ctxOf(admin, { apiKeyId: 'k' }), ctxOf(admin, { appId: 'a' }), ctxOf(admin, { sessionId: 's' })]) {
+      await expect(suspend(ctx)).rejects.toMatchObject({ extensions: { code: 'FRESH_SIGN_IN_REQUIRED' } });
+    }
+  });
+
+  it('an admin cannot suspend themselves', async () => {
+    await expect(suspend(ctxOf(admin), admin)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+  });
+
+  it('on an island both mutations refuse with ISLAND and make no outbound call', async () => {
+    leaveFake();
+    const before = fake.fake.calls().length;
+    await expect(suspend(ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'ISLAND' } });
+    await expect(M.unsuspendIdentity!(null, { userRef: person }, ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'ISLAND' } });
+    expect(fake.fake.calls().length).toBe(before);
+  });
+});
+
+describe('User.registrySuspended', () => {
+  it('answers the person and a platform admin, and null for anyone else', async () => {
+    await suspend(ctxOf(admin));
+    const row = await db.user.findUniqueOrThrow({ where: { id: person } });
+    expect(await U.registrySuspended!(row, {}, ctxOf(person, {}, 0, ['READER']))).toBe(true);
+    expect(await U.registrySuspended!(row, {}, ctxOf(admin))).toBe(true);
+    const stranger = ctxOf('someone-else', {}, 0, ['READER']);
+    expect(await U.registrySuspended!(row, {}, stranger)).toBeNull();
+    expect(await U.registrySuspended!(row, {}, ctxOf(admin, { impersonation: { actorUserId: 'x' } }))).toBeNull();
+    expect(await U.registrySuspended!(row, {}, { db, roles: [] } as unknown as Context)).toBeNull();
+    const clean = await db.user.findUniqueOrThrow({ where: { id: admin } });
+    expect(await U.registrySuspended!(clean, {}, ctxOf(admin))).toBe(false);
+  });
+
+  it('reads the column when the parent row was selected without it', async () => {
+    await suspend(ctxOf(admin));
+    expect(await U.registrySuspended!({ id: person }, {}, ctxOf(admin))).toBe(true);
+  });
+});

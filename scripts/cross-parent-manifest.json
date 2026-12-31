@@ -5,6 +5,7 @@
     "UserAccessEndResult": "envelope",
     "UserAccessEndRecord": "value",
     "MergeFieldOutcome": "value",
+    "IdentitySuspension": "value",
     "LinkServer": "value",
     "LinkServersPage": "envelope",
     "RenameServer": "value",

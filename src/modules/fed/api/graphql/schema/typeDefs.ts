@@ -51,6 +51,12 @@ export const fedTypeDefs = `#graphql
     expiresAt: DateTime!
   }
 
+  "The identity's state at the registry after a suspend or an unsuspend of it: 'suspended', or 'active' when no suspension of any server stands."
+  type IdentitySuspension {
+    userId: ID!
+    state: String!
+  }
+
   extend type Query {
     "For the signed-in person, about their own account: where it can be taken, and by which sign-in."
     accountLinkOptions: AccountLinkOptions!
@@ -64,5 +70,20 @@ export const fedTypeDefs = `#graphql
     directory. At most ten links an hour per account (RATE_LIMITED). LINK_INPUT_INVALID when the registry client cannot build a link from the stored receipt. Nothing is sent to the registry.
     """
     issueAccountLink(targetServer: String!, proof: LinkProof!): AccountLink!
+
+    """
+    Suspends the user's identity across the network (userRef: the user's id or handle) (amalit-server#8935): the registry tells every joined server, and each decides what a
+    suspension does there. It deletes nothing and is reversible. Only a platform admin on a fresh portal sign-in
+    (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key or an impersonation. Refused with REGISTRY_NOT_PERMITTED when this
+    server has no permission to suspend, REGISTRY_RATE_LIMITED past the registry's hourly limit, REGISTRY_UNAVAILABLE when the registry
+    cannot be reached (nothing changes), NO_IDENTITY for a user with no identity at the registry, BAD_USER_INPUT for yourself, and ISLAND
+    on a server with no registry. The user's flag here follows the registry's feed.
+    """
+    suspendIdentity(userRef: String!): IdentitySuspension!
+    """
+    Lifts THIS server's suspension of the user's identity. The identity stays suspended while another server's or the operator's stands
+    (the answer's state says which). The same gates and refusals as suspendIdentity.
+    """
+    unsuspendIdentity(userRef: String!): IdentitySuspension!
   }
 `;

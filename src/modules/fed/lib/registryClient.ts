@@ -56,14 +56,17 @@ export function setRegistryClientForTests(value: RegistryClient | null): void {
 /**
  * Runs one registry call. A refusal the caller can handle (`NAME_TAKEN`, ...) passes through unchanged. With `signal`, aborting it
  * ends the request on the wire (a transport failure, so `RegistryUnavailable`): the caller that gave up does not leave it running.
+ * `keep` names codes the caller answers itself, which pass through unchanged even when they would be folded into `RegistryUnavailable`
+ * (`RATE_LIMITED` for the suspend calls, amalit-server#8935).
  */
-export async function callRegistry<T>(fn: (registry: RegistryClient) => Promise<T>, opts: { signal?: AbortSignal } = {}): Promise<T> {
+export async function callRegistry<T>(fn: (registry: RegistryClient) => Promise<T>, opts: { signal?: AbortSignal; keep?: readonly string[] } = {}): Promise<T> {
   const registry = getRegistryClient();
   if (!registry) throw new Error('callRegistry on a server that has not joined a registry: ask registryMode first.');
   try {
     return await (opts.signal ? callSignal.run(opts.signal, () => fn(registry)) : fn(registry));
   } catch (error) {
     if (!(error instanceof RegistryClientError)) throw error;
+    if (opts.keep?.includes(error.code)) throw error;
     if (TELL_ADMIN.has(error.code)) {
       const now = Date.now();
       if (lastAdminLineAt === null || now - lastAdminLineAt >= ADMIN_LINE_EVERY_MS) {

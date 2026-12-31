@@ -149,6 +149,8 @@ const BLOCKS: readonly Block[] = [
     'update_review', 'update_scope', 'update_task', 'web_poll_cancel', 'withdraw_question', 'withdraw_signing_request',
   ]],
   ['not-charged-yet', 'WRITES', 'Mutation', [
+    // #8935: platform-admin only and on a fresh sign-in; the registry's own limit (60 an hour per server) is the control.
+    'suspendIdentity', 'unsuspendIdentity',
     'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
     'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
   ]],

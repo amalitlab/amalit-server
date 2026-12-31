@@ -6,6 +6,7 @@
  * A field of one of these types that points to a module above auth (Organization.memories, User.appMemberships)
  * is not here: the composition adds it to the whole schema, and auth's own endpoint does not have it.
  */
+import { userRegistrySuspended } from './userRegistrySuspended.js';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope, pageOfField } from '../../../../../shared/api/graphql/pageBounds.js';
@@ -74,6 +75,8 @@ export const authTypeResolvers = {
     state: (h: { state: string }) => h.state.toUpperCase(),
   },
   User: {
+    // amalit-server#8935: from the registry's feed (`users.registry_suspended_at`); a person and a platform admin read it, null for anyone else.
+    registrySuspended: userRegistrySuspended,
     organizationMemberships: async (u: { id: string }, _: unknown, ctx: AuthRequest) => {
       // #7504: one decision for the list and its flag (`organizationMembershipsWithheld`, below).
       if (await areOrganizationMembershipsWithheld(ctx, u.id)) return [];

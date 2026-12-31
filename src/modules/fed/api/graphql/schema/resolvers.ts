@@ -4,12 +4,16 @@
  */
 import { GraphQLError } from 'graphql';
 import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
+import { resolveRequiredUserRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import type { AuthRequest } from '../../../../auth/lib/auth/authRequest.js';
+import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalSignIn.js';
+import { carriesNoPlatformRole, isPlatformAdmin } from '../../../../auth/lib/auth/platformRole.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { issueLink } from '../../../lib/issueLink.js';
 import { linkOptions, type LinkOptions, type LinkProofMethod } from '../../../lib/linkOptions.js';
 import { takeLinkSlot } from '../../../lib/linkRate.js';
+import { suspendIdentityFromHere, unsuspendIdentityFromHere } from '../../../lib/suspendFromHere.js';
 
 type Ctx = AuthRequest;
 
@@ -17,6 +21,16 @@ const PROOF_OF = new Map<string, LinkProofMethod>([['GOOGLE', 'google'], ['GITHU
 const ENUM_OF: Record<LinkProofMethod, string> = { google: 'GOOGLE', github: 'GITHUB', apple: 'APPLE', email: 'EMAIL' };
 
 const signInRequired = () => new GraphQLError('Sign in to read this.', { extensions: { code: 'UNAUTHENTICATED' } });
+
+/**
+ * Suspending an identity (amalit-server#8935): a platform admin on a fresh portal sign-in, nobody else. An impersonation and a worker's credential
+ * carry no platform role (`carriesNoPlatformRole`, whatever `roles` says), so they are refused before the sign-in is read; an API key, an App, a
+ * session or a non-portal context is then refused by the fresh sign-in (cor:aut:020:03's ten minutes).
+ */
+async function requireSuspendingAdmin(ctx: Ctx): Promise<string> {
+  if (carriesNoPlatformRole(ctx) || !isPlatformAdmin(ctx)) throw authorizationDenied();
+  return requireFreshPortalPerson(ctx);
+}
 
 export const fedResolvers = {
   Query: {
@@ -37,6 +51,18 @@ export const fedResolvers = {
         release();
         throw error;
       }
+    },
+    suspendIdentity: async (_: unknown, args: { userRef: string }, ctx: Ctx) => {
+      const actorUserId = await requireSuspendingAdmin(ctx);
+      const targetUserId = await resolveRequiredUserRef(ctx.db as never, args.userRef);
+      const answer = await suspendIdentityFromHere(ctx.db as never, { actorUserId, targetUserId });
+      return { userId: targetUserId, state: answer.state };
+    },
+    unsuspendIdentity: async (_: unknown, args: { userRef: string }, ctx: Ctx) => {
+      const actorUserId = await requireSuspendingAdmin(ctx);
+      const targetUserId = await resolveRequiredUserRef(ctx.db as never, args.userRef);
+      const answer = await unsuspendIdentityFromHere(ctx.db as never, { actorUserId, targetUserId });
+      return { userId: targetUserId, state: answer.state };
     },
   },
   AccountLinkOptions: {

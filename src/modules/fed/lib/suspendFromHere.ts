@@ -1,0 +1,72 @@
+/**
+ * amalit-server#8935 (S10; D-2026-12-25-005, D-010): a platform admin suspends, or lifts the suspension of, a local user's identity at the
+ * registry. The registry decides who may (`can_suspend`: a server without it gets `NOT_PERMITTED`), keeps one suspension per server (this
+ * server lifts only its own), and tells every joined server, this one included.
+ *
+ * **One writer of the local flag** (Xan's gate on #8935, after Victor's FIT): this code never writes `users.registry_suspended_at`. After the
+ * call it pulls the feed from the cursor, and S9's `applyChanges` writes the flag in the feed's order; if the pull fails the registry's push does
+ * it. A write of the flag from the answer would go around that order: an `unsuspend` answered `active`, then another server's suspension applied
+ * before the clear, would be wiped for good, the cursor having passed it.
+ *
+ * The request carries the identity id (the one place besides `unsuspend` that may), in a POST body, and nothing else: no reason, no name, no user
+ * id. The id is in no log line and no row here: the action row names the actor and the local user.
+ */
+import { RegistryClientError } from '@amalit/registry-client';
+import { GraphQLError } from 'graphql';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { log } from '../../../shared/lib/log/index.js';
+import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
+import { pullFeed } from './pullFeed.js';
+import { callRegistry } from './registryClient.js';
+
+export type SuspendAction = 'suspend' | 'unsuspend';
+
+export interface SuspensionAnswer {
+  /** The identity's state at the registry after the call: `suspended`, or `active` when no suspension of any server or operator stands. */
+  state: string;
+}
+
+const refusal = (code: string, message: string) => new GraphQLError(message, { extensions: { code } });
+
+/** This server has no registry: nothing is sent. The same code as the link fields (S7). */
+const island = () => refusal('ISLAND', 'This server is not part of a registry, so an identity cannot be suspended from it.');
+
+async function change(db: PrismaClient, input: { actorUserId: string; targetUserId: string }, action: SuspendAction): Promise<SuspensionAnswer> {
+  if (!activeRegistryConfig()) throw island();
+  // An admin who suspends themselves has no way back in (the signed-in session is refused at the next sign-in, and only this server or Amalit lifts it).
+  if (action === 'suspend' && input.actorUserId === input.targetUserId) throw refusal('BAD_USER_INPUT', 'You cannot suspend your own identity.');
+  const target = await db.user.findFirst({ where: { id: input.targetUserId, deletedAt: null }, select: { identityId: true } });
+  if (!target) throw refusal('BAD_USER_INPUT', 'No such user.');
+  const identityId = target.identityId;
+  if (!identityId) throw refusal('NO_IDENTITY', 'This user has no identity at the registry, so there is nothing to suspend.');
+  let answer: SuspensionAnswer;
+  try {
+    answer = await callRegistry((c) => (action === 'suspend' ? c.suspend(identityId) : c.unsuspend(identityId)), {
+      keep: ['NOT_PERMITTED', 'IDENTITY_UNKNOWN', 'RATE_LIMITED'],
+    });
+  } catch (error) {
+    if (!(error instanceof RegistryClientError)) throw error;
+    if (error.code === 'NOT_PERMITTED') throw refusal('REGISTRY_NOT_PERMITTED', 'This server is not permitted to suspend identities at the registry.');
+    if (error.code === 'RATE_LIMITED') throw refusal('REGISTRY_RATE_LIMITED', 'The registry limits how often a server may suspend identities. Try again later.');
+    if (error.code === 'IDENTITY_UNKNOWN') {
+      // This server's data and the registry's disagree about a local user's identity: for the admin to look at; nothing is cleared.
+      log.error({ event: 'fed.suspend.identity_unknown', action });
+      throw new Error('The registry does not know the identity of this user.');
+    }
+    throw error;
+  }
+  await db.registryAdminAction.create({ data: { actorUserId: input.actorUserId, action, targetUserId: input.targetUserId } });
+  // The registry has the change; the flag here follows the feed, in its order. A failed pull is the push's to cover.
+  await pullFeed(db).catch(() => log.warn({ event: 'fed.suspend.pull_failed', action }));
+  return { state: answer.state };
+}
+
+/** Suspends the local user's identity across the network. The target must be a live user with an identity id (`NO_IDENTITY` otherwise). */
+export function suspendIdentityFromHere(db: PrismaClient, input: { actorUserId: string; targetUserId: string }): Promise<SuspensionAnswer> {
+  return change(db, input, 'suspend');
+}
+
+/** Lifts this server's own suspension of the identity. The identity stays suspended while another server's or the operator's stands. */
+export function unsuspendIdentityFromHere(db: PrismaClient, input: { actorUserId: string; targetUserId: string }): Promise<SuspensionAnswer> {
+  return change(db, input, 'unsuspend');
+}
