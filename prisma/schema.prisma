@@ -12354,6 +12354,17 @@ model RegistryReceipt {
   @@map("registry_receipts")
 }
 
+/// amalit-server#8938 (S14, item 1) — the names of accounts this server held at the registry and then deleted or merged
+/// away. A name and nothing else: no user id, no identity id. A reissue presents them as `gone`. `seeded` rows were
+/// filled by the migration for earlier deletions and may name more than was held.
+model RegistryGoneName {
+  name      String   @id
+  seeded    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("registry_gone_names")
+}
+
 /// amalit-server#8922 — an open claim of a name at the registry. `reservation` is a bearer secret: stored here only,
 /// deleted once the receipt is stored, never logged.
 model RegistryClaim {
