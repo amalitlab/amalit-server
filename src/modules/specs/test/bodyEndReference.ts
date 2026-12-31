@@ -3715,6 +3715,10 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let itemFence: OpenFence | null = null;
   let itemClosingTag = false; // a closing type 6 tag line stands under the paragraph of the item the walk is in
   let itemFenceRun = '';
+  // #9701: the top-level paragraph the walk is in holds a line indented four or more. Marked's setext heading refuses such a paragraph, so a `===`
+  // under it is text, and a type 7 closing tag after it is one more line of the paragraph (a type 7 tag interrupts no paragraph in marked).
+  let paragraphOpen = false;
+  let paragraphIndented = false;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const blank = line.trim() === '';
@@ -3734,7 +3738,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       blankAbove = false;
       continue;
     }
-    if (blank) { htmlBlock = false; blankAbove = true; continue; }
+    if (blank) { htmlBlock = false; blankAbove = true; paragraphOpen = false; paragraphIndented = false; continue; }
     // An HTML block runs to the next blank line, and every fence line in it is raw HTML (a type 1 to 5 block has its own end: not modelled).
     if (htmlBlock) { blankAbove = false; continue; }
     // An indented setext underline (an item's paragraph) ends it, so an HTML line after it opens a block of its own; a column-0 `===` is paragraph text, which the rows pin: not modelled, like a quote or an HTML block of types 1 to 5.
@@ -3757,6 +3761,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       itemColumn = 0;
     } else if (tag && blankAbove) {
       htmlBlock = true;
+    } else if (tag && itemColumn === 0 && paragraphIndented && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
+      // #9701: one more line of the paragraph.
     } else if (tag) {
       // Under an item's paragraph marked takes a closing type 6 tag, or a tag that opens no block of types 1 to 6, as one of its lines (#9529;
       // CommonMark ends the item at the first, and the block runs on). Anywhere else a tag that follows a line is not modelled.
@@ -3773,7 +3779,16 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
+      if (itemColumn === 0) {
+        // #9701: a heading or a break ends the paragraph; any other line is a line of it.
+        if (HEADING_OR_RULE_LINE.test(line)) { paragraphOpen = false; paragraphIndented = false; }
+        else {
+          if (paragraphOpen && indent >= 4) paragraphIndented = true;
+          paragraphOpen = true;
+        }
+      }
     }
+    if (opener.open !== null) { paragraphOpen = false; paragraphIndented = false; }
     blankAbove = false;
   }
   return open !== null && itemFence === null ? run : null;
