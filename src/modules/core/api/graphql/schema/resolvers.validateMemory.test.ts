@@ -14,7 +14,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { validateMemoryNodes, formatValidationProse } from '../../../lib/memoryValidation.js';
 
 const Q = resolvers.Query as any;

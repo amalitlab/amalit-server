@@ -14,7 +14,7 @@ import { emitNodeUrnV2, nodeUrnRoundTrips } from '../../../../../shared/lib/urnE
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { resolveNodeUrnField } from './resolvers.typeFields.js';
 import { coreTypeResolvers as typeResolvers } from './resolvers.types.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const EVENT = 'node.urn.emission_fallback';
 const KEYS = ['emissionError', 'locShape', 'memoryId', 'memoryShape', 'nodeId', 'schemaVersion'];
