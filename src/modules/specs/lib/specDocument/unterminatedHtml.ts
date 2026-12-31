@@ -1530,8 +1530,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
         fenceItemCol = inItem ? listCol : -1;
         // #9512 (item reading only): a fence opened at a column short of the item's content interrupts the item and ends it; the walk skips the
-        // item check below on fence lines, so without this a later line indented to the old item read as the item's.
-        if (itemContinuationFences && !inItem && here.list.length === 0 && listCol > 0 && columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) < listCol) listCol = -1;
+        // item check below on fence lines, so without this a later line indented to the old item read as the item's. A line that cut the item's own
+        // fence is #9534's to judge (it ends the item only where itemEndsOnCut says so), so it is left to that rule.
+        if (itemContinuationFences && !fenceCut && !inItem && here.list.length === 0 && listCol > 0 && columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) < listCol) listCol = -1;
         fenceInItem = inItem;
       }
       fence = step.open;
