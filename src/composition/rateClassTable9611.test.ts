@@ -93,10 +93,11 @@ describe('#9611 what the rows say', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
   });
-  it('only CREDENTIALS rows are charged by this issue', () => {
-    // Which ones, by name: `rateClassCharge9611.test.ts` holds the charged set equal to the calls it makes.
-    expect(rows('charged').length).toBeGreaterThan(0);
-    for (const k of rows('charged')) expect(RATE_CLASS_TABLE.get(k)?.fieldClass, k).toBe('CREDENTIALS');
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows and no other class is charged', () => {
+    const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
+    expect(byClass('CREDENTIALS')).toHaveLength(9);
+    expect(byClass('OUTBOUND')).toHaveLength(15);
+    for (const k of rows('charged')) expect(['CREDENTIALS', 'OUTBOUND'], k).toContain(RATE_CLASS_TABLE.get(k)?.fieldClass);
   });
 });
 
