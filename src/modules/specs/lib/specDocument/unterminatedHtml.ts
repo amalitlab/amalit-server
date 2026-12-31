@@ -3271,7 +3271,7 @@ const RAW_TEXT_TAG = /^<\/?(?:script|pre|style|textarea|title|xmp|iframe|noembed
 const PARAGRAPH_ONLY_LINE = /^ {0,3}(?:`{1,2}(?!`)|[A-Za-z])[^|[<]*\r?$/;
 /**
  * #9789 — whether the text from the line at `at` is HTML for every reader up to its end, given that no blank line follows: that line, or the
- * first after plain text lines, is a tag in column 0 and in lower case that starts a block of type 6 (after text) or of type 6 or 7 (at once).
+ * first after plain text lines, is a tag in column 0 whose whole name is in lower case that starts a block of type 6 (after text) or of type 6 or 7 (at once).
  * An indented or upper-case tag is not counted: after paragraph text marked starts no HTML there, and the next fence opens. Nor is a
  * line with a tab: marked's rule for a tag on a line of its own takes spaces only.
  */
@@ -3280,7 +3280,7 @@ function htmlRunsFrom(text: string, at: number): boolean {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     const rest = line.replace(/\r$/, '').replace(/[ \t]+$/, '');
-    if (/^<\/?[a-z]/.test(rest) && !rest.includes('\t') && (HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) &&
+    if (/^<\/?[a-z][a-z0-9-]*(?![A-Za-z0-9-])/.test(rest) && !rest.includes('\t') && (HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) &&
       !RAW_TEXT_TAG.test(rest)) return true;
     if (e === -1 || !PARAGRAPH_ONLY_LINE.test(line)) return false;
     s = e + 1;

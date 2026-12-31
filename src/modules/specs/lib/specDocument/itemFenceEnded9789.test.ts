@@ -40,6 +40,7 @@ describe('#9789 an item fence that ended with its item is not escaped', () => {
   ])('%s: byte for byte as written', (_name, body) => {
     expectAllKeep(body);
     expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(neutraliseBodyEnd(neutraliseBodyEnd(body))).toBe(body);
     expect(referencePass(body)).toBe(body);
   });
 
@@ -69,9 +70,20 @@ describe('#9789 an item fence that ended with its item is not escaped', () => {
     ['behind a bare `<!`, a tag with a tab, then a raw-text tag', '<!\n\n</textarea>\n- a\n  - b\n  ``` js\n<div\ta>\n<title>'],
     ['behind a bare `<!`, a textarea after the item', '<!\n\n</textarea>\n- a\n  - b\n  ~~~~~\n<dd/>\n<textarea>\n# h'],
     ['a tab inside the tag that ends the item', '</script>\n- a\n- b\n  ~~~\n  - c\np: x\ntext\n<span\ta>\n```'],
+    ['a tag name in mixed case after text', '</textarea>\n- i\n  ```\ncode\n</dIV>\n```'],
     ['CRLF, an iframe line ends the item', '> q\r\n\r\n</textarea>\r\n- i\r\n   ~~~x\r\n  code\r\n<iframe>\r\n\t~~~\r\n<b>x</b>\r\n> q\r\n~~~\r\n# h\r\n<x>'],
   ])('%s: the anchor is kept in every reader', (_name, body) => {
     const out = neutraliseBodyEnd(body);
+    expectAllKeep(out);
+    expect(referencePass(body)).toBe(out);
+  });
+
+  // A precaution, not a shown need: with a `<!` after the item the opener is escaped as before. Both forms keep the anchor on the bodies
+  // generated so far; this pins which one is written.
+  it('a `<!` after the HTML keeps the opener escaped', () => {
+    const body = '</textarea>\n~~~x\n- b\n  ```\n<table>\n<!--\n- a';
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('</textarea>\n&#126;&#126;&#126;x\n- b\n  &#96;&#96;&#96;\n<table>\n&lt;!--\n- a');
     expectAllKeep(out);
     expect(referencePass(body)).toBe(out);
   });
