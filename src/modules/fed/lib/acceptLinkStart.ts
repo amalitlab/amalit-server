@@ -217,7 +217,14 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
         },
         fetchBlocked: async (id) => {
           const length = await prefixLength(db);
-          return (await callRegistry((c) => c.suspended(id.slice(0, length)))).ids;
+          try {
+            return (await callRegistry((c) => c.suspended(id.slice(0, length)))).ids;
+          } catch (error) {
+            // This server's `prefix_length` is longer than the registry's now (the copy is behind): the query cannot be asked, so the
+            // link cannot be checked. Fail closed, as for a registry that is down; the prefix job reads the length again.
+            if (error instanceof RegistryClientError && error.code === 'PREFIX_TOO_LONG') throw new RegistryUnavailable();
+            throw error;
+          }
         },
         accepts: acceptedProofs(),
       });

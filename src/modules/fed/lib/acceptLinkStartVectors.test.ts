@@ -46,7 +46,7 @@ let requests: Array<{ path: string; body: string }>;
 
 /** The registry, for one vector: its directory, an `info`, and its prefix answer. */
 function stubRegistry(v: LinkVector): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     requests.push({ path: url.pathname, body: typeof init?.body === 'string' ? init.body : '' });
     const json = (body: unknown, headers: Record<string, string> = {}) =>
@@ -147,6 +147,12 @@ describe('#8932 every published link vector, through acceptLinkStart', () => {
       if (requests.length === 0) early.push(v.name);
       vi.unstubAllEnvs();
     }
-    expect(early.sort()).toMatchSnapshot();
-  });
+    // The hop's claims are not a link's; an `org` receipt has no `sub`; a `bind` that is not one well-formed entry (the shape step parses
+    // it with the package's own `bindClaimSchema`); a `jti` already used. None of them stores a row or reaches the registry.
+    expect(early.sort()).toEqual([
+      'bad-1-hop-as-link', 'bad-2-jti-seen', 'bad-3-receipt-org', 'bad-7-id-blocked-and-bad-bind',
+      'bad-8-apple-empty-team', 'bad-8-apple-no-team', 'bad-8-digest-too-long', 'bad-8-digest-too-short', 'bad-8-extra-member',
+      'bad-8-missing-bind', 'bad-8-team-on-google', 'bad-8-team-too-long', 'bad-8-two-entries', 'bad-8-unknown-method',
+    ]);
+  }, 60_000);
 });

@@ -42,7 +42,7 @@ beforeEach(async () => {
   setRegistryClientForTests(null);
   sent = [];
   pendingAt = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     sent.push({ method: init?.method ?? 'GET', path: url.pathname, body: typeof init?.body === 'string' ? init.body : '' });
     pendingAt.push(await db.registryPendingLink.count());
@@ -51,6 +51,7 @@ beforeEach(async () => {
   // The feed loop's boot pass has set the cursor.
   await setFeedCursor(db, 0n);
   await setPrefixLength(db, 2);
+  fake.setPrefixLength(2);
   lines = [];
   restoreLog = redirectLogOutput((l) => lines.push(l), 'info');
 });
@@ -187,6 +188,14 @@ describe('#8932 the prefix query', () => {
     expect(registryCalls()).toEqual(['GET /v1/directory', 'GET /v1/info', 'POST /v1/identities/suspended']);
   });
 
+  it('a prefix_length longer than the registry\'s now refuses as REGISTRY_UNAVAILABLE, and the link is used up', async () => {
+    fake.setPrefixLength(1);
+    const pat = await personAtA();
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('REGISTRY_UNAVAILABLE');
+    expect(await db.registryPendingLink.count()).toBe(0);
+    expect(await db.registryUsedLinkId.count()).toBe(1);
+  });
+
   it('no request to the registry carries the handle or the whole id', async () => {
     const pat = await personAtA('patricia');
     sent = [];
@@ -220,7 +229,7 @@ describe('#8932 a link is accepted once; a refused one leaves only its used id',
     vi.stubEnv('REGISTRY_URL', 'https://another-registry.example.test');
     setRegistryClientForTests(null);
     const toFake = globalThis.fetch;
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
       toFake(String(input instanceof Request ? input.url : input).replace('https://another-registry.example.test', fake.url), init)) as typeof fetch;
     expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
     expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 3 });
