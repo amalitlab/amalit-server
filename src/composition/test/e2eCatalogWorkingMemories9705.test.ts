@@ -10,7 +10,11 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { seedE2eStockAgents } from '../../modules/platform/test/e2eBootPrompt.js';
-import { users } from '../../../scripts/e2e/catalog.js';
+
+// The catalog lives in scripts/e2e, outside tsconfig's rootDir (src): load it by a computed path, as verify.mjs does at run time.
+type Users = Record<string, { memories: string[] }>;
+const catalogPath = '../../../scripts/e2e/catalog.ts';
+let users: Users;
 
 const salt = generateId();
 const id = (name: string) => createHash('sha256').update(`${salt}:${name}`).digest('hex').slice(0, 32);
@@ -18,6 +22,7 @@ const org = 'e2e-alpha';
 let seeded: string[];
 
 beforeEach(async () => {
+  users ??= ((await import(/* @vite-ignore */ catalogPath)) as { users: Users }).users;
   await cleanDb(db);
   const organizationId = (await db.organization.create({ data: { name: org, urn: org } })).id;
   const adminId = (await db.user.create({ data: { githubId: 970500, githubUsername: org, roles: ['READER'] } })).id;
