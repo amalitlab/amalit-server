@@ -63,16 +63,25 @@ async function measured(srv: Srv, args: Record<string, unknown>) {
   return { text, ops: scope.dbOps, rows: scope.dbRows };
 }
 
+/**
+ * #9613: the tool is charged before it runs. The exact path's statements and rows vary with what the counters already hold
+ * (a running server counts in memory, with none), and this file measures the listing's own reads, so the admission is stubbed.
+ * #9782: in EVERY describe that measures, not only the first: the admission reads the caller's rows of the current rate window (one row
+ * once an earlier call made it, none in a new window), so a measurement that includes it changes by one row when the window rolls over
+ * between two identical calls, which is what failed 'another tenant' under CPU load ("expected 29 to be 30").
+ */
+function stubAdmission() {
+  const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
+  vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+    if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.resolve({ admitted: true, retryAfterSeconds: 0, fieldClass: 'FAN_OUT_READS' });
+    return real(...args);
+  }) as never);
+}
+
 describe('#8635 slice B: the rows a listing reads follow its window, not the subtree under it', () => {
   beforeEach(async () => {
     await cleanDb(db);
-    // #9613: the tool is charged before it runs. The exact path's statements and rows vary with what the counters already hold
-    // (a running server counts in memory, with none), and this file measures the listing's own reads, so the admission is stubbed.
-    const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
-    vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
-      if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.resolve({ admitted: true, retryAfterSeconds: 0, fieldClass: 'FAN_OUT_READS' });
-      return real(...args);
-    }) as never);
+    stubAdmission();
   });
 
   /**
@@ -152,7 +161,7 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
 });
 
 describe('#8635 slice B: the same answer as before, literally', () => {
-  beforeEach(async () => { await cleanDb(db); });
+  beforeEach(async () => { await cleanDb(db); stubAdmission(); });
 
   // #9782: a measurement of a listing's own reads must not include the admission's. The admission reads the caller's rows of the current
   // rate window (one row once an earlier call made it, none in a new window), so two identical calls measured on either side of a window
