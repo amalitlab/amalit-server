@@ -47,10 +47,17 @@ describe('#9789 an item fence that ended with its item is not escaped', () => {
   it.each([
     ['a type 1 end tag ends the item', '</textarea>\n- i\n  ```\n</textarea>\n~~~'],
     ['a blank line closes the HTML', '</textarea>\n1. i\n   ```\n</x>\n\n~~~'],
-    ['a text line ends the item', '</textarea>\n- i\n  ```\ncode\n\n  ```'],
   ])('%s: the anchor is still kept', (_name, body) => {
     const out = neutraliseBodyEnd(body);
     expectAllKeep(out);
+    expect(referencePass(body)).toBe(out);
+  });
+
+  it('a text line ends the item and no HTML follows: the opener is still escaped (marked keeps the anchor only so)', () => {
+    const body = '</textarea>\n- i\n  ```\ncode\n\n  ```';
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('</textarea>\n- i\n  &#96;&#96;&#96;\ncode\n\n  ```');
+    expect(keepsAnchor(out, readers[2]![1])).toBe(true);
     expect(referencePass(body)).toBe(out);
   });
 

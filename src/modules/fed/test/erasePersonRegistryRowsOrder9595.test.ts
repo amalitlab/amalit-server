@@ -7,6 +7,10 @@
  *
  * Each case runs the erasure on its own ReadCommitted transaction (the isolation that shows the race; `deleteUser`'s SERIALIZABLE
  * retry also closes it) and pauses it between its two deletes with a wrapper over the transaction.
+ *
+ * amalit-server#9757 (from #9597's deferred findings) adds two pauses: (1) after the gone-name receipt read, which must come after the
+ * claim delete, or a report committing between them has its receipt deleted with no name recorded; (2) just before the claim delete,
+ * where a report may finish after the `hadReceipt` count the code took before #9757: `hadReceipt` answers from the receipt the erasure read and removed, not from that count.
  */
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,33 +55,44 @@ async function openClaimFor(handle: string) {
   return { who, reservation: claim.reservation! };
 }
 
+/** Where the erasure stops: after the call has answered, or (`before`) before it is sent. */
+type Stop = { model: 'registryReceipt' | 'registryClaim'; method: 'deleteMany' | 'findUnique'; before?: true };
+/** The default stop: the erasure's FIRST delete of a receipt or a claim row. */
+const FIRST_DELETE: Stop[] = [{ model: 'registryReceipt', method: 'deleteMany' }, { model: 'registryClaim', method: 'deleteMany' }];
+
 /**
- * Runs the erasure on a transaction that stops after its FIRST delete of a receipt or a claim row, until `release()`. `paused` settles
- * with the transaction's backend pid when it stopped (#9666: the lock holder a racing statement waits behind); `done` when it committed.
+ * Runs the erasure on a transaction that stops at the first call of any of `stops` (by default after its FIRST delete of a receipt or
+ * a claim row, once that call has answered), until `release()`. `paused` settles with the transaction's backend pid when it stopped
+ * (#9666: the lock holder a racing statement waits behind); `done` with the erasure's answer when it committed.
  */
-function pausedErasure(userId: string, principalId: string) {
+function pausedErasure(userId: string, principalId: string, stops: Stop[] = FIRST_DELETE) {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let stopped!: (pid: number) => void;
   const paused = new Promise<number>((resolve) => { stopped = resolve; });
   let first = true;
   let pid = 0;
-  const pauseAfter = <T extends { deleteMany: (args: never) => Promise<unknown> }>(model: T): T => new Proxy(model, {
+  const stop = async () => { if (first) { first = false; stopped(pid); await gate; } };
+  const pauseAt = <T extends object>(model: T, at: Stop[]): T => new Proxy(model, {
     get(target, key) {
-      if (key !== 'deleteMany') return Reflect.get(target, key);
+      const real = Reflect.get(target, key) as unknown;
+      const here = at.find((s) => s.method === key);
+      if (!here || typeof real !== 'function') return real;
       return async (args: never) => {
-        const result = await target.deleteMany(args);
-        if (first) { first = false; stopped(pid); await gate; }
+        if (here.before) await stop();
+        const result: unknown = await (real as (a: never) => Promise<unknown>).call(target, args);
+        if (!here.before) await stop();
         return result;
       };
     },
   });
+  const methodsOf = (model: Stop['model']) => stops.filter((s) => s.model === model);
   const done = db.$transaction(async (tx) => {
     pid = await backendPid(tx);
     const wrapped = new Proxy(tx, {
       get(target, key) {
-        if (key === 'registryReceipt') return pauseAfter(target.registryReceipt);
-        if (key === 'registryClaim') return pauseAfter(target.registryClaim);
+        if (key === 'registryReceipt') return pauseAt(target.registryReceipt, methodsOf('registryReceipt'));
+        if (key === 'registryClaim') return pauseAt(target.registryClaim, methodsOf('registryClaim'));
         return Reflect.get(target, key);
       },
     }) as Prisma.TransactionClient;
@@ -137,5 +152,52 @@ describe('#9595 (3) the erasure and a report that is on the wire', () => {
     await erasure;
     expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
     expect(await db.registryClaim.count({ where: { principalId: who.principalId } })).toBe(0);
+  }, 40_000);
+});
+
+describe('#9757 the gone name and `hadReceipt` against a report on the wire', () => {
+  const goneNames = async () => (await db.registryGoneName.findMany({ orderBy: { name: 'asc' } })).map((r) => r.name);
+
+  it('(1) the gone-name read comes after the claim delete: a report cannot commit between them, so no receipt goes unrecorded', async () => {
+    const { who, reservation } = await openClaimFor('e9757-a');
+    // Stopped once the receipt read has answered (no receipt yet). The claim row is already deleted and locked, so the report waits.
+    // With the read moved above the claim delete, the report commits here unhindered, and the erasure then deletes its receipt
+    // without the name: the wait below fails loudly.
+    const erasure = pausedErasure(who.id, who.principalId, [{ model: 'registryReceipt', method: 'findUnique' }]);
+    const erasurePid = await erasure.paused;
+    const report = reportRoot(db, reservation).then(() => null, (e: unknown) => e as { code?: string });
+    let failure: { code?: string } | null;
+    try {
+      await waitForLockWaitersBlockedBy(db, erasurePid);
+    } finally {
+      erasure.release();
+      [, failure] = await Promise.all([erasure.done.catch(() => undefined), report]);
+    }
+    await erasure.done;
+    // How the waiting report ends is reportRoot's business, not this pin's: before #8927 (PR #9575) its claim delete fails with P2025
+    // and its receipt rolls back; after it, it locks the claim row first, finds it gone and stores nothing. Either way it stored no
+    // receipt (SECURITY P3 on #9779).
+    expect(failure === null || failure.code === 'P2025').toBe(true);
+    expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
+    // No receipt was ever committed, so none was removed unrecorded: nothing was held, and no name is recorded.
+    expect(await goneNames()).toEqual([]);
+  }, 40_000);
+
+  it('(2) a report that finishes just before the claim delete: `hadReceipt` is true, the name is kept', async () => {
+    const { who, reservation } = await openClaimFor('e9757-b');
+    // Stopped just before the claim delete is sent. The code before #9757 had counted the receipt by then (0); no row lock is held
+    // yet, so the whole report commits in this gap.
+    const erasure = pausedErasure(who.id, who.principalId, [{ model: 'registryClaim', method: 'deleteMany', before: true }]);
+    await erasure.paused;
+    try {
+      await reportRoot(db, reservation);
+    } finally {
+      erasure.release();
+    }
+    const answer = await erasure.done;
+    // The erasure read this receipt, recorded its name and deleted it: it had one. The count said 0.
+    expect(answer).toEqual({ linkedServers: [], hadReceipt: true });
+    expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
+    expect(await goneNames()).toEqual(['e9757-b']);
   }, 40_000);
 });

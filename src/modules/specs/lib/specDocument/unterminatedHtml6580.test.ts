@@ -95,8 +95,18 @@ describe('#6580 shapes that stay as they were', () => {
   });
   // Lines after the opener that could start a block or an inline are not prose: nothing is escaped. (A blank line then prose was listed here
   // until #7241, which escapes it: unterminatedHtml7241.test.ts.)
-  it.each(['- a\n#x\n  ~~~\n<!-- x', '- a\n#x\n  ~~~\n*b', '- a\n#x\n  ~~~\n1. b'])('leaves %j as authored', body => {
+  it.each(['- a\n#x\n  ~~~\n*b', '- a\n#x\n  ~~~\n1. b'])('leaves %j as authored', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #9560: the `<!--` is no longer left as authored. The item's end closes its fence for CommonMark and markdown-it, which then open a comment there that nothing ends,
+  // so the opener is escaped. Marked reads the `#x` line as its own block, so the fence is a top-level one that nothing closes: it still loses the anchor (a fence
+  // shape of its own, not the comment's), and the escape makes no reader worse off.
+  it('escapes the `<!--` after the item fence (#9560): no reader is worse off, and CommonMark and markdown-it keep the anchor', () => {
+    const body = '- a\n#x\n  ~~~\n<!-- x';
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('- a\n#x\n  ~~~\n&lt;!-- x');
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
+    expect(losers(out)).toEqual(['marked']);
   });
   it('escapes the opener of a CRLF body too', () => {
     const body = '- a\r\n#x\r\n  ~~~js\r\ncode';

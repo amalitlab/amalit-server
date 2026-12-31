@@ -47,6 +47,15 @@ const ROWS: Array<[string, string, string, string[]]> = [
   ['the same with CRLF line ends', '1. a\r\n</div>\r\n ````\r\n- a\r\n\r\ncode\r\n- i\r\n  ```', '\r\n```\r\n````', ['marked']],
   ['the same, the body ends with a line feed', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```\n', '```\n````', ['marked']],
   ['the last line is an item\'s tilde fence: `F` alone closes marked\'s, and CommonMark ends the item', '1. a\n</div>\n ````\n- i\n  ~~~', '\n````', ['marked']],
+  // #9762 (Blind F1 of #9716): a column-0 run of the item fence's own character that is SHORTER cannot close it, so it ends the item and opens the fence
+  // marked holds open (the boundary of `breakerRun.length >= itemFenceRun.length` in markedTopFenceOpenAtEnd): `F` closes it.
+  ['a shorter tilde run after the item\'s tilde fence', '- a\n</div>\n  ~~~~\n~~~', '\n~~~', ['marked']],
+  ['a shorter backtick run after the item\'s backtick fence', '- a\n</div>\n  ````\n```', '\n```', ['marked']],
+  ['two shorter: five, then four', '- a\n</div>\n  ~~~~~\n~~~~', '\n~~~~', ['marked']],
+  // #9762 (Local F1 of #9716): the item fence's run LONGER than `F`, at an indent a fence closer cannot have (four to six columns): marked does not close `F` with
+  // it, CommonMark ends the item, and the pass's walk does not hold that line as the item's fence, so the pair `Fx`, `F` closes `F`.
+  ['the last line is an item\'s fence indented five, its run longer than F', '1. a\n</div>\n ```\n- a\n\ncode\n- i\n     ````', '\n```x\n```', ['marked']],
+  ['the same with tildes', '1. a\n</div>\n ~~~\n- a\n\ncode\n- i\n     ~~~~', '\n~~~x\n~~~', ['marked']],
 ];
 
 describe('#9681 only marked holds a fence open, behind a </div> line under an item', () => {
@@ -70,6 +79,12 @@ describe('#9681 what the rule leaves as it was', () => {
   it.each([
     ['the run is the item fence\'s own character, longer', '- a\n</div>\n  ~~~\n~~~~', ['marked']],
     ['the same with backticks', '- a\n</div>\n  ```\n````', ['marked']],
+    // #9762 (Blind F1 of #9716): the boundary of that rule, a run of the item fence's own length and character: it may close the item's fence or end the item.
+    ['the run is the item fence\'s own character, of its own length', '- a\n</div>\n  ~~~\n~~~', ['marked']],
+    ['the same with backticks, of its own length', '- a\n</div>\n  ```\n```', ['marked']],
+    // #9762 (Local F1 of #9716): the item fence's run longer than F, at an indent a closer can have: marked closes F with it, so nothing is open and nothing is appended.
+    ['the last line is an item\'s fence whose run is longer than F, same character: marked closes F with it', '1. a\n</div>\n ```\n- a\n\ncode\n- i\n  ````', []],
+    ['the same with tildes, longer than F at an indent a closer can have', '1. a\n</div>\n ~~~\n- a\n\ncode\n- i\n  ~~~~', []],
     // The item's run and F differ in character: the item's run first would open a fence F does not close.
     ['the last line is an item\'s fence of the other character than F', '1. a\n</div>\n ~~~\n- a\n\ncode\n- i\n  ```', ['marked']],
   ])('%s: unchanged, the readers still lose', (_name, body, lost) => {
