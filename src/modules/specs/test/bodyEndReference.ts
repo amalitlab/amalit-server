@@ -3751,7 +3751,10 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
   if (lines.some((l, k) => k < n - 1 && /`{3}|~{3}/.test(l) && !(found.m2 && k === n - 3))) return text;
   // An earlier fence that may still be open holds these lines as code, and the last line closes it.
   if (windowStart > 0 && /`{3}|~{3}/.test(body.slice(0, windowStart))) return text;
-  return `${text}${eol === null ? bodyLineEnding(text) : ''}${last[2]}`;
+  // #9759: a body that ends in a lone CR has its last line ended already: the LF alone completes it to one CRLF (the body's own line ending, `\r\n`, would
+  // add an empty line between the opener and the closer on a CRLF body).
+  const lead = eol !== null ? '' : text.endsWith('\r') ? '\n' : bodyLineEnding(text);
+  return `${text}${lead}${last[2]}`;
 }
 
 /**
