@@ -29,10 +29,13 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 const u: Record<string, string> = {};
 let appId: string;
 let logId: string;
+let sharedId: string;
+let orgId: string;
 
 /** Who reads: the asker as its worker, the asker as himself, the others, and (control) the member. */
 type Who = 'worker' | 'holger' | 'mia' | 'manager' | 'root' | 'rupali';
-const ROLES: Partial<Record<Who, string[]>> = { root: ['ADMIN'] };
+/** #9739 (BLIND F10): every signed-in person carries READER, as on the wire; without it `usageEvents` refused them all unread. */
+const ROLES: Partial<Record<Who, string[]>> = { root: ['ADMIN'], worker: ['READER'], holger: ['READER'], mia: ['READER'], manager: ['READER'], rupali: ['READER'] };
 const userOf = (who: Who) => (who === 'worker' ? u.holger : u[who]);
 const ctxOf = (who: Who): Context => ({ db, userId: userOf(who), roles: ROLES[who] ?? [], workerCredential: null }) as Context;
 /** The worker's session sets the actor; the user behind it is Holger. Everyone else acts as themselves. */
@@ -76,7 +79,26 @@ type Probe = {
   reveals?: (text: string, a: Asked) => boolean;
   /** Why the member's own read of this door shows nothing to compare with, when it does not. */
   noControl?: string;
+  /** #9739 (BLIND F10): what the door needs to show the member something (her own usage event, say), done before any probe. */
+  prepare?: (a: Asked) => Promise<unknown>;
+  /**
+   * #9739 (BLIND F10): for a door the member cannot be the control of, a control that the same door, as each outsider, does reach
+   * what that outsider may read: an empty answer to the probe is then the door keeping the question out, not a door reaching nothing.
+   */
+  reachControl?: (who: Who) => Promise<boolean>;
+  /**
+   * #9739: what the asker (the worker, and Holger) may see on this door, masked for them alone. Victor's answer (d) on #9739
+   * (issuecomment-8254311076, cor:acl:090:01): the asker's own usage events keep the id of the memory the ask wrote.
+   */
+  askerSees?: (a: Asked) => string[];
 };
+
+/** #9739 (BLIND F10): a usage event of the member's own in her memory, which she reads back and nobody else does. */
+const memberUsage = (a: Asked) => db.usageEvent.create({ data: { type: 'node.read', memoryId: a.holdingId, nodeId: a.questionId, nodeLoc: 'questions:QA', userId: u.rupali, organizationId: orgId } });
+
+/** #9739 (BLIND F10): a node of the App's shared memory every outsider may read, with a word of its own. */
+const REACH = 'kudu9739';
+const seedReach = () => db.node.create({ data: { memoryId: sharedId, loc: `reach-${generateId()}`, name: `${REACH} note`, content: `${REACH} body` } as never });
 
 const GQL: Probe[] = [
   { name: 'node(ref: the question id)', run: (w, a) => gql(w, 'query($r: ID!) { node(ref: $r) { id content } }', { r: a.questionId }), echoes: (a) => [a.questionId], reveals: (t) => t.includes(NEEDLE) },
@@ -95,14 +117,14 @@ const GQL: Probe[] = [
   { name: 'nodeExport', run: (w, a) => gql(w, 'query($r: ID!) { nodeExport(ref: $r) { filename data } }', { r: a.questionId }), echoes: (a) => [a.questionId], reveals: answered },
   { name: 'nodeRevisions', run: (w, a) => gql(w, 'query($r: ID!) { nodeRevisions(nodeRef: $r) { revNo } }', { r: a.questionId }), echoes: (a) => [a.questionId], reveals: (t) => t.includes('"revNo"'), noControl: 'measured: nodeRevisions refuses the member too (FORBIDDEN) on a question node' },
   { name: 'resolveUrn', run: (w, a) => gql(w, 'query($u: String!) { resolveUrn(urn: $u) { id memoryId } }', { u: a.nodeUrn }), echoes: (a) => [a.nodeUrn] },
-  { name: 'usageEvents(memoryRef)', run: (w, a) => gql(w, 'query($m: ID) { usageEvents(memoryRef: $m, limit: 200) { id nodeLoc memoryId actionArgs } }', { m: a.holdingId }), echoes: (a) => [a.holdingId], reveals: (t) => answered(t) && !t.includes('"usageEvents":[]'), noControl: 'a write by the question door records no usage event the member reads back here' },
-  { name: 'usageEvents (no filter)', run: (w) => gql(w, 'query { usageEvents(limit: 200) { id nodeLoc memoryId actionArgs } }'), noControl: 'as above: nothing in the member\'s own list to compare with' },
+  { name: 'usageEvents(memoryRef)', run: (w, a) => gql(w, 'query($m: ID) { usageEvents(memoryRef: $m, limit: 200) { id nodeLoc memoryId actionArgs } }', { m: a.holdingId }), echoes: (a) => [a.holdingId], reveals: (t) => answered(t) && !t.includes('"usageEvents":[]'), prepare: memberUsage },
+  { name: 'usageEvents (no filter)', run: (w) => gql(w, 'query { usageEvents(limit: 200) { id nodeLoc memoryId actionArgs } }'), prepare: memberUsage, askerSees: (a) => [a.holdingId] },
 ];
 
 const MCP: Probe[] = [
   { name: 'amalit_get_node', run: (w, a) => call(w, 'amalit_get_node', { urn: a.nodeUrn }), echoes: (a) => [a.nodeUrn], reveals: (t) => t.includes(NEEDLE) },
   { name: 'amalit_list_nodes', run: (w, a) => call(w, 'amalit_list_nodes', { memoryUrn: a.memUrn, depth: 2 }), echoes: (a) => [a.memUrn], reveals: (t) => t.includes('questions') && !t.includes('not found') },
-  { name: 'amalit_find_nodes (every memory)', run: (w) => call(w, 'amalit_find_nodes', { query: NEEDLE, mode: 'keyword', allMemories: true }), echoes: () => [`"${NEEDLE}"`, `'${NEEDLE}'`], noControl: 'measured: the member\'s own all-memories MCP search, with no active App, does not reach her App holding; the memoryUrn and memoryUrns probes carry the control' },
+  { name: 'amalit_find_nodes (every memory)', run: (w) => call(w, 'amalit_find_nodes', { query: NEEDLE, mode: 'keyword', allMemories: true }), echoes: () => [`"${NEEDLE}"`, `'${NEEDLE}'`], noControl: 'measured: the member\'s own all-memories MCP search, with no active App, does not reach her App holding; the memoryUrn and memoryUrns probes carry the control', reachControl: async (w) => (await call(w, 'amalit_find_nodes', { query: REACH, mode: 'keyword', allMemories: true })).includes(`${REACH} note`) },
   { name: 'amalit_find_nodes (memoryUrns)', run: (w, a) => call(w, 'amalit_find_nodes', { memoryUrns: [a.memUrn], query: NEEDLE, mode: 'keyword' }), echoes: (a) => [a.memUrn, `"${NEEDLE}"`, `'${NEEDLE}'`] },
   { name: 'amalit_find_nodes (the member\'s memory)', run: (w, a) => call(w, 'amalit_find_nodes', { memoryUrn: a.memUrn, query: NEEDLE, mode: 'keyword' }), echoes: (a) => [a.memUrn, `"${NEEDLE}"`, `'${NEEDLE}'`] },
   { name: 'amalit_search (global)', run: (w) => call(w, 'amalit_search', { query: NEEDLE, scope: 'global' }), echoes: () => [`"${NEEDLE}"`, `'${NEEDLE}'`] },
@@ -132,6 +154,8 @@ beforeEach(async () => {
   await db.appAgent.create({ data: { appId, agentId: agent.id } });
   const shared = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'team-shared' }, ctxOf('manager'));
   await db.memory.update({ where: { id: shared.id }, data: { appId, class: 'app', visibility: null } });
+  sharedId = shared.id;
+  orgId = org.id;
   await db.appMember.createMany({ data: [
     ...['holger', 'rupali', 'mia'].map((h) => ({ appId, userId: u[h], role: 'member' })),
     { appId, userId: u.manager, role: 'owner' },
@@ -157,9 +181,13 @@ describe('#9642 condition 2: no read surface but the question operations shows a
     for (const p of probes) {
       it(`${surface} ${p.name}`, async () => {
         const a = await askPrivately();
+        await p.prepare?.(a);
+        if (p.reachControl) await seedReach();
         const reveals = p.reveals ?? revealsAny;
         for (const who of OUTSIDERS) {
-          const text = textOf(await p.run(who, a), a, p);
+          if (p.reachControl) expect(await p.reachControl(who), `${who} reaches what they may read through this door`).toBe(true);
+          let text = textOf(await p.run(who, a), a, p);
+          if (who === 'worker' || who === 'holger') for (const own of p.askerSees?.(a) ?? []) text = text.split(own).join('<own>');
           expect(reveals(text, a), `${who}: ${text.slice(0, 600)}`).toBe(false);
           expect(revealsAny(text, a), `${who}: ${text.slice(0, 600)}`).toBe(false);
         }
@@ -178,25 +206,39 @@ describe('#9642 condition 2, writes and the question tools: the asker changes no
     where: { memoryId: a.holdingId }, orderBy: { loc: 'asc' }, select: { id: true, loc: true, revSeq: true, deletedAt: true, description: true },
   })) + JSON.stringify(await db.edge.findMany({ where: { memoryId: a.holdingId }, select: { id: true } }));
 
-  const WRITES: Array<{ name: string; run: (who: Who, a: Asked) => Promise<unknown> }> = [
-    { name: 'GraphQL updateNode', run: (w, a) => gql(w, 'mutation($r: String) { updateNode(input: { ref: $r, description: "x" }) { id } }', { r: a.questionId }) },
-    { name: 'GraphQL deleteNode', run: (w, a) => gql(w, 'mutation($r: ID!) { deleteNode(nodeRef: $r) }', { r: a.questionId }) },
-    { name: 'GraphQL restoreNode', run: (w, a) => gql(w, 'mutation($r: ID!) { restoreNode(nodeRef: $r) { id } }', { r: a.questionId }) },
-    { name: 'GraphQL createNode under the log', run: (w, a) => gql(w, 'mutation($m: String) { createNode(input: { memoryRef: $m, loc: "questions:QX", name: "x" }) { id } }', { m: a.holdingId }) },
-    { name: 'GraphQL createEdge', run: (w, a) => gql(w, 'mutation($s: ID!, $t: ID!) { createEdge(sourceRef: $s, targetRef: $t, name: "x") { id } }', { s: a.logNodeId, t: a.questionId }) },
-    { name: 'MCP amalit_update_node', run: (w, a) => call(w, 'amalit_update_node', { urn: a.nodeUrn, description: 'x' }) },
-    { name: 'MCP amalit_delete_node', run: (w, a) => call(w, 'amalit_delete_node', { urn: a.nodeUrn }) },
-    { name: 'MCP amalit_create_node', run: (w, a) => call(w, 'amalit_create_node', { urn: `hrn:node:${a.holdingUrn}:questions:QX`, name: 'x' }) },
+  /** #9739 (BLIND delta R5): the refusal a write door answers with: a GraphQL error's code, or the code an MCP tool's text names. */
+  const refusalOf = (r: unknown): string => {
+    if (typeof r === 'string') return r.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/)?.[0] ?? `text: ${r.slice(0, 120)}`;
+    const first = (r as { errors?: Array<{ message: string; extensions?: { code?: string } }> }).errors?.[0];
+    if (!first) return 'NO_ERROR';
+    const code = first.extensions?.code ?? 'NO_CODE';
+    // A plain Error that names its code only in its message reaches the client as INTERNAL_SERVER_ERROR: keep both, so it shows.
+    return code === 'INTERNAL_SERVER_ERROR' ? `${code}/${first.message.match(/^[A-Z][A-Z_]+/)?.[0] ?? '?'}` : code;
+  };
+
+  const WRITES: Array<{ name: string; refusal: string; run: (who: Who, a: Asked) => Promise<unknown> }> = [
+    { name: 'GraphQL updateNode', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($r: String) { updateNode(input: { ref: $r, description: "x" }) { id } }', { r: a.questionId }) },
+    { name: 'GraphQL deleteNode', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($r: ID!) { deleteNode(nodeRef: $r) }', { r: a.questionId }) },
+    { name: 'GraphQL restoreNode', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($r: ID!) { restoreNode(nodeRef: $r) { id } }', { r: a.questionId }) },
+    { name: 'GraphQL createNode under the log', refusal: 'INTERNAL_SERVER_ERROR/MEMORY_NOT_FOUND', run: (w, a) => gql(w, 'mutation($m: String) { createNode(input: { memoryRef: $m, loc: "questions:QX", name: "x" }) { id } }', { m: a.holdingId }) },
+    { name: 'GraphQL createEdge', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($s: ID!, $t: ID!) { createEdge(sourceRef: $s, targetRef: $t, name: "x") { id } }', { s: a.logNodeId, t: a.questionId }) },
+    { name: 'MCP amalit_update_node', refusal: 'text: Memory not found.', run: (w, a) => call(w, 'amalit_update_node', { urn: a.nodeUrn, description: 'x' }) },
+    { name: 'MCP amalit_delete_node', refusal: 'text: Node not found.', run: (w, a) => call(w, 'amalit_delete_node', { urn: a.nodeUrn }) },
+    { name: 'MCP amalit_create_node', refusal: 'text: Memory not found.', run: (w, a) => call(w, 'amalit_create_node', { urn: `hrn:node:${a.holdingUrn}:questions:QX`, name: 'x' }) },
   ];
   for (const wr of WRITES) {
     it(`${wr.name}: refused for the asker and every outsider, and the memory is unchanged`, async () => {
       const a = await askPrivately();
       const before = await snapshot(a);
+      const got: Record<string, string> = {};
       for (const who of OUTSIDERS) {
         const r = await wr.run(who, a);
         const text = typeof r === 'string' ? r : JSON.stringify(r);
         expect(text.includes(NEEDLE), `${who}: ${text.slice(0, 400)}`).toBe(false);
+        got[who] = refusalOf(r);
       }
+      // #9739 (BLIND delta R5): each door refuses with its own code, the same for the asker as for every outsider.
+      expect(got).toEqual(Object.fromEntries(OUTSIDERS.map((who) => [who, wr.refusal])));
       expect(await snapshot(a)).toBe(before);
     });
   }
@@ -233,4 +275,3 @@ describe('#9642 condition 2, writes and the question tools: the asker changes no
     expect(got.data?.question).toMatchObject({ logId: a.logNodeId, taskId: null, private: true, node: null, viewerIsDecider: false, viewerMayAnswer: false });
   });
 });
-

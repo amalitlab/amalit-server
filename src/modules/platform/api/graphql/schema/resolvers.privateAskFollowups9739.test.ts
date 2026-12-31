@@ -4,7 +4,10 @@
  *     refusal, before or after it would be made, leaves the memory count as it was (BLIND F8 = QA F1, BLIND delta R7);
  * (2) access that ends between the resolve and the write is judged again inside the write's transaction, the encryption of the
  *     member's memory included: a forced interleave holds the asker's own user anchor (one the outer checks never take), ends the
- *     access while the ask waits on it, and the ask is refused with nothing written (SECURITY F2, BLIND delta R6).
+ *     access while the ask waits on it, and the ask is refused with nothing written (SECURITY F2, BLIND delta R6);
+ * (3) the pins the reviews found missing: the asker predicate's rows (BLIND F6, delta R6), an asker on the App's list who cannot
+ *     answer their own authorizing private question (BLIND delta N2), the member memory's empty, occupied, mirrored and
+ *     not-personal cases (BLIND delta R3), and the refs an asker's amend carries (LOCAL F6).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -16,6 +19,8 @@ import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { questionDataSchema } from '../../../lib/questions/codec.js';
+import { mayReadPrivateQuestion } from '../../../lib/questions/privateQuestionAsker.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let holger: { id: string };
@@ -30,6 +35,7 @@ const W1 = 'worker-9739-one';
 
 const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
+const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 /** Holger's worker, acting as that worker (its session binding sets the actor; the user behind it is Holger). */
 const asWorker = <T>(fn: (c: Context) => Promise<T>): Promise<T> =>
@@ -42,6 +48,11 @@ const simple = (extra: Record<string, unknown> = {}) => ({ title: 'May I run the
 const privately = (extra: Record<string, unknown> = {}) => simple({ private: true, assignee: rupali.id, ...extra });
 const askAs = (c: Context, input: Record<string, unknown> = privately()) => M.askQuestion(null, { logRef: logId, input }, c);
 const workerAsks = (input: Record<string, unknown> = privately()) => asWorker((c) => askAs(c, input));
+const dataOf = async (id: string) => questionDataSchema.parse((await db.node.findUniqueOrThrow({ where: { id } })).data);
+const revOf = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).revSeq;
+const answerAs = async (id: string, c: Context) => M.answerQuestion(null, { ref: id, input: { optionKey: 'yes' }, expectedRevision: await revOf(id) }, c);
+const amendAs = async (id: string, c: Context, input: Record<string, unknown>) =>
+  M.amendQuestion(null, { ref: id, input, expectedRevision: await revOf(id), reason: 'clearer' }, c);
 const holdingOf = (userId: string) => db.memory.findFirst({ where: { appId, userId, appMemberHolding: true, deletedAt: null } });
 
 /** What a refusal must leave as it was: every memory, every node and every question. */
@@ -174,5 +185,127 @@ describe('#9739 (2) access that ends between the resolve and the write (SECURITY
     const before = await footprint();
     expect(await askAcross(async () => undefined)).toBe('NO_ERROR');
     expect((await footprint()).questions).toBe(before.questions + 1);
+  });
+});
+
+describe('#9739 (3) the asker predicate\'s missing rows (BLIND F6, delta R6)', () => {
+  it('control: the worker that asked, and the person it works for, read the question', async () => {
+    const q = await workerAsks();
+    expect(await asWorker((c) => mayReadPrivateQuestion(c, q.row.id))).toBe(true);
+    expect(await mayReadPrivateQuestion(as(holger.id), q.row.id)).toBe(true);
+  });
+
+  it('an App key that carries the asker\'s user id is no asker', async () => {
+    const q = await askAs(as(holger.id));
+    const viaKey = as(holger.id, { appKeyId: generateId() } as Partial<Context>);
+    expect(await mayReadPrivateQuestion(viaKey, q.row.id)).toBe(false);
+    expect(await Q.question(null, { ref: q.row.id }, viaKey)).toBeNull();
+  });
+
+  it('an Agent session of the asker is no asker', async () => {
+    const q = await askAs(as(holger.id));
+    const read = (fn: (c: Context) => Promise<unknown>) => runAsActor({ workerId: null, agentId, userId: holger.id }, () => fn(as(holger.id)));
+    expect(await read((c) => mayReadPrivateQuestion(c, q.row.id))).toBe(false);
+    expect(await read((c) => Q.question(null, { ref: q.row.id }, c))).toBeNull();
+  });
+
+  it('a connection bound to several actors that named none (an ambiguous actor) is no asker', async () => {
+    const q = await askAs(as(holger.id));
+    const read = (fn: (c: Context) => Promise<unknown>) =>
+      runAsActor({ workerId: null, agentId: null, userId: holger.id, ambiguousSessionIds: ['s-one', 's-two'] }, () => fn(as(holger.id)));
+    expect(await read((c) => mayReadPrivateQuestion(c, q.row.id))).toBe(false);
+    expect(await read((c) => Q.question(null, { ref: q.row.id }, c))).toBeNull();
+  });
+
+  it('a worker of another App, held by the same person, is not the worker that asked', async () => {
+    const q = await workerAsks();
+    const other = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Other', urn: 'team9739.example:other', mainAgentId: agentId } });
+    const W9 = 'worker-9739-other-app';
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: W9, appId: other.id, agentId, name: W9, slug: W9, heldByUserId: holger.id } });
+    const read = (fn: (c: Context) => Promise<unknown>) => runAsActor({ workerId: W9, agentId: null, userId: holger.id }, () => fn(as(holger.id)));
+    expect(await read((c) => mayReadPrivateQuestion(c, q.row.id))).toBe(false);
+    expect(await read((c) => Q.question(null, { ref: q.row.id }, c))).toBeNull();
+  });
+
+  it('a merged identity: the account the asker was merged into is the asker; an unmerged account is not', async () => {
+    const q = await askAs(as(holger.id));
+    const survivor = await db.user.create({ data: { githubId: 973990, githubUsername: 'q-holger-new', handle: 'q-holger-new' } });
+    await db.appMember.create({ data: { appId, userId: survivor.id, role: 'member' } });
+    expect(await mayReadPrivateQuestion(as(survivor.id), q.row.id)).toBe(false);
+    await db.userMerge.create({ data: { sourceUserId: holger.id, targetUserId: survivor.id } });
+    expect(await mayReadPrivateQuestion(as(survivor.id), q.row.id)).toBe(true);
+    expect((await Q.question(null, { ref: q.row.id }, as(survivor.id)))?.row.id).toBe(q.row.id);
+  });
+
+  it('the person a worker works for amends the worker\'s question as himself', async () => {
+    const q = await workerAsks();
+    expect(await codeOf(amendAs(q.row.id, as(holger.id), { title: 'May I run it tonight instead?' }))).toBe('NO_ERROR');
+    expect((await dataOf(q.row.id)).title).toBe('May I run it tonight instead?');
+  });
+});
+
+describe('#9739 (3) an asker on the App\'s list cannot answer their own authorizing private question (BLIND delta N2)', () => {
+  it('Holger and his worker are refused as no decider; the member decides', async () => {
+    await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [holger.id, rupali.id] } });
+    const q = await workerAsks(privately({ authorizes: true, grant: { kind: 'x' } }));
+    expect((await dataOf(q.row.id)).deciders).toEqual([rupali.id]);
+    expect(await codeOf(answerAs(q.row.id, as(holger.id)))).toBe('QUESTION_NOT_DECIDER');
+    expect(await codeOf(asWorker((c) => answerAs(q.row.id, c)))).toBe('QUESTION_NOT_DECIDER');
+    expect((await dataOf(q.row.id)).answers).toEqual([]);
+    expect(await codeOf(answerAs(q.row.id, as(rupali.id)))).toBe('NO_ERROR');
+  });
+});
+
+describe('#9739 (3) the member\'s memory: empty, occupied, mirrored, not personal (BLIND delta R3)', () => {
+  /** Rupali's memory in the App, made as provisioning makes it, with nothing in it. */
+  const makeHolding = (extra: Record<string, unknown> = {}) => db.memory.create({ data: {
+    id: generateId(), name: 'Member memory (Team)', urn: `team9739.example:rupali-${generateId()}`, class: 'personal', userId: rupali.id, appId,
+    userMemoryOfAgentId: agentId, organizationId: orgId, appMemberHolding: true, ...extra,
+  } as never });
+
+  it('an empty memory takes the question; the same memory with something at questions refuses it, writing nothing', async () => {
+    const holding = await makeHolding();
+    const q = await workerAsks();
+    expect(q.row.memoryId).toBe(holding.id);
+    expect(q.row.loc).toBe('questions:QA');
+    await db.node.deleteMany({ where: { memoryId: holding.id } });
+    await db.node.create({ data: { memoryId: holding.id, loc: 'questions', name: 'Her own notes' } as never });
+    const before = await footprint();
+    expect(await codeOf(workerAsks())).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('a mirrored memory (one with a source) refuses it, writing nothing', async () => {
+    await makeHolding({ source: 'https://example.invalid/mirror.git' });
+    const before = await footprint();
+    expect(await codeOf(workerAsks())).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('a holding that is not personal (private, unencrypted) refuses it, writing nothing', async () => {
+    await makeHolding({ class: 'private' });
+    const before = await footprint();
+    expect(await codeOf(workerAsks())).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+});
+
+describe('#9739 (3) the refs an asker\'s amend carries are kept as given, as for a shared question (LOCAL F6)', () => {
+  it('sources and blocks naming the member\'s own node are stored as text and show nothing of that node', async () => {
+    const q = await workerAsks();
+    const secret = await db.node.create({ data: { memoryId: q.row.memoryId, loc: 'diary', name: 'diary', content: 'secret9739' } as never });
+    const refs = { sources: [{ node: secret.id }], blocks: [{ ref: 'amalit-server#9739' }] };
+    expect(await codeOf(asWorker((c) => amendAs(q.row.id, c, refs)))).toBe('NO_ERROR');
+    const data = await dataOf(q.row.id);
+    expect(data.sources).toEqual(refs.sources);
+    expect(data.blocks).toEqual(refs.blocks);
+    const view = await asWorker((c) => Q.question(null, { ref: q.row.id }, c));
+    expect(JSON.stringify(view.shown ?? view)).not.toContain('secret9739');
+
+    // The same amend of a shared question keeps them the same way.
+    const shared = await M.askQuestion(null, { logRef: logId, input: simple() }, as(mia.id));
+    expect(await codeOf(amendAs(shared.row.id, as(mia.id), refs))).toBe('NO_ERROR');
+    const sharedData = await dataOf(shared.row.id);
+    expect([sharedData.sources, sharedData.blocks]).toEqual([data.sources, data.blocks]);
   });
 });
