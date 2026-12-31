@@ -179,3 +179,16 @@ describe('#9529 the closer never makes a reader lose the anchor it kept', () => 
     expect(appended).toBeGreaterThan(0);
   });
 });
+
+// #9697 (3) pinned this body as a KNOWN LIMIT: the first pass appended `~~~~`, after which all three readers lost the anchor. #9704 fixed it (the plain
+// walk read ` ~~~` as the line that closes the item's fence; the readers end the item there, open a top-level fence and close it on `~~~~`): the first pass
+// now leaves the body as written, so it is a fixed point. This row changes on purpose, as #9703 said a fix would. The fixed-point rule for the other bodies
+// a second pass still changes is #9697's and stays a contract question for Holger.
+it('#9704 `- b`, `  ~~~`, ` ~~~`, `~~~~` is left as written by the first pass (was #9697\'s KNOWN LIMIT)', () => {
+  const body = '- b\n  ~~~\n ~~~\n~~~~';
+  const once = pass(body);
+  expect(losers(body)).toEqual([]);
+  expect(once).toBe(body);
+  expect(losers(once)).toEqual([]);
+  expect(pass(once)).toBe(once);
+});

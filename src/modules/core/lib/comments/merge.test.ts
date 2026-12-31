@@ -5,7 +5,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { mergeMemoryGraph } from '../../controller/operations/mergeMemories.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 
 let admin: { id: string };
 let orgId: string;

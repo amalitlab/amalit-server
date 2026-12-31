@@ -55,6 +55,12 @@ const CONTRACT: Record<QuestionRefusalCode, true> = {
   QUESTION_ASSIGNEE_NOT_DECIDER: true, QUESTION_ANSWER_IMMUTABLE: true, QUESTION_UNKNOWN_OPTION: true, QUESTION_NOT_ANSWERED: true, QUESTION_NOT_DECIDER: true, QUESTION_NOT_ASKER: true,
   QUESTION_IMPERSONATION_REFUSED: true, QUESTION_WITHDRAWN: true,
   QUESTION_ANSWERED: true, QUESTION_NOT_APPROVABLE: true, QUESTION_CONTAINED: true, QUESTION_FORBIDDEN: true,
+  // #9576: addressing a question to a member, and the App-wide default deciders.
+  QUESTION_ASSIGNEE_NOT_MEMBER: true, QUESTION_ASSIGNEE_CANNOT_WRITE: true, QUESTION_AUTHORIZING_NOT_ADDRESSABLE: true, QUESTION_DECIDERS_ARE_APP_WIDE: true,
+  // #9675: the first ask by App.
+  QUESTION_LOG_AMBIGUOUS: true, QUESTION_APP_NO_SHARED_MEMORY: true, QUESTION_NO_DECIDERS: true,
+  // #9642: asking one member privately.
+  QUESTION_PRIVATE_ASKER_REFUSED: true, QUESTION_PRIVATE_UNAVAILABLE: true,
 };
 const CODES = Object.keys(CONTRACT);
 
@@ -68,9 +74,9 @@ function assertCodeContract(codes: readonly string[]): void {
 }
 
 describe('question refusal-code contract (#4444)', () => {
-  it('names 25 distinct codes, every one QUESTION_*-prefixed and carried verbatim on extensions.code', () => {
-    expect(CODES).toHaveLength(25);
-    expect(new Set(CODES).size).toBe(25);
+  it('names 34 distinct codes, every one QUESTION_*-prefixed and carried verbatim on extensions.code', () => {
+    expect(CODES).toHaveLength(34);
+    expect(new Set(CODES).size).toBe(34);
     expect(() => assertCodeContract(CODES)).not.toThrow();
     for (const code of CODES) expect(questionError(code as QuestionRefusalCode, 'm', { code: 'SHADOW' }).extensions.code).toBe(code);
   });

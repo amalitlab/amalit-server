@@ -68,7 +68,10 @@ import { authNeeds } from '../../../needs.js';
 import {
   actConfirmationEnabled,
   confirmActOrStage,
+  confirmDeletionWithoutPasskey,
   deliverConfirmationRefusal,
+  PasskeyNowRequired,
+  passkeyStateChanged,
   type ConfirmationContext,
 } from '../../../lib/actConfirmation/requests.js';
 
@@ -449,36 +452,63 @@ export const orgMutations = {
       // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, QJR = A): the deletion needs the acting person's passkey
       // confirmation. Judged after every refusal above; the call stages a request and answers with its link, and the
       // completion runs this door again, consuming the confirmation inside the deletion transaction.
+      // amalit-server#9719 (Holger, 2026-12-31; hrn:node:hadronmemory.com:specs:cor:aut:020:03): the one exception, a
+      // person with no live passkey deleting their own account, is deleted in this call with nothing staged; the deletion
+      // transaction judges "no live passkey" again (confirmDeletionWithoutPasskey).
       const terms = { door: 'deleteUser', targetUserId, reason: auditReason ?? null };
       const cctx = ctx as AuthRequest & ConfirmationContext;
+      const actorId = ctx.userId;
+      const failClosed = () => new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+      const stage = () => withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
+        async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
+        async (tx, txCtx) => {
+          // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
+          // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
+          // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
+          // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
+          // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
+          // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
+          // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
+          const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
+          if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
+          return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
+        });
+      let withoutPasskey = false;
       if (actConfirmationEnabled() && !cctx.actConfirmation) {
-        const actorId = ctx.userId;
-        const staged = await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
-          async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
-          async (tx, txCtx) => {
-            // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
-            // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
-            // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
-            // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
-            // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
-            // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
-            // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
-            const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
-            if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
-            return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
-          });
-        // With the gate on and no completion in the context, staging always refuses. Anything else fails closed: this
-        // branch never reaches the deletion below (#7225 BLIND P2-3).
-        throw staged instanceof GraphQLError ? staged
-          : new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+        const staged = await stage();
+        if (staged instanceof GraphQLError) throw staged;
+        // #9719: with the gate on and no completion in the context, the gate answers null only for the exception, a
+        // person deleting their own account who has no live passkey. Anything else fails closed: it never reaches the
+        // deletion below (#7225 BLIND P2-3).
+        // amalit-server#9748 (L-F1): this line is more than a repeat of the gate's own target check (mutant M5 survives
+        // the tests for that reason). The switches are read twice, here and again inside the gate, so if they are turned
+        // off in between, the gate answers null for ANY target, an administrator naming another account included. This
+        // line is then the only thing that keeps that call from going on to the deletion with the exception's hook.
+        // What it stops would only equal the switches-off behaviour, so it is not a hole; it stays, to keep the
+        // exception to oneself.
+        if (targetUserId !== actorId) throw failClosed();
+        withoutPasskey = true;
       }
+      const confirm = cctx.actConfirmation
+        ? async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); }
+        : withoutPasskey ? (tx: Prisma.TransactionClient) => confirmDeletionWithoutPasskey(tx, ctx.db, cctx, terms) : undefined;
       try {
         await deleteUserAccount(ctx.db, {
           targetUserId, actorUserId: ctx.userId, reason: auditReason,
-          ...(cctx.actConfirmation ? { confirm: async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); } } : {}),
+          ...(confirm ? { confirm } : {}),
         });
       } catch (error) {
         if (error instanceof SoleOrgOwnerError) throw soleOrgOwnerRefusal(error);
+        // #9719: a passkey appeared before the deletion took its locks; nothing was deleted. Ask for it: stage the
+        // confirmation (or refuse a passkey still cooling off) in a transaction of its own, as for any person with one.
+        // amalit-server#9748 (B-F6): a re-stage that answers null found no live passkey any more (revoked again in
+        // between, or the switches turned off): nothing was deleted or staged. The person's passkeys changed during the
+        // call, so the answer is the retryable PASSKEY_STATE_CHANGED, not INTERNAL_SERVER_ERROR; sent again, the call is
+        // judged afresh.
+        if (error instanceof PasskeyNowRequired) {
+          const staged = await stage();
+          throw staged instanceof GraphQLError ? staged : passkeyStateChanged();
+        }
         throw error;
       }
       return true;
@@ -1215,11 +1245,11 @@ export const orgMutations = {
     ) => {
       await admitWaitingListRate(ctx.db, ctx.limiterIdentity);
       const address = email.trim().toLowerCase();
-      // A repeated address adds no row and the answer is the same. Sequential calls only: there is no unique index, so two simultaneous
-      // first submissions of one address can still add two rows; the per-address limit bounds how often that can happen.
-      if (await ctx.db.waitingListItem.findFirst({ where: { email: address }, select: { id: true } })) return true;
-      await ctx.db.waitingListItem.create({
-        data: { email: address, requestedFeatures: requestedFeatures ?? null },
+      // A repeated address adds no row and the answer is the same, also for simultaneous calls (#9648): the unique index on
+      // `email` decides, and the insert that loses it (ON CONFLICT DO NOTHING) adds nothing.
+      await ctx.db.waitingListItem.createMany({
+        data: [{ email: address, requestedFeatures: requestedFeatures ?? null }],
+        skipDuplicates: true,
       });
       return true;
     },

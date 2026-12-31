@@ -7,7 +7,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
 
 const NO_URL_ENV = { NODE_ENV: 'production', JWT_SECRET: 'Fx32-' + 'q'.repeat(27) };
 
@@ -31,6 +33,15 @@ function inChild(script: string, env: Record<string, string>) {
 }
 
 describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
+  // #9733: the boot child reads this worker's database, which an earlier test file may have left holding a registry claim or receipt.
+  // In production the start then refuses at the registry boot check, before the routes are mounted. One such leftover is put here, so
+  // the boot test proves it does not depend on what ran before it.
+  beforeAll(async () => {
+    await db.registryClaim.create({ data: { reservation: 'tok-9733', name: 'leftover9733', kind: 'user' } });
+  });
+  // #9756: only the boot test below removes that claim, so a failed or filtered-out boot test (`-t`) would pass it to the next file.
+  afterAll(async () => { await cleanDb(db); });
+
   it.each(['/', 'https://x.test/path', 'HTTPS://x.test'])('importing the auth manifest and oauth.ts with BASE_URL=%s does not throw', (baseUrl) => {
     const r = inChild(`await import('./src/modules/auth/module.ts'); await import('./src/modules/auth/auth/oauth.ts'); console.log('LOADED');`, { BASE_URL: baseUrl });
     expect(r.stdout + r.stderr).toContain('LOADED');
@@ -57,7 +68,10 @@ describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
     }
   }, 3 * CHILD_TIMEOUT_MS + 15_000);
 
-  it('the server still refuses to start on a malformed BASE_URL', () => {
+  it('the server still refuses to start on a malformed BASE_URL', async () => {
+    // #9733: the database starts empty, as the start of a fresh server would find it, so the refusal is the one for BASE_URL and not the
+    // registry boot check's (which stays in play: the child gets no REGISTRY_* settings).
+    await cleanDb(db);
     // A cached Cloudflare list, so the start gets past that init (it refuses before the routes without one).
     const cacheDir = mkdtempSync(join(tmpdir(), '7697-boot-'));
     const cachePath = join(cacheDir, 'cloudflare-ips.json');

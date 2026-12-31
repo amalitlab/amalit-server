@@ -913,7 +913,7 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
 // Xabat's ruling at #8210 (https://github.com/amalitlab/amalit-server/issues/6600#issuecomment-8020297689): option B. These 19 synthetic bodies
 // from E001's LOCAL delta at a99c4fdc (issuecomment-8018643571) lose a reader that main keeps, each in one of four named rule classes, and are
 // carried to #8211. Each is pinned with the readers it loses here, so a fix shows as a change, and a new loss outside these is a new finding.
-// #9530: two of the "setext" bodies (the ones with no `</textarea>` line first or a space after it) no longer lose marked, and the last one of E001's 31 below no longer does: the closer's rule reads marked's open `~~~`.
+// A row marked "fixed by #9530" (here and in E001's 31 below) no longer loses marked: the closer's rule reads marked's open `~~~`.
 describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => {
   it.each([
     ["closed-fence walk-past", "</textarea>\n~~~\n~~~\n````\n[b]:\n<y>\n```", ["marked"]],
@@ -931,8 +931,8 @@ describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => 
     ["item-10 empty item", "==\n</pre>\n+ \n\ta\n*  \n   ```", ["commonmark", "markdownIt"]],
     ["closed-fence walk-past", "</textarea>\n ~~~\n ~~~\n> <y>\n*  \t**\n>\n````\n[b]:\n<y>\n1.\t~~~\n```\n=", ["marked"]],
     ["setext", "</textarea>\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
-    ["setext", "- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", []],
-    ["setext", "</textarea> x\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", []],
+    ["setext, fixed by #9530", "- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", []],
+    ["setext, fixed by #9530", "</textarea> x\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", []],
     ["dash exclusion", "</textarea>\n-  -\t--\n- \n-  \n   ```\n0) <y>\n  |\n</textarea>\n#\n`\n```\nx", ["marked"]],
     ["item-10 empty item", "</textarea>\n-- \n> -\t--\n- \ta\n   - \n    -  \n  [b]:\n*  \n   ```", ["marked"]],
   ] as const)('%s: %j', (_class, body, lost) => {

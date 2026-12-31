@@ -23,7 +23,7 @@ export const rateLimitQueries = {
     requireRateAdmin(ctx);
     return withAuthorizedTx(ctx, [], async live => requireRateAdmin(live), async tx => {
       await seedRateConfig(tx);
-      return (await tx.rateLimitPolicy.findMany({ orderBy: { fieldClass: 'asc' } })).map(p => project(validatePolicy(p)));
+      return (await tx.rateLimitPolicy.findMany({ where: { fieldClass: { in: [...RATE_CLASSES] } }, orderBy: { fieldClass: 'asc' } })).map(p => project(validatePolicy(p)));
     });
   },
 };

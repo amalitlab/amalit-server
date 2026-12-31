@@ -39,6 +39,7 @@ export const COMMAND_MAX: number;
 export function stripQuotes(command: string): string;
 export function cliFinishVerbs(command: unknown): Set<'finish' | 'cancel'>;
 export function observe(scan: ReturnType<typeof scanTail>, now: number, startedAtBeginning?: boolean):
+  | { skip: 'unknown-model'; model: unknown }
   | { skip: string }
   | { occupied: number; model: string; boundaryId: string | null; skip?: undefined };
 export function decide(state: Partial<Arm> | null, obs: { occupied: number; model: string; boundaryId: string | null }, now: number, finish?: string | null):

@@ -17,6 +17,7 @@ import jsonLogic from 'json-logic-js';
 import type { EvaluationError } from './errors.js';
 import { validateEdgeCondition } from './validator.js';
 import { preResolveVariables, type MemoryLayerHandle } from './scope-resolver.js';
+import type { ValueWordsReader } from '../valueWords.js';
 
 export interface EvaluateRequest {
   /** The JSONLogic expression. Null/undefined = always fires. */
@@ -34,6 +35,11 @@ export interface EvaluateRequest {
   messageData?: Readonly<Record<string, unknown>>;
   /** Clock injection point for now() / today(). Defaults to wall clock. */
   clock?: () => Date;
+  /**
+   * #6332 A3: the chatbot's saved values a chat's turn may give its conditions (`app.`, `task.`, `channel.`, `user.`,
+   * `valueWords.ts`). Absent outside a turn (a run): the four words then read empty.
+   */
+  valueWords?: ValueWordsReader;
 }
 
 export type EvaluateResult =
@@ -80,6 +86,7 @@ export async function evaluateEdgeCondition(
     agent: req.agent,
     messageData: req.messageData,
     clock,
+    valueWords: req.valueWords,
   });
   if (!resolved.ok) return resolved;
 

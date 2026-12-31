@@ -354,7 +354,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 32,
   'src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts': 1,
-  'src/modules/platform/api/graphql/schema/resolvers.questions.ts': 3,
+  'src/modules/platform/api/graphql/schema/resolvers.questions.ts': 5, // #9576: renameQuestionLog's log gate; #9675: createFirstLogOfApp's check that each first decider can write the memory
   // hadron-internal#48: asks the write gate only to ADMIT a permitted writer who cannot read (never to grant a write).
   'src/modules/core/api/graphql/schema/resolvers.nodeRefAccess.ts': 1,
   'src/modules/core/api/graphql/schema/resolvers.recovery.ts': 1,
