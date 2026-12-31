@@ -313,6 +313,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // What a server holds of its registry (amalit-server#8922) belongs to the server the copy came from.
   registry_state: 'none',
   registry_receipts: 'none',
+  registry_gone_names: 'none',
   registry_claims: 'none',
   registry_pending_links: 'none',
   registry_used_link_ids: 'none',

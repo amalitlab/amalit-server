@@ -27,6 +27,8 @@ beforeAll(async () => {
   await db.$executeRawUnsafe('ALTER TABLE users ALTER COLUMN handle DROP DEFAULT');
 });
 afterAll(async () => {
+  // #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+  await cleanDb(db);
   if (handleDefault) await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${handleDefault}`);
 });
 

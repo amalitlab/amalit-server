@@ -89,11 +89,16 @@ async function hold(lockSql: string, params: unknown[] = []): Promise<{ released
 }
 
 /** The step's count without a hold (after a warm-up ask), then with `lockSql` held while it runs: the two must agree. */
-async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>, beforeAsk: () => Promise<void> = async () => undefined) {
+async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>, beforeAsk: () => Promise<void> = async () => undefined, arm: () => Promise<void> = async () => undefined) {
   const s = await stepOf(request, caller, step);
   const go = async () => { await beforeAsk(); return (await ask(world.keys[caller], s.query, s.variables, world.sessions[caller])).ops; };
+  // #9725: a key's use is stamped only past its window, so a pin on the stamp arms it (makes the stored time stale) before each ask,
+  // and before the hold is taken: the hold is the lock the armed write queues on, so the arming write itself cannot run under it.
+  await arm();
   await go();
+  await arm();
   const free = await go();
+  await arm();
   const { released } = await hold(lockSql, await params());
   let held: number;
   try {
@@ -108,14 +113,16 @@ describe('#7216 a request counts the work it does not await', () => {
   it("counts the key's lastUsedAt stamp when its commit is slow", async () => {
     const key = await db.userApiKey.findFirstOrThrow({ where: { user: { handle: 'u7101-member' } }, select: { id: true } });
     const { free, held } = await countsWithAndWithoutHold('task list', 'member', 'AgentTaskList',
-      'SELECT 1 FROM user_api_keys WHERE id = $1 FOR UPDATE', async () => [key.id]);
+      'SELECT 1 FROM user_api_keys WHERE id = $1 FOR UPDATE', async () => [key.id], undefined,
+      async () => { await db.userApiKey.update({ where: { id: key.id }, data: { lastUsedAt: null } }); });
     expect(held).toBe(free);
   }, SLOW_MS);
 
   it("counts the App key's lastUsedAt stamp when its commit is slow", async () => {
     const key = await db.appKey.findFirstOrThrow({ where: { appId: world.appId, label: 'orca1' }, select: { id: true } });
     const { free, held } = await countsWithAndWithoutHold('delivery-batch read', 'host-key', 'DeliveryBatches',
-      'SELECT 1 FROM app_keys WHERE id = $1 FOR NO KEY UPDATE', async () => [key.id]);
+      'SELECT 1 FROM app_keys WHERE id = $1 FOR NO KEY UPDATE', async () => [key.id], undefined,
+      async () => { await db.appKey.update({ where: { id: key.id }, data: { lastUsedAt: null } }); });
     expect(held).toBe(free);
   }, SLOW_MS);
 

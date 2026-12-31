@@ -289,7 +289,9 @@ function openResult(stored: unknown, enc: MemoryEncryptionInfo): Record<string, 
   if (stored == null) return null;
   const holder = { data: stored };
   translateSessionExpired(enc.id, () => decryptNodeFields(holder, enc));
-  return (holder.data as Record<string, unknown> | null) ?? null;
+  const result = (holder.data as Record<string, unknown> | null) ?? null;
+  // #6332 A2: a turn stored before the record of unsaved values existed saved none through the store, so it lists none.
+  return result && !Array.isArray(result.unsavedValues) ? { ...result, unsavedValues: [] } : result;
 }
 
 /**

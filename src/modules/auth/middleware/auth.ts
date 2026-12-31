@@ -380,9 +380,7 @@ async function resolveAppKey(
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, so a test
   // boundary (cleanDb, the db-ops budget's `ask`) can wait for it; the response still never does.
-  trackUsageWrite(db, db.appKey
-    .update({ where: { id: appKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {}));
+  stampKeyUse(db, 'appKey', appKey.id, appKey.lastUsedAt);
 
   // Session binding (X-Amalit-Session) is applied by the caller via
   // `bindSession` — #934 unified it across principal shapes.
@@ -464,6 +462,34 @@ export async function hasCurrentPlatformAdminRole(
   return roles?.includes('ADMIN') === true || roles?.includes('OWNER') === true;
 }
 
+/**
+ * #9725: the key's `lastUsedAt` is stamped at most once per window. The displayed "last used" is therefore at most this
+ * old; nothing else reads it. A constant, not a setting (no new variable). At most 60 s.
+ */
+export const KEY_USE_STAMP_WINDOW_MS = 60_000;
+
+/**
+ * #9725: stamps a key's use, fire-and-forget as before (#7223 tracker, rejection swallowed, nothing awaited). The decision
+ * uses the `lastUsedAt` the hash lookup already loaded, so a request inside the window makes no store call; the write is
+ * conditional (`last_used_at IS NULL OR < threshold`), so two requests that both read a stale value cannot both rewrite a
+ * fresh one. The clock is the app's, as the stamp's own value always was.
+ */
+function stampKeyUse(
+  db: PrismaClient,
+  model: 'appKey' | 'userApiKey',
+  id: string,
+  loaded: Date | null | undefined,
+): void {
+  const now = Date.now();
+  if (loaded && now - loaded.getTime() < KEY_USE_STAMP_WINDOW_MS) return;
+  const threshold = new Date(now - KEY_USE_STAMP_WINDOW_MS);
+  const args = {
+    where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: threshold } }] },
+    data: { lastUsedAt: new Date(now) },
+  };
+  trackUsageWrite(db, (model === 'appKey' ? db.appKey.updateMany(args) : db.userApiKey.updateMany(args)).catch(() => {}));
+}
+
 async function resolveUserApiKey(
   rawKey: string,
   db: PrismaClient,
@@ -492,9 +518,7 @@ async function resolveUserApiKey(
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, as the App
   // key's stamp above.
-  trackUsageWrite(db, db.userApiKey
-    .update({ where: { id: userApiKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {}));
+  stampKeyUse(db, 'userApiKey', userApiKey.id, userApiKey.lastUsedAt);
 
   // Synthesize clientId from the resolved User. Prefer GitHub username
   // (matches the JWT path's `github:<username>`); fall back to email,

@@ -987,10 +987,14 @@ export const authTypeDefs = `#graphql
     value) and soft-deleted; a deleted account can no longer authenticate.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
-    are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    are both on, a person who has a passkey is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
-    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
+    they complete that page with their own passkey, and nothing else changes. A person whose only passkeys are still in a
+    first passkey's cooling-off window is refused PASSKEY_COOLING_OFF (extensions.windowEndsAt) and nothing is staged.
+    A person with no live passkey (none registered, or every one revoked) who deletes their OWN account is deleted in the
+    call, on the fresh sign-in alone, with nothing staged (amalit-server#9719, hrn:node:hadronmemory.com:specs:cor:aut:020:03);
+    if a passkey is registered before the deletion takes effect, they are asked for it as above. An administrator with no
+    live passkey who names another account is refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
     session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
     refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
