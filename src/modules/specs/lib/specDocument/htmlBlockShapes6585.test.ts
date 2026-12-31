@@ -4,7 +4,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { htmlBlockBeforeFence, neutraliseBodyEnd, topFenceOpenPastItems } from './unterminatedHtml.js';
+import { htmlBlockBeforeFence, neutraliseBodyEnd, topFenceOpenPastItems, tryCloseFenceAtEnd } from './unterminatedHtml.js';
 
 const parser = new commonmark.Parser();
 const html = new commonmark.HtmlRenderer();
@@ -279,5 +279,41 @@ describe('#9515 an escaped start on an item\'s lazy line, then a fence', () => {
     expect(topFenceOpenPastItems(text)).toBe(run);
     expect(losers(text)).toContain('commonmark');
     if (run !== null) expect(losers(`${text}\n${run}`)).toEqual([]);
+  });
+});
+
+// #9512 (cor:spc:030:02 (b)): a body that keeps the anchor in all three readers as written, where the pass appended a closer for a fence that a
+// list item's end had already closed. The closer then opened a fence and swallowed the anchor. Each row: the body, the readers that lose the
+// anchor on the raw body, the output (null: unchanged), and the readers that lose it after the pass. Every row but the near neighbour's is red
+// on the base (each got a closer); the guard rows each fail with one #9512 guard of the item reading removed.
+describe('#9512 no closer for a fence an item\'s end already closed', () => {
+  it.each<[string, string, string[], string | null, string[]]>([
+    // [name, body, lost on the raw body, output, lost after]
+    ['the issue\'s body: a heading ends the item and its fence', '1. i\n   ```\n# h\n  ~~~\n~~~', [], null, []],
+    ['a column-0 paragraph line ends the item and its fence', '- i\n  ```\np\n  ~~~\n~~~', [], null, []],
+    ['a column-0 run ends the item; a new item holds the last run', '1. i\n   ```\n```\n1. a\n  ```', [], null, []],
+    ['the same with a one-space run', '- i\n  ```\n ```\n1. a\n  ```', [], null, []],
+    ['the near neighbour: the item closed its own fence, the tilde fence is open and still closed', '1. i\n   ```\n   ```\n# h\n~~~', all, '1. i\n   ```\n   ```\n# h\n~~~\n~~~', []],
+    // Guards of the item reading (each row fails with that guard removed, and the output then loses the anchor):
+    ['guard, a fence left of the item ends it: the indented run after it is no item fence', '- b\n```\n```\n  ```', all, '- b\n```\n```\n  ```\n```', []],
+    ['guard, CRLF: `---\\r` ends the item', '- a\r\n---\r\n  ~~~', all, '- a\r\n---\r\n  ~~~\n~~~', []],
+    ['guard, an item fence four columns from the line\'s start, two into the item', '- a\n    ~~~~ x\np\n  ```\n   ~~~~ x\n<div>\n    ````` x\n  ```\t\n~~~', ['commonmark', 'markdownIt'], '- a\n    ~~~~ x\np\n  ```\n   ~~~~ x\n<div>\n    ````` x\n  ```\t\n~~~\n`````\n~~~~~x\n~~~~~', []],
+    ['guard, marked: a lazy end tag keeps the item\'s fence open', '    ``````\n- i\n  ```\n    indented\n</x>\n---\n```\n```', [], null, []],
+    // A line that cuts the item's fence ends the item for the drop rule too (#9534's endOnCut; QA at ae966fba, F1): main's closer stands.
+    ['guard, a cut item fence: main\'s closer is kept', '- i\n  ```\n```js\n  ```\n  ~~~', all, '- i\n  ```\n```js\n  ```\n  ~~~\n~~~', []],
+    ['guard, a cut item fence after an indented run', '- a\n    ````\n ```\n ```\n  ~~~', all, '- a\n    ````\n ```\n ```\n  ~~~\n~~~', []],
+  ])('%s', (_name, body, lost, output, lostAfter) => {
+    expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(output ?? body);
+    expect(losers(out)).toEqual(lostAfter);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+
+  // #9522 BLIND F1 (carried here): the legacy pass is main's before #7376 and takes no crossed closer (#7708); the tilde-closer body proves it.
+  it('the legacy pass takes no crossed closer', () => {
+    const body = '```\ncode\n  ```~\n</x>\n- a\n\n  ~~~';
+    expect(tryCloseFenceAtEnd(body, true)).toBeNull();
+    expect(tryCloseFenceAtEnd(body, false)).toBe(`${body}\n\`\`\`\n~~~x\n~~~`);
   });
 });
