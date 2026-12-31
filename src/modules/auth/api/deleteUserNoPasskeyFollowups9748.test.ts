@@ -121,6 +121,23 @@ describe('#9748 L-F2 / B-F6: a passkey revoked again before the re-stage answers
   });
 });
 
+describe('#9788 (#9754 BLIND F5): the revoke wrapper keys on the fresh read itself, not on the first passkey read', () => {
+  it('another read of passkey_credentials on the door\'s client does not fire the revoke; the fresh read\'s query does', async () => {
+    await insertSoftPasskey(db, mia, softPasskey(), { rpId: RP });
+    const live = () => db.passkeyCredential.count({ where: { ownerId: mia, revokedAt: null } });
+    const { client, ran } = revokedRightAfterFreshRead(mia);
+    // A read placed ahead of the fresh read (the reorder a later change could make): the revoke must not fire here.
+    await client.$queryRaw`SELECT id FROM passkey_credentials WHERE owner_id = ${mia} AND revoked_at IS NULL`;
+    expect(ran()).toBe(false);
+    expect(await live()).toBe(1);
+    // The fresh read's own query (confirmDeletionWithoutPasskey, requests.ts): the revoke fires right after it.
+    await client.$queryRaw`SELECT count(*) AS n FROM passkey_credentials
+      WHERE owner_id = ${mia} AND revoked_at IS NULL AND enrollment_rp_id = ${RP}`;
+    expect(ran()).toBe(true);
+    expect(await live()).toBe(0);
+  });
+});
+
 describe('#9748 B-F7: the rows #9724 lacked', () => {
   it('both passkey switches off: a person with no passkey deletes her own account, as before #9719', async () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
@@ -180,6 +197,15 @@ describe('#9748 B-F4: the fresh read sees every passkey because registration is 
       /COPY\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
       /\.passkeyCredential\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\s*\(/,
     ];
+    // #9788 (#9754 BLIND delta F1): each shape must be caught, a type argument before the parenthesis included.
+    const mustCatch = [
+      'INSERT INTO passkey_credentials (id) VALUES ($1)',
+      'COPY passkey_credentials FROM STDIN',
+      'await tx.passkeyCredential.create({ data })',
+      'await db.passkeyCredential.createMany<T>({ data })',
+      'await db.passkeyCredential.upsert<Args>(args)',
+    ];
+    expect(mustCatch.filter((line) => !creates.some((re) => re.test(line)))).toEqual([]);
     const inserting = files.filter((f) => { const t = readFileSync(f, 'utf8'); return creates.some((re) => re.test(t)); }).map((f) => relative(root, f));
     expect(inserting).toEqual(['src/modules/auth/lib/passkeys/registration.ts']);
   });
