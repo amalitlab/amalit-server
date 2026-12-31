@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { failOrgDefaultStage } from '../../../test/orgDefaultStageFailure.js';
 
 // #2728, restated by #3952 (R11): a new memory has no root node, so the atomicity point is now "a failure

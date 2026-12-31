@@ -7,10 +7,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { BROKEN_INCLUDE_NOTICE as N } from './resolveNodeContent.js';
-import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../../composition/memoryOnly/testable.js';
 import * as nodeApproval from '../nodeApproval.js';
 
 // Wrapped (not replaced) so a drift test can mutate the carrier right after the selector returns.

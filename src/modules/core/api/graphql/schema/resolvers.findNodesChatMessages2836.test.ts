@@ -12,8 +12,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import type { EmbeddingClient } from '../../../lib/embedding/index.js';
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { upsertAbstractVector } from '../../../services/embedding/vectors.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const DIM = 768;
 const QUERY_VEC = (() => { const v = new Array(DIM).fill(0); v[1] = 1; return v; })();

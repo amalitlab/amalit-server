@@ -8,8 +8,8 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 
 const hook = vi.hoisted(() => ({ fire: null as null | (() => Promise<void>) }));
 vi.mock('../../../lib/nodeSubtreeLock.js', async (importOriginal) => {

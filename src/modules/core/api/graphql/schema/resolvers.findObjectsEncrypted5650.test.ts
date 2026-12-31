@@ -10,9 +10,9 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { encryptedNoticeOf } from '../../../lib/retrieval/encryptedDataNotice.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 /** The emitted value from the Memory.urn field resolver, including its stored-form fallback. */
 async function memoryUrnFieldOf(memoryId: string): Promise<string> {

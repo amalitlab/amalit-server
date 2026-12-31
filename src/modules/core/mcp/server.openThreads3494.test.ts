@@ -3,8 +3,8 @@ import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
+import { resolvers } from '../../../composition/memoryOnly/resolvers.js';
 let memoryId:string, memoryUrn:string, userId:string, mcp:ReturnType<typeof createTestableMcpServer>;
 beforeEach(async()=>{
  await cleanDb(db);
