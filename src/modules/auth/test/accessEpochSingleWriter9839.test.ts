@@ -21,7 +21,7 @@ function* sources(dir: string): Generator<string> {
 }
 
 describe('amalit-server#9839: users.access_epoch has one writer', () => {
-  it('only endPersonAccessInAuth writes it, by raising it by one', () => {
+  it('only endPersonAccessInAuth writes it, by raising it by one (and moving `updated_at`, #9839 item 4)', () => {
     const writers: string[] = [];
     for (const file of sources(SRC)) {
       const text = readFileSync(file, 'utf8');
@@ -29,6 +29,6 @@ describe('amalit-server#9839: users.access_epoch has one writer', () => {
       if (/access_epoch\s*=(?!=)/i.test(text.replace(/--.*$/gm, '')) || /data:\s*\{[^}]*\baccessEpoch\b/s.test(text)) writers.push(relative(SRC, file));
     }
     expect(writers).toEqual([WRITER]);
-    expect(readFileSync(join(SRC, WRITER), 'utf8')).toMatch(/SET access_epoch = access_epoch \+ 1 WHERE id = \$\{targetUserId\}/);
+    expect(readFileSync(join(SRC, WRITER), 'utf8')).toMatch(/SET access_epoch = access_epoch \+ 1, updated_at = \$\{now\} WHERE id = \$\{targetUserId\}/);
   });
 });
