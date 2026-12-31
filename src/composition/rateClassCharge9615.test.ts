@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
+import { generateId } from '../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
 import { startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
@@ -237,5 +238,29 @@ describe('#9615 the secrets of a person or an organization are counted like an A
     expect(list.data?.secrets).toEqual({ total: 1 });
     expect(await used()).toBe(2);
     expect(await used('OTHER_READS')).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9615 where the secret reads are charged', () => {
+  it('a caller who does not see the owner adds nothing', async () => {
+    const other = await db.user.create({ data: { githubId: 961502, githubUsername: 'rate-class-9615-other' } });
+    const s = await db.secret.create({ data: { name: 'k', ownerType: 'user', ownerId: other.id, kind: 'token', valueEncrypted: 'x' } });
+    expect((await post(`{ secret(ref:"${s.id}") { id } }`)).data).toEqual({ secret: null });
+    expect((await post(`{ secrets(ownerType:"user", ownerRef:"${other.id}") { total } }`)).data).toEqual({ secrets: { total: 0 } });
+    expect(await db.rateLimitBucket.count()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('an App\'s secret is still refused over the limit when the class is enforcing', async () => {
+    const org = await db.organization.create({ data: { name: 'a9615', urn: 'a9615' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'A', urn: 'a9615:a' } });
+    await db.appMember.create({ data: { appId: app.id, userId, role: 'ADMIN' } });
+    const s = await db.secret.create({ data: { name: 'k', ownerType: 'app', ownerId: app.id, kind: 'token' } });
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'OTHER_READS' }, data: { principalLimit: 1, keyLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
+    const read = () => post(`{ secret(ref:"${s.id}") { id } }`);
+    expect((await read()).data).toEqual({ secret: { id: s.id } });
+    expect((await read()).errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
+    const list = await post(`{ secrets(ownerType:"app", ownerRef:"${app.id}") { total } }`);
+    expect(list.errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
