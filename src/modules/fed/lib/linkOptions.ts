@@ -5,9 +5,10 @@
  * The reason codes are a list that grows: S14 adds `RECEIPT_REPLACED`, so a client reads an unknown one as "not available".
  */
 import type { Directory, DirectoryServer } from '@amalit/registry-client';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { GraphQLError } from 'graphql';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { isSuspendedHere } from '../../auth/lib/registry/credentialSuspension.js';
-import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
+import { activeRegistryConfig, type RegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { CopiesStale, directoryCopy } from './directoryCopy.js';
 import { readReceipt } from './receiptStore.js';
 import { hasOpenClaim } from './rootClaims.js';
@@ -32,12 +33,15 @@ export const appleTeam = (): string | undefined => process.env.APPLE_TEAM_ID?.tr
 
 const UNAVAILABLE = (reason: LinkUnavailableReason): LinkOptions => ({ available: false, reason, servers: [], proofs: [] });
 
-/** What {@link linkOptions} read, for {@link issueLink} to use without reading it twice. */
+type Reader = PrismaClient | Prisma.TransactionClient;
+
+/** What {@link linkContext} read, for `issueLink` to use without reading it twice. The rest is present when `options.available`. */
 export interface LinkContext {
   options: LinkOptions;
-  /** Present when `options.available`. */
   directory?: Directory;
-  selfId?: string;
+  config?: RegistryConfig;
+  user?: { principalId: string; identityId: string | null; googleId: string | null; githubId: number | null; appleId: string | null; email: string | null };
+  receipt?: { receipt: string; hops: unknown };
 }
 
 /**
@@ -45,14 +49,14 @@ export interface LinkContext {
  * read); an account with no stored receipt or with a claim still open (`REGISTRY_CLAIM_OPEN`: nothing is linked while the name is
  * unsettled); a suspended account (`ACCOUNT_SUSPENDED`); a directory copy older than 60 minutes or none (`COPIES_STALE`).
  */
-export async function linkContext(db: PrismaClient, userId: string): Promise<LinkContext> {
+export async function linkContext(db: Reader, userId: string): Promise<LinkContext> {
   const config = activeRegistryConfig();
   if (!config) return { options: UNAVAILABLE('ISLAND') };
   const user = await db.user.findFirst({
     where: { id: userId, deletedAt: null },
-    select: { principalId: true, googleId: true, githubId: true, appleId: true, email: true, emailCodeVerifiedAt: true, registrySuspendedAt: true },
+    select: { principalId: true, identityId: true, googleId: true, githubId: true, appleId: true, email: true, emailCodeVerifiedAt: true, registrySuspendedAt: true },
   });
-  if (!user) return { options: UNAVAILABLE('REGISTRY_CLAIM_OPEN') };
+  if (!user) throw new GraphQLError('Sign in to read this.', { extensions: { code: 'UNAUTHENTICATED' } });
   if (isSuspendedHere(user)) return { options: UNAVAILABLE('ACCOUNT_SUSPENDED') };
   const receipt = user.principalId ? await readReceipt(db, user.principalId) : null;
   if (!receipt || (user.principalId && await hasOpenClaim(db, user.principalId))) return { options: UNAVAILABLE('REGISTRY_CLAIM_OPEN') };
@@ -70,10 +74,10 @@ export async function linkContext(db: PrismaClient, userId: string): Promise<Lin
   // Only an address this server mailed a code to and saw confirmed: one that Google or Apple supplied proves nothing at this server.
   if (user.email && user.emailCodeVerifiedAt) proofs.push('email');
   const servers = directory.servers.filter((s: DirectoryServer) => s.state === 'joined' && s.id !== config.serverId).map((s) => ({ id: s.id, url: s.url }));
-  return { options: { available: true, servers, proofs }, directory, selfId: config.serverId };
+  return { options: { available: true, servers, proofs }, directory, config, user: { ...user, principalId: user.principalId! }, receipt };
 }
 
 /** The options alone. See {@link linkContext}. */
-export async function linkOptions(db: PrismaClient, userId: string): Promise<LinkOptions> {
+export async function linkOptions(db: Reader, userId: string): Promise<LinkOptions> {
   return (await linkContext(db, userId)).options;
 }

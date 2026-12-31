@@ -13,6 +13,8 @@ export const LINKS_PER_HOUR = 10;
 export const LINK_RATE_WINDOW_MS = 60 * 60_000;
 
 const taken = new Map<string, number[]>();
+/** Accounts that never come back would stay until restart: past this many, a call drops every expired entry. */
+const SWEEP_ABOVE = 1000;
 
 function live(userId: string, now: number): number[] {
   const kept = (taken.get(userId) ?? []).filter((at) => now - at < LINK_RATE_WINDOW_MS);
@@ -23,10 +25,11 @@ function live(userId: string, now: number): number[] {
 
 /** Takes one of the account's slots, or refuses `RATE_LIMITED` with the seconds until the oldest one frees. Returns the release. */
 export function takeLinkSlot(userId: string, now: number = Date.now()): () => void {
+  if (taken.size > SWEEP_ABOVE) for (const id of [...taken.keys()]) live(id, now);
   const kept = live(userId, now);
   if (kept.length >= LINKS_PER_HOUR) {
     const retryAfterSeconds = Math.max(1, Math.ceil((kept[0]! + LINK_RATE_WINDOW_MS - now) / 1000));
-    throw new GraphQLError('Too many requests.', { extensions: { code: 'RATE_LIMITED', fieldClass: 'ACCOUNT_LINK', retryAfterSeconds } });
+    throw new GraphQLError('Too many requests.', { extensions: { code: 'RATE_LIMITED', retryAfterSeconds } });
   }
   taken.set(userId, [...kept, now]);
   return () => {

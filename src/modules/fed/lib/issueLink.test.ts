@@ -170,6 +170,26 @@ describe('issueLink', () => {
     await expect(issueLink(db, { userId: id, targetServer: 'b', proof: 'email' })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_CLAIM_OPEN' } });
   });
 
+  it('gives nothing while a claim of the name is open, though a receipt is stored (the issue rule)', async () => {
+    const id = await person();
+    const { principalId } = await db.user.findUniqueOrThrow({ where: { id }, select: { principalId: true } });
+    expect(await db.registryReceipt.count()).toBe(1);
+    await db.registryClaim.create({ data: { reservation: 'res-open-1', name: 'pat-renamed', kind: 'user', principalId: principalId! } });
+    expect(await linkOptions(db, id)).toMatchObject({ available: false, reason: 'REGISTRY_CLAIM_OPEN' });
+    await expect(issueLink(db, { userId: id, targetServer: 'b', proof: 'email' })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_CLAIM_OPEN' } });
+    expect(await db.registryLinkTarget.count()).toBe(0);
+  });
+
+  it('gives nothing to a suspended account', async () => {
+    const id = await person();
+    await db.user.update({ where: { id }, data: { registrySuspendedAt: new Date() } });
+    await expect(issueLink(db, { userId: id, targetServer: 'b', proof: 'email' })).rejects.toMatchObject({ extensions: { code: 'ACCOUNT_SUSPENDED' } });
+  });
+
+  it('answers UNAUTHENTICATED for an account that is gone', async () => {
+    await expect(issueLink(db, { userId: 'nobody', targetServer: 'b', proof: 'email' })).rejects.toMatchObject({ extensions: { code: 'UNAUTHENTICATED' } });
+  });
+
   it('refuses a server that is this one, not joined, or unknown, with one code', async () => {
     const id = await person();
     fake.setServerState('c', 'suspended');

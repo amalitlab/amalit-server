@@ -61,7 +61,7 @@ export const fedTypeDefs = `#graphql
     Issues a link that takes the signed-in person's account to another server (the server id, or an address the person typed that
     matches a joined server of the directory). Needs the portal sign-in of the last ten minutes (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key, an App key
     or a session: FRESH_SIGN_IN_REQUIRED. Refused with LINK_TARGET_UNKNOWN for a server that is not joined, is this one or is not in the
-    directory. At most ten links an hour per account (RATE_LIMITED). Nothing is sent to the registry.
+    directory. At most ten links an hour per account (RATE_LIMITED). LINK_INPUT_INVALID when the registry client cannot build a link from the stored receipt. Nothing is sent to the registry.
     """
     issueAccountLink(targetServer: String!, proof: LinkProof!): AccountLink!
   }

@@ -157,12 +157,12 @@ servers a person uses. The server records the target in `registry_link_targets` 
 - Refusals: `COPIES_STALE` (the directory copy is missing or older than 60 minutes: unlike other reads, a link is never issued on an
   old copy), `REGISTRY_CLAIM_OPEN` (no stored receipt, or a claim still open), `ACCOUNT_SUSPENDED`, `ISLAND` (no registry call is made),
   `LINK_TARGET_UNKNOWN` (not `joined`, this server, or not in the directory; one answer for all three), `BAD_USER_INPUT` (a proof the
-  account was not offered), `RATE_LIMITED` (at most 10 links an hour per account).
+  account was not offered), `LINK_INPUT_INVALID` (the registry client could not build a link from the stored receipt), `RATE_LIMITED` (at most 10 links an hour per account).
 - **The hourly limit is in memory, per host** (`lib/linkRate.ts`): the shared limiter is an Express step before a route and its classes
   are a closed table. Several hosts allow up to 10 each; every link also needs a fresh sign-in.
 - **The token** is a compact JWS signed with this server's first key, valid 300 seconds, accepted once by the server it names. It holds
   the receipt, the hops and one `bind` entry: a digest of the picked proof with the link's `jti`. It holds no address and no provider
   account id. For `APPLE` it names this server's developer team.
-- **The link is a bearer credential.** It is returned in the response only (`Cache-Control: no-store`, which Apollo sets), travels in
+- **The link is a bearer credential.** It is returned in the response only (`Cache-Control: no-store`, which Apollo sets; pinned in `accountLink.test.ts` on a real Apollo response, with the log check), travels in
   the URL fragment, is not stored and is not written to a log, a table or an analytics event. A response logger or an error envelope
   must never record it (`internal-error-envelope-1789.md`).

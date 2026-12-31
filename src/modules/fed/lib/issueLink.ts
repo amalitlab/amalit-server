@@ -8,10 +8,8 @@ import { createPrivateKey } from 'node:crypto';
 import { buildLink, RegistryClientError, type DirectoryServer } from '@amalit/registry-client';
 import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { CopiesStale } from './directoryCopy.js';
 import { appleTeam, linkContext, type LinkProofMethod, type LinkUnavailableReason } from './linkOptions.js';
-import { readReceipt } from './receiptStore.js';
 
 /** The link could not be issued for a reason {@link linkContext} names (`ISLAND`, `REGISTRY_CLAIM_OPEN`, `ACCOUNT_SUSPENDED`). */
 export class LinkNotAvailable extends GraphQLError {
@@ -48,8 +46,7 @@ export function normalizeServerUrl(typed: string): string | null {
 /** The directory entry a typed server names: by `id`, or by `url` once both are normalized. Only `joined` ones, never this server. */
 function resolveTarget(servers: readonly DirectoryServer[], typed: string, selfId: string): DirectoryServer | null {
   const asUrl = normalizeServerUrl(typed);
-  const hit = servers.find((s) => s.id === typed.trim() || (asUrl !== null && normalizeServerUrl(s.url) === asUrl));
-  return hit && hit.state === 'joined' && hit.id !== selfId ? hit : null;
+  return servers.find((s) => s.state === 'joined' && s.id !== selfId && (s.id === typed.trim() || (asUrl !== null && normalizeServerUrl(s.url) === asUrl))) ?? null;
 }
 
 /** The proof's value as the receiving server computes it too: the provider's account id as a string, or the address trimmed and lower-cased. */
@@ -63,27 +60,23 @@ function proofValue(user: { googleId: string | null; githubId: number | null; ap
 const badProof = () => new GraphQLError('That sign-in is not one this account can be linked by.', { extensions: { code: 'BAD_USER_INPUT' } });
 
 export async function issueLink(db: PrismaClient, input: { userId: string; targetServer: string; proof: LinkProofMethod }): Promise<IssuedLink> {
-  const config = activeRegistryConfig();
-  const { options, directory, selfId } = await linkContext(db, input.userId);
-  if (!options.available) {
-    if (options.reason === 'COPIES_STALE') throw new CopiesStale();
-    throw new LinkNotAvailable(options.reason as Exclude<LinkUnavailableReason, 'COPIES_STALE'>);
-  }
-  if (!options.proofs.includes(input.proof)) throw badProof();
-  const target = resolveTarget(directory!.servers, input.targetServer, selfId!);
-  if (!target) throw new LinkTargetUnknown();
   // The rule for a writer of a link target (#9595, header of registrySourceUnlinked.ts): the account's identity id is required, and the
   // account row is locked FOR UPDATE in the same transaction before the write, so a merge that holds the account locks either sees
-  // this row or makes the writer judge the account again. The link is built inside it: a link that cannot be built leaves no row.
+  // this row or makes the writer judge the account again. Every judgement (suspension, open claim, the proofs, the directory age) is
+  // made AFTER the lock, on the transaction's own reads, so a change committed before the lock is seen. The link is built inside it:
+  // a link that cannot be built leaves no row.
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${input.userId} FOR UPDATE`;
-    const user = await tx.user.findFirst({
-      where: { id: input.userId, deletedAt: null },
-      select: { principalId: true, identityId: true, googleId: true, githubId: true, appleId: true, email: true },
-    });
-    if (!user || !user.identityId || !user.principalId) throw new LinkNotAvailable('REGISTRY_CLAIM_OPEN');
-    const receipt = await readReceipt(tx, user.principalId);
-    if (!receipt) throw new LinkNotAvailable('REGISTRY_CLAIM_OPEN');
+    const { options, directory, config, user, receipt } = await linkContext(tx, input.userId);
+    if (!options.available) {
+      if (options.reason === 'COPIES_STALE') throw new CopiesStale();
+      throw new LinkNotAvailable(options.reason as Exclude<LinkUnavailableReason, 'COPIES_STALE'>);
+    }
+    if (!user!.identityId) throw new LinkNotAvailable('REGISTRY_CLAIM_OPEN');
+    if (!options.proofs.includes(input.proof)) throw badProof();
+    const target = resolveTarget(directory!.servers, input.targetServer, config!.serverId);
+    const targetUrl = target ? normalizeServerUrl(target.url) : null;
+    if (!target || !targetUrl) throw new LinkTargetUnknown();
     const key = config!.keys[0]!;
     const team = input.proof === 'apple' ? appleTeam() : undefined;
     let built: { token: string; exp: number };
@@ -93,12 +86,13 @@ export async function issueLink(db: PrismaClient, input: { userId: string; targe
         kid: key.kid,
         privateKey: createPrivateKey({ key: key.privateJwk, format: 'jwk' }),
         audience: target.id,
-        receipt: receipt.receipt,
-        earlierHops: Array.isArray(receipt.hops) ? (receipt.hops as string[]) : [],
-        proof: { m: input.proof, value: proofValue(user, input.proof), ...(team ? { team } : {}) },
+        receipt: receipt!.receipt,
+        earlierHops: Array.isArray(receipt!.hops) ? (receipt!.hops as string[]) : [],
+        proof: { m: input.proof, value: proofValue(user!, input.proof), ...(team ? { team } : {}) },
       });
     } catch (error) {
-      // The client's own refusal ("LINK_INPUT_INVALID": a receipt that is not a user's, too many hops) carries no secret; anything else passes.
+      // The client's own refusal (`LINK_INPUT_INVALID`: a receipt that is not a user's, too many hops) carries no secret and is documented
+      // as this field's refusal; anything else passes.
       if (error instanceof RegistryClientError) throw new GraphQLError('A link could not be built for this account.', { extensions: { code: error.code } });
       throw error;
     }
@@ -107,6 +101,6 @@ export async function issueLink(db: PrismaClient, input: { userId: string; targe
       create: { userId: input.userId, serverId: target.id },
       update: {},
     });
-    return { url: `${normalizeServerUrl(target.url)}/auth/link#${built.token}`, expiresAt: new Date(built.exp * 1000) };
+    return { url: `${targetUrl}/auth/link#${built.token}`, expiresAt: new Date(built.exp * 1000) };
   });
 }

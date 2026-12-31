@@ -48,7 +48,7 @@ async function fetchDirectory(db: PrismaClient): Promise<Directory> {
 }
 
 /** The stored copy, or {@link CopiesStale} when it is older than `maxAgeSeconds` or there is none. Makes no registry call. */
-export async function directoryCopy(db: PrismaClient, maxAgeSeconds: number): Promise<Directory> {
+export async function directoryCopy(db: PrismaClient | Prisma.TransactionClient, maxAgeSeconds: number): Promise<Directory> {
   const [state, ages] = await Promise.all([readRegistryState(db), registryStateAges(db)]);
   if (!state?.directory || ages.directoryAgeSeconds === null || ages.directoryAgeSeconds > maxAgeSeconds) throw new CopiesStale();
   return state.directory as unknown as Directory;

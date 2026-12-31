@@ -125,7 +125,7 @@ describe('#9595 (2) no production code writes a link target or a pending link ou
     expect(file.match(/registryLinkTarget\s*\.\s*\w+/g)).toEqual(['registryLinkTarget.upsert']);
     expect(file).not.toMatch(/registryPendingLink/);
     const lock = file.indexOf('FROM users WHERE id = ${input.userId} FOR UPDATE');
-    const need = file.indexOf('!user.identityId');
+    const need = file.indexOf('!user!.identityId');
     expect(lock).toBeGreaterThan(0);
     expect(need).toBeGreaterThan(lock);
     expect(file.indexOf('registryLinkTarget.upsert')).toBeGreaterThan(need);

@@ -107,3 +107,31 @@ describe('issueAccountLink', () => {
     await expect(M.issueAccountLink!(null, { targetServer: 'b', proof: 'GITHUB' }, portalCtx(0))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });
 });
+
+describe('issueAccountLink over the HTTP layer', () => {
+  it('answers Cache-Control: no-store, and the link appears in no log line', async () => {
+    const { ApolloServer, HeaderMap } = await import('@apollo/server');
+    const headers = new HeaderMap();
+    headers.set('content-type', 'application/json');
+    const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
+    const { redirectLogOutput } = await import('../../../../../shared/lib/log/index.js');
+    const apollo = new ApolloServer({ typeDefs, resolvers: resolvers as never });
+    await apollo.start();
+    const lines: string[] = [];
+    const restore = redirectLogOutput((l) => lines.push(l), 'debug');
+    try {
+      const res = await apollo.executeHTTPGraphQLRequest({
+        httpGraphQLRequest: { method: 'POST', headers, search: '', body: { query: 'mutation { issueAccountLink(targetServer: "b", proof: EMAIL) { url expiresAt } }' } },
+        context: async () => portalCtx(0),
+      });
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      const body = JSON.parse((res.body as { kind: 'complete'; string: string }).string);
+      const url: string = body.data.issueAccountLink.url;
+      expect(url).toMatch(/^https:\/\/b\.example\.test\/auth\/link#/);
+      expect(lines.join('\n')).not.toContain(url.split('#')[1]);
+    } finally {
+      restore();
+      await apollo.stop();
+    }
+  });
+});
