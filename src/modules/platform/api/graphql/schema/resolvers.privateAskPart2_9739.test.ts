@@ -1,5 +1,5 @@
 /**
- * #9739 part 2 (Xenophon's widened gate of 12:46Z on Victor's answers (a)-(d), issue comment 8254311076):
+ * #9739 part 2 (the gate's answers (a)-(d), issue comment 8254311076):
  * (a) a private log shows the member alone as its default deciders; the answer check is unchanged.
  * (b) the `private` descriptions say who reads a private question when a worker asks.
  * (c) `Question.private` reads each memory once per request, not once per question; the ask tool refuses an argument it does not
@@ -100,24 +100,54 @@ describe('#9739 (a) a private log shows the member alone as its default deciders
     expect(await L.defaultDeciderIds(sharedView, {}, as(rupali.id))).toEqual([holger.id]);
   });
 
+  it('the place decides, not the owner: a log in a member\'s personal memory that is not her holding is no private log', async () => {
+    const own = await db.memory.create({ data: { id: generateId(), name: 'Mia notes', urn: 'team9739b.example:mia-notes', class: 'personal', userId: mia.id, appId, userMemoryOfAgentId: agentId, organizationId: orgId, appMemberHolding: false } });
+    // A log is made only where the App's list can decide; the list then goes back to Holger, who is no owner of this memory.
+    await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [mia.id] } });
+    const ownLog = (await M.createQuestionLog(null, { memoryRef: own.id, loc: 'questions', name: 'Mine' }, as(mia.id))).row.id;
+    await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [holger.id] } });
+    // `private` reads only the memory the question sits in (no ask here: the App's list cannot decide in Mia's own memory).
+    expect(await F.private({ row: { memoryId: own.id } }, {}, as(mia.id))).toBe(false);
+    expect(await L.defaultDeciderIds(await Q.questionLog(null, { ref: ownLog }, as(mia.id)), {}, as(mia.id))).toEqual([holger.id]);
+  });
+
   it('the answer check is unchanged: an authorizing private question asked of a member on the App\'s list is decided by her', async () => {
     // The member is on the App's list (the only way an authorizing private question is addressable); she decides it.
     await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [holger.id, rupali.id] } });
-    const q = await asWorker((c) => M.askQuestion(null, { logRef: logId, input: privately({ authorizes: true, tier: 'signed', grant: { kind: 'x' } }) }, c));
-    expect(await codeOf(M.answerQuestion(null, { ref: q.row.id, input: { optionKey: 'yes' }, expectedRevision: q.row.revSeq }, as(rupali.id)))).not.toBe('QUESTION_NOT_DECIDER');
+    const q = await asWorker((c) => M.askQuestion(null, { logRef: logId, input: privately({ authorizes: true }) }, c));
+    expect(await codeOf(M.answerQuestion(null, { ref: q.row.id, input: { optionKey: 'yes' }, expectedRevision: q.row.revSeq }, as(rupali.id)))).toBe('NO_ERROR');
+  });
+
+  it('the answer check is unchanged: off the App\'s list, the member is still no decider of an authorizing question, though the log shows her', async () => {
+    await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [holger.id, rupali.id] } });
+    const q = await asWorker((c) => M.askQuestion(null, { logRef: logId, input: privately({ authorizes: true }) }, c));
+    await db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: [holger.id] } });
+    const privateLog = await db.node.findFirstOrThrow({ where: { memoryId: q.row.memoryId, role: 'question.log' }, select: { id: true } });
+    expect(await L.defaultDeciderIds(await Q.questionLog(null, { ref: privateLog.id }, as(rupali.id)), {}, as(rupali.id))).toEqual([rupali.id]);
+    expect(await codeOf(M.answerQuestion(null, { ref: q.row.id, input: { optionKey: 'yes' }, expectedRevision: q.row.revSeq }, as(rupali.id)))).toBe('QUESTION_NOT_DECIDER');
   });
 });
 
 describe('#9739 (b) the private descriptions say who reads a worker\'s private question', () => {
   const TEXT = 'Only that member and the asker read it. When a worker asks, the asker is that worker and whoever it works for: if the worker gets a new holder, the new holder can read it and the previous one no longer can.';
-  it('the ask tool and AskQuestionInput carry Victor\'s text; Question.private and the Private line say it in short form', () => {
-    const tool = readFileSync('src/modules/platform/mcp/questionTools.ts', 'utf8');
-    const sdl = readFileSync('src/composition/api/graphql/schema/typeDefs.ts', 'utf8');
+  it('the ask tool and AskQuestionInput carry the gate\'s text; Question.private and the Private line say it in short form', () => {
+    const tool = readFileSync(new URL('../../../mcp/questionTools.ts', import.meta.url), 'utf8');
+    const sdl = readFileSync(new URL('../../../../../composition/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8');
     expect(tool).toContain(TEXT.replace(/'/g, '\\\''));
     expect(sdl).toContain(TEXT);
     expect(tool).not.toContain('only they and you read it');
     expect(tool).toMatch(/Private: yes \([^)]*new holder[^)]*\)/);
     expect(sdl).toMatch(/Only the member and the asker read it[^"]*new holder[^"]*"\n\s+private: Boolean!/);
+  });
+
+  it('what the text promises: after the worker gets a new holder, the new holder reads the question and the previous one no longer does', async () => {
+    const q = await asWorker((c) => M.askQuestion(null, { logRef: logId, input: privately() }, c));
+    const read = async (userId: string) => (await codeOf(Q.question(null, { ref: q.row.id }, as(userId)).then((v) => { if (!v) throw new Error('NOT_FOUND'); })));
+    expect(await read(holger.id)).toBe('NO_ERROR');
+    expect(await read(mia.id)).not.toBe('NO_ERROR');
+    await db.worker.update({ where: { id: W1 }, data: { heldByUserId: mia.id } });
+    expect(await read(mia.id)).toBe('NO_ERROR');
+    expect(await read(holger.id)).not.toBe('NO_ERROR');
   });
 });
 
@@ -139,6 +169,26 @@ describe('#9739 (c) Question.private reads each memory once per request', () => 
     const next = { ...request } as Context;
     await Promise.all(qs.map((q) => F.private(q, {}, next)));
     expect(reads).toBe(4);
+    // A private log's shown deciders, both fields, in the same request: the memory was read already.
+    const privateLog = await db.node.findFirstOrThrow({ where: { memoryId: qs[0].row.memoryId, role: 'question.log' }, select: { id: true } });
+    const view = await Q.questionLog(null, { ref: privateLog.id }, as(rupali.id));
+    const before = reads;
+    expect(await L.defaultDeciderIds(view, {}, next)).toEqual([rupali.id]);
+    expect(((await L.defaultDeciders(view, {}, next)) as Array<{ id: string }>).map((d) => d.id)).toEqual([rupali.id]);
+    expect(reads).toBe(before);
+  });
+
+  it('a failed read is not kept: the next ask in the same request reads again', async () => {
+    const q = await asWorker((c) => M.askQuestion(null, { logRef: logId, input: privately() }, c));
+    let fail = true;
+    const flaky = new Proxy(db, { get: (t, p) => p === 'memory' ? new Proxy(t.memory, { get: (m, k) => {
+      if (k === 'findUnique' && fail) return () => { fail = false; return Promise.reject(new Error('one-shot fault')); };
+      const v = (m as unknown as Record<string | symbol, unknown>)[k];
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(m) : v;
+    } }) : (t as unknown as Record<string | symbol, unknown>)[p] });
+    const request = { ...as(holger.id), db: flaky } as Context;
+    await expect(F.private(q, {}, request)).rejects.toThrow('one-shot fault');
+    expect(await F.private(q, {}, request)).toBe(true);
   });
 });
 
@@ -146,7 +196,16 @@ describe('#9739 (c) amalit_ask_question refuses an argument it does not declare,
   it('privat: true is refused, and no question exists', async () => {
     const got = await overTheWire(mia.id, 'amalit_ask_question', { logRef: logId, ...simple(), assignee: rupali.id, privat: true });
     expect(got.isError).toBe(true);
-    expect(got.text).toMatch(/privat/);
+    expect(got.text).toMatch(/privat\b/);
+    expect(got.text).toMatch(/unrecogni[sz]ed/i);
+    expect(await questionCount()).toBe(0);
+    expect(await holdingOf(rupali.id)).toBeNull();
+  });
+
+  it('under its former name hadron_ask_question too: privat: true is refused, and no question exists', async () => {
+    const got = await overTheWire(mia.id, 'hadron_ask_question', { logRef: logId, ...simple(), assignee: rupali.id, privat: true });
+    expect(got.isError).toBe(true);
+    expect(got.text).toMatch(/privat\b/);
     expect(await questionCount()).toBe(0);
     expect(await holdingOf(rupali.id)).toBeNull();
   });

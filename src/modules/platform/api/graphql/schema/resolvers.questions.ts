@@ -731,8 +731,9 @@ async function isPrivateQuestionMemory(db: Pick<Tx, 'memory'>, memoryId: string)
 
 /**
  * #9739 (c): the member whose private questions the memory holds, or null for any other memory, read once per memory and request:
- * a page of questions reads each memory once, not once per question (BLIND F9), and the next request reads it again. Read-only
- * surfaces only (the `private` field and a log's shown deciders); a write judges the place inside its own transaction.
+ * a page of questions reads each memory once, not once per question, and the next request reads it again. Keyed by the Read-only
+ * request's context object, which GraphQL and MCP build anew per request (as `memoryReadCache`). Read-only surfaces only (the
+ * `private` field and a log's shown deciders); a write judges the place inside its own transaction.
  */
 const privateMemberReads = new WeakMap<object, Map<string, Promise<string | null>>>();
 function privateQuestionMemberOf(ctx: ContextBase, memoryId: string): Promise<string | null> {
@@ -740,9 +741,12 @@ function privateQuestionMemberOf(ctx: ContextBase, memoryId: string): Promise<st
   if (!reads) { reads = new Map(); privateMemberReads.set(ctx, reads); }
   let read = reads.get(memoryId);
   if (!read) {
+    // A personal memory always has its user (chk_personal_visibility_user), so null here means "not a private place".
     read = ctx.db.memory.findUnique({ where: { id: memoryId }, select: { class: true, appMemberHolding: true, appId: true, userId: true } })
       .then((memory) => (memory && isPrivateQuestionPlace(memory) ? memory.userId : null));
     reads.set(memoryId, read);
+    // A rejection is not an answer: drop it so a one-shot fault is not replayed for the rest of the request (as isMemoryReadableCached).
+    read.catch(() => { if (reads?.get(memoryId) === read) reads.delete(memoryId); });
   }
   return read;
 }

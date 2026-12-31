@@ -127,7 +127,7 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     `Asked by ${actorLabel(askedBy)}${f('askedAt') ? ` at ${f('askedAt')}` : ''}`,
     `Assignee: ${assignee ? refLabel(assignee, 'user', f('effectiveAssigneeId') as string) : 'none'}`,
   ];
-  // #9739 (c): always said, so a caller whose `private` was lost (a misspelling, an older server) sees the question was shared.
+  // #9739 (c): always said, so the asker reads in the answer whether the question went to one member or to the whole team.
   lines.push(isPrivate
     ? 'Private: yes (asked of one member, in their personal memory; only they and the asker read it, and a worker\'s asker is whoever holds it now: a new holder reads it, the previous one no longer does)'
     : 'Private: no');
