@@ -35,6 +35,8 @@
  *   - a client value stored in a field first (`this.x = args.urn`), an `eval`-like indirection, or a callback passed to
  *     a helper that reads it;
  *   - a write of a client-supplied NEW URN (`data: { urn }`): that is a write, validated where it is made.
+ *   - `hintInCurrentForm` (`composition/mcp/runTools.ts`) maps a run-task hint by hand: it is ranked as text against stored
+ *     values, after `matchRunTaskMemoryUrn` has read the hint through `parseUrnInput`; it is not a lookup, so it is not read.
  * Nothing here touches `CURRENT_ORG_ROOT` or `inCurrentForm`'s root logic (epic #9654 is paused).
  */
 import ts from 'typescript';

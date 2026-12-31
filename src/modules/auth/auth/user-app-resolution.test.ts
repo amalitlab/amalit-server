@@ -299,6 +299,25 @@ describe('resolveUserApps', () => {
       }
     });
 
+    it('#9440: reads the identifier through the shared parser (ama: and hrn: prefixes, a memory URN names no App)', async () => {
+      const id = await createAppWithMember('alpha', user.id);
+      for (const form of [`ama:app:${org.urn}:alpha`, `hrn:app:${org.urn}:alpha`, `  ama:app:${org.urn}:alpha `]) {
+        const r = await resolveAppIdentifier(form, user.id, db);
+        expect(r.kind, form).toBe('resolved');
+        if (r.kind === 'resolved') expect(r.app.id).toBe(id);
+      }
+      // The same bare value under another kind is not the App's URN.
+      expect(await resolveAppIdentifier(`ama:mem:${org.urn}:alpha`, user.id, db)).toEqual({ kind: 'not-found' });
+      expect(await resolveAppIdentifier(`ama:node:${org.urn}:alpha:x`, user.id, db)).toEqual({ kind: 'not-found' });
+    });
+
+    it('#9440: text the parser refuses names no App (not-found, never a database error)', async () => {
+      await createAppWithMember('alpha', user.id);
+      for (const bad of ['hrn:app:', 'a:b:c:d:e:f:g:h', `${org.urn}::`]) {
+        expect(await resolveAppIdentifier(bad, user.id, db), JSON.stringify(bad)).toEqual({ kind: 'not-found' });
+      }
+    });
+
     it('returns not-found when the URN names no real App', async () => {
       await createAppWithMember('alpha', user.id);
       const r = await resolveAppIdentifier(`${org.urn}:nonexistent`, user.id, db);
