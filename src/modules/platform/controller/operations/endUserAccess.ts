@@ -86,7 +86,7 @@ export async function endUserAccess(
     actorUserId: string; targetUserId: string; reason: string;
     /**
      * The post-commit delivery of the committed notice, injected (amalit-server#9839, BLIND F7): the door passes the real pass of
-     * the notice sender, a test its own (a stub sender, or nothing). It replaces a skip keyed on the test environment, which left the
+     * the notice sender, a test its own (a stub sender, or nothing). Started after the commit and not awaited. It replaces a skip keyed on the test environment, which left the
      * post-commit send unexercised in every test. Best effort: a failure is logged and the recurring loop resumes the notice.
      */
     deliverNotices: (db: PrismaClient) => Promise<unknown>;
@@ -146,7 +146,9 @@ export async function endUserAccess(
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   });
   // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses.
-  await deliverNotices(db).catch((err) => {
+  // Not awaited: the pass sends every PENDING notice (up to 100, one by one), and a slow or hung mail provider must not hold the
+  // administrator's answer. `Promise.resolve().then` also turns a synchronous throw of the delivery into a logged failure.
+  void Promise.resolve().then(() => deliverNotices(db)).catch((err) => {
     console.error('[user-access-end-notice] post-commit send failed:', err);
   });
   return result;

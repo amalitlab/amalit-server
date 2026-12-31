@@ -439,18 +439,30 @@ describe('#9637 (6): the record and the notice', () => {
     expect(JSON.stringify(accessEndNoticeContent())).not.toContain('compromised');
   });
 
-  it('amalit-server#9839: the committed notice goes to the injected delivery after the commit, once per End access, and a failing delivery does not fail the act', async () => {
+  it('amalit-server#9839: the committed notice goes to the injected delivery after the commit, once per End access; the act does not wait for it, and a failing delivery (also a synchronous throw) does not fail it', async () => {
     const seen: number[] = [];
     const door = createEndUserAccessMutations(async () => { seen.push(await db.userAccessEndNotice.count()); });
     await door.endUserAccess({}, { userRef: w.sue.id, reason: 'lost laptop' }, await portalPersonCtx(db, w.admin.id));
-    expect(seen).toEqual([1]); // the notice was committed when the delivery ran
-    const failing = createEndUserAccessMutations(async () => { throw new Error('mail provider down'); });
+    await vi.waitFor(() => expect(seen).toEqual([1])); // the notice was committed when the delivery ran
+
+    // A delivery that never settles (a hung mail provider) does not hold the answer.
+    const hung = createEndUserAccessMutations(() => new Promise<never>(() => {}));
+    const answered = await hung.endUserAccess({}, { userRef: w.sue.id, reason: 'hung' }, await portalPersonCtx(db, w.admin.id));
+    expect(answered.accessEpoch).toBe(2);
+
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const r = await failing.endUserAccess({}, { userRef: w.sue.id, reason: 'again' }, await portalPersonCtx(db, w.admin.id));
-      expect(r.accessEpoch).toBe(2);
+      for (const [reason, deliver] of [
+        ['rejects', async () => { throw new Error('mail provider down'); }],
+        ['throws at once', (() => { throw new Error('sender not built'); }) as () => Promise<unknown>],
+      ] as const) {
+        const failing = createEndUserAccessMutations(deliver);
+        const r = await failing.endUserAccess({}, { userRef: w.sue.id, reason }, await portalPersonCtx(db, w.admin.id));
+        expect(r.accessEpoch).toBeGreaterThan(2);
+      }
+      await vi.waitFor(() => expect(quiet).toHaveBeenCalledTimes(2));
     } finally { quiet.mockRestore(); }
-    expect(await db.userAccessEndNotice.count()).toBe(2);
+    expect(await db.userAccessEndNotice.count()).toBe(4);
   });
 
   it('amalit-server#9839: the act has no test-environment branch', () => {
