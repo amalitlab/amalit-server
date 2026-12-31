@@ -140,10 +140,15 @@ export async function recordAccessEnd(tx: Prisma.TransactionClient, args: {
   counts: AccessEndRecordCounts; now: Date;
   /** amalit-server#9738: `suspend` and `lift` (Suspend on this server) share the record and the notice; their counts are 0. */
   act?: AccessAct;
+  /** #9738: false for a call that changed nothing (a second suspension, a lift of no suspension): recorded, no notice. */
+  notify?: boolean;
 }): Promise<void> {
-  const { recordId, actorUserId, targetUserId, reason, accessEpoch, email, counts, now, act = 'end-access' } = args;
+  const { recordId, actorUserId, targetUserId, reason, accessEpoch, email, counts, now, act = 'end-access', notify = true } = args;
   await tx.userAccessEndAudit.create({ data: { id: recordId, act, actorUserId, targetUserId, reason, accessEpoch, ...counts, createdAt: now } });
-  await tx.userAccessEndNotice.create({
+  if (!notify) return;
+  // #9738: a suspension's or a lift's notice has its own table, which an image from before it never reads.
+  const notices = act === 'end-access' ? tx.userAccessEndNotice : tx.userSuspensionNotice;
+  await (notices as typeof tx.userAccessEndNotice).create({
     data: { auditId: recordId, status: email ? 'PENDING' : 'UNAVAILABLE', recipientCiphertext: email ? encryptToken(email) : null },
   });
 }

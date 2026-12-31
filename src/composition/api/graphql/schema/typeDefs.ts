@@ -14170,14 +14170,14 @@ const restTypeDefs = `#graphql
     FORBIDDEN the same whether or not the account exists), and reason is trimmed and 1 to 500 characters. The last
     live administrator of this server cannot be suspended (LAST_PLATFORM_ADMIN). The change, the record
     (userAccessEndRecords, act suspend) and a notice to the person (without the reason) commit together or not at
-    all. Suspending a suspended account changes nothing and is recorded.
+    all. Suspending a suspended account changes nothing and is recorded, with no notice (noticeStatus UNAVAILABLE).
     """
     suspendUserHere(userRef: ID!, reason: String!): UserSuspensionResult!
 
     """
     amalit-server#9738: lifts a suspension made by suspendUserHere. The same caller, reason and record (act lift) as
     suspendUserHere, and a notice to the person. A suspension by the registry is not lifted. Lifting an account that
-    is not suspended here changes nothing and is recorded.
+    is not suspended here changes nothing and is recorded, with no notice.
     """
     liftUserSuspensionHere(userRef: ID!, reason: String!): UserSuspensionResult!
 

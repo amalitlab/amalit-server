@@ -11105,6 +11105,8 @@ model UserAccessEndAudit {
   createdAt              DateTime @default(now()) @map("created_at")
 
   notice UserAccessEndNotice?
+  /// amalit-server#9738: the notice of a suspension or a lift (act `suspend` or `lift`), kept apart from End access's.
+  suspensionNotice UserSuspensionNotice?
 
   @@index([targetUserId, createdAt])
   @@index([createdAt])
@@ -11128,6 +11130,26 @@ model UserAccessEndNotice {
 
   @@index([status])
   @@map("user_access_end_notices")
+}
+
+/// amalit-server#9738 (Suspend on this server): the notice to the person of a suspension or a lift, one per record of act
+/// `suspend` or `lift` that changed something; never the reason. Its own table, not `user_access_end_notices`: a server
+/// image from before #9738 sends every notice it finds there with End access's text, and must never see one of these
+/// (BLIND F1). The same job (`processUserAccessEndNotices`) sends both, choosing the text by the record's act.
+model UserSuspensionNotice {
+  auditId             String                   @id @map("audit_id")
+  status              UserDeletionNoticeStatus @default(PENDING)
+  recipientCiphertext String?                  @map("recipient_ciphertext")
+  attempts            Int                      @default(0)
+  leaseUntil          DateTime?                @map("lease_until")
+  claimToken          String?                  @map("claim_token")
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  updatedAt           DateTime                 @updatedAt @map("updated_at")
+
+  audit UserAccessEndAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("user_suspension_notices")
 }
 
 /// Delivery state of the notice sent after an administrator erased a user's account: PENDING until sent, then

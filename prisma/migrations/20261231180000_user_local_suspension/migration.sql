@@ -7,12 +7,30 @@
 ALTER TABLE "users" ADD COLUMN "local_suspended_at" TIMESTAMP(3);
 ALTER TABLE "user_access_end_audits" ADD COLUMN "act" TEXT NOT NULL DEFAULT 'end-access';
 
+-- The notices of a suspension or a lift, apart from End access's: an older image's job never sees them.
+CREATE TABLE "user_suspension_notices" (
+    "audit_id" TEXT NOT NULL,
+    "status" "UserDeletionNoticeStatus" NOT NULL DEFAULT 'PENDING',
+    "recipient_ciphertext" TEXT,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "lease_until" TIMESTAMP(3),
+    "claim_token" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "user_suspension_notices_pkey" PRIMARY KEY ("audit_id")
+);
+CREATE INDEX "user_suspension_notices_status_idx" ON "user_suspension_notices"("status");
+ALTER TABLE "user_suspension_notices" ADD CONSTRAINT "user_suspension_notices_audit_id_fkey"
+  FOREIGN KEY ("audit_id") REFERENCES "user_access_end_audits"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 -- prisma/user-access-end-invariants.sql, verbatim (the audit's shape CHECK, now over the act).
 -- amalit-server#9637 (End access, QAQZ = a) and #9738 (Suspend on this server): the record of an administrator ending an
 -- account's access, suspending it or lifting the suspension is append-only, its reason is trimmed and 1 to 500 code points,
 -- and every count is at least 0 (Prisma can model none of these). End access raises the access number, so its record
 -- carries one of at least 1; a suspension or a lift ends nothing, so its counts are all 0. One source: migration
--- 20261231090000_user_access_end shipped its first version, 20261231180000_user_local_suspension ships this one verbatim.
+-- 20261231090000_user_access_end shipped its first version (with the users CHECK, now in user-access-epoch-invariants.sql),
+-- 20261231180000_user_local_suspension ships this one verbatim.
 ALTER TABLE user_access_end_audits DROP CONSTRAINT IF EXISTS chk_user_access_end_audit_shape;
 ALTER TABLE user_access_end_audits ADD CONSTRAINT chk_user_access_end_audit_shape
   CHECK (reason = btrim(reason) AND char_length(reason) BETWEEN 1 AND 500
@@ -33,10 +51,3 @@ DROP TRIGGER IF EXISTS user_access_end_audits_immutable ON user_access_end_audit
 CREATE TRIGGER user_access_end_audits_immutable
   BEFORE UPDATE OR DELETE ON user_access_end_audits
   FOR EACH ROW EXECUTE FUNCTION hadron_user_access_end_audit_immutable();
--- The access number only goes up: a sign-in token is judged against it, so lowering it would revive ended tokens.
-ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_access_epoch;
--- NOT VALID, then VALIDATE: the scan of users runs in VALIDATE, which on its own takes only SHARE UPDATE EXCLUSIVE.
--- Inside one transaction with the ADD (as in the migration) the ADD's ACCESS EXCLUSIVE lock is held to the commit anyway;
--- the split shortens the lock only where the statements run on their own (post-push).
-ALTER TABLE users ADD CONSTRAINT chk_users_access_epoch CHECK (access_epoch >= 0) NOT VALID;
-ALTER TABLE users VALIDATE CONSTRAINT chk_users_access_epoch;

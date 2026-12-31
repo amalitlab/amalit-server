@@ -71,7 +71,11 @@ export async function processUserAccessEndNotices(
   sender: NoticeSender = accessEndEmailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.userAccessEndNotice as unknown as NoticeTable, sender, now, true);
+  // End access's table holds only End access's notices; a suspension's or a lift's are in their own (#9738), with the
+  // record's act read for the text.
+  const ended = await processNoticeIntents(db.userAccessEndNotice as unknown as NoticeTable, { ...sender, send: (to) => sender.send(to, 'end-access') }, now);
+  const suspension = await processNoticeIntents(db.userSuspensionNotice as unknown as NoticeTable, sender, now, true);
+  return ended + suspension;
 }
 
 async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date, withAct = false): Promise<number> {

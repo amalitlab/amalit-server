@@ -90,7 +90,7 @@ export const endUserAccessQueries = {
       where: targetUserId ? { targetUserId } : {},
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take, skip,
-      include: { notice: { select: { status: true } } },
+      include: { notice: { select: { status: true } }, suspensionNotice: { select: { status: true } } },
     });
     return rows.map((r) => {
       const ended: AccessEndCounts = {
@@ -100,7 +100,7 @@ export const endUserAccessQueries = {
       };
       return {
         id: r.id, act: r.act, actorUserId: r.actorUserId, userId: r.targetUserId, reason: r.reason, accessEpoch: r.accessEpoch, ended,
-        organizationAppKeysListed: r.organizationAppKeysListed, noticeStatus: r.notice?.status ?? 'UNAVAILABLE', createdAt: r.createdAt,
+        organizationAppKeysListed: r.organizationAppKeysListed, noticeStatus: (r.notice ?? r.suspensionNotice)?.status ?? 'UNAVAILABLE', createdAt: r.createdAt,
       };
     });
   },

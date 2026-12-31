@@ -15,7 +15,8 @@
  * administrators suspending each other at once are judged one after the other, and one of them is refused.
  *
  * The record (act `suspend` or `lift`) and the change commit together or not at all, with a notice to the person that
- * carries no reason. A second suspension of a suspended person (or a lift of one who is not) changes nothing and is recorded.
+ * carries no reason. A second suspension of a suspended person (or a lift of one who is not) changes nothing and is recorded,
+ * with no notice.
  */
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -79,6 +80,9 @@ export async function setUserSuspendedHere(
     await recordAccessEnd(tx, {
       recordId, act: suspend ? 'suspend' : 'lift', actorUserId, targetUserId, reason, accessEpoch: target.access_epoch,
       email: target.email, counts: NO_ACCESS_END_COUNTS, now,
+      // A call that changed nothing tells the person nothing: "your account is suspended" again, or "lifted" of an
+      // account that was never suspended, would be untrue.
+      notify: changed,
     });
     return { recordId, userId: targetUserId, suspendedAt, changed };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }));

@@ -252,21 +252,46 @@ describe('#9738: the record and the notice', () => {
     expect(rows.map((r: { act: string; reason: string }) => [r.act, r.reason])).toEqual([
       ['lift', 'twice'], ['lift', 'cleared'], ['suspend', 'again'], ['suspend', 'phishing from this account'],
     ]);
+    expect(rows.map((r: { noticeStatus: string }) => r.noticeStatus)).toEqual(['UNAVAILABLE', 'PENDING', 'UNAVAILABLE', 'PENDING']);
     for (const r of rows) {
-      expect(r).toMatchObject({ actorUserId: w.admin.id, userId: w.sue.id, accessEpoch: 0, organizationAppKeysListed: 0, noticeStatus: 'PENDING' });
+      expect(r).toMatchObject({ actorUserId: w.admin.id, userId: w.sue.id, accessEpoch: 0, organizationAppKeysListed: 0 });
       expect(Object.values(r.ended).every((n) => n === 0)).toBe(true);
     }
 
     const sent: Array<[string, string | undefined]> = [];
     await processUserAccessEndNotices(db, { configured: () => true, send: async (to, act) => { sent.push([to, act]); } });
-    expect(sent.map(([, act]) => act).sort()).toEqual(['lift', 'lift', 'suspend', 'suspend']);
+    // The repeat and the lift of no suspension changed nothing: recorded, no notice.
+    expect(sent.map(([, act]) => act).sort()).toEqual(['lift', 'suspend']);
     expect(new Set(sent.map(([to]) => to))).toEqual(new Set([w.sue.email]));
     for (const act of ['suspend', 'lift'] as const) expect(JSON.stringify(suspensionNoticeContent(act))).not.toMatch(/phishing|cleared/);
     // The sender picks the text by the record's act; a record from before the act column is End access's.
     expect(accessNoticeContentFor('suspend').subject).toMatch(/is suspended/);
     expect(accessNoticeContentFor('lift').subject).toMatch(/no longer suspended/);
     expect(accessNoticeContentFor('end-access')).toEqual(accessEndNoticeContent());
-    expect(accessNoticeContentFor(undefined)).toEqual(accessEndNoticeContent());
+    expect(() => accessNoticeContentFor(undefined)).toThrow();
+    expect(() => accessNoticeContentFor('pause')).toThrow();
+  });
+
+  it("a suspension's notice is never where an image from before #9738 sends End access's notices (BLIND F1)", async () => {
+    await suspendHere(w.sue.id);
+    await liftHere(w.sue.id);
+    expect(await db.userAccessEndNotice.count()).toBe(0);
+    expect(await db.userSuspensionNotice.count()).toBe(2);
+    // End access's notice stays where it was, and goes out with its own text.
+    await M.endUserAccess({}, { userRef: w.olga.id, reason: 'x' }, await portalPersonCtx(db, w.admin.id));
+    expect(await db.userAccessEndNotice.count()).toBe(1);
+    const sent: Array<string | undefined> = [];
+    await processUserAccessEndNotices(db, { configured: () => true, send: async (_to, act) => { sent.push(act); } });
+    expect(sent.sort()).toEqual(['end-access', 'lift', 'suspend']);
+  });
+
+  it('the migration does not lock or scan users beyond adding the column (BLIND F2)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const sql = readFileSync(new URL('../../../prisma/migrations/20261231180000_user_local_suspension/migration.sql', import.meta.url), 'utf8')
+      .split('\n').filter((l) => !l.startsWith('--')).join('\n');
+    expect(sql.match(/\busers\b/g)).toEqual(['users']);
+    expect(sql).toContain('ALTER TABLE "users" ADD COLUMN "local_suspended_at" TIMESTAMP(3);');
+    expect(sql).not.toMatch(/chk_users_access_epoch/);
   });
 
   it('the record never changes', async () => {
@@ -285,11 +310,11 @@ describe('#9738: the record and the notice', () => {
 
   it('the record and the change commit together: a failing record leaves the person unsuspended', async () => {
     await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION t9738_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 't9738 refused'; END $$`);
-    await db.$executeRawUnsafe('CREATE TRIGGER t9738_fail BEFORE INSERT ON user_access_end_notices FOR EACH ROW EXECUTE FUNCTION t9738_fail()');
+    await db.$executeRawUnsafe('CREATE TRIGGER t9738_fail BEFORE INSERT ON user_suspension_notices FOR EACH ROW EXECUTE FUNCTION t9738_fail()');
     try {
       await expect(suspendHere(w.sue.id)).rejects.toThrow(/t9738 refused/);
     } finally {
-      await db.$executeRawUnsafe('DROP TRIGGER t9738_fail ON user_access_end_notices');
+      await db.$executeRawUnsafe('DROP TRIGGER t9738_fail ON user_suspension_notices');
       await db.$executeRawUnsafe('DROP FUNCTION t9738_fail()');
     }
     expect((await db.user.findUniqueOrThrow({ where: { id: w.sue.id } })).localSuspendedAt).toBeNull();

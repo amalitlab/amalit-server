@@ -153,11 +153,17 @@ export function suspensionNoticeContent(act: 'suspend' | 'lift'): { subject: str
 }
 
 /** The notice of a record of `act` (End access, a suspension or a lift). */
+/**
+ * The text for a record's act. An act this version does not know, or none, throws: the try fails and is retried, and a
+ * person is never told something other than what happened (#9738, BLIND F4).
+ */
 export function accessNoticeContentFor(act: string | undefined): { subject: string; html: string } {
-  return act === 'suspend' || act === 'lift' ? suspensionNoticeContent(act) : accessEndNoticeContent();
+  if (act === 'suspend' || act === 'lift') return suspensionNoticeContent(act);
+  if (act === 'end-access') return accessEndNoticeContent();
+  throw new Error(`no notice text for the access act ${JSON.stringify(act)}`);
 }
 
-export async function sendAccessEndNotice(to: string, act: string = 'end-access'): Promise<void> {
+export async function sendAccessEndNotice(to: string, act?: string): Promise<void> {
   await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
 }
 
