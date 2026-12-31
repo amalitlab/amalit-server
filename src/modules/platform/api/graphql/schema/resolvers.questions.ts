@@ -534,17 +534,19 @@ async function withQuestionEntry<T>(
   plan: () => Promise<EntryPlan>,
   authorize: (txCtx: ContextBase) => Promise<void>,
   write: (tx: Tx, txCtx: ContextBase, planned: EntryPlan) => Promise<T>,
-  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number } = {},
+  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number; advisory?: (tx: Tx) => Promise<void> } = {},
 ): Promise<T> {
+  const { advisory, ...passOn } = options;
   return mapDeadlockToWriteConflict(memoryId, async () => {
     for (let attempt = 0; attempt < QUESTION_ENTRY_MAX_ATTEMPTS; attempt++) {
       const planned = await plan();
       try {
         return await withAuthorizedMemoryTx(ctx, memoryId, [], authorize, (tx, txCtx) => write(tx, txCtx, planned), {
-          ...options,
+          ...passOn,
           afterAnchors: async (tx) => {
             await lockEdgeEndpointMemories(tx, [memoryId]);
             await acquireLockSet(tx, planned.keys.map((loc) => ({ memoryId, loc })));
+            await advisory?.(tx); // #9675: advisory only, before every row lock, like the keys above
           },
         });
       } catch (error) {
@@ -740,7 +742,6 @@ async function createFirstLogOfApp(
   effects: Array<() => void>,
 ): Promise<{ row: LogRow; data: QuestionLogData }> {
   const { memoryId } = home;
-  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR UPDATE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
     select: { id: true, organizationId: true, ownerUserId: true, createdBy: true, questionDefaultDeciders: true },
@@ -757,16 +758,20 @@ async function createFirstLogOfApp(
   if (occupied) {
     throw questionError('QUESTION_LOG_EXISTS', `"${occupied.loc}" already holds a node (or a deleted one) at or under "${APP_QUESTIONS_LOC}"; the first question needs it empty to make its log.`, { loc: occupied.loc });
   }
-  let defaults = await survivors(tx, app.questionDefaultDeciders);
+  // A stored list with nobody alive in it is no list (the same as an empty one), so the first ask replaces it and the audit keeps it as `before`.
+  const stored = await survivors(tx, app.questionDefaultDeciders);
+  const anyoneAlive = stored.length > 0 && (await tx.user.count({ where: { id: { in: stored }, deletedAt: null } })) > 0;
+  let defaults = anyoneAlive ? stored : [];
   if (defaults.length === 0) {
     defaults = await firstDeciders(tx, app, (userId) => canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId));
     if (defaults.length === 0) {
-      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders and nobody who can decide was found to start with: a manager must choose them (setAppQuestionDeciders) before a question can be asked.');
+      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders and nobody who can decide was found to start with: ask a manager of this App to choose them (setAppQuestionDeciders) before a question can be asked.');
     }
     await tx.app.update({ where: { id: app.id }, data: { questionDefaultDeciders: defaults } });
+    // No actor: nobody chose this list (the asker did not), and `before` is what the App stored, even a list whose people are all gone.
     await tx.appQuestionDeciderAudit.create({
       data: {
-        id: generateId(), appId: app.id, actorId: ctx.userId ?? null, op: 'auto', before: [], after: defaults,
+        id: generateId(), appId: app.id, actorId: null, op: 'auto', before: app.questionDefaultDeciders, after: defaults,
         reason: 'Set automatically with the first question asked in the App (#9675): the owner of a person\'s App, or the owner-role members of an organization\'s App.',
       },
     });
@@ -1066,8 +1071,22 @@ type AskArgs = { logRef?: string | null; appRef?: string | null; input: Record<s
 /** #9675: where an ask by App puts its log: the loc a question log has in an App's shared memory (the portal and the CLI look here). */
 const APP_QUESTIONS_LOC = 'questions';
 
-/** #9675: the App's shared memory an ask by App goes to, with who and what it was resolved from. */
+/** #9675: the App and its shared memory an ask by App goes to. */
 interface AskAppHome { appId: string; memoryId: string }
+
+/**
+ * #9675: the advisory lock on one App's question deciders, taken BEFORE any row lock by the two doors that write the App's list: a
+ * first ask that makes the list (`afterAnchors` of its entry) and `setAppQuestionDeciders`. One order everywhere (advisory, then the
+ * anchors and rows), so the two never wait on each other's rows; they serialize here instead.
+ */
+async function lockAppDeciders(tx: Pick<Tx, '$executeRaw'>, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`app-question-deciders:${appId}`}, 0))`;
+}
+
+function requireLogId(planned: EntryPlan): string {
+  if (!planned.logId) entryDrift(); // the plan named no log and no creation: plan again
+  return planned.logId as string;
+}
 
 /**
  * #9675 (cor:dmo:140:01): the shared memory of the App an ask by App names. A caller who cannot read it, or who cannot even see the
@@ -1084,12 +1103,12 @@ async function resolveAskAppHome(ctx: Context, appRef: string): Promise<AskAppHo
   }
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app) throw logMissing(appRef);
-  const memoryIds = await resolveAppTeamSpaceMemoryIds(ctx.db, app.id);
-  for (const memoryId of memoryIds) {
-    if (await isMemoryReadableCached(ctx, memoryId)) return { appId: app.id, memoryId };
-  }
-  if (memoryIds.length === 0 && (await isAppParticipant(ctx, app))) {
-    throw questionError('QUESTION_APP_NO_SHARED_MEMORY', 'This App has no shared memory to hold its questions.');
+  // The App's shared memory is its ONE team space: the oldest, as `App.sharedMemory` picks it, whoever asks. Taking "the first one the
+  // caller can read" would let two callers land in two memories and make two logs "Questions".
+  const [memoryId] = await resolveAppTeamSpaceMemoryIds(ctx.db, app.id);
+  if (memoryId && (await isMemoryReadableCached(ctx, memoryId))) return { appId: app.id, memoryId };
+  if (!memoryId && (await isAppParticipant(ctx, app))) {
+    throw questionError('QUESTION_APP_NO_SHARED_MEMORY', 'This App has no shared memory to hold its questions. Ask in an existing log with logRef, or ask a manager of the App to give it a shared memory.');
   }
   throw logMissing(appRef);
 }
@@ -1110,7 +1129,9 @@ async function planAskByApp(db: Context['db'], home: AskAppHome): Promise<EntryP
     return { keys: ancestorLocs(candidate), candidate, logId: there.id };
   }
   if (there) {
-    throw questionError('QUESTION_LOG_EXISTS', `"${APP_QUESTIONS_LOC}" in the App's shared memory holds something that is not a question log, so the first question cannot make its log there. A manager must move it or name a log.`, { loc: APP_QUESTIONS_LOC });
+    throw questionError('QUESTION_LOG_EXISTS', there.deletedAt
+      ? `"${APP_QUESTIONS_LOC}" in the App's shared memory holds a deleted node (a deleted log included), so the first question cannot make its log there. A manager must clear it or name a log.`
+      : `"${APP_QUESTIONS_LOC}" in the App's shared memory holds something that is not a question log, so the first question cannot make its log there. A manager must move it or name a log.`, { loc: APP_QUESTIONS_LOC });
   }
   const others = await db.node.findMany({ where: { memoryId, role: QUESTION_LOG_ROLE, deletedAt: null }, select: { loc: true, name: true }, orderBy: { loc: 'asc' }, take: 20 });
   if (others.length > 0) {
@@ -1302,6 +1323,7 @@ export const questionMutations = {
       throw error;
     }
     return ctx.db.$transaction(async (tx) => {
+      await lockAppDeciders(tx, appId); // #9675: before any row lock, as the first ask that makes the list does
       // The App row first, then the check: a demotion or an uninstall that lands while this waits is judged by what it finds.
       await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${appId} FOR UPDATE`;
       const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true, questionDefaultDeciders: true } });
@@ -1373,7 +1395,7 @@ export const questionMutations = {
     refuseMalformedCitations(rawInput); // #7478: before any read
     const input = parseOrRefuse(askInputSchema, lowerEnums(rawInput));
     // #9675: exactly one of the two names where the question goes.
-    if ((args.logRef == null) === (args.appRef == null)) invalidQuestion([{ pointer: '/appRef', message: 'give exactly one of logRef and appRef' }]);
+    if ((args.logRef == null) === (args.appRef == null)) invalidQuestion([{ pointer: '', message: 'give exactly one of logRef and appRef' }]);
     const ref = (args.logRef ?? args.appRef) as string;
     const home = args.appRef == null ? null : await resolveAskAppHome(ctx, args.appRef);
     const log = home ? null : await resolveGovernedNode(ctx, args.logRef as string, QUESTION_LOG_ROLE, logMissing);
@@ -1405,7 +1427,7 @@ export const questionMutations = {
       // (and a failed write) rolls the log, the list and its audit record back with the question.
       const { row: logRow, data: logData } = home && planned.createsLog
         ? await createFirstLogOfApp(tx, txCtx, ctx, home, effects)
-        : await lockLog(tx, home ? planned.logId ?? '' : (log as { id: string }).id, memoryId, ref);
+        : await lockLog(tx, home ? requireLogId(planned) : (log as { id: string }).id, memoryId, ref);
       const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, memoryId, taskRef);
       // #1715: the log's sets may name merged-away accounts; compare, and
       // store, who each one is now. The log's own record is not rewritten.
@@ -1481,7 +1503,7 @@ export const questionMutations = {
         },
       });
       return (node as { id: string }).id;
-    }, { timeout: 60_000 });
+    }, { timeout: 60_000, advisory: home ? (tx) => lockAppDeciders(tx, home.appId) : undefined });
     for (const effect of effects) effect();
     return loadQuestionView(ctx, id);
   },

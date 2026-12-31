@@ -84,6 +84,8 @@ describe('#9675 acceptance 1: the first ask makes one log, one list and one ques
     expect(log).toHaveLength(1);
     expect(log[0].reason).toMatch(/automatically/i);
     expect(log[0].after).toEqual([orgOwnerA.id, orgOwnerB.id]);
+    expect(log[0].before).toEqual([]);
+    expect(log[0].actorId).toBeNull(); // nobody chose it: not the asker
     const data = questionDataSchema.parse((await db.node.findUniqueOrThrow({ where: { id: q.row.id } })).data);
     expect(data.deciders).toEqual([orgOwnerA.id, orgOwnerB.id]);
     expect(data.askedBy).toBeTruthy();
@@ -238,6 +240,73 @@ describe('#9675 acceptance 7 and 8: what exists is kept; the renamed log is foun
   });
 });
 
+describe('#9675 review (blind P2s): the memory choice, the list, the caps, the locks', () => {
+  it('an App with two shared memories asks in the oldest, whoever asks, and makes no log in the other', async () => {
+    const agent2 = await db.agent.create({ data: { id: generateId(), name: 'Second Agent', urn: `first9675.example:second-agent`, organizationId: orgId } });
+    const second = await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: 'second-shared' }, as(orgAdmin.id));
+    await db.memory.update({ where: { id: second.id }, data: { appId: orgApp.id, class: 'app', visibility: null, sharedMemoryOfAgentId: agent2.id, createdAt: new Date('2030-01-01') } });
+    await askApp(orgApp.id, simple(), asker.id);
+    await askApp(orgApp.id, simple(), orgOwnerA.id);
+    expect(await logsIn(orgMem.id)).toHaveLength(1);
+    expect(await logsIn(second.id)).toHaveLength(0);
+    expect(await questionsIn(orgMem.id)).toHaveLength(2);
+  });
+
+  it('a stored list whose people are all gone is replaced, and the audit says what was stored', async () => {
+    const gone = await db.user.create({ data: { githubId: 967599, githubUsername: 'fa-gone', handle: 'fa-gone', roles: [], deletedAt: new Date() } });
+    await db.app.update({ where: { id: orgApp.id }, data: { questionDefaultDeciders: [gone.id] } });
+    await askApp(orgApp.id);
+    expect(await listOf(orgApp.id)).toEqual([orgOwnerA.id, orgOwnerB.id]);
+    const log = await audits(orgApp.id);
+    expect(log).toHaveLength(1);
+    expect(log[0].before).toEqual([gone.id]);
+  });
+
+  it('more than 20 owners: the first 20 by membership time, then id', async () => {
+    const made: string[] = [];
+    for (let i = 0; i < 22; i++) {
+      const u = await db.user.create({ data: { githubId: 968000 + i, githubUsername: `fa-bulk${i}`, handle: `fa-bulk${i}`, roles: [] } });
+      await db.orgMember.create({ data: { organizationId: orgId, userId: u.id, role: 'CONTRIBUTOR' } });
+      await db.appMember.create({ data: { appId: orgApp.id, userId: u.id, role: 'owner', createdAt: new Date(Date.UTC(2025, 0, 1 + i)) } });
+      made.push(u.id);
+    }
+    await askApp(orgApp.id);
+    // The two fixture owners joined in 2026, after all 22: the list is the 20 earliest of the bulk owners.
+    expect(await listOf(orgApp.id)).toEqual(made.slice(0, 20));
+  });
+
+  it('a git-mirrored shared memory is refused with its own code and leaves nothing', async () => {
+    await db.memory.update({ where: { id: orgMem.id }, data: { source: 'https://example.invalid/repo.git' } });
+    expect(await codeOf(askApp(orgApp.id))).toBe('QUESTION_LOG_MIRRORED');
+    expect(await nodesIn(orgMem.id)).toBe(0);
+    expect(await audits(orgApp.id)).toHaveLength(0);
+  });
+
+  it('a deleted node at questions is refused and says it is deleted', async () => {
+    await db.node.create({ data: { id: generateId(), memoryId: orgMem.id, loc: 'questions', name: 'Old log', role: 'question.log', deletedAt: new Date() } });
+    const e = await errorOf(askApp(orgApp.id));
+    expect(e.extensions.code).toBe('QUESTION_LOG_EXISTS');
+    expect(e.message).toMatch(/deleted/);
+  });
+
+  it('a node under questions: refused', async () => {
+    await db.node.create({ data: { id: generateId(), memoryId: orgMem.id, loc: 'questions:stray', name: 'Stray', role: 'question' } });
+    expect(await codeOf(askApp(orgApp.id))).toBe('QUESTION_LOG_EXISTS');
+    expect(await logsIn(orgMem.id)).toHaveLength(0);
+  });
+
+  it('a first ask and setAppQuestionDeciders at once: one list wins whole, the audit shows both in order, no deadlock', async () => {
+    const set = M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [orgOwnerB.id], reason: 'chosen' }, as(orgAdmin.id));
+    const first = askApp(orgApp.id);
+    const settled = await Promise.allSettled([set, first]);
+    expect(settled[0].status).toBe('fulfilled');
+    expect(settled[1].status).toBe('fulfilled');
+    const list = await listOf(orgApp.id);
+    expect([[orgOwnerB.id], [orgOwnerA.id, orgOwnerB.id]]).toContainEqual(list);
+    expect(await logsIn(orgMem.id)).toHaveLength(1);
+  });
+});
+
 describe('#9675 acceptance 5 and item 6: refusals leave nothing; reading makes nothing', () => {
   it('reading the App\'s question logs and deciders creates no log and no list', async () => {
     await Q.questionLogs(null, { appRef: orgApp.id }, as(asker.id));
@@ -253,8 +322,17 @@ describe('#9675 acceptance 5 and item 6: refusals leave nothing; reading makes n
     expect(await audits(orgApp.id)).toHaveLength(0);
   });
 
-  it('an App key, a run and an Agent are refused as for a log', async () => {
-    expect(await codeOf(askApp(orgApp.id, simple(), asker.id, { impersonation: { actorId: orgAdmin.id } as never }))).not.toBe('NO_ERROR');
+  it('impersonation is refused with its own code and leaves nothing', async () => {
+    expect(await codeOf(askApp(orgApp.id, simple(), asker.id, { impersonation: { actorId: orgAdmin.id } as never }))).toBe('QUESTION_IMPERSONATION_REFUSED');
     expect(await nodesIn(orgMem.id)).toBe(0);
+    expect(await audits(orgApp.id)).toHaveLength(0);
+  });
+
+  it('a caller with no user (an App key, a run) is refused and leaves nothing', async () => {
+    const keyCtx = { db, userId: undefined, roles: [], workerCredential: null, appId: orgApp.id } as unknown as Context;
+    const code = await codeOf(M.askQuestion(null, { appRef: orgApp.id, input: simple() }, keyCtx));
+    expect(code).not.toBe('NO_ERROR');
+    expect(await nodesIn(orgMem.id)).toBe(0);
+    expect(await listOf(orgApp.id)).toEqual([]);
   });
 });
