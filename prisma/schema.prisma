@@ -4188,7 +4188,7 @@ model WaitingListItem {
   requestedFeatures String?  @map("requested_features")
   createdAt         DateTime @default(now()) @map("created_at")
 
-  @@index([email])
+  @@unique([email])
   @@map("waiting_list")
 }
 
@@ -4277,6 +4277,11 @@ model App {
   createUserPermission              CreateUserPermission @default(EXPLICIT) @map("create_user_permission")
   identifyUserMethod                IdentifyUserMethod   @default(USER_ID) @map("identify_user_method")
   sessionTimeoutSeconds             Int                  @default(900) @map("session_timeout_seconds")
+  /// #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01): the App's default deciders for its question logs, one list for the whole App (1 to 20
+  /// people; CHECK `chk_apps_question_default_deciders` bounds it at 20). EMPTY = not chosen yet: each log of the App then
+  /// keeps its own list (the App's managers are asked to choose where the logs differ). Changed only by
+  /// `setAppQuestionDeciders`, each change one `AppQuestionDeciderAudit` row.
+  questionDefaultDeciders           String[]             @default([]) @map("question_default_deciders")
   /// Ruling DY-5: days of no activity after which a lapsed worker session of
   /// this App is DORMANT. No agent act resumes a dormant session (DA/DY-1);
   /// only an explicit rebind by its human holder brings the worker back. The
@@ -12349,6 +12354,17 @@ model RegistryReceipt {
   @@map("registry_receipts")
 }
 
+/// amalit-server#8938 (S14, item 1) — the names of accounts this server held at the registry and then deleted or merged
+/// away. A name and nothing else: no user id, no identity id. A reissue presents them as `gone`. `seeded` rows were
+/// filled by the migration for earlier deletions and may name more than was held.
+model RegistryGoneName {
+  name      String   @id
+  seeded    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("registry_gone_names")
+}
+
 /// amalit-server#8922 — an open claim of a name at the registry. `reservation` is a bearer secret: stored here only,
 /// deleted once the receipt is stored, never logged.
 model RegistryClaim {
@@ -12430,4 +12446,20 @@ model RegistryLinkTarget {
 
   @@id([userId, serverId])
   @@map("registry_link_targets")
+}
+
+/// #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01): one row per change of an App's default question deciders: who, what it was, what it is now, why.
+/// `actorId` is NULL for the one-time move of the logs' lists up to the App (migration 20261230170000).
+model AppQuestionDeciderAudit {
+  id        String   @id
+  appId     String   @map("app_id")
+  actorId   String?  @map("actor_id")
+  op        String
+  before    String[]
+  after     String[]
+  reason    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([appId, createdAt])
+  @@map("app_question_decider_audits")
 }

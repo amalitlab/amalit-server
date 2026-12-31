@@ -1,5 +1,5 @@
 import { isSessionSupersededError, respondSessionRefused } from '../modules/platform/lib/sessionSuperseded.js';
-import { assertRateReadiness, checkRateConfiguration } from '../modules/auth/lib/rateLimit/index.js';
+import { assertRateReadiness, checkRateConfiguration, startServerRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
@@ -184,6 +184,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Preserve trust-proxy boot validation before the first DB-writing readiness check (rate metadata seeding).
   // Both prerequisites still complete before this app can listen.
   await assertRateReadiness(db);
+  // #9622: the busy classes are counted in memory while LOG_ONLY; the stop writes what memory holds after the requests drain.
+  const stopRateMemory = await startServerRateMemoryCounting(db);
 
   // #557: a production deploy with no webhook secret refuses deliveries (the
   // route answers 503), so say so at BOOT rather than letting the operator
@@ -964,6 +966,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountFaultTail(app, { responders: FULL_SERVER_FAULT_RESPONDERS });
 
   // #3845: per-part outcomes (not one folded boolean), so the stop in src/index.ts can name a failing step.
+  app.locals.stopRateMemory = stopRateMemory;
   app.locals.stopEmbeddingWorker = (): Promise<EmbeddingStopOutcomes> => Promise.all([
     settleStep(stopEmbeddingWorkerOutcome(db)), settleStep(stopEmbeddingPublisherOutcome()),
   ]).then(([worker, publisher]) => ({ worker, publisher }));

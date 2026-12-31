@@ -1,0 +1,169 @@
+/**
+ * amalit-server#6332 A2: a chat turn's part in the chatbot's saved values, for the chat resolvers. The turn is the only
+ * surface that writes them in Slice A (acceptance 18): what its stage declares, at the place the words name, saved through
+ * the values' door (`chatbotValues/store.ts`, whose places `chatbotValues/access.ts` decides). Nobody writes by hand, so no
+ * GraphQL or MCP type names the store (`chatbotValueOnlyDoor6332.test.ts`); the resolvers reach it only through this file.
+ *
+ * Three things a turn needs:
+ * - the fields its stage declares, parsed into words (`turnFieldsOf`);
+ * - what the model is shown: whom it may name and a list's item keys (`turnToolContext`);
+ * - saving what the model returned, in the assistant message's transaction (`saveTurnValuesOfChat`).
+ */
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { decryptNodeFields, encryptNodeFields } from '../../core/lib/nodeCrypto.js';
+import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
+import { channelOfChatRoot, seatedWorkerId } from './chatChannel.js';
+import type { ChatbotValueTurn } from './chatbotValues/access.js';
+import { chatbotValueTurnPlace } from './chatbotValues/access.js';
+import {
+  defaultWord, fieldToolProperty, parseTurnField,
+  type ExtractionFieldEntry, type FieldContext, type TurnField, type UnsavedValue,
+} from './chatbotValues/fields.js';
+import { chatbotValueListKeys, type ChatbotValueSealing } from './chatbotValues/store.js';
+import { chatPeople, personAlone, severalPeople, type ChatPeople } from './chatbotValues/turnPeople.js';
+import { saveTurnValues } from './chatbotValues/turnSave.js';
+
+export { fieldToolProperty, type FieldContext, type TurnField, type UnsavedValue };
+export { UNSAVED_REASONS } from './chatbotValues/fields.js';
+
+type Db = Prisma.TransactionClient;
+
+/** A stage's fields by name. A declared name that cannot be saved carries its reason, so the turn reports it. */
+export type TurnFields = Map<string, TurnField | { refused: 'UNKNOWN_WORD' | 'BAD_KEY' }>;
+
+/**
+ * Parse the merged spec (agent, conversation, stage; the stage wins, by full name). A bare field takes the stage's
+ * `valueDefault`, else the conversation's, else `channel` (item 2, Proposed).
+ */
+export function turnFieldsOf(entries: readonly ExtractionFieldEntry[], stageData: Record<string, unknown> | null, convData: Record<string, unknown> | null): TurnFields {
+  const bare = defaultWord(stageData?.valueDefault, convData?.valueDefault);
+  const fields: TurnFields = new Map();
+  for (const entry of entries) {
+    if (typeof entry?.field !== 'string') continue;
+    const parsed = parseTurnField(entry, bare);
+    fields.set(parsed.name, 'refused' in parsed ? { refused: parsed.refused } : parsed);
+  }
+  return fields;
+}
+
+/** The chat as a turn sees it: null when it has no App or no live Channel, so nothing can be saved. */
+async function chatTurnOf(db: Db, chat: { id: string; memoryId: string }, personId: string | null, people: ChatPeople): Promise<ChatbotValueTurn | null> {
+  const memory = await db.memory.findUnique({ where: { id: chat.memoryId }, select: { id: true, appId: true, class: true } });
+  if (!memory?.appId) return null;
+  const channel = await channelOfChatRoot(db, chat.id);
+  if (!channel || channel.deletedAt) return null;
+  return {
+    appId: memory.appId,
+    channelId: channel.id,
+    // The App's shared memory is any app-class memory of the App; a value in a chat anywhere else is kept with that memory.
+    keptMemoryId: memory.class === 'app' ? null : memory.id,
+    // #6854 adds the Channel's task link; until then every `task.` value is "no task".
+    taskId: null,
+    personId,
+    personAlone: personAlone(people, personId),
+  };
+}
+
+async function memberHandles(db: Db, memberIds: ReadonlySet<string>): Promise<Map<string, string>> {
+  if (memberIds.size === 0) return new Map();
+  const users = await db.user.findMany({ where: { id: { in: [...memberIds] } }, select: { id: true, handle: true } });
+  return new Map(users.map(u => [u.handle.toLowerCase(), u.id]));
+}
+
+/** The handles of the given writers (account ids), for marking each message of a chat of several with its writer. */
+export async function writerHandles(db: Pick<Db, 'user'>, writerIds: ReadonlyArray<unknown>): Promise<Map<string, string>> {
+  const ids = [...new Set(writerIds.filter((id): id is string => typeof id === 'string' && id.length > 0))];
+  if (ids.length === 0) return new Map();
+  const users = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, handle: true } });
+  return new Map(users.map(u => [u.id, u.handle]));
+}
+
+export interface TurnChat {
+  id: string;
+  memoryId: string;
+  loc: string;
+}
+
+export interface TurnWho {
+  /** The person whose words the turn holds; null for a visitor and for a turn an App key takes. */
+  speakerId: string | null;
+  /** The person this turn's App key was admitted for (`admitAppKeyChatTurn`), never a mark read from a stored message. */
+  admittedForUserId: string | null;
+}
+
+/**
+ * What the model is shown for the stage's fields: the handles of the chat's people when there is more than one and the
+ * stage declares a field about a person (with one there is nothing to name), and each list's item keys, read through the
+ * turn's own access.
+ */
+export async function turnToolContext(db: Db, chat: TurnChat, who: TurnWho, fields: TurnFields): Promise<{
+  fieldContext: (field: TurnField) => FieldContext;
+  /** Present only when the chat has more than one person: its members by handle, for the prompt. */
+  memberHandleList: string[] | null;
+}> {
+  const channel = await channelOfChatRoot(db, chat.id);
+  const people = await chatPeople(db, { memoryId: chat.memoryId, loc: chat.loc, channelId: channel?.id ?? null }, who);
+  // Only a stage that declares a field about a person needs whom to name: any other turn's prompt is left as it was.
+  const namesPeople = [...fields.values()].some(field => !('refused' in field) && field.aboutPerson);
+  const handles = namesPeople && severalPeople(people) ? [...(await memberHandles(db, people.memberIds)).keys()].sort() : null;
+  const turn = await chatTurnOf(db, chat, who.speakerId, people);
+  const lists: Array<{ name: string; place: NonNullable<ReturnType<typeof listPlace>>; key: string }> = [];
+  for (const field of fields.values()) {
+    if ('refused' in field || field.store !== 'list' || !turn) continue;
+    // A list about a person is shown for the turn's own person only; the others are named, never browsed.
+    const place = listPlace(turn, field, people);
+    if (place) lists.push({ name: field.name, place, key: field.key });
+  }
+  const itemKeys = turn ? await chatbotValueListKeys(db, turn, lists) : new Map<string, string[]>();
+  return {
+    fieldContext: field => ({ handles: field.aboutPerson ? handles : null, itemKeys: itemKeys.get(field.name) ?? [] }),
+    memberHandleList: handles,
+  };
+}
+
+function listPlace(turn: ChatbotValueTurn, field: TurnField, people: ChatPeople) {
+  const aboutUserId = field.aboutPerson ? turn.personId : null;
+  if (field.aboutPerson && !aboutUserId) return null;
+  const placed = chatbotValueTurnPlace(turn, { scope: field.scope, aboutUserId, shared: field.shared }, people.memberIds);
+  return 'place' in placed ? placed.place : null;
+}
+
+/** The node-style envelope under the memory's open key; `'locked'` when the key is not open in this process. */
+function sealingFor(memoryId: string): ChatbotValueSealing | 'locked' {
+  if (!sessionKeyCache.getByMemoryId(memoryId)) return 'locked';
+  const memory = { id: memoryId, isEncrypted: true };
+  return {
+    seal: value => encryptNodeFields({ data: value }, memory).data as Prisma.InputJsonValue,
+    open: stored => decryptNodeFields({ data: stored }, memory).data,
+  };
+}
+
+/**
+ * Save what the model returned under `data`, in the caller's transaction (the assistant message's, under the chat lock).
+ * Answers how many values were saved and, for each that was not, its field name and reason (never the value).
+ */
+export async function saveTurnValuesOfChat(tx: Db, input: {
+  chat: TurnChat;
+  who: TurnWho;
+  /** A turn an App key takes. */
+  keyTurn: boolean;
+  /** The Agent whose turn it is, when the turn resolved one. */
+  agentId: string | null;
+  fields: TurnFields;
+  data: Record<string, unknown>;
+}): Promise<{ saved: number; unsaved: UnsavedValue[] }> {
+  const channel = await channelOfChatRoot(tx, input.chat.id);
+  const people = await chatPeople(tx, { memoryId: input.chat.memoryId, loc: input.chat.loc, channelId: channel?.id ?? null }, input.who);
+  const turn = await chatTurnOf(tx, input.chat, input.who.speakerId, people);
+  const workerId = turn && input.agentId ? await seatedWorkerId(tx, input.agentId, turn.appId) : null;
+  return saveTurnValues(tx, {
+    turn,
+    people,
+    memberHandles: await memberHandles(tx, people.memberIds),
+    fields: input.fields,
+    data: input.data,
+    keyTurn: input.keyTurn,
+    writer: { agentId: input.agentId, workerId, userId: input.who.speakerId },
+    sealingFor,
+  });
+}

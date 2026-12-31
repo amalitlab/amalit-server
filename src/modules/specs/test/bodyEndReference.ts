@@ -926,7 +926,7 @@ function containersOf(line: string): { list: Container[]; at: number } {
     let c = markerEnd;
     while (line[q] === ' ' || line[q] === '\t') { c += line[q] === '\t' ? 4 - (c % 4) : 1; q += 1; }
     // Nothing after the marker, or content five or more columns in (indented code inside the item): no HTML block on this line.
-    if (c === markerEnd || c - markerEnd > 4 || q >= line.length) break;
+    if (c === markerEnd || c - markerEnd > 4 || q >= (line.endsWith('\r') ? line.length - 1 : line.length)) break; // #9601: the CR of a CRLF line is no content
     list.push({ quote: false, width: c - col });
     at = q;
     col = c;
@@ -1497,7 +1497,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           // The item is open here (nothing between the paragraph line and this one can close it), so `listCol` is the item's content column and needs no `> 0` test.
           return depth === listDepth && lineCols >= listCol;
         };
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
@@ -2596,9 +2596,11 @@ function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number, anyFen
  * #7716: `spacedBreaks` reads a spaced thematic break as the break it is, not as an item (see the walk below).
  */
 function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !legacy): boolean | 'marked-item' {
-  const lines = text.split('\n');
+  const rawLines = text.split('\n');
+  // #9601: a line is read without the CR of its CRLF, as its LF twin is (the offsets below keep it: the block walk's states are keyed by text offset). The CR of a text's last line has no LF after it.
+  const lines = rawLines.map((l, k) => (k < rawLines.length - 1 && l.endsWith('\r') ? l.slice(0, -1) : l));
   let starts: number[] | undefined;
-  const lineStarts = (): number[] => (starts ??= ((): number[] => { let o = 0; return lines.map((l) => { const at = o; o += l.length + 1; return at; }); })());
+  const lineStarts = (): number[] => (starts ??= ((): number[] => { let o = 0; return rawLines.map((l) => { const at = o; o += l.length + 1; return at; }); })());
   let walked: Map<number, BlockState> | undefined;
   let above: boolean[] | undefined;
   const type7Above = (): boolean[] => (above ??= type7OpenerAbove(lines, lineStarts(), blockStates()));
@@ -3001,7 +3003,21 @@ function closeOnce(text: string): string | null {
   // at a line that cuts its fence (#9534's endOnCut): the walk's own reset leaves that line to #9534, and without it a cut item read as open would
   // keep a body main repairs (`- i` / `  ```` / ```` ```js ```` / `  ```` / `  ~~~`).
   if (closed !== null && closed !== text && liveInItemReading(text, true) && !liveInItemReading(closed, true)) return text;
-  return closePastItemFence(text, closed) ?? closed;
+  const result = closePastItemFence(text, closed) ?? closed;
+  // #9704: the plain walk reads an item's fence that a less indented fence line ends as a fence the next line closes, and so finds the anchor hidden
+  // in a body the readers keep it in (`- b` / `  ~~~` / ` ~~~` / `~~~~`: the item ends at the second line, a top-level fence opens and the third closes it),
+  // and what it appended opens a fence of its own. A body the readers' own walk ({@link topFenceOpenPastItems}, certain answers only) leaves nothing open
+  // at its end stays as written.
+  if (result !== text && nothingOpenPastItems(text) && liveInItemReading(text)) return text;
+  return result;
+}
+
+/**
+ * #9704 — whether {@link topFenceOpenPastItems} reads `text` as the readers do and leaves no fence open at its end: a run of either character put after a
+ * blank line is then the open fence the walk names (a fence open in `text` would hold or close it, and a text the walk has no answer for names nothing).
+ */
+function nothingOpenPastItems(text: string): boolean {
+  return topFenceOpenPastItems(`${text}\n\n${'`'.repeat(6)}`, true) === '`'.repeat(6) && topFenceOpenPastItems(`${text}\n\n${'~'.repeat(6)}`, true) === '~'.repeat(6);
 }
 
 /** Whether the walk, with an item's continuation-line fence placed in the item (#7593's reading), finds the next anchor live after `text` in both models. */
@@ -3078,6 +3094,53 @@ const ITEM_ENDING_LINE = new RegExp(`^ {0,3}(?:>|#{1,6}(?:[ \\t]|$)|<\\/?(?:${BL
 const ITEM_SCAN_LINES = 200;
 
 /**
+ * #9602 — whether the empty list item whose marker line is `j` (nothing after the marker, content column `content`) is over before line `k`: the line
+ * under the marker is not blank and stands left of the content column. An item that starts with a blank line takes at most one (CommonMark 5.2), and
+ * with no paragraph in it there is nothing a lazy continuation line could continue, so that line ends the item: what follows is no part of it.
+ */
+function emptyItemOverBefore(lines: string[], j: number, k: number, content: number): boolean {
+  if (k <= j + 1) return false;
+  const next = lines[j + 1]!;
+  // A lone tag there starts a type 7 HTML block, since no paragraph is left for it to interrupt: the block holds the lines to its blank line, a fence line among them.
+  if (isType7Line(next.replace(/^ {1,3}/, ''))) return false;
+  return next.trim() !== '' && columnAfter(/^[ \t]*/.exec(next)![0]) < content;
+}
+
+/**
+ * #9602 — whether the empty marker line `j` begins no item: it follows paragraph text, which an empty item cannot interrupt (CommonMark 5.2), so the
+ * line is that paragraph's text. Asked only of a run of plain text lines (the {@link PLAIN_TEXT_LINE} shape) that a blank line or the body's start bounds:
+ * under a marker line with text the same line is a sibling item, a lone dash is a setext underline, and under any other line the answer is not modelled here.
+ */
+function markerBeginsNoItem(lines: string[], j: number): boolean {
+  if (/^ {0,3}-/.test(lines[j]!)) return false; // a lone dash under a paragraph is a setext underline: the line is no paragraph text, and what follows is another question
+  for (let m = j - 1; m >= 0; m -= 1) {
+    if (lines[m]!.trim() === '') return m < j - 1;
+    if (!PLAIN_TEXT_LINE.test(lines[m]!) || j - m > ITEM_SCAN_LINES) return false;
+  }
+  return j > 0;
+}
+
+/**
+ * #9601 / #9602 — whether the marker line `j` (indented one to three columns) stands inside an item or a quote above it: a quote line in its run, or a marker line
+ * above whose content column the marker's indent reaches. An item indented under no such line is a top-level item, as the one at column 0 is (the same list, with
+ * a fence two or three columns in that the item's own content column falls past).
+ */
+function markerEnclosedAbove(lines: string[], j: number): boolean {
+  const indent = columnAfter(/^[ \t]*/.exec(lines[j]!)![0]);
+  for (let m = j - 1; m >= Math.max(0, j - ITEM_SCAN_LINES); m -= 1) {
+    const l = lines[m]!;
+    if (/^ {0,3}>/.test(l)) return true;
+    const above = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(l);
+    if (above && LIST_MARKER_LINE.test(l)) {
+      const end = above[1]!.length + above[2]!.length;
+      const padding = columnAfter(above[3]!, end) - end;
+      if (indent >= end + (above[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1)) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * #9524 — whether the fence line at `k` (indented two or three columns) stands outside the list item above it: the nearest marker line above it
  * (no other marker between them) belongs to an item that a line between them ended ({@link ITEM_ENDING_LINE}, a break), or whose content
  * column the fence's indent falls short of. No marker above it: the fence is no item's.
@@ -3096,10 +3159,12 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
     if (SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l)) { endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0])); continue; }
     const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(l);
     if (marker && LIST_MARKER_LINE.test(l)) {
-      if (marker[1]!.length > 0) return false; // a nested item: an enclosing item may still hold the fence
+      if (marker[1]!.length > 0 && (markerEnclosedAbove(lines, j) || lines.slice(j + 1, k).some((x) => /^ {0,3}</.test(x)))) return false; // (#9601: an indented marker under no item is a top-level item's; a `<` line below it is a question the walk's HTML model answers, so that stays as it was) // a nested item: an enclosing item may still hold the fence
       const markerEnd = marker[1]!.length + marker[2]!.length;
       const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
       const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+      // #9602: an empty item that a line under its marker has ended, or an empty marker that follows paragraph text and so begins no item.
+      if (marker[4]!.trim() === '' && (emptyItemOverBefore(lines, j, k, content) || markerBeginsNoItem(lines, j))) return true;
       return endIndent < content || columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) < content;
     }
     if (ITEM_ENDING_LINE.test(l)) endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0]));
@@ -3123,7 +3188,31 @@ function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boo
   const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
   // The opener's own marker line is this one: no marker line stands between the fence and the opener.
   for (let m = k + 1; m < to; m += 1) if (LIST_MARKER_LINE.test(lines[m]!)) return false;
-  return marker[1]!.length === 0 && columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) >= content && k < to;
+  return (marker[1]!.length === 0 || !markerEnclosedAbove(lines, j)) && columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) >= content && k < to;
+}
+
+/**
+ * #9601 / #9602 — whether the fence line `e` is a line of the top-level item whose marker line is the nearest one above it (indented to its content column) and that item
+ * ended before line `to`: a plain text line between them stands left of that content column. The item's fence ended with it, closed or not, so it is no opener of the run
+ * at `to`, which stands outside the item.
+ */
+function itemFenceEndedBefore(lines: string[], e: number, to: number): boolean {
+  let j = e - 1;
+  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) j -= 1;
+  if (j < 0 || (/^ /.test(lines[j]!) && markerEnclosedAbove(lines, j))) return false;
+  const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!)!;
+  const markerEnd = marker[1]!.length + marker[2]!.length;
+  const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
+  const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+  if (columnAfter(/^[ \t]*/.exec(lines[e]!)![0]) < content) return false;
+  for (let m = e + 1; m < to; m += 1) if (PLAIN_TEXT_LINE.test(lines[m]!) && columnAfter(/^[ \t]*/.exec(lines[m]!)![0]) < content) return true; // plain text only: a marker or heading line there is a question #9524's pins hold as it is
+  return false;
+}
+
+/** #9602 — whether line `e` is a fence line that stands right under an empty top-level marker line and left of its content column, so that it ends the empty item. */
+function fenceEndsEmptyItem(lines: string[], e: number): boolean {
+  const marker = e > 0 ? /^([-*+]|\d{1,9}[.)])[ \t]*$/.exec(lines[e - 1]!) : null;
+  return marker !== null && /^ {0,3}(?:`{3,}|~{3,})/.test(lines[e]!) && columnAfter(/^[ \t]*/.exec(lines[e]!)![0]) < marker[1]!.length + 1;
 }
 
 /** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
@@ -3140,12 +3229,16 @@ const SETTLED = '\u0000settled';
  */
 function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: ReaderModel) => boolean, settledOnly = false): string {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
-  const first = lines.findIndex((l, k) => /^ {2,3}(?:`{3,}|~{3,})/.test(l) && fenceStandsOutsideItem(lines, k));
+  let first = lines.findIndex((l, k) => /^ {2,3}(?:`{3,}|~{3,})/.test(l) && fenceStandsOutsideItem(lines, k));
   if (first === -1) return text;
   // What stands above the opener may be one thing: a fence line the item held on a continuation line (indented to its content column), opened and
   // never closed. Any other fence line above it (a closed fence, a fence outside the item, several) makes the pairing of the runs below a question
   // this walk does not answer: the body stays as it is.
-  const above = lines.slice(0, first).map((l, k) => (FENCE_LINE_HEAD.test(l) ? k : -1)).filter((k) => k !== -1);
+  let above = lines.slice(0, first).map((l, k) => (FENCE_LINE_HEAD.test(l) ? k : -1)).filter((k) => k !== -1);
+  // #9602: the one fence above is the opener itself where the line right under an empty marker line, left of its content column, is that fence: the item
+  // is over, the fence stands at the top level, and the run indented two or three columns below it is its code.
+  if (above.length === 1 && fenceEndsEmptyItem(lines, above[0]!)) { first = above[0]!; above = []; }
+  else if (above.length === 1 && itemFenceEndedBefore(lines, above[0]!, first)) above = [];
   if (above.length > 1) return text;
   if (above.length === 1 && !fenceHeldByItemBelowMarker(lines, above[0]!, first)) return text;
   let open: { ch: string; len: number } | null = null;

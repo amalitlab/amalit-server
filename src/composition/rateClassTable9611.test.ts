@@ -75,8 +75,8 @@ describe('#9611 the table is closed over both entrances (acceptance 1)', () => {
 describe('#9611 what the rows say', () => {
   const rows = (status: string) => [...RATE_CLASS_TABLE].filter(([, r]) => r.status === status).map(([k]) => k).sort();
 
-  it('815 names in all: 715 root fields and 100 tools, each once', () => {
-    expect(RATE_CLASS_TABLE.size).toBe(815);
+  it('818 names in all: 718 root fields and 100 tools, each once', () => {
+    expect(RATE_CLASS_TABLE.size).toBe(818);
   });
   it('33 are charged today by a check of their own, and the entrances never charge them again', () => {
     expect(rows('own-check')).toHaveLength(33);
@@ -90,9 +90,12 @@ describe('#9611 what the rows say', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
   });
-  it('only CREDENTIALS rows are charged by this issue', () => {
-    for (const k of rows('charged')) expect(RATE_CLASS_TABLE.get(k)?.fieldClass, k).toBe('CREDENTIALS');
-    expect(rows('charged')).toHaveLength(9);
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, and no other class is charged', () => {
+    const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
+    expect(byClass('CREDENTIALS')).toHaveLength(9);
+    expect(byClass('OUTBOUND')).toHaveLength(15);
+    expect(byClass('FAN_OUT_READS')).toHaveLength(86);
+    expect(rows('charged')).toHaveLength(9 + 15 + 86);
   });
 });
 
@@ -115,6 +118,12 @@ describe('#9611 a tool is charged by its own row, never through a field it calls
       const text = readFileSync(f, 'utf8');
       for (const n of charged) if (new RegExp(`resolvers\\.(Mutation|Query)\\.${n}\\b`).test(text)) hits.push(`${f}: ${n}`);
     }
-    expect(hits).toEqual([]);
+    // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
+    // registers nothing). Turning it on needs a row of its own: the inventory test above fails for a tool with none.
+    expect(hits.map((h) => h.slice(h.indexOf('src/')))).toEqual([
+      'src/composition/mcp/teamChatTools.ts: channelMessageSearch',
+      'src/composition/mcp/teamChatTools.ts: teamChatSearch',
+    ]);
+    expect(readFileSync(join(process.cwd(), 'src/composition/mcp/teamChatTools.ts'), 'utf8')).toMatch(/off\(\s*'amalit_team_chat_search'/);
   });
 });

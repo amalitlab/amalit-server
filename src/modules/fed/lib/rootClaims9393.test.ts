@@ -2,7 +2,7 @@
  * amalit-server#9393 — leftovers of S3a (#8924): the 3-second confirm ends by an abort signal, and `reportRoot` judges the holder
  * and the claim row before the registry commit. Each pin names the change it fails without.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -20,6 +20,8 @@ const isConfirm = (input: Parameters<typeof fetch>[0]) => String(input instanceo
 const routes = () => fake.calls().map((c) => `${c.method} ${c.path}`);
 const commits = () => routes().filter((r) => r.includes('/v1/names/commit'));
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   fake = new FakeRegistry();
