@@ -11,7 +11,7 @@
  * that judges its caller again under the anchors (`readLiveContext`) either committed before or sees the mark.
  *
  * The last live administrator cannot be suspended (`LAST_PLATFORM_ADMIN`). "Live" is an account that is not deleted, holds
- * ADMIN or OWNER and is not suspended here. The administrators' rows are locked in id order before anything else, so two
+ * ADMIN or OWNER and is not suspended (here, or by the registry where that blocks). The administrators' rows are locked in id order before anything else, so two
  * administrators suspending each other at once are judged one after the other, and one of them is refused.
  *
  * The record (act `suspend` or `lift`) and the change commit together or not at all, with a notice to the person that
@@ -23,6 +23,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { notFoundError } from '../../../../shared/lib/refusals.js';
 import { retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
 import { lockAuthorityAnchorsMixed } from '../../lib/auth/authorityAnchors.js';
+import { isSuspendedHere } from '../../lib/registry/credentialSuspension.js';
 import { assertLivePlatformAdmin, NO_ACCESS_END_COUNTS, recordAccessEnd } from '../../lib/signIns/endAccess.js';
 
 export interface UserSuspensionResult {
@@ -52,8 +53,8 @@ export async function setUserSuspendedHere(
   return retryOnSerializationFailure(() => db.$transaction(async (tx) => {
     await lockAuthorityAnchorsMixed(tx, [{ kind: 'user', id: actorUserId }], [{ kind: 'user', id: targetUserId }]);
     // The administrators' rows first, in id order (the actor's among them), so concurrent suspensions queue here.
-    const admins = await tx.$queryRaw<Array<{ id: string; local_suspended_at: Date | null }>>`
-      SELECT id, local_suspended_at FROM users
+    const admins = await tx.$queryRaw<Array<{ id: string; local_suspended_at: Date | null; registry_suspended_at: Date | null }>>`
+      SELECT id, local_suspended_at, registry_suspended_at FROM users
       WHERE deleted_at IS NULL AND roles::text[] && ARRAY['ADMIN', 'OWNER']::text[]
       ORDER BY id FOR UPDATE`;
     await assertLivePlatformAdmin(tx, actorUserId);
@@ -64,8 +65,11 @@ export async function setUserSuspendedHere(
     const now = new Date();
     const wasSuspended = target.local_suspended_at !== null;
     const changed = suspend !== wasSuspended;
+    // Live: neither mark refuses them here (the registry's only where a suspension blocks), as `isSuspendedHere` judges.
+    const live = (a: (typeof admins)[number]) =>
+      !isSuspendedHere({ localSuspendedAt: a.local_suspended_at, registrySuspendedAt: a.registry_suspended_at });
     if (suspend && changed && admins.some((a) => a.id === targetUserId)
-      && !admins.some((a) => a.id !== targetUserId && a.local_suspended_at === null)) {
+      && !admins.some((a) => a.id !== targetUserId && live(a))) {
       throw lastPlatformAdminError();
     }
     const suspendedAt = suspend ? (target.local_suspended_at ?? now) : null;

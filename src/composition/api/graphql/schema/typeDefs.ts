@@ -14161,7 +14161,8 @@ const restTypeDefs = `#graphql
     pages, API keys (an OAuth client's too), worker session credentials, the keys of Apps they own, impersonating
     someone else, and every new sign-in. It holds on a server with no registry too. Nothing is ended or revoked, and
     passkeys and linked sign-ins stay: after the lift the same credentials work again. A suspension by the registry is
-    separate: lifting one does not lift the other. NOT stopped: the person's scheduled runs and webhooks. A server
+    separate: lifting one does not lift the other. Not stopped: the person's scheduled runs and webhooks still start,
+    and a run's reads go on, but a write a run makes as the person is refused (ACCOUNT_SUSPENDED). A server
     version from before this change does not read the mark, so during a deploy or after a rollback it lets the
     person in.
 

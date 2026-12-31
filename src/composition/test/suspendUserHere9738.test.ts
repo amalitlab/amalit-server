@@ -140,6 +140,19 @@ describe('#9738: the last live administrator', () => {
     expect((await suspendHere(w.admin.id, 'x', owner.id)).changed).toBe(true);
   });
 
+  it('two administrators each suspending themself at once: one is refused, one live administrator remains (10 rounds)', async () => {
+    const second = await mkUser(`adm2-${generateId().slice(-6).toLowerCase()}`, ['ADMIN']);
+    for (let round = 0; round < 10; round++) {
+      await db.user.updateMany({ where: { id: { in: [w.admin.id, second.id] } }, data: { localSuspendedAt: null } });
+      const codes = await Promise.all([
+        codeOf(suspendHere(w.admin.id, 'x', w.admin.id)),
+        codeOf(suspendHere(second.id, 'x', second.id)),
+      ]);
+      expect(codes.filter((c) => c === 'NO_ERROR')).toHaveLength(1);
+      expect(await db.user.count({ where: { id: { in: [w.admin.id, second.id] }, localSuspendedAt: null } })).toBe(1);
+    }
+  });
+
   it('two administrators suspending each other at once: one is refused, one live administrator remains', async () => {
     const second = await mkUser(`adm2-${generateId().slice(-6).toLowerCase()}`, ['ADMIN']);
     const [a, b] = await Promise.all([
@@ -165,6 +178,14 @@ describe('#9738: its mark is its own', () => {
     w = await seed(sue.id);
   });
   afterEach(() => { leaveFake(); vi.unstubAllEnvs(); });
+
+  it('an administrator the registry suspended does not count as live: the other cannot suspend themself', async () => {
+    const reg = identityOf(0x97381);
+    const other = await userWithIdentity(reg, 'adm9738');
+    await db.user.update({ where: { id: other.id }, data: { roles: ['ADMIN'] } });
+    await applyChanges(db, [{ seq: 1, id: reg, change: 'suspended' }]);
+    expect(await codeOf(suspendHere(w.admin.id, 'x', w.admin.id))).toBe('LAST_PLATFORM_ADMIN');
+  });
 
   it("the registry's lift does not lift a suspension here, and a lift here does not lift the registry's", async () => {
     await suspendHere(w.sue.id);
