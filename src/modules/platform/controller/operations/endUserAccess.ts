@@ -81,9 +81,18 @@ async function ownedAppIds(client: Pick<PrismaClient, 'app'> | Prisma.Transactio
  * A target with no live account is USER_NOT_FOUND. A repeated call ends what there is (often nothing) and is recorded again.
  */
 export async function endUserAccess(
-  db: PrismaClient, args: { actorUserId: string; targetUserId: string; reason: string },
+  db: PrismaClient,
+  args: {
+    actorUserId: string; targetUserId: string; reason: string;
+    /**
+     * The post-commit delivery of the committed notice, injected (amalit-server#9839, BLIND F7): the door passes the real pass of
+     * the notice sender, a test its own (a stub sender, or nothing). It replaces a skip keyed on the test environment, which left the
+     * post-commit send unexercised in every test. Best effort: a failure is logged and the recurring loop resumes the notice.
+     */
+    deliverNotices: (db: PrismaClient) => Promise<unknown>;
+  },
 ): Promise<EndUserAccessResult> {
-  const { actorUserId, targetUserId, reason } = args;
+  const { actorUserId, targetUserId, reason, deliverNotices } = args;
   const recordId = generateId();
   const result = await retryOnSerializationFailure(async () => {
     const appIds = await ownedAppIds(db, targetUserId);
@@ -136,12 +145,9 @@ export async function endUserAccess(
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   });
-  // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses. Tests drive
-  // `processUserAccessEndNotices` with a stub sender instead.
-  if (process.env.NODE_ENV !== 'test') {
-    void import('../../../auth/jobs/sendUserDeletionNotices.js').then((m) => m.processUserAccessEndNotices(db)).catch((err) => {
-      console.error('[user-access-end-notice] post-commit send failed:', err);
-    });
-  }
+  // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses.
+  await deliverNotices(db).catch((err) => {
+    console.error('[user-access-end-notice] post-commit send failed:', err);
+  });
   return result;
 }

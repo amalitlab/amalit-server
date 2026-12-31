@@ -18,7 +18,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request } from 'express';
 
@@ -36,6 +36,7 @@ const { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } = await import('
 const { WORKER_SIGNATURE_DEFAULTS } = await import('../../modules/platform/lib/workerSignature.js');
 const { serveAgentBootPrompt } = await import('../../modules/platform/test/servedBootPrompt.js');
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
+const { createEndUserAccessMutations } = await import('../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
 const { openConsent } = await import('../../modules/auth/test/oauthConsentFixture.js');
 const { lockAuthorityAnchors } = await import('../../modules/auth/lib/auth/authorityAnchors.js');
@@ -51,7 +52,8 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); vi.unstubAllEnvs(); });
 
-const M = resolvers.Mutation as any;
+// The door with no post-commit delivery: these tests drive `processUserAccessEndNotices` themselves, with a stub sender.
+const M = { ...(resolvers.Mutation as any), ...createEndUserAccessMutations(async () => {}) };
 const Q = resolvers.Query as any;
 type Code = string | undefined;
 const codeOf = async (p: Promise<unknown>): Promise<Code> => p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
@@ -435,6 +437,25 @@ describe('#9637 (6): the record and the notice', () => {
     expect(sent).toEqual([w.sue.email, w.sue.email]);
     const { accessEndNoticeContent } = await import('../../modules/auth/auth/email.js');
     expect(JSON.stringify(accessEndNoticeContent())).not.toContain('compromised');
+  });
+
+  it('amalit-server#9839: the committed notice goes to the injected delivery after the commit, once per End access, and a failing delivery does not fail the act', async () => {
+    const seen: number[] = [];
+    const door = createEndUserAccessMutations(async () => { seen.push(await db.userAccessEndNotice.count()); });
+    await door.endUserAccess({}, { userRef: w.sue.id, reason: 'lost laptop' }, await portalPersonCtx(db, w.admin.id));
+    expect(seen).toEqual([1]); // the notice was committed when the delivery ran
+    const failing = createEndUserAccessMutations(async () => { throw new Error('mail provider down'); });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await failing.endUserAccess({}, { userRef: w.sue.id, reason: 'again' }, await portalPersonCtx(db, w.admin.id));
+      expect(r.accessEpoch).toBe(2);
+    } finally { quiet.mockRestore(); }
+    expect(await db.userAccessEndNotice.count()).toBe(2);
+  });
+
+  it('amalit-server#9839: the act has no test-environment branch', () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../modules/platform/controller/operations/endUserAccess.ts'), 'utf8');
+    expect(src).not.toMatch(/NODE_ENV/);
   });
 
   it('the record never changes', async () => {
