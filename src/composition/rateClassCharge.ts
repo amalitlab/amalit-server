@@ -17,6 +17,7 @@
  */
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { admitOperationRate } from '../modules/auth/lib/rateLimit/index.js';
+import { isRateMemoryClass } from '../modules/auth/lib/rateLimit/memoryCounts.js';
 import { transportRateIdentity, type RateIdentity } from '../modules/auth/lib/rateLimit/identity.js';
 import { BATCH_READ_MAX_NODES } from '../modules/core/lib/batchRead.js';
 import { RATE_CLASS_TABLE, rateKey, type RateRow, type RateWhere } from './rateClassTable.js';
@@ -44,7 +45,11 @@ export async function chargeClass(operation: object, ctx: ChargeContext, where: 
   const key = rateKey(where, name);
   const row = table.get(key);
   if (row?.status !== 'charged' || row.fieldClass === null) return;
-  await admitOperationRate(operation, ctx.db, row.fieldClass, ctx.limiterIdentity ?? transportRateIdentity(ctx as never), unitsOf(key, args), row.countOnly === true);
+  const identity = ctx.limiterIdentity ?? transportRateIdentity(ctx as never);
+  // A busy class is log-only here and changes no answer: with no person, App or address there is nothing to count, and the call
+  // goes on to its own sign-in check. CREDENTIALS and OUTBOUND keep the limiter's refusal of such a call.
+  if (!identity.principal && !identity.ip && isRateMemoryClass(row.fieldClass)) return;
+  await admitOperationRate(operation, ctx.db, row.fieldClass, identity, unitsOf(key, args), row.countOnly === true);
 }
 
 /**

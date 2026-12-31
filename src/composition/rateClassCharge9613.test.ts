@@ -199,6 +199,11 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     expect(codes[2]).toBe('RATE_LIMITED');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
+  it('a call with no person, App or address is not counted and reaches its own sign-in check', async () => {
+    for (const name of TOOLS) await expect(chargeToolClass({} as never, db, name), name).resolves.toBeUndefined();
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'FAN_OUT_READS' } } })).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
   it('the call is served when the limit store cannot be read', async () => {
     const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
     vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
