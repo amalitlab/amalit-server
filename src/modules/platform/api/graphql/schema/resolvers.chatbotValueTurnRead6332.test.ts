@@ -19,6 +19,8 @@ import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { evaluateEdgeCondition } from '../../../../core/lib/edge-conditions/index.js';
 import { validateEntryCondition } from '../../../../core/lib/edge-conditions/entryCondition.js';
 import { startValueWords, turnValueWords, turnWhoOf } from '../../../lib/chatTurnValues.js';
+import { chatbotValueListKeys, readChatbotValues, readTurnValueWords } from '../../../lib/chatbotValues/store.js';
+import type { ChatbotValueReadTurn } from '../../../lib/chatbotValues/access.js';
 import { log } from '../../../../../shared/lib/log/index.js';
 import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
@@ -183,7 +185,7 @@ describe('#6332 A3 acceptance 11: the four words read the store; a bare name rea
     // The authored fields the words hide are named, by word and memory, never by value (BLIND P2 4 at cc144bfc).
     const hidden = warn.mock.calls.map(([fields]) => fields as { event?: string; word?: string; memoryId?: string })
       .filter(f => f.event === 'template_value_word_shadows_authored_field');
-    expect(new Set(hidden.map(f => f.word))).toEqual(new Set(['user', 'app', 'channel']));
+    expect(hidden.map(f => f.word).sort()).toEqual(['app', 'channel', 'user']); // each once, not collapsed into a set
     expect(hidden.every(f => f.memoryId === chat.memoryId)).toBe(true);
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/NODE-/);
     // Once per memory and word in a process: the next prompt of the same chat says nothing more.
@@ -533,5 +535,123 @@ describe('#6332 A3 the seats\' findings at cc144bfc', () => {
     ]);
     expect(view).toEqual({ channel: { topic: 'SEALED' } });
     expect(error.mock.calls.map(([f]) => f)).toContainEqual({ event: 'chatbot_value_unopenable', word: 'user', key: 'age' });
+  });
+});
+
+describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
+  const tx = () => db as unknown as Prisma.TransactionClient;
+  const shadowsOf = (calls: unknown[][]) => calls.map(([f]) => f as { event?: string; word?: string })
+    .filter(f => f.event === 'template_value_word_shadows_authored_field').map(f => f.word);
+
+  it('F1: a list reads by item key in code-unit order whatever order the rows come in, and its keys the model is shown alike', async () => {
+    const turnOf: ChatbotValueReadTurn = { appId: 'a', channelId: 'c', keptMemoryId: null, taskId: null, personId: null, personAlone: false };
+    const item = (itemKey: string) => ({
+      id: itemKey, appId: 'a', scope: 'CHANNEL', taskId: null, channelId: 'c', memoryId: null, userId: null, key: 'items', itemKey,
+      shape: 'LIST_ITEM', shared: false, value: itemKey.toUpperCase(), isEncrypted: false, logNextSeq: null, updatedAt: new Date(0),
+    });
+    // The rows in an order no sort would give: the reader's own sort, not the query's, decides.
+    const rows = ['tram', 'Fado', '2', '10'].map(item);
+    const stub = { chatbotValue: { findMany: async () => rows } } as unknown as Prisma.TransactionClient;
+    const view = await readTurnValueWords(stub, turnOf, [{ word: 'channel', key: 'items' }], () => 'locked');
+    expect((view.channel?.items as Array<{ key: string }>).map(i => i.key)).toEqual(['10', '2', 'Fado', 'tram']);
+    const keys = await chatbotValueListKeys(stub, { ...turnOf, channelId: 'c' } as never, [
+      { name: 'channel.items', key: 'items', place: { appId: 'a', scope: 'CHANNEL', taskId: null, channelId: 'c', memoryId: null, userId: null, shared: null } as never },
+    ]);
+    expect(keys.get('channel.items')).toEqual(['10', '2', 'Fado', 'tram']);
+  });
+
+  it('F1 (real rows): an upper-case item key reads before a lower-case one, as code units order them', async () => {
+    const chat = await anaSavesEverything();
+    await db.chatbotValue.updateMany({ where: { key: 'items', itemKey: 'tram' }, data: { itemKey: 'Tram' } });
+    expect(read(await promptFor(ana.id, chat.chatId), 'items')).toBe('Tram:Tram,fado:Fado,');
+  });
+
+  it('F1 (log): a log whose entries are not strictly ascending by seq is read as absent and named by its field', async () => {
+    const chat = await anaSavesEverything();
+    const row = await db.chatbotValue.findFirstOrThrow({ where: { key: 'weight', userId: ana.id } });
+    const { entries } = row.value as { entries: unknown[] };
+    await db.chatbotValue.update({ where: { id: row.id }, data: { value: { entries: [...entries].reverse() } as never } });
+    const error = vi.spyOn(log, 'error');
+    const prompt = await promptFor(ana.id, chat.chatId);
+    expect([read(prompt, 'weight'), read(prompt, 'age')]).toEqual(['', '30']);
+    expect(error.mock.calls.map(([f]) => f)).toContainEqual({ event: 'chatbot_value_log_malformed', word: 'user', key: 'weight', reason: 'seq not strictly ascending' });
+  });
+
+  it('F2: a hidden authored field is said only for a word the template names, in any form, and never by value', async () => {
+    const chat = await anaSavesEverything();
+    await db.node.create({
+      data: {
+        id: generateId(), memoryId: chat.memoryId, loc: 'data', name: 'data', nodeType: 'info',
+        data: { memoryWideKeys: ['user', 'app', 'channel'], user: { age: 'NODE-secret-age' }, app: { plan: 'NODE-secret-plan' }, channel: { topic: 'NODE-secret-topic' } },
+      },
+    });
+    const words = turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null });
+    const warn = vi.spyOn(log, 'warn');
+    const out = await compileTemplate('a={{user.age}};b={{industry}}', null, chat.memoryId, db, {}, ana.id, { valueWords: words });
+    expect(out).toBe('a=30;b=');
+    expect(shadowsOf(warn.mock.calls)).toEqual(['user']); // not app or channel, which the template does not name
+    warn.mockClear();
+    await compileTemplate('{{#app}}x{{/app}};{{channel}}', null, chat.memoryId, db, {}, ana.id, { valueWords: words });
+    expect(shadowsOf(warn.mock.calls).sort()).toEqual(['app', 'channel']); // a section and the whole word name it too
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/NODE-secret/);
+    // George P3: the dedupe is per memory too. The same word hiding a field in another memory is said again, once.
+    const other = await start(ana.id, 'private');
+    await db.node.create({
+      data: { id: generateId(), memoryId: other.memoryId, loc: 'data', name: 'data', nodeType: 'info', data: { user: { age: 'NODE-secret-age' } } },
+    });
+    warn.mockClear();
+    await compileTemplate('a={{user.age}}', null, other.memoryId, db, {}, ana.id, {});
+    await compileTemplate('a={{user.age}}', null, chat.memoryId, db, {}, ana.id, {});
+    const again = warn.mock.calls.map(([f]) => f as { event?: string; word?: string; memoryId?: string })
+      .filter(f => f.event === 'template_value_word_shadows_authored_field');
+    expect(again.map(f => [f.word, f.memoryId])).toEqual([['user', other.memoryId]]);
+  });
+
+  describe('F3: a value that cannot be read is absent; a failure of the read itself throws', () => {
+    async function corruptAge() {
+      const chat = await start(ana.id, 'private');
+      await db.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
+      sessionKeyCache.set('chat-6332r-f3', chat.memoryId, parseDataKey(Buffer.alloc(32, 9).toString('base64')), { memoryClass: 'private' });
+      await turn(ana.id, chat.chatId, { 'user.age': 44 });
+      await db.chatbotValue.updateMany({ where: { key: 'age', userId: ana.id, memoryId: chat.memoryId }, data: { value: { __enc: 'not-a-sealed-value' } } });
+      return chat;
+    }
+    const condition = (c: unknown, valueWords: Parameters<typeof evaluateEdgeCondition>[0]['valueWords']) =>
+      evaluateEdgeCondition({ condition: c as never, edge: { id: 'e', sourceNodeUrn: 'e' }, memoryLayers: [], agent: {}, valueWords });
+
+    it('an unreadable value reads as never saved: a rule on it is not taken, and its negation is (the accepted cost)', async () => {
+      const chat = await corruptAge();
+      vi.spyOn(log, 'error');
+      const words = turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null });
+      expect(await condition({ '==': [{ var: 'user.age' }, 44] }, words)).toEqual({ ok: true, fired: false });
+      // `!user.age` fires on a corrupt value as on a missing one: a chatbot cannot tell them apart, and the corrupt row is
+      // logged (`chatbot_value_unopenable`) for the operators instead.
+      expect(await condition({ '!': { var: 'user.age' } }, words)).toEqual({ ok: true, fired: true });
+    });
+
+    it('a reader that fails (the database) fails the condition and the prompt, never reads as empty', async () => {
+      const failing = async () => { throw new Error('db-down-6332r'); };
+      await expect(condition({ '!': { var: 'user.age' } }, failing)).rejects.toThrow('db-down-6332r');
+      const chat = await start(ana.id);
+      await expect(compileTemplate('a={{user.age}}', null, chat.memoryId, db, {}, ana.id, { valueWords: failing })).rejects.toThrow('db-down-6332r');
+    });
+  });
+
+  describe('F4: the read\'s narrowing is ANDed with the access filter; a removed item is not read', () => {
+    it('a narrowing that names more than the turn may read gets nothing more (Ana not alone: her unshared value stays out)', async () => {
+      const chat = await anaSavesEverything();
+      const asTurn = (personAlone: boolean): ChatbotValueReadTurn => ({ appId, channelId: chat.channelId, keptMemoryId: null, taskId: null, personId: ana.id, personAlone });
+      // The narrowing has its own OR, as the access filter does: spread over it, it would replace the access places.
+      const narrowing = { OR: [{ key: 'age' }, { key: 'topic', channelId: { not: chat.channelId } }] };
+      expect(await readChatbotValues(db, { kind: 'turn', turn: asTurn(false) }, narrowing)).toEqual([]);
+      // The control: alone, her unshared value is read through the same narrowing.
+      expect((await readChatbotValues(db, { kind: 'turn', turn: asTurn(true) }, narrowing)).map(r => r.key)).toEqual(['age']);
+    });
+
+    it('a list item no longer stored is not read, and the others still are', async () => {
+      const chat = await anaSavesEverything();
+      expect((await db.chatbotValue.deleteMany({ where: { key: 'items', itemKey: 'tram' } })).count).toBe(1);
+      expect(read(await promptFor(ana.id, chat.chatId), 'items')).toBe('fado:Fado,');
+    });
   });
 });
