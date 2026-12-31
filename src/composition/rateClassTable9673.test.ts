@@ -77,26 +77,51 @@ describe('#9673 the wrapper changes only the charged fields', () => {
         else { expect(wrapped[type]![name], name).toBe(field); kept += 1; }
       }
     }
-    expect(charged).toBe([...RATE_CLASS_TABLE.values()].filter((r) => r.status === 'charged').length);
+    // The MCP rows are charged by the tool gate, not this wrapper (#9613 added the first ones).
+    expect(charged).toBe([...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).length);
     expect(kept).toBeGreaterThan(0);
   });
 });
 
 /**
- * The charged field names an MCP source reaches, read from its syntax: an identifier or property name equal to one (`M.createAppKey`,
- * `const { createAppKey } = …`, `resolvers.Mutation.createAppKey`), or a string literal equal to one (`resolvers.Mutation['createAppKey']`).
- * Comments and longer strings (a tool description that mentions a field) are not read.
+ * The charged field names an MCP source reaches through the resolver map, read from its syntax. A root map is an expression that
+ * ends in `Query` or `Mutation` (`resolvers.Mutation`, `Mutation`, `(resolvers as X).Query`), or a `const` bound to one. A name is
+ * reached when it is read from a root map: `M.createAppKey`, `M['createAppKey']`, or `const { createAppKey } = M`.
+ * A variable, a helper or a tool description that shares a field's name (`edges`, `globalSearch`) is not a read of the map.
  *
- * Its limits: a name built at run time (`'create' + 'AppKey'`), and a call made through a helper module outside an `mcp/` folder,
- * are not seen. Neither exists today; a tool reaches a field's resolver directly in its own file.
+ * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function or held by `let`, and a call made
+ * through a helper module outside an `mcp/` folder, are not seen. None exists today; a tool reaches a field's resolver directly in its
+ * own file.
  */
 function chargedNamesReached(fileName: string, text: string, charged: ReadonlySet<string>): string[] {
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const aliases = new Set<string>();
+  const strip = (e: ts.Expression): ts.Expression =>
+    ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e) ? strip(e.expression) : e;
+  const isRootMap = (e: ts.Expression): boolean => {
+    const x = strip(e);
+    if (ts.isIdentifier(x)) return x.text === 'Query' || x.text === 'Mutation' || aliases.has(x.text);
+    if (ts.isPropertyAccessExpression(x)) return x.name.text === 'Query' || x.name.text === 'Mutation';
+    if (ts.isElementAccessExpression(x)) return ts.isStringLiteralLike(x.argumentExpression) && /^(Query|Mutation)$/.test(x.argumentExpression.text);
+    return false;
+  };
   const hits = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if ((ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && charged.has(node.text)) hits.add(node.text);
+    if (ts.isVariableDeclaration(node) && node.initializer && isRootMap(node.initializer)) {
+      if (ts.isIdentifier(node.name)) aliases.add(node.name.text);
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) {
+          const key = el.propertyName ?? el.name;
+          if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && charged.has(key.text)) hits.add(key.text);
+        }
+      }
+    }
+    if (ts.isPropertyAccessExpression(node) && charged.has(node.name.text) && isRootMap(node.expression)) hits.add(node.name.text);
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && charged.has(node.argumentExpression.text)
+      && isRootMap(node.expression)) hits.add(node.argumentExpression.text);
     ts.forEachChild(node, visit);
   };
-  visit(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS));
+  visit(source);
   return [...hits].sort();
 }
 
@@ -118,12 +143,16 @@ describe('#9673 F12: no MCP tool reaches a charged field, by any spelling', () =
     expect(seen("await resolvers.Mutation['createAppKey'](_, a, ctx);")).toEqual(['createAppKey']);
     expect(seen('await resolvers.Mutation.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
     expect(seen("// createAppKey is GraphQL only\nserver.registerTool('x', { description: 'see createAppKey' }, h);")).toEqual([]);
+    expect(seen('const createAppKey = 1; const edges = { createAppKey }; await lib.createAppKey(a);')).toEqual([]);
   });
 
-  it('no MCP source names a field the table charges', () => {
+  it('no MCP source reads a charged field from the resolver map, but the switched-off team-chat search', () => {
     const files = mcpSources(SRC);
     expect(files.some((f) => f.endsWith(join('composition', 'mcp', 'server.ts')))).toBe(true);
     const hits = files.flatMap((f) => chargedNamesReached(f, readFileSync(f, 'utf8'), charged).map((n) => `${f.slice(SRC.length)}: ${n}`));
-    expect(hits).toEqual([]);
+    // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
+    // registers nothing). Turning it on needs a row of its own: the inventory test fails for a tool with none.
+    expect(hits).toEqual(['composition/mcp/teamChatTools.ts: channelMessageSearch', 'composition/mcp/teamChatTools.ts: teamChatSearch']);
+    expect(readFileSync(join(SRC, 'composition/mcp/teamChatTools.ts'), 'utf8')).toMatch(/off\(\s*'amalit_team_chat_search'/);
   });
 });

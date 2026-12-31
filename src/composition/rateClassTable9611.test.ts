@@ -93,11 +93,12 @@ describe('#9611 what the rows say', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows and no other class is charged', () => {
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     expect(byClass('CREDENTIALS')).toHaveLength(9);
     expect(byClass('OUTBOUND')).toHaveLength(15);
-    for (const k of rows('charged')) expect(['CREDENTIALS', 'OUTBOUND'], k).toContain(RATE_CLASS_TABLE.get(k)?.fieldClass);
+    expect(byClass('FAN_OUT_READS')).toHaveLength(86);
+    expect(rows('charged')).toHaveLength(9 + 15 + 86);
   });
 });
 
