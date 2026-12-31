@@ -35,12 +35,12 @@ describe('#9527: a list marker inside an open fence, after a heading or a rule',
 
 // A body from the generated corpus (seed 88): marked reads the line ` `````~` as a closer, so the closer written for the open fence would open one
 // there and take the anchor, where marked keeps it today. Under a heading the pass keeps the answer it had (unchanged); #7708 handles the closer's trailer.
-describe('#9527: a trailer of the other fence character keeps the old answer under a heading', () => {
+describe('#9527: a trailer of the other fence character under a heading (#9682: the fence only CommonMark and markdown-it hold open is closed)', () => {
   it.each([
     '# h\n````  \n `````~\n- i\n  ```\n  ~~~',
     '---\n````  \n `````~\n- i\n  ```\n  ~~~',
-  ])('%j is returned as it was', (body) => {
-    expect(neutraliseBodyEnd(body)).toBe(body);
+  ])('%j gets `Gx`, then `G`: all three readers keep the anchor', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n\`\`\`\`x\n\`\`\`\``);
   });
 });
 

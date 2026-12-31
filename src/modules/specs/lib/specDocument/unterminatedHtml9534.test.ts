@@ -110,15 +110,29 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   });
   // #9682 (only G): the fence CommonMark and markdown-it hold open is not the one marked holds open; the pass appends Gx, then G (Victor's rule on #9679).
   it.each<[string, string, string]>([
-    ['after a heading, a run and a tilde (CommonMark reads it as code)', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '\n````\n`````'],
-    ['after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '\n````\n`````'],
-    ['a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '\n~~~~\n~~~\n~~~~'],
-    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n`````', '\n`````'],
-    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n`````', '\n`````'],
+    ['after a heading, a run and a tilde (CommonMark reads it as code)', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '\n````x\n````'],
+    ['after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '\n````x\n````'],
+    ['a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '\n~~~x\n~~~'],
+    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n`````', '\n`````x\n`````'],
+    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n`````', '\n`````x\n`````'],
+    ['the body ends on a column-0 fence line with an info string, which marked holds open: main\'s closer for it stays, the pair goes after it', '- i\n<x/>\n\n  ~~~\n ```\n```js', '\n~~~\n```x\n```'],
+    ['the same with a line of two backticks last: main\'s closer stays', '1. a\n   ~~~\n````\n`````~\n    indented\n~~~js\n``', '\n~~~~~\n````x\n````'],
+    ['a tag line and a fence marked reads as an item\'s, nothing else left open (the pair is on the body, there is no closer of main\'s to keep)', '- i\n<x>\n  ````\n ~~~', '\n~~~x\n~~~'],
+    ['marked\'s own closer stays and the pair goes after it, not before it', '***\n- i\n<x/>\n<x a="b">\n  ````\n ~~~\n`````~', '\n`````~\n`````\n~~~x\n~~~'],
+    ['a heading above, CRLF line ends: the pair ends its lines as the body does', '# h\r\n````  \r\n `````~\r\n- i\r\n  ```\r\n  ~~~', '\r\n````x\r\n````'],
   ])('only G holds a fence open (#9682): %s', (_name, body, append) => {
     const out = neutraliseBodyEnd(body, quiet);
     expect(out).toBe(`${body}${append}`);
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+  });
+
+  // Marked holds a fence open as well (#9683, "both open"): the pair is no answer, the body comes back as main returns it, the same readers losing it.
+  it.each<[string, string, string, string[]]>([
+    ['a top-level fence marked holds open at the end (the last line opens it)', '1. a\n ```\n<x/>\n`````~\n   ~~~', '1. a\n ```\n<x/>\n`````~\n   ~~~', all],
+    ['a bare CR is a line end to the readers and not to the walk: left to the other passes', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', ['commonmark', 'markdownIt']],
+  ])('only G does not reach: %s (#9682)', (_name, body, out, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual(lost);
   });
 });
