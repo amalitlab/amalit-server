@@ -1,6 +1,6 @@
 -- #9842 (follow-up of #9793, its BLIND F1; refs #9780, #5212). Re-creates the guard trigger on user_merge_consents only when its definition
 -- differs from the one below (or it is missing or disabled), so a run that changes only the guard's function takes no ACCESS EXCLUSIVE
--- lock on the table: CREATE OR REPLACE FUNCTION alone carries a change of the guard's behaviour, because the trigger calls it by name.
+-- lock on the table: replacing the guard function alone carries a change of the guard's behaviour, because the trigger calls it by name.
 -- The functions, their grants and the trigger's definition are those of 20261231130000_user_merge_consent_guard_freeze, unchanged.
 -- No row is read or rewritten and no data can fail it, so there is no HDPRF preflight.
 --
@@ -152,7 +152,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
--- #9842: the trigger is re-created only when it is not already the one below. It calls the guard by name, so CREATE OR REPLACE FUNCTION
+-- #9842: the trigger is re-created only when it is not already the one below. It calls the guard by name, so replacing the function
 -- above is what changes the guard's behaviour; DROP TRIGGER and CREATE TRIGGER take an ACCESS EXCLUSIVE lock on user_merge_consents
 -- that is held until the migration's transaction ends, so one long open transaction on the table would queue every consent write
 -- behind the boot. Reading pg_trigger takes no lock on the table. The trigger is kept only when every field that makes up its

@@ -139,7 +139,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
--- #9842: the trigger is re-created only when it is not already the one below. It calls the guard by name, so CREATE OR REPLACE FUNCTION
+-- #9842: the trigger is re-created only when it is not already the one below. It calls the guard by name, so replacing the function
 -- above is what changes the guard's behaviour; DROP TRIGGER and CREATE TRIGGER take an ACCESS EXCLUSIVE lock on user_merge_consents
 -- that is held until the migration's transaction ends, so one long open transaction on the table would queue every consent write
 -- behind the boot. Reading pg_trigger takes no lock on the table. The trigger is kept only when every field that makes up its
