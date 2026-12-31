@@ -1997,13 +1997,14 @@ export const questionQueries = {
       const me = await callerIdentities(ctx);
       views = views.filter((v) => v.evaluation.state === 'OPEN' && !!v.evaluation.question?.deciders.some((id) => me.has(id)));
       // #9678 (1): a question addressed to a member who has since left the App is no longer theirs to answer (QUESTION_NOT_DECIDER), so it
-      // leaves their list: the same standing the answer door judges, per log, with the reads of a page shared.
+      // leaves their list, as does one they can no longer write: the same standing and write access the answer door judges, per log, with the reads of a page shared.
       const standing = await Promise.all(views.map(async (v) => {
         const q = v.evaluation.question;
         const named = q?.deciders.find((id) => me.has(id));
         if (!q || !named) return false;
         const reads = await viewerLogReadsOf(ctx, v.row);
-        return !!reads && (await namedDeciderStands(named, q, reads));
+        // The answer door ends with the caller's write access to the log's memory; a decider who has lost it is refused there, so the list leaves it out too.
+        return !!reads && (await namedDeciderStands(named, q, reads)) && (await reads.mayWriteAsSelf());
       }));
       views = views.filter((_, i) => standing[i]);
       // #9576 (cor:dmo:140:09, S10; QAQD a): what is routed to someone else leaves the list, is counted, and is listed by assignedToOthers: true.

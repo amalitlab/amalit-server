@@ -86,6 +86,19 @@ describe('#9678 (1) awaitingMe leaves out what the caller can no longer answer',
   });
 });
 
+describe('#9678 (1) a decider who lost write access', () => {
+  it('is refused by the answer door and no longer sees the question in awaitingMe (BLIND P2)', async () => {
+    // A knowledge memory of the organization (no App): Holger writes it as a CONTRIBUTOR, and only reads it once he is a READER.
+    const km = await db.memory.create({ data: { id: generateId(), urn: 'team9678.example:km', name: 'km', class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' } });
+    const log = await M.createQuestionLog(null, { memoryRef: km.id, loc: 'questions', defaultDeciders: [holger.id] }, as(admin.id));
+    const q = await M.askQuestion(null, { logRef: log.row.id, input: simple() }, as(asker.id));
+    expect((await Q.questions(null, { awaitingMe: true }, as(holger.id))).items).toHaveLength(1);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: holger.id } }, data: { role: 'READER' } });
+    expect(await codeOf(answerAs(q.row.id, holger.id))).toBe('QUESTION_FORBIDDEN'); // the door's write gate
+    expect((await Q.questions(null, { awaitingMe: true }, as(holger.id))).items).toEqual([]);
+  });
+});
+
 describe('#9678 (2) a stale log revision says "log"', () => {
   it('renameQuestionLog with an old revision is refused with the log, not the question, at revision N', async () => {
     const log = await db.node.findUniqueOrThrow({ where: { id: logId } });
