@@ -66,6 +66,10 @@ describe('#9758 what is still read as an item', () => {
     ['a list item between', '- # h\n- a\n</div>\n~~~'],
     ['two paragraph lines between', '- # h\n  p\n  p\n</div>\n~~~'],
     ['four spaces and a heading, a line between that reads as text', '-    # h\n*  \t-  \n</div>\n~~~'],
+    // #9758 LOCAL P2: a tag indented to the item's content column is a line of the item, the fence below stays held (the rule applies only left of that column).
+    ['a tag indented to the content column (heading item)', '- # h\n  </div>\n~~~'],
+    ['a tag indented to the content column (numbered item)', '1. # h\n   </div>\n~~~'],
+    ['a tag indented past the content column', '- # h\n   </div>\n~~~'],
   ])('%s: marked holds the fence, and the closer is the bare run', (_name, body) => {
     const before = losers(body);
     expect(before).toContain('marked');
