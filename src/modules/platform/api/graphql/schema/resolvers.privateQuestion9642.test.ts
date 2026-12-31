@@ -165,7 +165,9 @@ describe('#9642 the asker reads that one question and nothing else (acceptance 2
   it('the worker cannot open Rupali\'s memory, her other questions, the node behind the question or the log', async () => {
     const mine = await workerAsks();
     const privateLog = await db.node.findFirstOrThrow({ where: { memoryId: mine.row.memoryId, role: 'question.log' } });
-    const hers = await M.askQuestion(null, { logRef: privateLog.id, input: simple({ title: 'Her own note to self' }) }, as(rupali.id));
+    // Her own question in the same log: a private ask of herself (a plain ask into a private log is refused, below).
+    const hers = await askAs(as(rupali.id), privately({ title: 'Her own note to self' }));
+    expect((await db.node.findUniqueOrThrow({ where: { id: hers.row.id } })).memoryId).toBe(mine.row.memoryId);
     await asWorker(W1, async (c) => {
       expect(await Q.question(null, { ref: hers.row.id }, c)).toBeNull();
       expect(await Q.memory(null, { ref: mine.row.memoryId }, c)).toBeNull();
@@ -377,3 +379,110 @@ describe('#9642 one place judges the right; the general check is unchanged (acce
     ]);
   });
 });
+
+describe('#9642 BLIND F1-F3: who decides in a member\'s private log, what a private ask cannot carry, what a refusal says', () => {
+  const setAppList = (ids: string[]) => db.app.update({ where: { id: appId }, data: { questionDefaultDeciders: ids } });
+
+  it('an authorizing private question is decided only while its member is on the App\'s list, at the answer too', async () => {
+    await setAppList([holger.id, rupali.id]);
+    const q = await workerAsks(privately({ authorizes: true }));
+    await setAppList([holger.id]);
+    expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('QUESTION_NOT_DECIDER');
+    // With no App list chosen, the private log's own seed (the member) does not stand in for it.
+    await setAppList([]);
+    expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('QUESTION_NOT_DECIDER');
+    await setAppList([holger.id, rupali.id]);
+    expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('NO_ERROR');
+  });
+
+  it('an ordinary private question is decided by its member, who is on no list', async () => {
+    const q = await workerAsks();
+    expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('NO_ERROR');
+  });
+
+  it('with no App list chosen, an authorizing private ask is refused even when the shared log\'s own list names the member', async () => {
+    await setAppList([]);
+    expect(await codeOf(askAs(as(mia.id), privately({ authorizes: true, assignee: holger.id })))).toBe('QUESTION_AUTHORIZING_NOT_ADDRESSABLE');
+    expect(await holdingOf(holger.id)).toBeNull();
+  });
+
+  it('a log of private questions takes no plain ask, and is never the shared log of a private ask', async () => {
+    const mine = await workerAsks();
+    const privateLog = await db.node.findFirstOrThrow({ where: { memoryId: mine.row.memoryId, role: 'question.log' } });
+    const before = await db.node.count({ where: { memoryId: mine.row.memoryId } });
+    const plain = await errorOf(M.askQuestion(null, { logRef: privateLog.id, input: simple({ title: 'note' }) }, as(rupali.id)));
+    expect(plain.extensions.code).toBe('QUESTION_INVALID');
+    expect(JSON.stringify(plain.extensions)).toContain('/private');
+    expect(await codeOf(M.askQuestion(null, { logRef: privateLog.id, input: privately({ assignee: mia.id }) }, as(rupali.id)))).toBe('QUESTION_INVALID');
+    expect(await holdingOf(mia.id)).toBeNull();
+    expect(await db.node.count({ where: { memoryId: mine.row.memoryId } })).toBe(before);
+  });
+
+  it('a private ask blocks no task: taskRef is refused before anything is made', async () => {
+    const e = await errorOf(workerAsks(privately({ taskRef: 'AT9.1' })));
+    expect(e.extensions.code).toBe('QUESTION_INVALID');
+    expect(JSON.stringify(e.extensions)).toContain('/taskRef');
+    expect(await holdingOf(rupali.id)).toBeNull();
+  });
+
+  it('whatever stands in the member\'s memory at questions, the refusal is one body, naming nothing there', async () => {
+    const first = await workerAsks();
+    const memoryId = first.row.memoryId;
+    const reset = async (rows: Array<{ loc: string; deleted?: boolean }>) => {
+      await db.edge.deleteMany({ where: { memoryId } });
+      await db.node.deleteMany({ where: { memoryId } });
+      for (const r of rows) await db.node.create({ data: { memoryId, loc: r.loc, name: `secret-${r.loc}`, content: 'secret9642', ...(r.deleted ? { deletedAt: new Date() } : {}) } as never });
+    };
+    const bodies: string[] = [];
+    for (const rows of [[{ loc: 'questions' }], [{ loc: 'questions', deleted: true }], [{ loc: 'questions:x' }]]) {
+      await reset(rows);
+      const body = await bodyOf(workerAsks());
+      expect(body.extensions.code).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+      expect(JSON.stringify(body)).not.toMatch(/secret|questions:x/);
+      bodies.push(JSON.stringify(body));
+    }
+    expect(new Set(bodies).size).toBe(1);
+  });
+});
+
+describe('#9642 LOCAL F1, SECOND F1-F2, SECURITY F1: the predicate\'s other terms', () => {
+  it('a session bound to another App reads, amends and asks nothing (the #9074 rule for a person\'s own memory)', async () => {
+    const other = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Other', urn: 'team9642.example:other', mainAgentId: agentId } });
+    const q = await askAs(as(holger.id));
+    const inOther = as(holger.id, { sessionAppId: other.id } as Partial<Context>);
+    expect(await Q.question(null, { ref: q.row.id }, inOther)).toBeNull();
+    expect(await codeOf(M.amendQuestion(null, { ref: q.row.id, input: { title: 'x' }, expectedRevision: await revOf(q.row.id), reason: 'r' }, inOther))).toBe('QUESTION_NOT_FOUND');
+    expect(await codeOf(askAs(inOther, privately({ assignee: mia.id })))).toBe('QUESTION_PRIVATE_ASKER_REFUSED');
+    expect(await holdingOf(mia.id)).toBeNull();
+    // The control: the same person in a session of this App, and with no session App.
+    expect(await Q.question(null, { ref: q.row.id }, as(holger.id, { sessionAppId: appId } as Partial<Context>))).not.toBeNull();
+    expect(await Q.question(null, { ref: q.row.id }, as(holger.id))).not.toBeNull();
+  });
+
+  it('the asker\'s access ends when the member leaves the App, though her memory is kept', async () => {
+    const q = await workerAsks();
+    await db.appMember.deleteMany({ where: { appId, userId: rupali.id } });
+    expect(await asWorker(W1, (c) => Q.question(null, { ref: q.row.id }, c))).toBeNull();
+    expect(await Q.question(null, { ref: q.row.id }, as(holger.id))).toBeNull();
+  });
+
+  it('the predicate says no outside the place of private questions, on an encrypted memory, for a node that is no question, for a run', async () => {
+    const shared = await M.askQuestion(null, { logRef: logId, input: simple() }, as(holger.id));
+    expect(await mayReadPrivateQuestion(as(holger.id), shared.row.id)).toBe(false);
+    const q = await askAs(as(holger.id));
+    expect(await mayReadPrivateQuestion(as(holger.id), q.row.id)).toBe(true);
+    // A run carries the person's user id; it is still no asker.
+    expect(await mayReadPrivateQuestion(as(holger.id, { clientId: `${RUN_CLIENT_PREFIX}${generateId()}` } as Partial<Context>), q.row.id)).toBe(false);
+    // The person asked directly: none of his workers is the asker.
+    expect(await asWorker(W1, (c) => mayReadPrivateQuestion(c, q.row.id))).toBe(false);
+    // A member's personal memory that is not her holding in the App is no place of private questions (LOCAL F1).
+    await db.memory.update({ where: { id: q.row.memoryId }, data: { appMemberHolding: false } });
+    expect(await mayReadPrivateQuestion(as(holger.id), q.row.id)).toBe(false);
+    await db.memory.update({ where: { id: q.row.memoryId }, data: { appMemberHolding: true } });
+    const logNode = await db.node.findFirstOrThrow({ where: { memoryId: q.row.memoryId, role: 'question.log' } });
+    expect(await mayReadPrivateQuestion(as(holger.id), logNode.id)).toBe(false);
+    await db.memory.update({ where: { id: q.row.memoryId }, data: { isEncrypted: true } });
+    expect(await mayReadPrivateQuestion(as(holger.id), q.row.id)).toBe(false);
+  });
+});
+

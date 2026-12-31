@@ -524,7 +524,7 @@ async function writeNodeCoreRaw(
      * `ownsKind: 'question'` (anything else is a server fault, thrown loudly), so no other door can lend it out, and it adds
      * nothing to `requireMemoryWriteAccess`, which every other write still asks.
      */
-    doorWriteGate?: { kind: 'question'; authorize: (authCtx: ContextBase) => Promise<void> };
+    doorWriteGate?: { kind: 'question'; target: { memoryId: string; loc: string; nodeId?: string }; authorize: (authCtx: ContextBase) => Promise<void> };
     /**
      * #1330 — a node the SERVER writes on its own account, exempt from the
      * strict-sub-role refusal (`assertRoleDeclaredForWrite`). Only server code
@@ -579,6 +579,11 @@ async function writeNodeCoreRaw(
       const doorGate = opts?.doorWriteGate;
       if (doorGate && (doorGate.kind !== 'question' || opts?.ownsKind !== 'question' || conceal)) {
         throw new Error('doorWriteGate is the question door\'s alone (ownsKind: question, no concealUnreadable)');
+      }
+      // #9642: the gate stands in only for the one write the door judged: this memory, this loc, and on an update this node.
+      if (doorGate && (doorGate.target.memoryId !== resolvedMemoryId || doorGate.target.loc !== input.loc
+        || (mode === 'create' ? doorGate.target.nodeId != null : (doorGate.target.nodeId == null || opts?.targetNodeId !== doorGate.target.nodeId)))) {
+        throw new Error('doorWriteGate names another write than this one (memory, loc or node)');
       }
       // #2484: the destination an App's write grant for its userless runs is judged against — this create or update, at
       // this loc. Named only when the write carries no inline edges: a grant permits node create/update under a

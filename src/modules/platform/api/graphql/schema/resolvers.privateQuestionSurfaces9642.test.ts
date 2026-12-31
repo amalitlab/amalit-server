@@ -171,3 +171,66 @@ describe('#9642 condition 2: no read surface but the question operations shows a
     }
   }
 });
+
+describe('#9642 condition 2, writes and the question tools: the asker changes nothing else, nobody else reaches the question', () => {
+  /** The question and the log, as they stand: no write below may move them, and nothing new may appear in the memory. */
+  const snapshot = async (a: Asked) => JSON.stringify(await db.node.findMany({
+    where: { memoryId: a.holdingId }, orderBy: { loc: 'asc' }, select: { id: true, loc: true, revSeq: true, deletedAt: true, description: true },
+  })) + JSON.stringify(await db.edge.findMany({ where: { memoryId: a.holdingId }, select: { id: true } }));
+
+  const WRITES: Array<{ name: string; run: (who: Who, a: Asked) => Promise<unknown> }> = [
+    { name: 'GraphQL updateNode', run: (w, a) => gql(w, 'mutation($r: String) { updateNode(input: { ref: $r, description: "x" }) { id } }', { r: a.questionId }) },
+    { name: 'GraphQL deleteNode', run: (w, a) => gql(w, 'mutation($r: ID!) { deleteNode(nodeRef: $r) }', { r: a.questionId }) },
+    { name: 'GraphQL restoreNode', run: (w, a) => gql(w, 'mutation($r: ID!) { restoreNode(nodeRef: $r) { id } }', { r: a.questionId }) },
+    { name: 'GraphQL createNode under the log', run: (w, a) => gql(w, 'mutation($m: String) { createNode(input: { memoryRef: $m, loc: "questions:QX", name: "x" }) { id } }', { m: a.holdingId }) },
+    { name: 'GraphQL createEdge', run: (w, a) => gql(w, 'mutation($s: ID!, $t: ID!) { createEdge(sourceRef: $s, targetRef: $t, name: "x") { id } }', { s: a.logNodeId, t: a.questionId }) },
+    { name: 'MCP amalit_update_node', run: (w, a) => call(w, 'amalit_update_node', { urn: a.nodeUrn, description: 'x' }) },
+    { name: 'MCP amalit_delete_node', run: (w, a) => call(w, 'amalit_delete_node', { urn: a.nodeUrn }) },
+    { name: 'MCP amalit_create_node', run: (w, a) => call(w, 'amalit_create_node', { urn: `hrn:node:${a.holdingUrn}:questions:QX`, name: 'x' }) },
+  ];
+  for (const wr of WRITES) {
+    it(`${wr.name}: refused for the asker and every outsider, and the memory is unchanged`, async () => {
+      const a = await askPrivately();
+      const before = await snapshot(a);
+      for (const who of OUTSIDERS) {
+        const r = await wr.run(who, a);
+        const text = typeof r === 'string' ? r : JSON.stringify(r);
+        expect(text.includes(NEEDLE), `${who}: ${text.slice(0, 400)}`).toBe(false);
+      }
+      expect(await snapshot(a)).toBe(before);
+    });
+  }
+
+  it('MCP question tools: everyone but the member and the asker gets what a missing question gets; the asker cannot answer', async () => {
+    const a = await askPrivately();
+    const rev = (await db.node.findUniqueOrThrow({ where: { id: a.questionId } })).revSeq;
+    const missing = generateId();
+    const tools = (ref: string) => [
+      ['amalit_get_question', { ref }],
+      ['amalit_amend_question', { ref, expectedRevision: rev, reason: 'r', title: 'x' }],
+      ['amalit_withdraw_question', { ref, expectedRevision: rev, reason: 'r' }],
+      ['amalit_answer_question', { ref, expectedRevision: rev, optionKey: 'yes' }],
+    ] as const;
+    for (const who of ['mia', 'manager', 'root'] as const) {
+      for (const [tool, args] of tools(a.questionId)) {
+        const got = (await call(who, tool, args)).split(a.questionId).join('<ref>');
+        const none = (await call(who, tool, { ...args, ref: missing })).split(missing).join('<ref>');
+        expect(got, `${who} ${tool}`).toBe(none);
+      }
+    }
+    for (const who of ['worker', 'holger'] as const) {
+      const text = await call(who, 'amalit_answer_question', { ref: a.questionId, expectedRevision: rev, optionKey: 'yes' });
+      expect(text, who).toMatch(/question_not_decider|QUESTION_NOT_DECIDER/i);
+    }
+    expect(await snapshot(a)).toContain(`"revSeq":${rev}`);
+  });
+
+  it('every Question field the asker selects answers without error, and none hands over the memory as an object', async () => {
+    const a = await askPrivately();
+    const got = await gql('worker', `query($r: ID!) { question(ref: $r) { id urn portalUrl code n logId title state taskId deciderIds assigneeId effectiveAssigneeId
+      viewerIsDecider viewerMayAnswer askedAt revSeq private node { id } evidence { __typename } askedBy { __typename } deciders { id } } }`, { r: a.questionId });
+    expect(got.errors).toBeUndefined();
+    expect(got.data?.question).toMatchObject({ logId: a.logNodeId, taskId: null, private: true, node: null, viewerIsDecider: false, viewerMayAnswer: false });
+  });
+});
+

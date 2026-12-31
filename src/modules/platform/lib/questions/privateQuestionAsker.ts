@@ -12,7 +12,8 @@
  * - the question: a live node of the question role whose stored payload names the asker;
  * - its memory: a live, unencrypted `personal` App member holding of a live user, in an App;
  * - the worker (when one asked): not retired, held by the caller, and, in a worker session, that very worker;
- * - the person: a live member of the memory's live App.
+ * - the person: a live member of the memory's live App, and so is the member whose memory it is;
+ * - the session: never one bound to another App (#9074, as for a person's own memory).
  */
 import { QUESTION_ROLE } from './index.js';
 import { questionDataSchema } from './codec.js';
@@ -20,10 +21,11 @@ import { isAppMemberOfMemory } from './appDeciders.js';
 import { identitiesOf } from '../../../auth/lib/userMerges.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { currentActor, currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
+import { refusedBySessionApp } from '../../../core/lib/auth/sessionAppRefusal.js';
 import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** The caller a private question is judged for: a person behind the request, acting as themselves or through one worker. */
-type Caller = Pick<ContextBase, 'db' | 'userId' | 'impersonation' | 'appKeyId' | 'clientId' | 'workerCredential'>;
+type Caller = Pick<ContextBase, 'db' | 'userId' | 'impersonation' | 'appKeyId' | 'clientId' | 'workerCredential' | 'sessionAppId'>;
 
 /** Whether the node is a private question: a question in a member's personal memory in an App (the place a private ask writes). */
 export function isPrivateQuestionPlace(memory: { class: string; appMemberHolding: boolean; appId: string | null }): boolean {
@@ -44,12 +46,14 @@ export async function mayReadPrivateQuestion(ctx: Caller, nodeId: string): Promi
     where: { id: nodeId },
     select: {
       role: true, deletedAt: true, data: true, memoryId: true,
-      memory: { select: { class: true, appMemberHolding: true, appId: true, deletedAt: true, isEncrypted: true, user: { select: { deletedAt: true } } } },
+      memory: { select: { class: true, appMemberHolding: true, appId: true, userId: true, deletedAt: true, isEncrypted: true, user: { select: { deletedAt: true } } } },
     },
   });
   if (!row || row.deletedAt || row.role !== QUESTION_ROLE) return false;
   const memory = row.memory;
-  if (!memory || memory.deletedAt || memory.isEncrypted || !isPrivateQuestionPlace(memory) || !memory.user || memory.user.deletedAt) return false;
+  if (!memory || memory.deletedAt || memory.isEncrypted || !isPrivateQuestionPlace(memory) || !memory.userId || !memory.user || memory.user.deletedAt) return false;
+  // #9074's rule for a person's own memory holds for the asker too: a session of another App reaches nothing of this App's (SECOND F1).
+  if (refusedBySessionApp(ctx, memory)) return false;
   const parsed = questionDataSchema.safeParse(row.data);
   if (!parsed.success) return false;
   const asked = parsed.data.askedBy;
@@ -64,5 +68,6 @@ export async function mayReadPrivateQuestion(ctx: Caller, nodeId: string): Promi
     // A person who asked directly: themselves, never one of their workers.
     if (sessionWorker != null || !asked.userId || !identities.has(asked.userId)) return false;
   }
-  return isAppMemberOfMemory(ctx.db, row.memoryId, ctx.userId);
+  // The asker and the member are both members of the App now: the question lives in the member's memory IN that App (SECOND F2).
+  return (await isAppMemberOfMemory(ctx.db, row.memoryId, ctx.userId)) && isAppMemberOfMemory(ctx.db, row.memoryId, memory.userId);
 }

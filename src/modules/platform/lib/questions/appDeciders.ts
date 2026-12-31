@@ -20,15 +20,10 @@ export async function appIdOfMemory(db: Pick<Prisma.TransactionClient, 'memory'>
   return memory?.appId ?? null;
 }
 
-/**
- * The App list of the memory's App; `[]` when the memory has no App or the managers have not chosen. Also `[]` for a member's
- * personal memory in the App (#9642): the App's list decides the App's shared logs, and a log of private questions there is decided
- * by the member alone, through its own list.
- */
+/** The App list of the memory's App; `[]` when the memory has no App or the managers have not chosen. */
 export async function appDefaultDecidersOfMemory(db: Reader, memoryId: string): Promise<string[]> {
-  const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { appId: true, class: true, appMemberHolding: true } });
-  const appId = memory?.appId ?? null;
-  if (!appId || (memory!.class === 'personal' && memory!.appMemberHolding)) return [];
+  const appId = await appIdOfMemory(db, memoryId);
+  if (!appId) return [];
   const app = await db.app.findUnique({ where: { id: appId }, select: { questionDefaultDeciders: true } });
   return app?.questionDefaultDeciders ?? [];
 }
