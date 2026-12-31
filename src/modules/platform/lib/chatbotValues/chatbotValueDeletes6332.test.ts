@@ -1,0 +1,213 @@
+/**
+ * amalit-server#6332 Slice A4: the chatbot's saved values go for good with what they are kept with, through the real
+ * operations (item 12, acceptance 14 and 15), and a memory encrypted later leaves none of them readable (acceptance 24,
+ * the slot member `memoryRowsEncrypted` of issue comments 8188195945 and 8188217037).
+ *
+ * Red on main a1bec56cb7, where every delete below only sets `deletedAt` (no foreign key fires, so every row stays) and
+ * `encryptMemory` asks nothing about these rows (they stay plaintext):
+ *   - `deleteChat` and `deleteChannel` remove that chat's `channel.` rows only; the `app.` and `user.` rows stay, and so
+ *     do another chat's; restoring the chat brings none back;
+ *   - `deleteMemory` removes the rows kept with the memory and the rows of its chats, and nothing of another memory;
+ *   - `deleteApp` removes every row of the App and nothing of another App;
+ *   - an account deletion removes the rows of the person's Apps, the rows kept with a memory erased with the account
+ *     (whoever they are about) and the rows of its chats, with the table's foreign keys made `NO ACTION` for the test,
+ *     so a cascade cannot do it: the erasure fails if a row is left for its hard deletes;
+ *   - `encryptMemory` seals every row kept with the memory; a row marked sealed whose envelope does not open under the
+ *     key makes it answer ENCRYPTION_INCOMPLETE, with no key, value or row id in the error.
+ * Guard pin (green on main, a mutant turns it red): `cloneMemory` copies no row.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { ensureChannelWithRoot } from '../channels.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
+import { encryptWithSecret } from '../../test/encryptMemoryWithSecret.js';
+import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
+
+const M = resolvers.Mutation as any;
+const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+
+let org: { id: string; urn: string };
+let admin: string;
+let ben: string;
+let app: string;
+let otherApp: string;
+let appMem: { id: string; urn: string };
+let kb: { id: string; urn: string };
+
+type Row = { scope: 'APP' | 'CHANNEL'; app?: string; channelId?: string; memoryId?: string; userId?: string; key: string };
+
+/** One saved value; `userId` makes it a value about that person (unshared). */
+async function value(row: Row): Promise<string> {
+  return (await db.chatbotValue.create({ data: {
+    appId: row.app ?? app, scope: row.scope, channelId: row.channelId ?? null, memoryId: row.memoryId ?? null,
+    userId: row.userId ?? null, shared: row.userId ? false : null, key: row.key, value: { v: row.key }, writtenByKind: 'AGENT',
+  } })).id;
+}
+
+const keysLeft = async () => (await db.chatbotValue.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key);
+
+const channel = async (memoryId: string, name: string) =>
+  (await ensureChannelWithRoot(db, { memoryId, loc: `chats:${name}`, name, createdBy: admin })).channel.id;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  sessionKeyCache.clear();
+  const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+  org = await db.organization.create({ data: { id: generateId(), name: 'values', urn: `cv-${t}` } });
+  admin = (await db.user.create({ data: { id: generateId(), handle: `cv-admin-${t}` } })).id;
+  ben = (await db.user.create({ data: { id: generateId(), handle: `cv-ben-${t}` } })).id;
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: admin, role: 'ADMIN' } });
+  const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent', urn: `${org.urn}:agent`, visibility: 'ORGANIZATION' } });
+  app = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Tutor', urn: `${org.urn}:tutor` } })).id;
+  otherApp = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } })).id;
+  for (const a of [app, otherApp]) {
+    await db.appAgent.create({ data: { appId: a, agentId: agent.id } });
+    await db.appMember.create({ data: { appId: a, userId: admin, role: 'admin' } });
+  }
+  appMem = await db.memory.create({
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:tutor-shared`, name: 'shared', class: 'app', appId: app, sharedMemoryOfAgentId: agent.id },
+    select: { id: true, urn: true },
+  });
+  kb = await db.memory.create({
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:kb`, name: 'kb', class: 'knowledge', visibility: 'ORGANIZATION' },
+    select: { id: true, urn: true },
+  });
+});
+
+describe('#6332 A4 deleting a chat removes its channel. values only (acceptance 14)', () => {
+  let ch1 = '';
+  let ch2 = '';
+  beforeEach(async () => {
+    ch1 = await channel(appMem.id, 'one');
+    ch2 = await channel(appMem.id, 'two');
+    await value({ scope: 'CHANNEL', channelId: ch1, key: 'c1' });
+    await value({ scope: 'CHANNEL', channelId: ch1, userId: ben, key: 'c1-ben' });
+    await value({ scope: 'CHANNEL', channelId: ch2, key: 'c2' });
+    await value({ scope: 'APP', key: 'app' });
+    await value({ scope: 'APP', userId: ben, key: 'app-ben' });
+  });
+
+  it('deleteChannel', async () => {
+    expect(await M.deleteChannel({}, { ref: ch1 }, ctx(admin))).toBe(true);
+    expect(await keysLeft()).toEqual(['app', 'app-ben', 'c2']);
+  });
+
+  it('deleteChat, and restoring the chat brings none back', async () => {
+    const root = await db.channel.findUniqueOrThrow({ where: { id: ch1 }, select: { chatRootNodeId: true } });
+    const rootNode = await db.node.findUniqueOrThrow({ where: { id: root.chatRootNodeId } });
+    await db.channel.update({ where: { id: ch1 }, data: { kind: 'AGENT_CHAT' } });
+    expect(await M.deleteChat({}, { chatId: rootNode.loc, memoryRef: appMem.urn }, ctx(admin))).toBe(true);
+    expect(await keysLeft()).toEqual(['app', 'app-ben', 'c2']);
+    const { recoveryMutations } = await import('../../../core/api/graphql/schema/resolvers.recovery.js');
+    await recoveryMutations.restoreNode(null, { nodeRef: rootNode.id }, { ...ctx(admin), roles: ['ADMIN'] } as Context);
+    expect(await keysLeft()).toEqual(['app', 'app-ben', 'c2']);
+  });
+});
+
+describe('#6332 A4 deleting a memory or an App (acceptance 14)', () => {
+  it('deleteMemory removes the rows kept with it and the rows of its chats, nothing of another memory', async () => {
+    const inKb = await channel(kb.id, 'kb-chat');
+    const inApp = await channel(appMem.id, 'app-chat');
+    await value({ scope: 'APP', memoryId: kb.id, userId: ben, key: 'kb-ben' });
+    await value({ scope: 'CHANNEL', channelId: inKb, memoryId: kb.id, key: 'kb-chat' });
+    await value({ scope: 'CHANNEL', channelId: inApp, key: 'app-chat' });
+    await value({ scope: 'APP', key: 'app' });
+    expect(await M.deleteMemory({}, { ref: kb.urn }, ctx(admin))).toBe(true);
+    expect(await keysLeft()).toEqual(['app', 'app-chat']);
+  });
+
+  it('deleteApp removes every row of the App, nothing of another App', async () => {
+    const ch = await channel(appMem.id, 'gone');
+    await value({ scope: 'APP', key: 'app' });
+    await value({ scope: 'APP', userId: ben, key: 'app-ben' });
+    await value({ scope: 'CHANNEL', channelId: ch, key: 'app-chat' });
+    await value({ scope: 'APP', memoryId: kb.id, key: 'app-kb' });
+    await value({ scope: 'APP', app: otherApp, key: 'other' });
+    expect(await M.deleteApp({}, { ref: app }, ctx(admin))).toBe(true);
+    expect(await keysLeft()).toEqual(['other']);
+  });
+});
+
+describe('#6332 A4 deleting an account, with no cascade to do it (acceptance 14)', () => {
+  const FKS = ['app_id', 'channel_id', 'memory_id', 'user_id'];
+  const target: Record<string, string> = { app_id: 'apps', channel_id: 'channels', memory_id: 'memories', user_id: 'users' };
+  const remake = (action: string) => db.$transaction(FKS.flatMap((col) => [
+    db.$executeRawUnsafe(`ALTER TABLE chatbot_values DROP CONSTRAINT chatbot_values_${col}_fkey`),
+    db.$executeRawUnsafe(`ALTER TABLE chatbot_values ADD CONSTRAINT chatbot_values_${col}_fkey FOREIGN KEY (${col}) REFERENCES ${target[col]}(id) ON DELETE ${action} ON UPDATE CASCADE`),
+  ]));
+  beforeAll(() => remake('NO ACTION'));
+  afterAll(() => remake('CASCADE'));
+
+  it('removes the rows of their Apps, of a memory erased with them and of its chats, whoever they are about', async () => {
+    const ana = (await db.user.create({ data: { id: generateId(), handle: `cv-ana-${generateId()}` } })).id;
+    const anasApp = (await db.app.create({ data: { id: generateId(), ownerUserId: ana, name: 'Ana', urn: `ana-${generateId()}:app` } })).id;
+    const anasMemory = (await db.memory.create({ data: { id: generateId(), urn: `ana-${generateId()}:mine`, name: 'mine', class: 'private', userId: ana } })).id;
+    const anasChat = await channel(anasMemory, 'ana-chat');
+    await value({ scope: 'APP', app: anasApp, userId: ben, key: 'ana-app-ben' });
+    await value({ scope: 'APP', memoryId: anasMemory, userId: ben, key: 'ana-mem-ben' });
+    await value({ scope: 'CHANNEL', channelId: anasChat, memoryId: anasMemory, key: 'ana-chat' });
+    await value({ scope: 'APP', userId: ana, key: 'about-ana' });
+    await value({ scope: 'APP', userId: ben, key: 'ben' });
+    await deleteUserAccount(db, { targetUserId: ana, actorUserId: ana });
+    expect(await keysLeft()).toEqual(['ben']);
+  });
+});
+
+describe('#6332 A4 cloning a memory copies no row (acceptance 15, guard)', () => {
+  it('cloneMemory', async () => {
+    const ch = await channel(kb.id, 'kb-chat');
+    await value({ scope: 'CHANNEL', channelId: ch, memoryId: kb.id, key: 'kb-chat' });
+    await value({ scope: 'APP', memoryId: kb.id, key: 'kb-app' });
+    await M.cloneMemory({}, { ref: kb.urn, targetUrn: `${org.urn}:kb-copy` }, ctx(admin));
+    const copy = await db.memory.findUniqueOrThrow({ where: { urn: `${org.urn}:kb-copy` } });
+    expect(await db.channel.count({ where: { memoryId: copy.id } })).toBe(1);
+    expect(await db.chatbotValue.count({ where: { OR: [{ memoryId: copy.id }, { channel: { memoryId: copy.id } }] } })).toBe(0);
+    expect(await keysLeft()).toEqual(['kb-app', 'kb-chat']);
+  });
+});
+
+describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance 24)', () => {
+  let mine: { id: string; urn: string };
+  let chat = '';
+  beforeEach(async () => {
+    mine = await db.memory.create({
+      data: { id: generateId(), urn: `${org.urn}:admins-own`, name: 'own', class: 'private', userId: admin },
+      select: { id: true, urn: true },
+    });
+    chat = await channel(mine.id, 'own-chat');
+    await value({ scope: 'APP', memoryId: mine.id, userId: admin, key: 'user-x' });
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, key: 'channel-x' });
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, userId: admin, key: 'channel-user-x' });
+    await value({ scope: 'APP', key: 'elsewhere' });
+  });
+
+  it('every row kept with it is sealed under the key, and none is left readable; a row elsewhere is untouched', async () => {
+    await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin));
+    const key = sessionKeyCache.getByMemoryId(mine.id)!;
+    expect(key).toBeTruthy();
+    const rows = await db.chatbotValue.findMany({ where: { memoryId: mine.id }, select: { key: true, value: true, isEncrypted: true } });
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.isEncrypted, row.key).toBe(true);
+      expect(isAuthenticatedDataEnvelope(row.value, key), row.key).toBe(true);
+      expect(JSON.stringify(row.value)).not.toContain(row.key);
+    }
+    const elsewhere = await db.chatbotValue.findFirstOrThrow({ where: { key: 'elsewhere' } });
+    expect([elsewhere.isEncrypted, elsewhere.value]).toEqual([false, { v: 'elsewhere' }]);
+  });
+
+  it('a row marked sealed that does not open under the key: ENCRYPTION_INCOMPLETE, with no key, value or row id', async () => {
+    const bad = await db.chatbotValue.create({ data: {
+      appId: app, scope: 'APP', memoryId: mine.id, key: 'forged', value: { __enc: 'not-a-ciphertext' }, isEncrypted: true, writtenByKind: 'AGENT',
+    } });
+    const err: any = await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin)).then(() => null, (e) => e);
+    expect(err?.extensions?.code).toBe('ENCRYPTION_INCOMPLETE');
+    const said = JSON.stringify({ message: err.message, extensions: err.extensions });
+    for (const secret of [bad.id, 'forged', 'not-a-ciphertext', 'user-x']) expect(said).not.toContain(secret);
+  });
+});
