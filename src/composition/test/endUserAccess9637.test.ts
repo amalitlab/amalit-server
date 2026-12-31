@@ -564,6 +564,15 @@ describe('#9637: every sign site carries `ae`', () => {
     expect(callsOf('// verifyJwt(x)\n/* verifyJwt(y) */ const a = 1;', /\bverifyJwt\(/g)).toBe(0);
     const twoReadsOneCheck = 'await verifyJwt(a); await verifyJwt(b); if (await signInTokenEnded(a)) return;';
     expect(callsOf(twoReadsOneCheck, /\bverifyJwt\(/g)).toBeGreaterThan(callsOf(twoReadsOneCheck, /\bsignInTokenEnded\(/g));
+    // amalit-server#9869: a comment opener inside a string is not a comment. `'https://…'` must not eat the rest of its line,
+    // and `'/auth/*'` must not open a block that a later real comment closes, taking the calls between with it.
+    expect(callsOf("const u = 'https://example.test'; await verifyJwt(a);", /\bverifyJwt\(/g)).toBe(1);
+    const glob = "const r = '/auth/*'; await verifyJwt(a);\nif (await signInTokenEnded(a)) return; /* a real comment */";
+    expect(callsOf(glob, /\bverifyJwt\(/g)).toBe(1);
+    expect(callsOf(glob, /\bsignInTokenEnded\(/g)).toBe(1);
+    expect(callsOf('const t = `//${host}`; await verifyJwt(a); const d = "/*"; await verifyJwt(b); // verifyJwt(c)', /\bverifyJwt\(/g)).toBe(2);
+    // An escaped quote does not end its string early, and a comment after the string is still a comment.
+    expect(callsOf("const q = 'it\\'s /* not'; await verifyJwt(a); /* verifyJwt(b) */", /\bverifyJwt\(/g)).toBe(1);
   });
 
   // The verify side. Each file that verifies a person's sign-in token also asks `signInTokenEnded`, so a
