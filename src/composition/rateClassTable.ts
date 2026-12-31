@@ -9,7 +9,7 @@
  *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, #9615, and the rows that wait for QAQL). A lookup is
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, and #9615). A lookup is
  *   in memory: such a call does no database work.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
@@ -63,7 +63,7 @@ const BLOCKS: readonly Block[] = [
   ['elsewhere', null, 'Query', [
     'invitation',
   ]],
-  ['not-charged-yet', 'CREDENTIALS', 'Mutation', [
+  ['charged', 'SESSION_CREDENTIALS', 'Mutation', [
     'redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession',
   ]],
   ['charged', 'FAN_OUT_READS', 'MCP', [

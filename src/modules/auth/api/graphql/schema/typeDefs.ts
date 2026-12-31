@@ -651,7 +651,7 @@ export const authTypeDefs = `#graphql
   }
 
   "Server-owned request cost class (#1793); not a client branching contract."
-  enum RateLimitFieldClass { CREDENTIALS OUTBOUND WRITES FAN_OUT_READS OTHER_READS }
+  enum RateLimitFieldClass { CREDENTIALS SESSION_CREDENTIALS OUTBOUND WRITES FAN_OUT_READS OTHER_READS }
 
   "Per-class deployment rollout. LOG_ONLY counts without limiter refusal."
   enum RateLimitEnforcementMode { LOG_ONLY ENFORCING }

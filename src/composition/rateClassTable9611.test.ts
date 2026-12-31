@@ -86,16 +86,17 @@ describe('#9611 what the rows say', () => {
   it('three rows are charged elsewhere: no class charges them', () => {
     expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
   });
-  it('the four rows that wait for QAQL and the seven that wait for QAQM are not charged yet', () => {
-    for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
+  it('the four session rows are charged to SESSION_CREDENTIALS since #9631, and the seven that wait for QAQM are not charged yet', () => {
+    for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, and no other class is charged', () => {
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     expect(byClass('CREDENTIALS')).toHaveLength(9);
     expect(byClass('OUTBOUND')).toHaveLength(15);
     expect(byClass('FAN_OUT_READS')).toHaveLength(86);
-    expect(rows('charged')).toHaveLength(9 + 15 + 86);
+    expect(byClass('SESSION_CREDENTIALS')).toHaveLength(4);
+    expect(rows('charged')).toHaveLength(9 + 15 + 86 + 4);
   });
 });
 
@@ -120,10 +121,13 @@ describe('#9611 a tool is charged by its own row, never through a field it calls
     }
     // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
     // registers nothing). Turning it on needs a row of its own: the inventory test above fails for a tool with none.
-    expect(hits.map((h) => h.slice(h.indexOf('src/')))).toEqual([
+    // #9631: `amalit_resume_session` calls `resumeSession` and is switched off the same way; it needs a row of its own to be turned on.
+    expect(hits.map((h) => h.slice(h.indexOf('src/'))).sort()).toEqual([
+      'src/composition/mcp/resumeAndCastTools.ts: resumeSession',
       'src/composition/mcp/teamChatTools.ts: channelMessageSearch',
       'src/composition/mcp/teamChatTools.ts: teamChatSearch',
     ]);
+    expect(readFileSync(join(process.cwd(), 'src/composition/mcp/resumeAndCastTools.ts'), 'utf8')).toMatch(/off\(\s*'amalit_resume_session'/);
     expect(readFileSync(join(process.cwd(), 'src/composition/mcp/teamChatTools.ts'), 'utf8')).toMatch(/off\(\s*'amalit_team_chat_search'/);
   });
 });

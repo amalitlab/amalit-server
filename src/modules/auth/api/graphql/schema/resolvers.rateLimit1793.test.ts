@@ -22,11 +22,11 @@ beforeEach(async () => {
   userId = (await db.user.create({ data: { id: generateId(), githubId: 179300, githubUsername: 'rate-admin', roles: ['ADMIN'] } })).id;
 });
 describe('#1793 admin policy contract', () => {
-  it('deploys five configured classes LOG_ONLY without public counters', async () => {
+  it('deploys six configured classes LOG_ONLY without public counters', async () => {
     const r = await gql(READ);
     expect(r.errors).toBeUndefined();
     const rows = (r.data as any).rateLimitPolicies;
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows.every((p: any) => p.enforcementMode === 'LOG_ONLY')).toBe(true);
     expect(rows.find((p: any) => p.fieldClass === 'FAN_OUT_READS')).toMatchObject({ principalLimit: 300, keyLimit: 120, ipLimit: 600, windowSeconds: 60, retentionSeconds: 86400 });
   });
