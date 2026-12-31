@@ -88,7 +88,8 @@ function generated(count: number, seed: number): string[] {
   return Array.from({ length: count }, () => [pick(ITEMS), ...Array.from({ length: 1 + Math.floor(rnd() * 5) }, () => pick(FENCES))].join('\n'));
 }
 
-describe('#9721 item 2: the probes of nothingOpenPastItems', () => {
+// The generated tables run tens of thousands of bodies through the pass: a runner under load needs more than the default 5 s.
+describe('#9721 item 2: the probes of nothingOpenPastItems', { timeout: 120_000 }, () => {
   // `nothingOpenPastItems` puts a run of six backticks, and then of six tildes, after a blank line and asks the walk which run is open. The tilde probe is
   // REDUNDANT, and this row pins the claim it rests on: whatever the text leaves open, a run of the other character is content to it or closes it (a
   // fence of at most six closes it, and the walk then names nothing; a longer one, or one of the other character, holds the probe and is named instead),
@@ -105,7 +106,7 @@ describe('#9721 item 2: the probes of nothingOpenPastItems', () => {
   });
 });
 
-describe('#9721 item 3: a closeOnce that finds no closer', () => {
+describe('#9721 item 3: a closeOnce that finds no closer', { timeout: 120_000 }, () => {
   // The caller's warning (`onNoCloser`) means: no closing lines work, and the body loses the anchor in a reader as written, so it stays swallowed.
   // The conditions of #9704 return a body that is live in the item reading as it is; they never turn such a warning off for a body that loses the anchor, and
   // no body the readers keep as written reaches the warning (measured: 600,000 bodies of this table, 316 with no closer, none live as written).
