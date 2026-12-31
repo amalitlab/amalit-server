@@ -8,8 +8,11 @@
  * executable schema from them (`@graphql-tools`' `makeExecutableSchema`, as `mountGraphqlEndpoint` does), and runs the document through
  * Apollo's own execution. `run` returns the formatted answer: `data` and `errors` (with `extensions.code`).
  *
- * Not applied here, because they need a request: the frame's wrappers (`withRootFieldClassCharge`, `withRootFieldOrdinals`) and the
- * plugins (admission, telemetry). The context a test passes is what the resolvers read.
+ * Applied as production applies it: `formatError: formatGraphQLError` (the error boundary: typed refusals keep their code, faults are
+ * concealed, a variable-coercion failure is the constant `inputRefusal` answer), so `errors[0].extensions.code` is what a client gets.
+ * Not applied here, because they belong to a request or an operator's limits: the frame's wrappers (`withRootFieldClassCharge`,
+ * `withRootFieldOrdinals`), the plugins (admission, telemetry), the parse and selection limits (`maxTokens`, `maxRecursiveSelections`),
+ * and the HTTP status of a variable-coercion error (`executeOperation` has no HTTP). The context a test passes is what the resolvers read.
  *
  *   const served = await startServedSchema();
  *   afterAll(() => served.stop());
@@ -19,6 +22,7 @@ import { ApolloServer } from '@apollo/server';
 import type { GraphQLFormattedError } from 'graphql';
 import { deploymentSchema } from '../api/graphql/schema/deploymentSchema.js';
 import type { GraphqlResolvers } from '../frame/graphqlEndpoint.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 export interface ServedAnswer {
@@ -36,6 +40,7 @@ export async function startServedSchema(): Promise<ServedSchema> {
   const apollo = new ApolloServer<Context>({
     stopOnTerminationSignals: false,
     includeStacktraceInErrorResponses: false,
+    formatError: formatGraphQLError,
     typeDefs,
     resolvers: resolvers as GraphqlResolvers,
   });
