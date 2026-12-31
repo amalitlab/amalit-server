@@ -222,7 +222,8 @@ function clientParams(fn: FnLike, file: string): Set<ts.Identifier> {
 
 /** Each raw read of a client value in `source`, as `file:line`. */
 export function rawClientUrnReads(file: string, source: string): RawRead[] {
-  if (!/(urn|Urn|\.tool\(|registerTool)/.test(source)) return [];
+  // A file the rules can fire in names a URN, a `where` (the fail-closed rule reads `where: args.where` with no URN text) or a tool.
+  if (!/(urn|Urn|where|\.tool\(|registerTool)/.test(source)) return [];
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const hits: RawRead[] = [];
   const at = (node: ts.Node, kind: RawRead['kind'], text: string) =>
@@ -488,7 +489,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
 
 /** How many client-fed parameters (sources) `source` has, for a floor on the real tree (a test pins that the guard sees sources). */
 export function clientSourceCount(file: string, source: string): number {
-  if (!/(urn|Urn|\.tool\(|registerTool)/.test(source)) return 0;
+  if (!/(urn|Urn|where|\.tool\(|registerTool)/.test(source)) return 0;
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   let n = 0;
   const visit = (node: ts.Node): void => {

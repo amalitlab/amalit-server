@@ -82,6 +82,9 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
       ['toLocaleLowerCase', 'modules/core/api/graphql/schema/resolvers.x.ts',
         resolver('return db.memory.findFirst({ where: { urn: args.urn.toLocaleLowerCase() } });'), 'where'],
       // BLIND P2-3: a wrapped resolver is a source.
+      // QA (Cedric): a file with no URN text is still read, so the fail-closed rule fires on it.
+      ['where: args.where in a file with no urn text (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { things: async (_p: unknown, args: { where: unknown }) => db.thing.findMany({ where: args.where }) };', 'fail-closed'],
       // Riana's ruling on F2: a call with a client value as argument or receiver is tainted unless the callee is a parser.
       ['a helper that takes the client value', 'modules/core/api/graphql/schema/resolvers.x.ts',
         resolver('return db.memory.findFirst({ where: { urn: anyHelper(args.urn) } });'), 'where'],
