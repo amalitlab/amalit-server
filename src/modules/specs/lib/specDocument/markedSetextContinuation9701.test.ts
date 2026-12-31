@@ -65,11 +65,19 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     ['no indented line', 'p\np\n===\n</x>\n# h\n````'],
     ['a type 6 tag', 'p\n    x\np\n===\n</div>\n# h\n````'],
     ['the fence closed', 'p\n    x\np\n===\n</x>\n# h\n````\n````'],
-    ['a blank line after the tag', 'p\n    x\np\n===\n</x>\n\n# h\n````'],
   ])('unchanged: %s', (_name, body) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(body);
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(crlf(body), quiet)).toBe(crlf(body));
+  });
+
+  // Closed before this change, and still closed the same way.
+  it('a blank line after the tag: the closer was already added', () => {
+    const body = 'p\n    x\np\n===\n</x>\n\n# h\n````';
+    expect(losers(body)).not.toEqual([]);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(body + "\n````");
+    expect(losers(out)).toEqual([]);
   });
 
   it('the reference the pass is compared with carries the same change', () => {

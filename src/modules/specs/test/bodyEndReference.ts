@@ -3719,9 +3719,12 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   // under it is text, and a type 7 closing tag after it is one more line of the paragraph (a type 7 tag interrupts no paragraph in marked).
   let paragraphOpen = false;
   let paragraphIndented = false;
+  // A list marker or a fence run on an earlier line: the walk's reading of what follows may differ from marked's, so the rule above is not applied.
+  let markerOrFenceSeen = false;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const blank = line.trim() === '';
+    if (!markerOrFenceSeen && (ANY_MARKER.test(line) || /`{3}|~{3}/.test(line))) markerOrFenceSeen = true;
     if (open !== null && itemFence !== null && !blank && /^ */.exec(line)![0].length < itemColumn) {
       const breaker = stepFence(line, null);
       const breakerRun = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -3761,7 +3764,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       itemColumn = 0;
     } else if (tag && blankAbove) {
       htmlBlock = true;
-    } else if (tag && itemColumn === 0 && paragraphIndented && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
+    } else if (tag && itemColumn === 0 && paragraphIndented && !markerOrFenceSeen && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
       // #9701: one more line of the paragraph.
     } else if (tag) {
       // Under an item's paragraph marked takes a closing type 6 tag, or a tag that opens no block of types 1 to 6, as one of its lines (#9529;
@@ -3781,7 +3784,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
       if (itemColumn === 0) {
         // #9701: a heading or a break ends the paragraph; any other line is a line of it.
-        if (HEADING_OR_RULE_LINE.test(line)) { paragraphOpen = false; paragraphIndented = false; }
+        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line)) { paragraphOpen = false; paragraphIndented = false; }
         else {
           if (paragraphOpen && indent >= 4) paragraphIndented = true;
           paragraphOpen = true;
