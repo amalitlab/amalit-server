@@ -1,5 +1,9 @@
 {
   "nonEntityTypes": {
+    "AccessEndCounts": "value",
+    "OrganizationAppKeyToCheck": "value",
+    "UserAccessEndResult": "envelope",
+    "UserAccessEndRecord": "value",
     "MergeFieldOutcome": "value",
     "RenameServer": "value",
     "MergeEntitlementOutcome": "value",

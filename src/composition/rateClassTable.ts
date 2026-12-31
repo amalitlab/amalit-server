@@ -134,7 +134,7 @@ const BLOCKS: readonly Block[] = [
     'secretChangeRequestsPage', 'serverInfo', 'session', 'sessions', 'sessionsPage', 'signingRequest',
     'slackConnection', 'slackConnections', 'teamChatMessages', 'teamRoles', 'teamSpecSchema', 'teamStopSignals',
     'teamWorkItems', 'telegramConnection', 'telegramConnections', 'ticker', 'tickers', 'tickersPage', 'usageEvents',
-    'usageEventsPage', 'user', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
+    'usageEventsPage', 'user', 'userAccessEndRecords', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
   ]],
   ['not-charged-yet', 'OUTBOUND', 'Mutation', [
     'emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft',
@@ -182,7 +182,7 @@ const BLOCKS: readonly Block[] = [
     'deleteObject', 'deleteOrganization', 'deleteRegisterEntry', 'deleteResendSender', 'deleteScope',
     'deleteSlackConnection', 'deleteTeamRole', 'deleteTelegramConnection', 'deleteTicker', 'deleteUser',
     'deleteUserApiKey', 'deleteWorker', 'detachMemoryFromApp', 'disposeAgentTaskFinding', 'editComment',
-    'encryptMemory', 'endAgentSession', 'endAgentlessSession', 'endSession', 'ensureAppMember',
+    'encryptMemory', 'endAgentSession', 'endAgentlessSession', 'endSession', 'endUserAccess', 'ensureAppMember',
     'extractParentNodeToMemory', 'finishAgentTask', 'freezePullRequestHead', 'giveHostLaunchConsent', 'grantApp',
     'grantAppKeyScope', 'grantCredits', 'handBackAgentTask', 'installAgentIntoApp', 'issueHostOperation',
     'joinAgentTeamHost', 'joinApp', 'joinChannel', 'leaveApp', 'leaveChannel', 'liftTeamStopSignal',

@@ -7531,6 +7531,14 @@ const restTypeDefs = `#graphql
   }
 
   type Query {
+    """
+    amalit-server#9637: the records of End access (endUserAccess), newest first, at most first (default 50, at most
+    200) after skip. userRef narrows them to one account (a deleted account by its id). Platform administrators
+    only, as a person, by their sign-in or their API key (reading needs no fresh sign-in); a worker session, a run,
+    an App or an impersonated session is FORBIDDEN, and so is anyone else. A record never holds a key or a token:
+    only who, whose account, the reason, when, and how many of each kind ended.
+    """
+    userAccessEndRecords(userRef: ID, first: Int, skip: Int): [UserAccessEndRecord!]!
     "#6103: platform maximums for the seven configurable Agent and App chat limits."
     chatTurnLimitMaximums: JSON!
     "#6688 (Proposed) — the App's stored account logins, paged by cursor (first: default 20, 0 counts only, over 200 served as 200; after: the previous page's nextCursor). Whoever manages the App, as for removeAccountLogin: a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, a stranger APP_NOT_FOUND, an App key is refused. A manager of a full App reads it to name a login to remove."
@@ -10248,6 +10256,67 @@ const restTypeDefs = `#graphql
     linkedAt: DateTime!
     "False when the pair was already linked: this is the existing link, and nothing was written."
     created: Boolean!
+  }
+
+  """amalit-server#9637: how many of each kind one End access ended."""
+  type AccessEndCounts {
+    "The person's API keys revoked, not counting those of connected clients."
+    apiKeys: Int!
+    "The API keys connected (OAuth) clients got for the person, revoked."
+    connectedClientKeys: Int!
+    "The person's worker session credentials ended (the sessions stay open)."
+    workerCredentials: Int!
+    "The person's host launch permissions ended (reason access-ended)."
+    hostLaunchPermissions: Int!
+    "The keys of Apps the person owns, revoked."
+    ownedAppKeys: Int!
+    "The person's sign-ins with a sign-in record, ended."
+    signIns: Int!
+    "Unused sign-in links, codes and client approvals removed or spent."
+    pendingSignIns: Int!
+    "Half-finished acts removed: started add-a-sign-in legs and passkey registrations, waiting passkey confirmations, unspent merge approvals naming the person."
+    pendingActs: Int!
+    "Sessions in which the person acted as someone else, ended."
+    impersonations: Int!
+  }
+
+  """amalit-server#9637: a key of an organization's App that the person made. End access leaves it live; it is listed for someone to check. Never the key itself."""
+  type OrganizationAppKeyToCheck {
+    keyId: ID!
+    "The last four characters of the key."
+    keyPreview: String!
+    label: String
+    appId: ID!
+    organizationId: ID!
+    createdAt: DateTime!
+  }
+
+  """amalit-server#9637: the answer of endUserAccess."""
+  type UserAccessEndResult {
+    "The id of the record written (userAccessEndRecords)."
+    recordId: ID!
+    userId: ID!
+    "The account's access number now; a sign-in token signed before carries a lower one and is refused."
+    accessEpoch: Int!
+    ended: AccessEndCounts!
+    organizationAppKeysToCheck: [OrganizationAppKeyToCheck!]!
+  }
+
+  """amalit-server#9637: the never-changed record of one End access. Never a key or a token."""
+  type UserAccessEndRecord {
+    id: ID!
+    "The platform administrator who ended the access."
+    actorUserId: ID!
+    "Whose access was ended."
+    userId: ID!
+    reason: String!
+    accessEpoch: Int!
+    ended: AccessEndCounts!
+    "How many keys of an organization's Apps the person had made, left live and listed."
+    organizationAppKeysListed: Int!
+    "Whether the notice to the person was sent: PENDING, SENT, FAILED or UNAVAILABLE."
+    noticeStatus: String!
+    createdAt: DateTime!
   }
 
   type Mutation {
@@ -14046,6 +14115,31 @@ const restTypeDefs = `#graphql
     the key is looked up, so nothing is revoked.
     """
     revokeUserApiKey(id: ID!): UserApiKey!
+
+    """
+    amalit-server#9637 (End access; next to account deletion,
+    hrn:node:hadronmemory.com:specs:cor:aut:020:03): a platform administrator ends every sign-in and key the person
+    has now, for good, and keeps the account. The person can sign in again and make new keys; nothing made before
+    can give their access back. Ended, each from the next request on (an open MCP connection too): sign-in tokens,
+    sign-ins, unused sign-in links, codes and client approvals; the person's API keys, also those of connected
+    (OAuth) clients (revoked, not deleted); their worker session credentials (the worker sessions stay open); their
+    host launch permissions (reason access-ended); half-finished acts (a started add-a-sign-in or passkey
+    registration, a waiting passkey confirmation, an unspent merge approval naming them); sessions in which they act
+    as someone else; and the keys of Apps they own (revoked). Left: the account and its content, passkeys and linked
+    sign-ins, other people's access, and the keys of an organization's Apps, of which those this person made are
+    listed in organizationAppKeysToCheck for someone to check. NOT stopped: the person's scheduled runs and webhooks;
+    check them separately. A server version from before this change does not check sign-in tokens, so during a
+    deploy or after a rollback it accepts an ended token until it expires (API keys stay revoked).
+
+    The caller is a person on a fresh portal sign-in (ten minutes, as for deleteUser): an API key, a worker session,
+    a run, an App key, an impersonated session or an older sign-in is refused (FRESH_SIGN_IN_REQUIRED, UNAUTHENTICATED
+    or IMPERSONATION_READ_ONLY) before userRef is read; a caller who is not a platform administrator is FORBIDDEN, the
+    same answer whether or not the account exists. reason is trimmed and 1 to 500 characters (BAD_USER_INPUT).
+    USER_NOT_FOUND for no live account. The change, the record (userAccessEndRecords) and a notice to the person
+    (without the reason) commit together or not at all. A repeated call ends whatever there is then and is recorded
+    again. The last administrator may be ended: they can sign in again.
+    """
+    endUserAccess(userRef: ID!, reason: String!): UserAccessEndResult!
 
     """
     #2298: hide (or unhide) one of the caller's own REVOKED API keys in the default

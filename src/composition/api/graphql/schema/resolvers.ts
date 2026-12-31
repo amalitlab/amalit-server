@@ -130,6 +130,7 @@ import { channelMutations, channelQueries, channelFieldResolvers } from '../../.
 import { channelMemberMutations, channelMemberQueries, channelMemberFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
+import { endUserAccessMutations, endUserAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js';
 import { chatMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.chat.js';
 import { judgeChatReply, runChatTurn } from '../../../../modules/platform/controller/operations/chatTurn.js';
 import { sessionMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
@@ -196,6 +197,7 @@ const ownResolvers = {
     chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...auth.Query,
     ...accountLoginQueries,
+    ...endUserAccessQueries,
     ...chatbotAiConfigQueries,
     ...coreResolvers.Query,
     ...runNodeQueries,
@@ -335,6 +337,7 @@ const ownResolvers = {
     ...registerMutations,
     ...readStateMutations,
     ...appMutations,
+    ...endUserAccessMutations,
     ...chatMutations,
     // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).
     runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null; retrievalQuery?: string | null }, ctx: Context) => runChatTurn(ctx, args),

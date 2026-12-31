@@ -183,6 +183,8 @@ AppKeyScope	app_key_scopes	platform	ruled	the list gives "API keys" to auth, whi
 AppKeyWakeRead	app_key_wake_reads	team	listed	
 UserDeletionAudit	user_deletion_audits	auth	follows	
 UserDeletionNotice	user_deletion_notices	auth	follows	
+UserAccessEndAudit	user_access_end_audits	auth	follows	
+UserAccessEndNotice	user_access_end_notices	auth	follows	
 WorkerReferenceFence	worker_reference_fences	platform	listed	
 ServedPrompt	served_prompts	platform	listed	
 AgentPurgeAudit	agent_purge_audits	platform	listed	
