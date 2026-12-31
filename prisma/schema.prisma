@@ -1846,10 +1846,12 @@ model Edge {
   /// JSONLogic gating expression evaluated by the shared
   /// edge-condition evaluator at edge-resolution time. NULL means the
   /// edge always fires. Validated against the v1 operator subset and
-  /// the FOUR variable scopes (`memory.*`, `chat.*`, `agent.*`,
-  /// `message.data.*` — `VALID_SCOPE_PREFIXES`; anything else is
+  /// the EIGHT variable scopes (`memory.*`, `chat.*`, `agent.*`,
+  /// `message.data.*`, and (#6332) the chatbot's saved values `app.*`,
+  /// `task.*`, `channel.*`, `user.*`, which read only in a chat's turn and
+  /// are empty elsewhere — `VALID_SCOPE_PREFIXES`; anything else is
   /// UNKNOWN_SCOPE). The time builtins `now()` and `today()` are a
-  /// SEPARATE constant, not a fifth scope: whole references rather than
+  /// SEPARATE constant, not a ninth scope: whole references rather than
   /// prefixes, pre-resolved by the evaluator from the request clock.
   /// Said "five variable scopes" here until #1246, in the same sentence
   /// as the GraphQL SDL and generated into the public Data Model
