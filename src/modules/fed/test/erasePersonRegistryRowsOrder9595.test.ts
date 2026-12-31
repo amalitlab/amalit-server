@@ -173,9 +173,12 @@ describe('#9757 the gone name and `hadReceipt` against a report on the wire', ()
       [, failure] = await Promise.all([erasure.done.catch(() => undefined), report]);
     }
     await erasure.done;
-    expect(failure?.code).toBe('P2025');
+    // How the waiting report ends is reportRoot's business, not this pin's: before #8927 (PR #9575) its claim delete fails with P2025
+    // and its receipt rolls back; after it, it locks the claim row first, finds it gone and stores nothing. Either way it stored no
+    // receipt (SECURITY P3 on #9779).
+    expect(failure === null || failure.code === 'P2025').toBe(true);
     expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
-    // The report rolled back, so no receipt was ever removed: nothing was held, and no name is recorded.
+    // No receipt was ever committed, so none was removed unrecorded: nothing was held, and no name is recorded.
     expect(await goneNames()).toEqual([]);
   }, 40_000);
 
