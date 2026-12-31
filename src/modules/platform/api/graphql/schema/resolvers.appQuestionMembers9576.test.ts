@@ -90,6 +90,8 @@ describe('#9576 addressing a member (cor:dmo:140:05, S11)', () => {
     const agent = await db.agent.create({ data: { organizationId: orgId, name: 'Personal host', urn: 'team9576.example:host' } });
     await db.appAgent.create({ data: { appId, agentId: agent.id } });
     const personal = await db.memory.create({ data: { id: generateId(), name: 'holger-personal', urn: 'team9576.example:holger-personal', class: 'personal', userId: holger.id, appId, userMemoryOfAgentId: agent.id, organizationId: orgId } });
+    // Holger manages the App here (an owner): only a manager is told "cannot write" apart from "not a member" (#9678, 5).
+    await db.appMember.update({ where: { appId_userId: { appId, userId: holger.id } }, data: { role: 'owner' } });
     const log = await M.createQuestionLog(null, { memoryRef: personal.id, loc: 'questions', defaultDeciders: [holger.id] }, as(holger.id));
     const before = await db.node.count({ where: { memoryId: personal.id, role: 'question' } });
     const e = await errorOf(M.askQuestion(null, { logRef: log.row.id, input: simple({ assignee: rupali.id }) }, as(holger.id)));

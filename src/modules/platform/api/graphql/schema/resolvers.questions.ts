@@ -46,6 +46,11 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
+import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../../core/lib/appMemberHolding.js';
+import { isPrivateQuestionPlace, mayReadPrivateQuestion } from '../../../lib/questions/privateQuestionAsker.js';
+import { refusedBySessionApp } from '../../../../core/lib/auth/sessionAppRefusal.js';
 import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
@@ -120,6 +125,9 @@ import {
   renderQuestionLog,
 } from '../../../lib/questions/render.js';
 import { evaluateQuestion, type QuestionEvaluation, type QuestionNodeRow, type QuestionState } from '../../../lib/questions/evaluate.js';
+import { firstDeciders } from '../../../lib/questions/firstDeciders.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveAppSharedMemoryId } from './resolvers.helpers.app.js';
 import { appDefaultDecidersOfMemory, appIdOfMemory, effectiveDefaultDeciders, isAppMemberOfMemory, MAX_APP_DECIDERS } from '../../../lib/questions/appDeciders.js';
 import { DEFAULT_QUESTION_PREFIX, QUESTION_PREFIX_RE, questionCode, questionLoc, parseQuestionCitation } from '../../../lib/questions/codes.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -286,6 +294,17 @@ const NOT_A_DECIDER_NOW = 'Only one of this question\'s deciders, acting as them
 const NOT_A_PERSON = 'Only a person acting as themselves can act as a decider: not a worker or agent session, an App key or a run. Sign in as yourself, in a session bound to no worker.';
 
 /**
+ * Whether a person is behind the request and acts as themselves: not a worker or agent session, an App key or a run (#9678, the one
+ * predicate {@link checkActingDecider} and `setAppQuestionDeciders` share). `appKeyId`, not `appId`, decides: a person's own
+ * active-App selection sets `appId` too (appKeyCaller).
+ */
+function actsAsPerson(ctx: ContextBase): boolean {
+  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx)) return false;
+  const actor = currentActor();
+  return actor.workerId == null && actor.agentId == null && currentActorAmbiguity() == null;
+}
+
+/**
  * The reads {@link checkActingDecider} makes about the log and the memory, behind one seam so the read side can share
  * them across the rows of a page (#4569, {@link viewerLogReadsOf}) while every door reads them live in its transaction.
  */
@@ -304,11 +323,33 @@ interface DeciderReads {
 function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaultDeciders' | 'eligibleDeciders'>, memoryId: string): DeciderReads {
   return {
     survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
-    logDeciders: async () => new Set(await survivors(ctx.db, [...effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, memoryId), log.defaultDeciders), ...log.eligibleDeciders])),
+    logDeciders: async () => {
+      const appList = await appDefaultDecidersOfMemory(ctx.db, memoryId);
+      // #9642 (QAQW a): in a member's private-question log only the App's list are default deciders, never the log's own seed (the member):
+      // the member decides an ordinary private question as the member it was addressed to, and an authorizing one only while on the App's list.
+      if (await isPrivateQuestionMemory(ctx.db, memoryId)) return new Set(await survivors(ctx.db, appList));
+      return new Set(await survivors(ctx.db, [...effectiveDefaultDeciders(appList, log.defaultDeciders), ...log.eligibleDeciders]));
+    },
     isAppMember: (id) => isAppMemberOfMemory(ctx.db, memoryId, id),
     // The same predicate assertDecidersEligible applies, as that user.
     mayWriteAsSelf: () => canWriteToMemory(ctx.db, { workerCredential: null, userId: ctx.userId as string, roles: [] }, memoryId),
   };
+}
+
+/**
+ * Whether the decider `named` on a question still stands: among the log's default or eligible deciders now, or (#9576, cor:dmo:140:05, S13)
+ * a member the question was addressed to. That member decides this one question while they are still a member (and, in the
+ * caller, still able to write); an authorizing question is never addressed to one, so it never takes this arm. So a REMOVED default decider who is
+ * the assignee still decides that one non-authorizing question (#9576 part A: a question addressed to a member is the member's to answer,
+ * whether or not they are a default decider), and only while they are an App member who can write the log; the pins are in
+ * resolvers.questionRemovedDefaultDecider9678.test.ts. Shared by
+ * {@link checkActingDecider} and the `awaitingMe` list, so a question is listed for exactly the people the answer door admits on this ground.
+ */
+async function namedDeciderStands(named: string, question: Pick<QuestionData, 'assignee' | 'authorizes'>, reads: DeciderReads): Promise<boolean> {
+  const now = await reads.survivorOf(named);
+  if ((await reads.logDeciders()).has(now)) return true;
+  const addressed = !question.authorizes && question.assignee != null && (await reads.survivorOf(question.assignee)) === now;
+  return addressed && (await reads.isAppMember(now));
 }
 
 /**
@@ -324,19 +365,11 @@ async function checkActingDecider(ctx: ContextBase, question: Pick<QuestionData,
   if (ctx.impersonation) return { ok: false, code: 'QUESTION_IMPERSONATION_REFUSED', cause: 'impersonation', message: 'Questions cannot be written under impersonation.' };
   // A person is behind the request, and no App key or headless run stands in for them. `appKeyId`, not
   // `appId`, decides: a person's own active-App selection sets `appId` too (appKeyCaller).
-  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx)) return refuse('not-a-person', NOT_A_PERSON);
-  const actor = currentActor();
-  if (actor.workerId != null || actor.agentId != null || currentActorAmbiguity() != null) return refuse('not-a-person', NOT_A_PERSON);
+  if (!actsAsPerson(ctx)) return refuse('not-a-person', NOT_A_PERSON);
   const ids = await callerIdentities(ctx);
   const named = question.deciders.find((id) => ids.has(id));
   if (!named) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
-  const now = await reads.survivorOf(named);
-  if (!(await reads.logDeciders()).has(now)) {
-    // #9576 (cor:dmo:140:05, S13): a member the question was addressed to is not on the App's list. They decide this one question while they
-    // are still a member (and, below, still able to write); an authorizing question is never addressed to one, so it never takes this arm.
-    const addressed = !question.authorizes && question.assignee != null && (await reads.survivorOf(question.assignee)) === now;
-    if (!addressed || !(await reads.isAppMember(now))) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
-  }
+  if (!(await namedDeciderStands(named, question, reads))) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   if (!(await reads.mayWriteAsSelf())) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   return { ok: true };
 }
@@ -499,6 +532,10 @@ interface EntryPlan {
   keys: readonly string[];
   /** askQuestion: the loc of the question the plan was made for; the locked allocation must still name it. */
   candidate?: string;
+  /** askQuestion by App (#9675): the log the plan found at `questions`. */
+  logId?: string;
+  /** askQuestion by App (#9675): the plan found no log at `questions`; the ask makes it, in its own transaction. */
+  createsLog?: true;
 }
 
 /** Thrown by an owner's body, after its rows are locked and before its first write, when the locked rows are no longer what its plan declared. */
@@ -527,17 +564,19 @@ async function withQuestionEntry<T>(
   plan: () => Promise<EntryPlan>,
   authorize: (txCtx: ContextBase) => Promise<void>,
   write: (tx: Tx, txCtx: ContextBase, planned: EntryPlan) => Promise<T>,
-  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number } = {},
+  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number; advisory?: (tx: Tx, planned: EntryPlan) => Promise<void> } = {},
 ): Promise<T> {
+  const { advisory, ...passOn } = options;
   return mapDeadlockToWriteConflict(memoryId, async () => {
     for (let attempt = 0; attempt < QUESTION_ENTRY_MAX_ATTEMPTS; attempt++) {
       const planned = await plan();
       try {
         return await withAuthorizedMemoryTx(ctx, memoryId, [], authorize, (tx, txCtx) => write(tx, txCtx, planned), {
-          ...options,
+          ...passOn,
           afterAnchors: async (tx) => {
             await lockEdgeEndpointMemories(tx, [memoryId]);
             await acquireLockSet(tx, planned.keys.map((loc) => ({ memoryId, loc })));
+            await advisory?.(tx, planned); // #9675: advisory only, before every row lock, like the keys above
           },
         });
       } catch (error) {
@@ -639,6 +678,60 @@ async function resolveGovernedNode(
   return node;
 }
 
+/** #9642: a question the caller reaches: through the memory's read gate, or (`asker`) as the asker of a private question. */
+interface QuestionTarget { id: string; memoryId: string; loc: string; asker: boolean }
+
+/** #9642: the node a ref names with no read gate, for the private-question arm alone, which judges it at once; any miss is null. */
+async function nodeIdNamedBy(ctx: Context, ref: string): Promise<string | null> {
+  try {
+    return (await resolveNodeRef(ctx.db, ref)).id;
+  } catch (error) {
+    if (error instanceof NodeNotFoundError || refNamesNothing(error, { ambiguousNamesNothing: true })) return null;
+    throw error;
+  }
+}
+
+/**
+ * #9642 (Xabat's conditions 1, 3): resolve a question for a question operation. A caller who may read its memory reaches it as
+ * before; otherwise the ONE predicate {@link mayReadPrivateQuestion} decides whether they are the asker of this private question.
+ * Anyone else gets the same QUESTION_NOT_FOUND as for a question that does not exist.
+ */
+async function resolveQuestionForCaller(ctx: Context, ref: string): Promise<QuestionTarget> {
+  try {
+    return { ...(await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing)), asker: false };
+  } catch (error) {
+    if (!(error instanceof GraphQLError && error.extensions.code === 'QUESTION_NOT_FOUND')) throw error;
+  }
+  const id = await nodeIdNamedBy(ctx, ref);
+  if (id == null || !(await mayReadPrivateQuestion(ctx, id))) throw questionMissing(ref);
+  const node = await ctx.db.node.findUnique({ where: { id }, select: { id: true, memoryId: true, loc: true } });
+  if (!node) throw questionMissing(ref);
+  return { ...node, asker: true };
+}
+
+/** #9642: the asker's gate, as a refusal: a caller who is no longer the asker gets the answer of a missing question. */
+async function requirePrivateAsker(ctx: ContextBase, nodeId: string, ref: string): Promise<void> {
+  if (!(await mayReadPrivateQuestion(ctx, nodeId))) throw questionMissing(ref);
+}
+
+/** The write gate of a door on `target`: the memory's writers, or (asker arm) the private question's asker. */
+function questionTargetGate(target: QuestionTarget, ref: string): (c: ContextBase) => Promise<void> {
+  return target.asker ? (c) => requirePrivateAsker(c, target.id, ref) : (c) => requireQuestionWrite(c, target.memoryId);
+}
+
+/** The `writeNodeCore` options that let the asker of a private question write it: the door's own gate stands in for the memory's. */
+function askerWriteOptions(target: QuestionTarget, ref: string) {
+  return target.asker
+    ? { doorWriteGate: { kind: 'question' as const, target: { memoryId: target.memoryId, loc: target.loc, nodeId: target.id }, authorize: (c: ContextBase) => requirePrivateAsker(c, target.id, ref) } }
+    : {};
+}
+
+/** #9642: whether the memory is where private questions live (a member's personal memory in an App). */
+async function isPrivateQuestionMemory(db: Pick<Tx, 'memory'>, memoryId: string): Promise<boolean> {
+  const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { class: true, appMemberHolding: true, appId: true } });
+  return !!memory && isPrivateQuestionPlace(memory);
+}
+
 /**
  * #9576 (cor:dmo:140:05; Holger's QAQA to QAQC): the ONE check for addressing a question to a member, run by `askQuestion`, which
  * GraphQL, MCP, the CLI's `--assignee` and the portal all call. Refused, each with its own code and a message that names nobody:
@@ -652,12 +745,25 @@ async function requireAddressable(txCtx: ContextBase, memoryId: string, userId: 
   if (authorizes) {
     throw questionError('QUESTION_AUTHORIZING_NOT_ADDRESSABLE', 'A question that authorizes something can only be decided by the App\'s default deciders: it cannot be addressed to a further member.');
   }
-  if (!(await isAppMemberOfMemory(txCtx.db, memoryId, userId))) {
-    throw questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
-  }
+  const notAddressable = () => questionError('QUESTION_ASSIGNEE_NOT_MEMBER', ASSIGNEE_NOT_ADDRESSABLE);
+  if (!(await isAppMemberOfMemory(txCtx.db, memoryId, userId))) throw notAddressable();
   if (!(await canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId))) {
+    // #9678 (5): "a member who cannot write" is told apart from "not a member" only to a caller who manages the App's membership;
+    // to any other log writer the two answer alike, so a user id cannot be probed for membership.
+    if (!(await callerManagesAppOfMemory(txCtx, memoryId))) throw notAddressable();
     throw questionError('QUESTION_ASSIGNEE_CANNOT_WRITE', 'That member cannot write the question log\'s memory, so they cannot decide a question there: a decider is a user who can write it.');
   }
+}
+
+/** The one refusal a log writer who does not manage the App gets for an assignee who is not a member or cannot write the log (#9678, 5). */
+const ASSIGNEE_NOT_ADDRESSABLE = 'A question can be addressed only to a member of the App who can write the question log\'s memory.';
+
+/** Whether the caller manages the App of `memoryId` (the memberships' manager, as `setAppQuestionDeciders` judges it); false for a memory with no App. */
+async function callerManagesAppOfMemory(txCtx: ContextBase, memoryId: string): Promise<boolean> {
+  const appId = await appIdOfMemory(txCtx.db, memoryId);
+  if (!appId) return false;
+  const app = await txCtx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+  return !!app && managesApp(txCtx as Parameters<typeof managesApp>[0], app);
 }
 
 /**
@@ -694,6 +800,111 @@ function uniqueIds(ids: readonly string[], pointer: string): string[] {
   return out;
 }
 
+/**
+ * Where a question log may live (§3.4, Q5): not a system memory, an anonymous per-user one, an encrypted one or a git-mirrored one.
+ * Read under the memory's FOR SHARE anchor, which a mirror attach and an encryption (each FOR UPDATE on this row) wait on, so
+ * neither can land between this read and the commit (§3.2, §5.4). Shared by `createQuestionLog` and the first ask by App (#9675).
+ */
+async function assertMemoryHoldsLog(tx: Tx, memoryId: string): Promise<void> {
+  const memory = await tx.memory.findUniqueOrThrow({
+    where: { id: memoryId },
+    select: { isEncrypted: true, source: true, class: true, userId: true, userMemoryOfAgentId: true },
+  });
+  // Rook's §10 P2 on #1690: an agent's definition memory is not a
+  // question home (§3.4 uses personal and App memories), and
+  // restoreRevision rewrites a system memory wholesale: it would
+  // resurrect a withdrawn question as OPEN and erase later ones.
+  if (memory.class === 'system') throw questionError('QUESTION_LOG_SYSTEM_MEMORY', 'A question log cannot live in a system memory (an agent\'s definition, which a snapshot restore rewrites).', { memoryId });
+  // Rook's P3-1: an anonymous per-user memory is encrypted wholesale on
+  // its promotion (linkMemoryToUser), a path outside the §5.4 pairing.
+  if (memory.userMemoryOfAgentId && !memory.userId) throw questionError('QUESTION_LOG_ANONYMOUS_MEMORY', 'A question log cannot live in an anonymous memory (its promotion may encrypt every node).', { memoryId });
+  if (memory.isEncrypted) throw questionError('QUESTION_LOG_ENCRYPTED', 'A question log cannot live in an encrypted memory (a question is verified by re-rendering its plaintext).', { memoryId });
+  if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
+}
+
+/**
+ * #9675 (cor:dmo:140:01, :05; QARK = a): the first ask by App, when the App has no log at `questions`: make the log "Questions"
+ * there, and the App's list of default deciders if it has none, in the transaction of the question. Under the App row FOR UPDATE
+ * (`setAppQuestionDeciders` takes the same), so two first asks, or a first ask and a manager's list, never write two lists;
+ * the address key on `questions` already made two first asks wait, and the one that waited finds the log and plans again.
+ *
+ * The asker is gated by the caller's write check (whoever can write the shared memory), not the manager gate of `createQuestionLog`:
+ * that is the point of the issue. What the asker cannot do is choose who decides: the list is read from the App's own rows.
+ */
+async function createFirstLogOfApp(
+  tx: Tx,
+  txCtx: ContextBase,
+  ctx: Context,
+  home: AskAppHome,
+  effects: Array<() => void>,
+): Promise<{ row: LogRow; data: QuestionLogData }> {
+  const { memoryId } = home;
+  // The App row FOR UPDATE first, directly (#9723 items 4, 11: not FOR SHARE and an update later, which is a lock upgrade, and two
+  // askers holding FOR SHARE would each wait on the other's upgrade). An uninstall (FOR UPDATE on this row) commits before this or
+  // after it, and the read below refuses an uninstalled App. A demotion that finished before this ask is seen by the owners read; one
+  // that runs at the same moment may go either way, and no fence is claimed for it (item 5, Victor's ruling on cor:dmo:140:01: the
+  // list is the owners as the first ask finds them, and a later demotion does not edit it). Every other holder takes FOR SHARE
+  // (`holdAppOwnerRow`) or FOR UPDATE and none takes a row lock after this one that this transaction holds, so there is no cycle.
+  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR UPDATE`;
+  const app = await tx.app.findFirst({
+    where: { id: home.appId, deletedAt: null, uninstalledAt: null },
+    select: { id: true, organizationId: true, ownerUserId: true, createdBy: true, questionDefaultDeciders: true },
+  });
+  if (!app) throw logMissing(home.appId);
+  // #9723 item 8: `home.memoryId` was picked before this transaction. A pick that moved since (a worklog root made in another team
+  // space, a team space added or removed) is not written to: the attempt rolls back whole and the caller asks again, re-resolving.
+  if ((await resolveAppSharedMemoryId(tx, app.id)) !== memoryId) entryDrift();
+  // Someone made the log while this waited: plan again and ask in it.
+  const there = await tx.node.findFirst({ where: { memoryId, loc: APP_QUESTIONS_LOC, deletedAt: null }, select: { role: true } });
+  if (there?.role === QUESTION_LOG_ROLE) entryDrift();
+  await assertMemoryHoldsLog(tx, memoryId);
+  const occupied = await tx.node.findFirst({
+    where: { memoryId, OR: [{ loc: APP_QUESTIONS_LOC }, { loc: { startsWith: escapePrismaLikePattern(`${APP_QUESTIONS_LOC}:`) } }] },
+    select: { loc: true },
+  });
+  if (occupied) {
+    throw questionError('QUESTION_LOG_EXISTS', `"${occupied.loc}" already holds a node (or a deleted one) at or under "${APP_QUESTIONS_LOC}"; the first question needs it empty to make its log.`, { loc: occupied.loc });
+  }
+  // A stored list with nobody alive in it is no list (the same as an empty one), so the first ask replaces it and the audit keeps it as `before`.
+  const stored = await survivors(tx, app.questionDefaultDeciders);
+  const anyoneAlive = stored.length > 0 && (await tx.user.count({ where: { id: { in: stored }, deletedAt: null } })) > 0;
+  let defaults = anyoneAlive ? stored : [];
+  if (defaults.length === 0) {
+    defaults = await firstDeciders(tx, app, (userId) => canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId));
+    if (defaults.length === 0) {
+      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders, and none could be chosen to start with: no owner of the App (for an organization\'s App, none with the owner role, and no creator who is still a member) can write its shared memory. Ask a manager of this App to choose them (setAppQuestionDeciders) before a question can be asked.');
+    }
+    await tx.app.update({ where: { id: app.id }, data: { questionDefaultDeciders: defaults } });
+    // No actor: nobody chose this list (the asker did not), and `before` is what the App stored, even a list whose people are all gone.
+    await tx.appQuestionDeciderAudit.create({
+      data: {
+        id: generateId(), appId: app.id, actorId: null, op: 'auto', before: app.questionDefaultDeciders, after: defaults,
+        reason: 'Set automatically with the first question asked in the App (#9675): the owner of a person\'s App, or the owner-role members of an organization\'s App.',
+      },
+    });
+  }
+  await assertDecidersEligible(txCtx, memoryId, defaults);
+  const data: QuestionLogData = questionLogDataSchema.parse({
+    codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix: DEFAULT_QUESTION_PREFIX, lastCode: 0,
+    defaultDeciders: defaults, eligibleDeciders: [], purges: [],
+    lastAction: { op: 'create', by: actorOf(ctx), at: new Date().toISOString(), reason: null },
+  });
+  const name = 'Questions';
+  const node = await writeNodeCore(
+    {
+      memoryId, loc: APP_QUESTIONS_LOC, name, role: QUESTION_LOG_ROLE, nodeType: 'info',
+      ...logContentOf(name, data),
+      description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null,
+      isLink: false, objectType: null, edges: [],
+    },
+    txCtx,
+    'create',
+    { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
+  );
+  const row = await tx.node.findUniqueOrThrow({ where: { id: (node as { id: string }).id }, select: LOG_ROW_SELECT });
+  return { row, data };
+}
+
 // ─── Log helpers ─────────────────────────────────────────────────────────────
 
 function parseLogData(row: LogRow): QuestionLogData {
@@ -717,7 +928,7 @@ async function lockLog(tx: Tx, logId: string, memoryId: string, ref: string, exp
   await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${logId} FOR NO KEY UPDATE`;
   const seen = await tx.node.findUnique({ where: { id: logId }, select: LOG_ROW_SELECT });
   if (!seen || seen.deletedAt || seen.memoryId !== memoryId || seen.role !== QUESTION_LOG_ROLE) throw logMissing(ref);
-  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision);
+  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision, 'log');
   // Every path, not only the OCC one (Rook's P3-2 on #1690): the counter write
   // that follows asks for a fingerprint refresh, which would otherwise absorb
   // any earlier unrevisioned change to the log, defaultDeciders included,
@@ -791,15 +1002,16 @@ async function lockQuestion(tx: Tx, id: string, memoryId: string, ref: string, e
   await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
   const seen = await tx.node.findUnique({ where: { id }, select: { memoryId: true, role: true, deletedAt: true, revSeq: true } });
   if (!seen || seen.deletedAt || seen.memoryId !== memoryId || seen.role !== QUESTION_ROLE) throw questionMissing(ref);
-  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision);
+  if (expectedRevision !== undefined) requireRevision(seen, expectedRevision, 'question');
   await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: memoryId });
   return tx.node.findUniqueOrThrow({ where: { id }, select: QUESTION_ROW_SELECT });
 }
 
-function requireRevision(row: { revSeq: number }, expectedRevision: number): void {
+/** #9678: `what` names the node the revision is of, so a stale log revision does not say "question". */
+function requireRevision(row: { revSeq: number }, expectedRevision: number, what: 'log' | 'question'): void {
   if (row.revSeq !== expectedRevision) {
     throw new GraphQLError(
-      `NODE_WRITE_CONFLICT: the question is at revision ${row.revSeq}, not ${expectedRevision}. Reload and retry.`,
+      `NODE_WRITE_CONFLICT: the ${what} is at revision ${row.revSeq}, not ${expectedRevision}. Reload and retry.`,
       { extensions: { code: 'NODE_WRITE_CONFLICT', currentRevision: row.revSeq } },
     );
   }
@@ -962,7 +1174,83 @@ function toPriority(v: string | null | undefined): QuestionData['priority'] | nu
 
 // ─── Doors ───────────────────────────────────────────────────────────────────
 
-type AskArgs = { logRef: string; input: Record<string, unknown> };
+type AskArgs = { logRef?: string | null; appRef?: string | null; input: Record<string, unknown> };
+
+/** #9675: where an ask by App puts its log: the loc a question log has in an App's shared memory (the portal and the CLI look here). */
+const APP_QUESTIONS_LOC = 'questions';
+
+/** #9642 with #9675: the refusal of a private ask by App (a private ask names the App's shared log). */
+const PRIVATE_ASK_BY_APP = [{ pointer: '/private', message: 'a private ask names the App\'s shared log with logRef' }];
+
+/** #9675: the App and its shared memory an ask by App goes to. */
+interface AskAppHome { appId: string; memoryId: string }
+
+/**
+ * #9675: the advisory lock on one App's question deciders, taken BEFORE any row lock by the two doors that write the App's list: a
+ * first ask that makes the log and the list (`afterAnchors` of its entry; an ask in a log that exists takes nothing) and
+ * `setAppQuestionDeciders`. One order everywhere (advisory, then the
+ * anchors and rows), so the two never wait on each other's rows; they serialize here instead.
+ */
+async function lockAppDeciders(tx: Pick<Tx, '$executeRaw'>, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`app-question-deciders:${appId}`}, 0))`;
+}
+
+function requireLogId(planned: EntryPlan): string {
+  if (!planned.logId) entryDrift(); // the plan named no log and no creation: plan again
+  return planned.logId as string;
+}
+
+/**
+ * #9675 (cor:dmo:140:01): the shared memory of the App an ask by App names. A caller who cannot read it, or who cannot even see the
+ * App, is answered as for a log that does not exist (no oracle between an unknown App and one they have no part in); one who takes
+ * part in an App with no shared memory is told so.
+ */
+async function resolveAskAppHome(ctx: Context, appRef: string): Promise<AskAppHome> {
+  let appId: string;
+  try {
+    appId = (await resolveAppRef(ctx.db, appRef)).id;
+  } catch (error) {
+    if (isAppRefResolutionFailure(error)) throw logMissing(appRef);
+    throw error;
+  }
+  const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+  if (!app) throw logMissing(appRef);
+  // The App's shared memory is the ONE `App.sharedMemory` names (the one holding the worklog root, else the oldest team space),
+  // whoever asks. Taking "the first one the caller can read" would let two callers land in two memories and make two logs "Questions".
+  const memoryId = await resolveAppSharedMemoryId(ctx.db, app.id);
+  if (memoryId && (await isMemoryReadableCached(ctx, memoryId))) return { appId: app.id, memoryId };
+  if (!memoryId && (await isAppParticipant(ctx, app))) {
+    throw questionError('QUESTION_APP_NO_SHARED_MEMORY', 'This App has no shared memory to hold its questions. Ask in an existing log with logRef, or ask a manager of the App to give it a shared memory.');
+  }
+  throw logMissing(appRef);
+}
+
+/**
+ * #9675: which log an ask by App goes to, read without a lock for the plan. The log at `questions` when there is one; none at all
+ * (and no other log in the memory) means the ask makes it. Anything else is refused and names the logs, because a different log has
+ * other deciders and another purpose: the asker must not land a question there by accident.
+ */
+async function planAskByApp(db: Context['db'], home: AskAppHome): Promise<EntryPlan> {
+  const { memoryId } = home;
+  const there = await db.node.findUnique({ where: { loc_memoryId: { loc: APP_QUESTIONS_LOC, memoryId } }, select: { id: true, role: true, deletedAt: true } });
+  if (there && !there.deletedAt && there.role === QUESTION_LOG_ROLE) {
+    const seen = await db.node.findUnique({ where: { id: there.id }, select: LOG_ROW_SELECT });
+    if (!seen) return { keys: [], logId: there.id };
+    const seenData = parseLogData(seen);
+    const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(db, seen, seenData)) + 1));
+    return { keys: ancestorLocs(candidate), candidate, logId: there.id };
+  }
+  if (there) {
+    throw questionError('QUESTION_LOG_EXISTS', there.deletedAt
+      ? `"${APP_QUESTIONS_LOC}" in the App's shared memory holds a deleted node (a deleted log included), so the first question cannot make its log there. A manager must clear it or name a log.`
+      : `"${APP_QUESTIONS_LOC}" in the App's shared memory holds something that is not a question log, so the first question cannot make its log there. A manager must move it or name a log.`, { loc: APP_QUESTIONS_LOC });
+  }
+  const others = await db.node.findMany({ where: { memoryId, role: QUESTION_LOG_ROLE, deletedAt: null }, select: { loc: true, name: true }, orderBy: { loc: 'asc' }, take: 20 });
+  if (others.length > 0) {
+    throw questionError('QUESTION_LOG_AMBIGUOUS', `The App has no question log at "${APP_QUESTIONS_LOC}", but it has other logs: ${others.map((l) => `"${l.name}" (${l.loc})`).join(', ')}. Name the one to ask in (logRef).`, { logs: others });
+  }
+  return { keys: [APP_QUESTIONS_LOC], candidate: questionLoc(APP_QUESTIONS_LOC, questionCode(DEFAULT_QUESTION_PREFIX, 1)), createsLog: true };
+}
 
 /** #4431: the one answer to every unusable `taskRef`, so the refusal never says whether, or where, a task exists. */
 const TASK_REF_MESSAGE = 'taskRef must be an open task assigned to the asking worker, in the App this memory belongs to';
@@ -997,6 +1285,272 @@ async function linkedTaskId(txCtx: ContextBase, tx: Tx, memoryId: string, taskRe
   return taskId;
 }
 
+// ─── Private questions (#9642) ───────────────────────────────────────────────
+
+/** Where a member's private questions live in their personal memory in the App (Holger's QAQA: "under \"questions\""). */
+export const PRIVATE_QUESTION_LOG_LOC = 'questions';
+
+const privateUnavailable = () => questionError('QUESTION_PRIVATE_UNAVAILABLE', 'This member\'s personal memory in the App cannot hold a private question now; ask in the App\'s shared log, or ask them to set it up.');
+const privateEncrypted = () => questionError('QUESTION_LOG_ENCRYPTED', 'This member\'s personal memory in the App is encrypted, and a question never lives in an encrypted memory (it is verified by re-rendering its plaintext): ask in the App\'s shared log.');
+
+/** #9642: the refusal of a private ask by a session of another App (#9074, SECOND F1). */
+const privateAskerRefused = () => questionError('QUESTION_PRIVATE_ASKER_REFUSED', 'Only a member of the App, or a worker acting for one, can ask a member privately: not an App key, a run, an Agent session or a session of another App.');
+
+/**
+ * #9642 (Xabat's condition 6, the issue's proposed details): an App key, a run and an Agent session cannot ask privately: none is a
+ * team member's worker. Refused before anything is read or made, with no memory, log or question.
+ */
+function refusePrivateAskerShape(ctx: ContextBase): void {
+  const actor = currentActor();
+  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx) || currentActorAmbiguity() != null || (actor.agentId != null && actor.workerId == null)) {
+    throw questionError('QUESTION_PRIVATE_ASKER_REFUSED', 'Only a member of the App, or a worker acting for one, can ask a member privately: not an App key, a run or an Agent session.');
+  }
+}
+
+/**
+ * #9642: the asker of a private question is a member of the App (the person, or the person a worker works for), as the asker's
+ * read predicate requires on every read: someone who may write the shared log without being a member (an organization writer)
+ * could ask, and then never read, the question. Refused as the write gate refuses, before anything is made.
+ */
+async function requireAskerIsMember(c: ContextBase, sharedMemoryId: string): Promise<void> {
+  if (!c.userId || !(await isAppMemberOfMemory(c.db, sharedMemoryId, c.userId))) {
+    throw questionError('QUESTION_FORBIDDEN', 'Asking a member privately needs membership of the App.');
+  }
+}
+
+/**
+ * #9642: the right to write this private ask into the member's personal memory, judged on every run of the door's gate: the caller
+ * may still ask in the App's shared log (the same write gate a shared ask takes), the member is still a member of the App, and the
+ * memory, once there is one (`holdingId`), is still their live, unencrypted personal memory in that App.
+ *
+ * #9739 (3): no session-App term here. The ask refuses a session of another App before anything is read (`askPrivateQuestion`), and
+ * the session and the App are fixed for the request, so a second check in the transaction could never refuse what the first let by.
+ */
+async function requirePrivateAskRight(c: ContextBase, args: { sharedMemoryId: string; holdingId: string | null; memberId: string; appId: string }): Promise<void> {
+  await requireQuestionWrite(c, args.sharedMemoryId);
+  await requireAskerIsMember(c, args.sharedMemoryId);
+  if (!(await isAppMemberOfMemory(c.db, args.sharedMemoryId, args.memberId))) {
+    throw questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
+  }
+  if (args.holdingId == null) return;
+  const holding = await c.db.memory.findUnique({ where: { id: args.holdingId }, select: { userId: true, appId: true, class: true, appMemberHolding: true, deletedAt: true, isEncrypted: true } });
+  if (!holding || holding.deletedAt || holding.userId !== args.memberId || holding.appId !== args.appId || !holding.appMemberHolding) throw privateUnavailable();
+  // Encryption first: an encrypted holding is `private`, not `personal`, and the asker is told why (acceptance 6).
+  if (holding.isEncrypted) throw privateEncrypted();
+  if (!isPrivateQuestionPlace(holding)) throw privateUnavailable();
+}
+
+/** #9739 (1): a first private ask found that a concurrent one made the member's holding first; it asks into that holding instead. */
+class HoldingMadeMeanwhile extends Error {}
+
+/** What a private ask writes, judged and resolved before any write: everything {@link writePrivateAsk} needs. */
+interface PrivateAsk {
+  ctx: Context; ref: string; input: ReturnType<typeof parseOrRefuse<typeof askInputSchema>>;
+  authorizes: boolean; tier: QuestionData['tier']; options: QuestionData['options']; actor: QuestionActor;
+  sharedMemoryId: string; memberId: string; appId: string;
+}
+
+/** The plan of the first question in a holding with no log yet: the log's own key, and its first code. */
+const FIRST_PRIVATE_PLAN: EntryPlan = { keys: [PRIVATE_QUESTION_LOG_LOC], candidate: questionLoc(PRIVATE_QUESTION_LOG_LOC, questionCode(DEFAULT_QUESTION_PREFIX, 1)) };
+
+/**
+ * #9642 (part B of #9576; QAQA, QAQV a, QAQW a): ask ONE member of the App privately. The question goes into the log at
+ * {@link PRIVATE_QUESTION_LOG_LOC} in the member's personal memory in the App; the memory and the log are made when missing (one of
+ * each, whatever the number of first asks at once: the holding's own locks, then the log's address key). The member is the only
+ * decider and the assignee. Who may ask: whoever may ask in the App's shared log, `sharedLog`, already checked by the caller.
+ *
+ * #9739 (1): the member's memory, when missing, is made in the same transaction as the question, so a refused ask (an input the
+ * question's own check refuses, or access that ended while the ask waited) leaves no empty memory behind.
+ */
+async function askPrivateQuestion(
+  ctx: Context,
+  a: {
+    sharedLog: { id: string; memoryId: string }; ref: string; input: ReturnType<typeof parseOrRefuse<typeof askInputSchema>>; taskRef: unknown;
+    authorizes: boolean; tier: QuestionData['tier']; options: QuestionData['options']; actor: QuestionActor;
+  },
+): Promise<QuestionView> {
+  const { input } = a;
+  if (input.deciders != null) invalidQuestion([{ pointer: '/deciders', message: 'a private question is decided by the one member it asks; name them as assignee' }]);
+  if (input.assignee == null) invalidQuestion([{ pointer: '/assignee', message: 'a private question names the one member it asks' }]);
+  // A task is team-visible: its events and wakes would name a private question. A private ask blocks no task.
+  if (a.taskRef != null) invalidQuestion([{ pointer: '/taskRef', message: 'a private question cannot block a task' }]);
+  const notMember = () => questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
+  // Who may ask privately: whoever may ask in the shared log, judged before anything about the member is looked at.
+  await requireQuestionWrite(ctx, a.sharedLog.memoryId);
+  await requireAskerIsMember(ctx, a.sharedLog.memoryId);
+  const sharedMemory = await ctx.db.memory.findUnique({ where: { id: a.sharedLog.memoryId }, select: { appId: true } });
+  const appId = sharedMemory?.appId;
+  if (!appId) throw notMember();
+  // #9074: a session of another App asks nothing into a member's memory of this one (SECOND F1).
+  if (refusedBySessionApp(ctx, { appId })) throw privateAskerRefused();
+  const memberId = (await survivors(ctx.db, [await assigneeWriteId(ctx.db, input.assignee as string)]))[0];
+  if (!(await isAppMemberOfMemory(ctx.db, a.sharedLog.memoryId, memberId))) throw notMember();
+  // QAQW a: only a default decider decides an authorizing question, and in a member's memory that is the App's list alone (never a
+  // shared log's own list, which does not reach there): the answer is judged against the same list (directDeciderReads).
+  const defaults = await survivors(ctx.db, await appDefaultDecidersOfMemory(ctx.db, a.sharedLog.memoryId));
+  if (a.authorizes && !defaults.includes(memberId)) {
+    throw questionError('QUESTION_AUTHORIZING_NOT_ADDRESSABLE', 'A question that authorizes something can only be decided by the App\'s default deciders: it cannot be addressed to a further member.');
+  }
+
+  const ask: PrivateAsk = { ctx, ref: a.ref, input, authorizes: a.authorizes, tier: a.tier, options: a.options, actor: a.actor, sharedMemoryId: a.sharedLog.memoryId, memberId, appId };
+  const effects: Array<() => void> = [];
+  const holdingWhere = { appId, userId: memberId, appMemberHolding: true, deletedAt: null };
+  let holding = await ctx.db.memory.findFirst({ where: holdingWhere, select: { id: true, isEncrypted: true, class: true } });
+  if (!holding) {
+    const id = await askIntoNewHolding(ask, effects);
+    if (id != null) {
+      for (const effect of effects) effect();
+      return loadQuestionView(ctx, id);
+    }
+    holding = await ctx.db.memory.findFirst({ where: holdingWhere, select: { id: true, isEncrypted: true, class: true } });
+    if (!holding) throw privateUnavailable();
+  }
+  // An encrypted holding is refused, and says why; nothing in it is read.
+  if (holding.isEncrypted) throw privateEncrypted();
+  if (holding.class !== 'personal') throw privateUnavailable();
+  const holdingId = holding.id;
+
+  const id = await withQuestionEntry(ctx, holdingId, async () => {
+    const seen = await ctx.db.node.findUnique({ where: { loc_memoryId: { loc: PRIVATE_QUESTION_LOG_LOC, memoryId: holdingId } }, select: LOG_ROW_SELECT });
+    if (!seen || seen.deletedAt || seen.role !== QUESTION_LOG_ROLE) return FIRST_PRIVATE_PLAN;
+    const seenData = parseLogData(seen);
+    const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(ctx.db, seen, seenData)) + 1));
+    return { keys: ancestorLocs(candidate), candidate };
+  }, (txCtx) => requirePrivateAskRight(txCtx, { ...ask, holdingId }), (tx, txCtx, planned) => writePrivateAsk(ask, tx, txCtx, holdingId, planned, effects), { timeout: 60_000 });
+  for (const effect of effects) effect();
+  return loadQuestionView(ctx, id);
+}
+
+/**
+ * #9739 (1): the first private ask of a member with no memory in the App. One transaction, under the shared log's memory anchors
+ * (as a shared ask takes them) and the member's user anchor, with the holding's provisioning locks taken before any row lock: the
+ * right is judged in it, then the holding, the log and the question are made in it, so any refusal leaves nothing. Null when a
+ * concurrent first ask made the holding while this one waited on those locks: the caller then asks into that holding.
+ *
+ * The holding is new and uncommitted, so no other transaction can reach its rows or its loc keys: the loc keys a later ask takes
+ * before its row locks (`withQuestionEntry`) have no competitor here.
+ */
+async function askIntoNewHolding(ask: PrivateAsk, effects: Array<() => void>): Promise<string | null> {
+  const { ctx, appId, memberId } = ask;
+  const app = await ctx.db.app.findUnique({ where: { id: appId }, select: { mainAgentId: true } });
+  if (!app?.mainAgentId) throw privateUnavailable();
+  const agentId = app.mainAgentId;
+  try {
+    return await mapDeadlockToWriteConflict(ask.sharedMemoryId, () => withAuthorizedMemoryTx(
+      ctx,
+      ask.sharedMemoryId,
+      [{ kind: 'user', id: memberId }],
+      (txCtx) => requirePrivateAskRight(txCtx, { ...ask, holdingId: null }),
+      async (tx, txCtx) => {
+        if (await tx.memory.findFirst({ where: { appId, userId: memberId, appMemberHolding: true, deletedAt: null }, select: { id: true } })) {
+          throw new HoldingMadeMeanwhile();
+        }
+        let holding: { id: string; isEncrypted: boolean; class: string };
+        try {
+          holding = await findOrCreateAppMemberHolding(tx, { appId, userId: memberId, agentId });
+        } catch (error) {
+          // A holding awaiting its operator split, or a refused provisioning: nothing about it is said to the asker.
+          if (error instanceof GraphQLError) throw privateUnavailable();
+          throw error;
+        }
+        if (holding.isEncrypted) throw privateEncrypted();
+        if (holding.class !== 'personal') throw privateUnavailable();
+        return writePrivateAsk(ask, tx, txCtx, holding.id, FIRST_PRIVATE_PLAN, effects);
+      },
+      {
+        // Advisory only, before every row lock (#2245), in the order `findOrCreateAppMemberHolding` takes them again.
+        afterAnchors: async (tx) => {
+          await lockAppMemberHoldingUser(tx, memberId);
+          await lockAppMemberHolding(tx, appId, memberId);
+        },
+        timeout: 60_000,
+      },
+    ));
+  } catch (error) {
+    if (error instanceof HoldingMadeMeanwhile) return null;
+    throw error;
+  }
+}
+
+/**
+ * The write of a private ask into the member's holding `holdingId`, inside the ask's transaction: the log (made when missing) and
+ * the question, each through the door's own write gate ({@link requirePrivateAskRight}). Returns the question's node id.
+ */
+async function writePrivateAsk(ask: PrivateAsk, tx: Tx, txCtx: ContextBase, holdingId: string, planned: EntryPlan, effects: Array<() => void>): Promise<string> {
+  const { ctx, input, memberId } = ask;
+  const right = { ...ask, holdingId };
+  const gateFor = (loc: string) => ({ kind: 'question' as const, target: { memoryId: holdingId, loc }, authorize: (c: ContextBase) => requirePrivateAskRight(c, right) });
+  // Under the memory's FOR SHARE anchor, which an encryption or a mirror attach waits on (§3.2, §5.4).
+  const memory = await tx.memory.findUniqueOrThrow({ where: { id: holdingId }, select: { isEncrypted: true, source: true } });
+  if (memory.isEncrypted) throw privateEncrypted();
+  if (memory.source) throw privateUnavailable();
+  const at = await tx.node.findUnique({ where: { loc_memoryId: { loc: PRIVATE_QUESTION_LOG_LOC, memoryId: holdingId } }, select: LOG_ROW_SELECT });
+  let logRow: LogRow;
+  let logData: QuestionLogData;
+  if (at && !at.deletedAt && at.role === QUESTION_LOG_ROLE) {
+    ({ row: logRow, data: logData } = await lockLog(tx, at.id, holdingId, ask.ref));
+  } else {
+    // The place holds something else, or a deleted node, or something under it: refused, saying nothing of what is there.
+    if (at) throw privateUnavailable();
+    const under = await tx.node.findFirst({ where: { memoryId: holdingId, loc: { startsWith: escapePrismaLikePattern(`${PRIVATE_QUESTION_LOG_LOC}:`) } }, select: { id: true } });
+    if (under) throw privateUnavailable();
+    logData = questionLogDataSchema.parse({
+      codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix: DEFAULT_QUESTION_PREFIX, lastCode: 0,
+      defaultDeciders: [memberId], eligibleDeciders: [], purges: [],
+      lastAction: { op: 'create', by: ask.actor, at: new Date().toISOString(), reason: null },
+    });
+    const created = await writeNodeCore(
+      {
+        memoryId: holdingId, loc: PRIVATE_QUESTION_LOG_LOC, name: 'Questions', role: QUESTION_LOG_ROLE, nodeType: 'info',
+        ...logContentOf('Questions', logData),
+        description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null, isLink: false, objectType: null, edges: [],
+      },
+      txCtx,
+      'create',
+      { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', doorWriteGate: gateFor(PRIVATE_QUESTION_LOG_LOC), transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
+    );
+    logRow = await tx.node.findUniqueOrThrow({ where: { id: (created as { id: string }).id }, select: LOG_ROW_SELECT });
+  }
+  await assertDecidersEligible(txCtx, holdingId, [memberId]);
+  const n = (await highWaterN(tx, logRow, logData)) + 1;
+  const code = questionCode(logData.prefix, n);
+  const loc = questionLoc(logRow.loc, code);
+  const lockedKeys = ancestorLocs(loc);
+  if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
+  if (await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: holdingId } }, select: { id: true } })) throw privateUnavailable();
+  const data = await finalize(tx, {
+    codec: QUESTION_CODEC, renderer: CURRENT_QUESTION_RENDERER, kind: 'question',
+    logId: logRow.id, code, n,
+    title: input.title, background: input.background ?? null, whyNow: input.whyNow ?? null,
+    priority: input.priority ?? 'normal', tier: ask.tier, authorizes: ask.authorizes,
+    grant: (input.grant ?? null) as QuestionData['grant'],
+    deciders: [memberId], assignee: memberId, askedBy: ask.actor, askedAt: new Date().toISOString(),
+    neededBy: input.neededBy ?? null, defaultAction: input.defaultAction ?? null, taskId: null,
+    blocks: input.blocks ?? [], sources: input.sources ?? [],
+    specsTouched: input.specsTouched ?? [], specsMustChange: input.specsMustChange ?? [],
+    options: ask.options,
+    recommendation: input.recommendation ? { key: input.recommendation.key, by: ask.actor, reason: input.recommendation.reason } : null,
+    noRecommendation: input.noRecommendation ?? null,
+    answers: [], status: 'open', withdrawn: null,
+  });
+  const node = await writeNodeCore(
+    {
+      memoryId: holdingId, loc, role: QUESTION_ROLE, nodeType: 'info', seq: n,
+      ...renderedFields(data),
+      description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null, isLink: false, objectType: null, edges: [],
+    },
+    txCtx,
+    'create',
+    { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', doorWriteGate: gateFor(loc), transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
+  );
+  const counted: QuestionLogData = { ...logData, lastCode: n };
+  await tx.node.update({
+    where: { id: logRow.id },
+    data: { data: counted as unknown as Prisma.InputJsonValue, content: renderQuestionLog(logRow.name, counted), revisionContentHash: revisionStateHashRefreshMarker() },
+  });
+  return (node as { id: string }).id;
+}
+
 export const questionMutations = {
   /**
    * §3.3, §7 — create a question log: memory MANAGE or an App owner (`requireLogManage`); refused in an encrypted
@@ -1016,31 +1570,19 @@ export const questionMutations = {
     if (!QUESTION_PREFIX_RE.test(prefix)) invalidQuestion([{ pointer: '/prefix', message: 'a prefix is one to three upper-case letters' }]);
     const name = (args.name ?? '').trim() || 'Questions';
     if (name.length > 300 || name.includes('\n')) invalidQuestion([{ pointer: '/name', message: 'a single line of at most 300 characters' }]);
+    // #9678 (5): the manage check first, so a caller who may not manage the memory learns nothing of whether its App has a list.
+    await requireLogManage(ctx, memoryId, args.memoryRef);
     // #9576: left out, the log takes the App's list, so the log "Questions" of an App is one call with no deciders to name.
     const defaults = uniqueIds(args.defaultDeciders ?? await appDefaultDecidersOfMemory(ctx.db, memoryId), '/defaultDeciders');
     if (defaults.length === 0) invalidQuestion([{ pointer: '/defaultDeciders', message: 'name at least one decider (the App has no list of default deciders to take)' }]);
     const eligible = uniqueIds((args.eligibleDeciders ?? []).filter((u) => !defaults.includes(u)), '/eligibleDeciders');
-    await requireLogManage(ctx, memoryId, args.memoryRef);
 
     const effects: Array<() => void> = [];
     const view = await withQuestionEntry(ctx, memoryId, async () => ({ keys: [...ancestorLocs(args.loc), args.loc] }), (txCtx) => requireLogManage(txCtx, memoryId), async (tx, txCtx) => {
       // Under the memory's FOR SHARE anchor, which a mirror attach and an
       // encryption (each FOR UPDATE on this row) wait on, so neither can land
       // between this read and the commit (§3.2, §5.4).
-      const memory = await tx.memory.findUniqueOrThrow({
-        where: { id: memoryId },
-        select: { isEncrypted: true, source: true, class: true, userId: true, userMemoryOfAgentId: true },
-      });
-      // Rook's §10 P2 on #1690: an agent's definition memory is not a
-      // question home (§3.4 uses personal and App memories), and
-      // restoreRevision rewrites a system memory wholesale: it would
-      // resurrect a withdrawn question as OPEN and erase later ones.
-      if (memory.class === 'system') throw questionError('QUESTION_LOG_SYSTEM_MEMORY', 'A question log cannot live in a system memory (an agent\'s definition, which a snapshot restore rewrites).', { memoryId });
-      // Rook's P3-1: an anonymous per-user memory is encrypted wholesale on
-      // its promotion (linkMemoryToUser), a path outside the §5.4 pairing.
-      if (memory.userMemoryOfAgentId && !memory.userId) throw questionError('QUESTION_LOG_ANONYMOUS_MEMORY', 'A question log cannot live in an anonymous memory (its promotion may encrypt every node).', { memoryId });
-      if (memory.isEncrypted) throw questionError('QUESTION_LOG_ENCRYPTED', 'A question log cannot live in an encrypted memory (a question is verified by re-rendering its plaintext).', { memoryId });
-      if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
+      await assertMemoryHoldsLog(tx, memoryId);
       // C and the address keys (the ancestors and the loc itself) were taken at entry, before the first row lock (#1777).
       const occupied = await tx.node.findFirst({
         where: { memoryId, OR: [{ loc: args.loc }, { loc: { startsWith: escapePrismaLikePattern(`${args.loc}:`) } }] },
@@ -1148,6 +1690,8 @@ export const questionMutations = {
   setAppQuestionDeciders: async (_: unknown, args: { appRef: string; deciders: string[]; reason: string }, ctx: Context): Promise<AppQuestionDecidersView> => {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
+    // #9678 (8): the App's list is a person's decision, as the answer is: not a worker or agent session, an App key or a run.
+    if (!actsAsPerson(ctx)) throw questionError('QUESTION_FORBIDDEN', 'Changing the App\'s default deciders is done by a person acting as themselves: not a worker or agent session, an App key or a run.');
     const reason = validateReason(args.reason);
     const ids = uniqueIds(args.deciders, '/deciders');
     if (ids.length === 0) invalidQuestion([{ pointer: '/deciders', message: 'name at least one decider' }]);
@@ -1160,6 +1704,7 @@ export const questionMutations = {
       throw error;
     }
     return ctx.db.$transaction(async (tx) => {
+      await lockAppDeciders(tx, appId); // #9675: before any row lock, as the first ask that makes the list does
       // The App row first, then the check: a demotion or an uninstall that lands while this waits is judged by what it finds.
       await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${appId} FOR UPDATE`;
       const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true, questionDefaultDeciders: true } });
@@ -1227,11 +1772,26 @@ export const questionMutations = {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
     // #4431: `taskRef` is an input of the door, not of the stored payload (which holds the resolved `taskId`).
-    const { taskRef, ...rawInput } = (args.input ?? {}) as Record<string, unknown>;
+    // #9642: `private` is one too: it decides WHERE the question is written, and the place says it afterwards.
+    const { taskRef, private: askPrivately, ...rawInput } = (args.input ?? {}) as Record<string, unknown>;
+    if (askPrivately != null && typeof askPrivately !== 'boolean') invalidQuestion([{ pointer: '/private', message: 'must be a boolean' }]);
+    if (askPrivately === true) refusePrivateAskerShape(ctx); // condition 6: an App key, a run or an Agent session, before anything is read or made
     refuseMalformedCitations(rawInput); // #7478: before any read
     const input = parseOrRefuse(askInputSchema, lowerEnums(rawInput));
-    const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
-    await requireQuestionWrite(ctx, log.memoryId);
+    // #9675: exactly one of the two names where the question goes.
+    if ((args.logRef == null) === (args.appRef == null)) invalidQuestion([{ pointer: '', message: 'give exactly one of logRef and appRef' }]);
+    // #9642 with #9675: a private ask names the App's shared log (logRef); it does not make one, so appRef is not its door.
+    if (askPrivately === true && args.appRef != null) invalidQuestion(PRIVATE_ASK_BY_APP);
+    const ref = (args.logRef ?? args.appRef) as string;
+    const home = args.appRef == null ? null : await resolveAskAppHome(ctx, args.appRef);
+    const log = home ? null : await resolveGovernedNode(ctx, args.logRef as string, QUESTION_LOG_ROLE, logMissing);
+    const memoryId = (home ?? log as { memoryId: string }).memoryId;
+    await requireQuestionWrite(ctx, memoryId);
+    // #9642: a log of private questions (in a member's personal memory in the App) takes only private asks, which name the App's shared
+    // log; and a private ask names a shared log, never a member's private one, whose writer is not who may ask in the App.
+    if (log && (await isPrivateQuestionMemory(ctx.db, memoryId))) {
+      invalidQuestion([{ pointer: '/private', message: 'a log of private questions takes only a private ask, through the App\'s shared log' }]);
+    }
     // #5751: `grant` keeps a top-level `__proto__` through the parse (jsonObjectInput); refused after the write gate.
     assertNoReservedJsonKey({ grant: input.grant });
     const authorizes = input.authorizes ?? false;
@@ -1242,23 +1802,33 @@ export const questionMutations = {
     if (!authorizes && input.grant != null) invalidQuestion([{ pointer: '/grant', message: 'a grant needs authorizes: true' }]);
     const actor = actorOf(ctx);
     const options = optionsOf(input, '/options') ?? [];
+    if (askPrivately === true) {
+      // #9723 item 13: `log` is null only for an ask by App, which the check above refused; narrowing here makes a lost check a compile error.
+      if (!log) return invalidQuestion(PRIVATE_ASK_BY_APP);
+      return askPrivateQuestion(ctx, { sharedLog: log, ref, input, taskRef, authorizes, tier, options, actor });
+    }
 
     const effects: Array<() => void> = [];
-    const id = await withQuestionEntry(ctx, log.memoryId, async () => {
+    const id = await withQuestionEntry(ctx, memoryId, async () => {
+      if (home) return planAskByApp(ctx.db, home);
       // The candidate, read without reserving it: the next number and the address keys its create will take. The locked
       // allocation below must still name this candidate, or the whole attempt rolls back and plans again.
-      const seen = await ctx.db.node.findUnique({ where: { id: log.id }, select: LOG_ROW_SELECT });
-      if (!seen || seen.deletedAt || seen.memoryId !== log.memoryId || seen.role !== QUESTION_LOG_ROLE) return { keys: [] };
+      const seen = await ctx.db.node.findUnique({ where: { id: (log as { id: string }).id }, select: LOG_ROW_SELECT });
+      if (!seen || seen.deletedAt || seen.memoryId !== memoryId || seen.role !== QUESTION_LOG_ROLE) return { keys: [] };
       const seenData = parseLogData(seen);
       const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(ctx.db, seen, seenData)) + 1));
       return { keys: ancestorLocs(candidate), candidate };
-    }, (txCtx) => requireQuestionWrite(txCtx, log.memoryId), async (tx, txCtx, planned) => {
-      const { row: logRow, data: logData } = await lockLog(tx, log.id, log.memoryId, args.logRef);
-      const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, log.memoryId, taskRef);
+    }, (txCtx) => requireQuestionWrite(txCtx, memoryId), async (tx, txCtx, planned) => {
+      // #9675: an ask by App makes the log "Questions" here, in this transaction, when the plan found none; every refusal below
+      // (and a failed write) rolls the log, the list and its audit record back with the question.
+      const { row: logRow, data: logData } = home && planned.createsLog
+        ? await createFirstLogOfApp(tx, txCtx, ctx, home, effects)
+        : await lockLog(tx, home ? requireLogId(planned) : (log as { id: string }).id, memoryId, ref);
+      const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, memoryId, taskRef);
       // #1715: the log's sets may name merged-away accounts; compare, and
       // store, who each one is now. The log's own record is not rewritten.
       // #9576: the default deciders are the App's one list (the log's own only until the managers choose one).
-      const defaults = await survivors(tx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(tx, log.memoryId), logData.defaultDeciders));
+      const defaults = await survivors(tx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(tx, memoryId), logData.defaultDeciders));
       const eligibleSet = new Set(await survivors(tx, [...defaults, ...logData.eligibleDeciders]));
       let deciders = await survivors(tx, input.deciders ? uniqueIds(input.deciders, '/deciders') : defaults);
       const outside = deciders.filter((u) => !eligibleSet.has(u));
@@ -1269,10 +1839,10 @@ export const questionMutations = {
       // #9576 (cor:dmo:140:05, S11, S12): an assignee outside the question's deciders is ADDRESSED: any person who is a member of the App
       // and can write the log's memory becomes the assignee and one of the deciders, beside the defaults. One check, whatever the surface.
       if (assignee != null && !deciders.includes(assignee)) {
-        await requireAddressable(txCtx, log.memoryId, assignee, authorizes, defaults);
+        await requireAddressable(txCtx, memoryId, assignee, authorizes, defaults);
         deciders = [...deciders, assignee];
       }
-      await assertDecidersEligible(txCtx, log.memoryId, deciders);
+      await assertDecidersEligible(txCtx, memoryId, deciders);
 
       const n = (await highWaterN(tx, logRow, logData)) + 1;
       const code = questionCode(logData.prefix, n);
@@ -1283,7 +1853,7 @@ export const questionMutations = {
       // changes the keys: that attempt rolls back whole and plans again.
       const lockedKeys = ancestorLocs(loc);
       if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
-      const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: log.memoryId } }, select: { id: true } });
+      const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: memoryId } }, select: { id: true } });
       if (squatter) {
         // Unreachable through the guarded paths (a log's code space is closed
         // to every other writer); loud, so an operator can move the squatter.
@@ -1306,7 +1876,7 @@ export const questionMutations = {
       });
       const node = await writeNodeCore(
         {
-          memoryId: log.memoryId, loc, role: QUESTION_ROLE, nodeType: 'info', seq: n,
+          memoryId: memoryId, loc, role: QUESTION_ROLE, nodeType: 'info', seq: n,
           ...renderedFields(data),
           description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null,
           isLink: false, objectType: null, edges: [],
@@ -1329,7 +1899,7 @@ export const questionMutations = {
         },
       });
       return (node as { id: string }).id;
-    }, { timeout: 60_000 });
+    }, { timeout: 60_000, advisory: home ? async (tx, planned) => { if (planned.createsLog) await lockAppDeciders(tx, home.appId); } : undefined });
     for (const effect of effects) effect();
     return loadQuestionView(ctx, id);
   },
@@ -1352,11 +1922,12 @@ export const questionMutations = {
     const reason = validateReason(args.reason);
     refuseMalformedCitations(args.input); // #7478: before any read
     const patch = parseOrRefuse(amendInputSchema, lowerEnums(args.input));
-    const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
-    await requireQuestionWrite(ctx, target.memoryId);
+    const target = await resolveQuestionForCaller(ctx, args.ref);
+    const gate = questionTargetGate(target, args.ref);
+    await gate(ctx);
     const actor = actorOf(ctx);
     const effects: Array<() => void> = [];
-    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), gate, async (tx, txCtx, planned) => {
       await requirePlannedQuestionLoc(tx, target, planned);
       const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
@@ -1376,6 +1947,10 @@ export const questionMutations = {
       if (patch.whyNow !== undefined) next.whyNow = patch.whyNow ?? null;
       if (patch.neededBy !== undefined) next.neededBy = patch.neededBy ?? null;
       if (patch.defaultAction !== undefined) next.defaultAction = patch.defaultAction ?? null;
+      if (patch.assignee !== undefined && (await isPrivateQuestionMemory(tx, target.memoryId))) {
+        // #9642: a private question stays with the one member it asks, its only decider.
+        invalidQuestion([{ pointer: '/assignee', message: 'a private question stays with the member it was asked of' }]);
+      }
       if (patch.assignee !== undefined) {
         next.assignee = patch.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, patch.assignee)]))[0];
       }
@@ -1426,7 +2001,7 @@ export const questionMutations = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
           targetNodeId: row.id, guardRevSeq: row.revSeq, ownsKind: 'question', governedContext: 'node-write',
-          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) },
+          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) }, ...askerWriteOptions(target, args.ref),
         },
       );
     }, { timeout: 60_000 });
@@ -1447,10 +2022,11 @@ export const questionMutations = {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
     const reason = validateReason(args.reason);
-    const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
-    await requireQuestionWrite(ctx, target.memoryId);
+    const target = await resolveQuestionForCaller(ctx, args.ref);
+    const gate = questionTargetGate(target, args.ref);
+    await gate(ctx);
     const effects: Array<() => void> = [];
-    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), gate, async (tx, txCtx, planned) => {
       await requirePlannedQuestionLoc(tx, target, planned);
       const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
@@ -1476,7 +2052,7 @@ export const questionMutations = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
           targetNodeId: row.id, guardRevSeq: row.revSeq, ownsKind: 'question', governedContext: 'node-write',
-          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) },
+          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) }, ...askerWriteOptions(target, args.ref),
         },
       );
     }, { timeout: 60_000 });
@@ -1657,6 +2233,19 @@ async function loadLogView(ctx: Context, ref: string): Promise<QuestionLogView |
   }
   const row = await ctx.db.node.findUniqueOrThrow({ where: { id: log.id }, select: LOG_ROW_SELECT });
   return { row, data: parseLogData(row) };
+}
+
+/**
+ * #9642: a log the caller cannot read, for a code lookup, only when it is a log of private questions; the question the code names
+ * is then judged by the asker predicate before anything is returned. Null for anything else.
+ */
+async function privateLogOfAsker(ctx: Context, ref: string): Promise<QuestionLogView | null> {
+  const id = await nodeIdNamedBy(ctx, ref);
+  if (id == null) return null;
+  const row = await ctx.db.node.findUnique({ where: { id }, select: LOG_ROW_SELECT });
+  if (!row || row.deletedAt || row.role !== QUESTION_LOG_ROLE || !(await isPrivateQuestionMemory(ctx.db, row.memoryId))) return null;
+  const parsed = questionLogDataSchema.safeParse(row.data);
+  return parsed.success ? { row, data: parsed.data } : null;
 }
 
 const STATE_ORDER: Record<QuestionState, number> = {
@@ -1862,14 +2451,14 @@ export const questionQueries = {
     let id: string;
     if (args.ref != null) {
       try {
-        ({ id } = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing));
+        ({ id } = await resolveQuestionForCaller(ctx, args.ref));
       } catch (error) {
         if (error instanceof GraphQLError && error.extensions.code === 'QUESTION_NOT_FOUND') return null;
         throw error;
       }
     } else {
       if (args.logRef == null) throw new GraphQLError('A code needs logRef.', { extensions: { code: 'BAD_USER_INPUT' } });
-      const log = await loadLogView(ctx, args.logRef);
+      const log = await loadLogView(ctx, args.logRef) ?? await privateLogOfAsker(ctx, args.logRef);
       if (!log) return null;
       const cited = parseQuestionCitation(args.code!, log.data.prefix);
       if (!cited) return null;
@@ -1878,6 +2467,8 @@ export const questionQueries = {
         select: { id: true, role: true, deletedAt: true },
       });
       if (!row || row.deletedAt || row.role !== QUESTION_ROLE) return null;
+      // #9642: a log the caller reached only as an asker opens only the question they asked.
+      if (!(await isMemoryReadableCached(ctx, log.row.memoryId)) && !(await mayReadPrivateQuestion(ctx, row.id))) return null;
       id = row.id;
     }
     return loadQuestionView(ctx, id);
@@ -1963,6 +2554,22 @@ export const questionQueries = {
     if (args.awaitingMe) {
       const me = await callerIdentities(ctx);
       views = views.filter((v) => v.evaluation.state === 'OPEN' && !!v.evaluation.question?.deciders.some((id) => me.has(id)));
+      // #9678 (1): a question addressed to a member who has since left the App is no longer theirs to answer (QUESTION_NOT_DECIDER), so it
+      // leaves their list, as does one they can no longer write: the same standing and write access the answer door judges, per log, with the reads of a page shared.
+      const standing = await Promise.all(views.map(async (v) => {
+        const q = v.evaluation.question;
+        const named = q?.deciders.find((id) => me.has(id));
+        if (!q || !named) return false;
+        const reads = await viewerLogReadsOf(ctx, v.row);
+        // #9727: `reads` is null when the log is gone or its payload does not parse; the question then leaves the list (and `total`) without a word, as
+        // `viewerMayAnswer` answers false for it. Nothing here can name the log to the caller, and the answer door refuses such a question anyway.
+        // This is the answer door's STANDING (namedDeciderStands) and write access, composed on purpose and not `viewerMayAnswer`: that field also
+        // answers false for a worker or agent session, an App key or a run (checkActingDecider's person rule) and for a question at its answer cap, and
+        // `awaitingMe` has always listed a worker's or key's holder's questions; reusing it would empty that list for them (#9727, Xan 2026-12-31).
+        // A reader's QUESTION_FORBIDDEN at the answer door comes from the write gate earlier in the door (requireQuestionWrite), not from this check.
+        return !!reads && (await namedDeciderStands(named, q, reads)) && (await reads.mayWriteAsSelf());
+      }));
+      views = views.filter((_, i) => standing[i]);
       // #9576 (cor:dmo:140:09, S10; QAQD a): what is routed to someone else leaves the list, is counted, and is listed by assignedToOthers: true.
       // The routing is the one every list shows (the stored assignee, else the asking worker's holder), read through the caller's merges.
       const elsewhere = (v: QuestionView): boolean => !!v.effectiveAssigneeId && !me.has(v.effectiveAssigneeId) && !(v.effectiveAssigneeFromId && me.has(v.effectiveAssigneeFromId));
@@ -2067,7 +2674,7 @@ export const questionQueries = {
 
   /** §8.1 — the integrity and evidence check, through the one evaluation. */
   verifyQuestion: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
-    const { id } = await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing);
+    const { id } = await resolveQuestionForCaller(ctx, ref);
     const view = await loadQuestionView(ctx, id);
     const block = view.evaluation.question;
     const cachedCodec = (view.row.data as { codec?: unknown } | null)?.codec;
@@ -2155,7 +2762,9 @@ async function answerAct(
   expectedRevision: number,
   decide: (current: QuestionData, by: string) => { entry: AnswerEntry; label: string } | null,
 ): Promise<QuestionView> {
-  const target = await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing);
+  const target = await resolveQuestionForCaller(ctx, ref);
+  // #9642: the asker of a private question reads it and, before an answer, amends or withdraws it; the member alone answers it.
+  if (target.asker) throw questionError('QUESTION_NOT_DECIDER', NOT_A_DECIDER_NOW);
   await requireQuestionWrite(ctx, target.memoryId);
   const effects: Array<() => void> = [];
   await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
@@ -2402,7 +3011,11 @@ export const questionFieldResolvers = {
     },
     revSeq: (v: QuestionView) => v.row.revSeq,
     /** The node itself, under the ordinary read gate (the Question was returned only after it). */
-    node: (v: QuestionView, _: unknown, ctx: Context) => ctx.db.node.findUnique({ where: { id: v.row.id } }),
+    node: async (v: QuestionView, _: unknown, ctx: Context) =>
+      // #9642: the asker of a private question reads the question, never the node behind it (the memory's read gate decides that).
+      (await isMemoryReadableCached(ctx, v.row.memoryId)) ? ctx.db.node.findUnique({ where: { id: v.row.id } }) : null,
+    /** #9642: asked privately of one member, in their personal memory in the App. */
+    private: (v: QuestionView, _: unknown, ctx: Context) => isPrivateQuestionMemory(ctx.db, v.row.memoryId),
   },
   AppQuestionDeciders: {
     appId: (v: AppQuestionDecidersView) => v.appId,

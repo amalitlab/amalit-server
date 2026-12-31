@@ -23,7 +23,7 @@
  * | Deleting an owner, all required, in the order of a person's erasure: | |
  * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
- * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `removeOrganizationAgentMemoryLinks` | `platform` (which calls `core` for `core`'s tables) |
+ * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `erasePersonChatbotValues` (#6332), `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `removeOrganizationAgentMemoryLinks` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
  * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
  * | Is a worker session's credential live, required: `checkWorkerSessionCredential` | `platform` (the switch, the first switch-on, the session and its hold) |
@@ -192,6 +192,7 @@ import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
 } from '../modules/platform/controller/operations/erasePersonData.js';
+import { eraseChatbotValuesAboutPerson } from '../modules/platform/lib/chatbotValues/store.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
@@ -226,6 +227,7 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('releasePersonHoldsAndSessions', 'platform', releasePersonHoldsAndSessions);
   authNeeds.provide('erasePersonConnections', 'platform', erasePersonConnections);
   authNeeds.provide('erasePersonMemberships', 'platform', erasePersonMemberships);
+  authNeeds.provide('erasePersonChatbotValues', 'platform', eraseChatbotValuesAboutPerson);
   authNeeds.provide('deleteOwnerSecrets', 'platform', deleteOwnerSecrets);
   authNeeds.provide('detachOwnerFromLedger', 'billing', detachOwnerFromLedger);
   authNeeds.provide('endPersonGrants', 'platform', endPersonGrants);

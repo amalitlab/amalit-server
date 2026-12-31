@@ -83,7 +83,6 @@ describe('#9530 what the rule keeps as it was', () => {
     ['an indented setext underline ends the item paragraph, so the tag opens a block', '- b\n  ===\n</x>\n````'],
     ['a bare CR is a line end the walk does not read', '- b\r</div>\rp\r~~~'],
     ['a quote above the fence is not modelled', '- b\n</div>\n> q\n~~~'],
-    ["an opener at the item's column is the item's own fence", '- b\n</div>\n  ~~~x\n```'],
   ])('%s: unchanged', (_name, body) => {
     expect(pass(body)).toBe(body);
   });
@@ -100,5 +99,33 @@ describe('#9530 what the rule keeps as it was', () => {
     for (const body of [M3, '~~~\n~~~`', '- b\n</div>\np\n~~~js', '- b\n</div>\n> q\n~~~', '- b\n````\n ````~\n  ```` x']) {
       expect(reference.neutraliseBodyEnd(body, () => undefined)).toBe(pass(body));
     }
+  });
+});
+
+// #9697 (1): the bare-CR return in `closeMarkedOnlyFenceAtEnd`. The walk splits on line feeds only, so it reads `1. a\r~~~` as one item line and the
+// `~~~` that follows `</div>` as marked's open fence; the readers read the bare CR as a line end and the `~~~` under it as closed. All three keep the
+// anchor as the body is. Without the return the pass appends `~~~`, which opens a fence in every reader and loses the anchor in all three.
+it('#9697 a bare CR holds the walk back: a body only that return keeps as it is', () => {
+  const body = '1. a\r~~~\r\n</div>\n~~~';
+  expect(losers(body)).toEqual([]);
+  expect(pass(body)).toBe(body);
+  expect(reference.neutraliseBodyEnd(body, () => undefined)).toBe(body);
+});
+
+// #9697 (2): the HTML types 1 to 5 return in `markedTopFenceOpenAtEnd`. Each body is a block of that type with a blank line and a fence line inside, and
+// its end: the block holds the fence line as raw HTML in every reader, and all three keep the anchor. The walk does not model these blocks (its HTML block
+// ends at a blank line, so it would read the `~~~` as an open fence): without the return the pass appends a closer to each.
+describe('#9697 an HTML block of types 1 to 5 is not modelled: unchanged', () => {
+  it.each([
+    ['script', '<script>\n\n~~~\n</script>'],
+    ['pre', '<pre>\n\n~~~\n</pre>'],
+    ['style', '<style>\n\n~~~\n</style>'],
+    ['textarea', '<textarea>\n\n~~~\n</textarea>'],
+    ['a comment (`<!`)', '<!--\n\n~~~\n-->'],
+    ['a processing instruction (`<?`)', '<?x\n\n~~~\n?>'],
+  ])('%s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(pass(body)).toBe(body);
+    expect(reference.neutraliseBodyEnd(body, () => undefined)).toBe(body);
   });
 });

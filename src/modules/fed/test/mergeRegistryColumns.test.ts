@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { buildSchema } from 'graphql';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -26,6 +26,8 @@ import {
 
 const REFUSED = { extensions: { code: 'MERGE_SOURCE_LINKED' } };
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   await joinRegistry();

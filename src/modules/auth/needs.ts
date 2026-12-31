@@ -74,6 +74,7 @@
  * | `releasePersonHoldsAndSessions` | `platform` | Clears the worker names the person held and deletes the person's sessions. |
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
  * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups; other people's Channel member `added_by`, `removed_by` and `paused_by` naming the person take the marker `erased` (hrn:node:hadronmemory.com:specs:cor:dmo:090:00). |
+ * | `erasePersonChatbotValues` | `platform` | Deletes every chatbot value about the person, in every App, shared or not (amalit-server#6332; the slot ruling, issue comment 8195079814). Answers only how many rows went. |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
  * | `erasePersonRegistryRows` | `fed` | Removes the account's registry rows, while the principal id is still on the row. A merge asks it too, for its source. |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
@@ -186,7 +187,8 @@ export interface AuthNeeds {
    * Removes what `fed` stores for the account (receipt with its hops, open claims, link targets, refused and pending
    * links), in the caller's transaction. `principalId` and `identityId` are the account's as they were before the
    * caller clears them. Answers what was there before the removal: the servers the account asked links to, and whether
-   * it had a stored receipt (the release reason `deletion` needs one, #8927).
+   * it had a stored receipt (the release reason `deletion` needs one, #8927): the receipt the erasure read and removed, so a
+   * report that finished while it ran counts (#9757).
    */
   erasePersonRegistryRows: (
     tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,
@@ -201,9 +203,10 @@ export interface AuthNeeds {
   /**
    * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
    * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
-   * receipt yet, or a claim of it is open).
+   * receipt yet, or a claim of it is open). `replacesClaimId` (amalit-server#8927): the open claim row this reservation replaces (a rename
+   * claimed again past the commit window); that row does not count as an open claim.
    */
-  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string }) => Promise<RootReservation | null>;
+  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string; replacesClaimId?: string }) => Promise<RootReservation | null>;
   confirmRootInTx: (
     tx: Prisma.TransactionClient,
     reservation: RootReservation | null,
@@ -249,6 +252,8 @@ export interface AuthNeeds {
   releasePersonHoldsAndSessions: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
   erasePersonConnections: (tx: Prisma.TransactionClient, userId: string) => Promise<AfterCommit>;
   erasePersonMemberships: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  /** amalit-server#6332: a count only, never a key, a value or a row id. Asked while `userId` still names the person, before the user row is scrubbed. */
+  erasePersonChatbotValues: (tx: Prisma.TransactionClient, userId: string) => Promise<{ removed: number }>;
   deleteOwnerSecrets: (tx: Prisma.TransactionClient, ownerType: 'user' | 'org', ownerId: string) => Promise<void>;
   detachOwnerFromLedger: (tx: Prisma.TransactionClient, owner: OwnerRef) => Promise<void>;
   endPersonGrants: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
@@ -300,6 +305,7 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   releasePersonHoldsAndSessions: { required: true },
   erasePersonConnections: { required: true },
   erasePersonMemberships: { required: true },
+  erasePersonChatbotValues: { required: true },
   deleteOwnerSecrets: { required: true },
   detachOwnerFromLedger: { required: true },
   endPersonGrants: { required: true },

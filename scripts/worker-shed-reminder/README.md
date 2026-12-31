@@ -98,15 +98,23 @@ Any failure is silence with exit 0.
   - The hook does not detect how the worker was launched: since amalit-cli#4142 `team session reset-context` resets a worker
     no host launched through its own idle Orca terminal, and refuses with a stated reason when it cannot.
 - **Why a prompt got no reminder** (#9474). Every `skip:` line in `reminder.log`, the catch-all `skip: error` included, ends with `event=UserPromptSubmit` or `event=Stop`
-  and carries a fixed reason, never the transcript path or any part of it (the path is untrusted input):
+  (in practice always one of the two: the starting value `unknown` is not reachable in a logged line) and carries a fixed reason, never the transcript path or any part of it (the path is untrusted input):
   `no-transcript-yet` (the transcript file does not exist yet and its directory resolves inside `<config>/projects`: a session's
   first prompt comes before Claude Code writes it, so no reminder was missed; a missing file whose directory is missing is
   `realpath-file`, one whose directory is outside the root is `outside-root`), `bad-transcript-path:<bad-value|realpath-root|realpath-file|outside-root|not-file|other-user>`, and
-  `transcript-stat-failed`. `bad-value` is a missing, over-long or NUL-carrying path; `realpath-root` is the config root's
-  `projects` directory (a wrong `CLAUDE_CONFIG_DIR` shows here, and so does a fresh config directory whose first prompt arrives
-  before `projects` exists: the hook cannot tell the two apart without taking the root from the transcript path, so it does not
-  answer `no-transcript-yet` there; a wrong-config hint is `realpath-root` or `outside-root`); `realpath-file` is any resolve failure other than a missing file in a resolvable directory. The path
-  rules themselves are unchanged. A wrong config directory is fixed in the hook's environment at installation, never by taking the
+  `transcript-stat-failed`. What each reason means:
+  - `bad-value`: a missing, over-long or NUL-carrying path.
+  - `realpath-root`: the config root's `projects` directory does not resolve. A wrong `CLAUDE_CONFIG_DIR` shows here, and so does a
+    fresh config directory whose first prompt arrives before `projects` exists: the hook cannot tell the two apart without taking
+    the root from the transcript path, so it does not answer `no-transcript-yet` there. A wrong-config hint is `realpath-root` or
+    `outside-root`.
+  - `realpath-file`: any resolve failure of the transcript other than a missing file in a resolvable directory.
+  - `outside-root`: the transcript, or the directory of a missing one, resolves outside `<config>/projects` (a sibling such as
+    `<config>/projects-x` included).
+  - `not-file` and `other-user`: the resolved path is not a regular file, or is owned by another user.
+  - `transcript-stat-failed`: the stat of the resolved file threw.
+
+  The path rules themselves are unchanged. A wrong config directory is fixed in the hook's environment at installation, never by taking the
   root from the transcript path.
   `skip: error` is the catch-all for an unexpected failure anywhere in the run. The skip log's format changed in #9474 (the `event=` suffix; `bad-transcript-path` split into
   the sub-reasons above); nothing outside this directory parses it (#9636: a search of this repository for `bad-transcript-path`,

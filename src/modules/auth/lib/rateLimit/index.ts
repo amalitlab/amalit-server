@@ -1,11 +1,11 @@
 import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
+import { DEFAULTS, RATE_CLASSES, RateConfigurationError, isClosedClass, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
 import { normalizeRateAddress, type RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
-import { RATE_MEMORY_CLASSES, RateMemoryCounter, rateAlias, readRateMemorySettings, type MemoryPolicy, type PendingCount, type RateMemorySettings, type RateMemoryStore, type RatePolicyView } from './memoryCounts.js';
+import { RATE_MEMORY_CLASSES, RateMemoryCounter, rateAlias, readRateMemorySettings, type MemoryPolicy, type PendingCount, type RateMemorySettings, type RateMemoryStopResult, type RateMemoryStore, type RatePolicyView } from './memoryCounts.js';
 
 export { RateConfigurationError } from './config.js';
 export type { FieldClass } from './config.js';
@@ -29,7 +29,7 @@ function storeUnavailable(error: unknown): boolean {
 }
 function unknownMode(fieldClass: FieldClass): RateDecision {
   observe(fieldClass,'store','UNKNOWN');
-  if (fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND') {
+  if (isClosedClass(fieldClass)) {
     // Holger #1793: unreadable policy refuses fail-closed classes even during LOG_ONLY; never use a cached mode.
     throw new RateLimited(fieldClass, DEFAULTS[fieldClass].windowSeconds);
   }
@@ -103,7 +103,10 @@ export async function seedRateConfig(tx: RateTx): Promise<{ credentialsModeDiffe
       }
     }
   }
-  if (await tx.rateLimitPolicy.count() !== RATE_CLASSES.length) throw new RateConfigurationError();
+  // #9631: a row of a class this release does not know is another release's (a newer one's, during a rolling deploy or after a rollback):
+  // it is not counted, not validated and not served. Every class this release knows is present, once, here: the loop above refuses a missing
+  // one when a manifest exists and creates it when none did, and the primary key on field_class forbids a second row. (#9763 removed a final
+  // count of the known rows that could no longer fire.)
   validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
   return { credentialsModeDiffers };
 }
@@ -120,7 +123,7 @@ export async function checkRateConfiguration(db: PrismaClient): Promise<void> {
     await db.$transaction(async tx => {
       await configFence(tx);
       validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
-      const policies=await tx.rateLimitPolicy.findMany();
+      const policies=await tx.rateLimitPolicy.findMany({ where: { fieldClass: { in: [...RATE_CLASSES] } } });
       if (policies.length !== RATE_CLASSES.length) throw new RateConfigurationError();
       for (const p of policies) validatePolicy(p);
     });
@@ -238,7 +241,7 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
   const snapshot=await policySnapshot(tx,fieldClass);
   if (!snapshot) return unknownMode(fieldClass);
   const {p,manifest,keys}=snapshot;
-  const closed = fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND';
+  const closed = isClosedClass(fieldClass);
   if (!identity.ip && !identity.internal) {
     observe(fieldClass, 'ip', p.enforcementMode);
     if (closed && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, p.windowSeconds);
@@ -340,6 +343,9 @@ const rateMemoryCounters = new WeakMap<object, RateMemoryCounter>();
 /** #9622: the name of the memory write's `job.pass` line (jobLine.ts). */
 export const RATE_MEMORY_FLUSH_JOB = 'rate-memory-flush';
 
+/** #9709: how long after the stop's budget the database cancels a write that is still waiting (the budget's own timer fires first). */
+const STOP_WRITE_GRACE_MS = 250;
+
 /** #9622: the database side of the memory counter, in the exact path's lock order. */
 export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
   return {
@@ -365,9 +371,18 @@ export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
         throw error;
       }
     },
-    async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null): Promise<void> {
+    async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null, options?: { timeoutMs?: number }): Promise<void> {
       if (batch.length === 0) return;
       await db.$transaction(async tx => {
+        // #9709: a write the shutdown gave a budget has a statement timeout and a lock timeout, PER STATEMENT (not per transaction), set
+        // transaction-locally (`true`): the connection is back to its defaults at commit or rollback, and the pool never carries them
+        // into another request. A statement that waits (the fence, a lock, a slow table) is cancelled by the database, which a Prisma
+        // transaction timeout does not do (it only fails the transaction after the statement returns), so the disconnect that follows
+        // the stop does not wait for it. The grace lets the caller's own timer win.
+        if (options?.timeoutMs) {
+          const ms = String(Math.max(1, Math.ceil(options.timeoutMs)) + STOP_WRITE_GRACE_MS);
+          await tx.$executeRaw`SELECT set_config('statement_timeout', ${ms}, true), set_config('lock_timeout', ${ms}, true)`;
+        }
         // Today's order (admitRateInTx, cleanupRateBuckets): the shared config fence, then the subject locks in one numeric order.
         await configFence(tx);
         const { manifest } = validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
@@ -419,8 +434,8 @@ export interface RateMemoryHandle {
   readonly counter: RateMemoryCounter;
   /** Runs one interval now: the policy read, then the write. */
   flushNow(): Promise<number>;
-  /** Stops the timer and counting, then writes what memory holds: the shutdown step. */
-  stop(): Promise<void>;
+  /** Stops the timer and counting, then writes what memory holds: the shutdown step. With `budgetMs` (#9709) it ends in that time and reports what it dropped. */
+  stop(options?: { budgetMs?: number }): Promise<RateMemoryStopResult>;
 }
 
 function errorCode(error: unknown): string {
@@ -452,11 +467,11 @@ export async function startRateMemoryCounting(db: PrismaClient, options: { setti
   return {
     counter,
     flushNow: () => counter.tick(),
-    async stop() {
-      if (stopped) return;
+    async stop(stopOptions) {
+      if (stopped) return { written: 0, dropped: 0, droppedUnits: 0n };
       stopped = true;
       clearTimeout(timer);
-      try { await counter.stop(); }
+      try { return await counter.stop(stopOptions); }
       finally { if (rateMemoryCounters.get(db) === counter) rateMemoryCounters.delete(db); }
     },
   };
@@ -466,10 +481,11 @@ export async function startRateMemoryCounting(db: PrismaClient, options: { setti
  * #9622: what a server calls after `assertRateReadiness`: starts memory counting (not under NODE_ENV=test, where a test starts its
  * own) and returns the shutdown step that writes what memory holds, after the requests have drained. A bad setting refuses the start.
  */
-export async function startServerRateMemoryCounting(db: PrismaClient): Promise<() => Promise<string>> {
+export async function startServerRateMemoryCounting(db: PrismaClient): Promise<(budgetMs?: number) => Promise<string>> {
   if (process.env.NODE_ENV === 'test') return async () => 'ok';
   const handle = await startRateMemoryCounting(db);
-  return () => handle.stop().then(() => 'ok', error => `rejected:${errorCode(error)}`);
+  // Counts dropped inside the budget are reported by the stop itself; they are not a failed step (both classes count LOG_ONLY).
+  return budgetMs => handle.stop(budgetMs === undefined ? undefined : { budgetMs }).then(() => 'ok', error => `rejected:${errorCode(error)}`);
 }
 
 /**
@@ -551,34 +567,52 @@ export function publicFormLimits(env: Record<string, string | undefined> = proce
     },
   };
 }
+let parsedShared: { raw: string | undefined; addresses: Set<string> } | undefined;
+/**
+ * The set `PUBLIC_FORM_SHARED_ADDRESSES` names, parsed once per distinct value (#9648 item 7): boot parses it first
+ * (applyTrustProxy), so a bad value has refused boot by the time a call arrives, and a call reads the kept set instead of
+ * splitting and normalizing the list again. A value that does not parse is never kept: it throws on every call, as before.
+ */
+export function sharedFormAddresses(raw: string | undefined): ReadonlySet<string> {
+  if (parsedShared && parsedShared.raw === raw) return parsedShared.addresses;
+  const addresses = parseSharedFormAddresses(raw);
+  parsedShared = { raw, addresses };
+  return addresses;
+}
 /** The caller of a public form is its address; a call with none the server could read shares one name, never skips the limit. */
 function isSharedAddress(identity: RateIdentity | undefined, env: Record<string, string | undefined>): boolean {
-  return !!identity?.ip && parseSharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES).has(identity.ip);
+  return !!identity?.ip && sharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES).has(identity.ip);
 }
-function addressIdentity(identity: RateIdentity | undefined): RateIdentity {
-  return identity?.ip ? { ip: identity.ip, internal: false } : { principal: 'ADDRESS:UNKNOWN', internal: false };
+/** #9648: the one observation for a call with no address the server could read; fixed text, nothing of the request in it. */
+function addressIdentity(fieldClass: EnforcedClass, identity: RateIdentity | undefined): RateIdentity {
+  if (identity?.ip) return { ip: identity.ip, internal: false };
+  observe(fieldClass, 'ip', 'NO_ADDRESS');
+  return { principal: 'ADDRESS:UNKNOWN', internal: false };
 }
 /** one contact-form send. Refused beyond the address's hourly limit, then beyond the daily cap all addresses share; an unreadable store refuses. */
 export async function admitContactFormRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   // A shared address carries every visitor: only the daily cap, which does not depend on the address, applies there.
-  if (!isSharedAddress(identity, env))
-  await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(identity), true);
+  if (!isSharedAddress(identity, env)) {
+    await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(CONTACT_FORM_CLASS, identity), true);
+  }
   await admitConstantWindow(db, CONTACT_FORM_ALL_CLASS, l.contactAll.perWindow, l.contactAll.windowSeconds, { principal: 'ALL', internal: false }, true);
 }
 /** one waiting-list write. An unreadable store serves it (a write class, as WRITES). */
 export async function admitWaitingListRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   const n = isSharedAddress(identity, env) ? l.shared.waitingList : l.waitingList;
-  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, n.perAddress, n.windowSeconds, addressIdentity(identity));
+  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, n.perAddress, n.windowSeconds, addressIdentity(WAITING_LIST_FORM_CLASS, identity));
 }
 /** one invitation-code lookup (a credential-like read). An unreadable store refuses, as CREDENTIALS. */
 export async function admitInvitationLookupRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   const n = isSharedAddress(identity, env) ? l.shared.invitation : l.invitation;
-  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, n.perAddress, n.windowSeconds, addressIdentity(identity), true);
+  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, n.perAddress, n.windowSeconds, addressIdentity(INVITATION_LOOKUP_CLASS, identity), true);
 }
 
+/** #9648: the retry hint of a call refused because the limit store could not be read: short, as the outage is not the window. */
+export const STORE_UNREADABLE_RETRY_SECONDS = 5;
 /** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. */
 async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
   readRateKeys();
@@ -608,7 +642,8 @@ async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowC
   } catch (error) {
     if (error instanceof RateLimited || error instanceof RateConfigurationError || !storeUnavailable(error)) throw error;
     observe(fieldClass, 'store', 'ENFORCING');
-    if (failClosed) throw new RateLimited(fieldClass, windowSeconds);
+    // #9648: an unreadable store is not a full window of waiting; the caller may try again soon, the store may be back.
+    if (failClosed) throw new RateLimited(fieldClass, Math.min(windowSeconds, STORE_UNREADABLE_RETRY_SECONDS));
   }
 }
 

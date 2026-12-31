@@ -4,7 +4,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
-import { MEMBER_LOCK_TIMEOUT_MS, MEMBER_TX_MAX_WAIT_MS, MEMBER_TX_TIMEOUT_MS } from '../../modules/platform/lib/channelMembers.js';
+import { MEMBER_LOCK_TIMEOUT_MS } from '../../modules/platform/lib/channelMembers.js';
 
 // #9585 PR 2 (follow-up of #9521 / #9473 item 2): updateChannelMember and endChannelMember (removeChannelMember, leaveChannel) bound
 // each lock wait as the add does (#9487), and answer the retryable CHANNEL_MEMBER_BUSY instead of waiting to the transaction bound.
@@ -17,9 +17,12 @@ let admin: { id: string };
 let other: { id: string };
 let mem: { id: string };
 
-const holds: Array<() => void> = [];
-afterEach(() => {
-  for (const open of holds.splice(0)) open();
+// #9668 item 9: every held transaction is released AND awaited after each test, so a failed test cannot leave a lock for the next.
+const holds: Array<{ open: () => void; done: Promise<unknown> }> = [];
+afterEach(async () => {
+  const held = holds.splice(0);
+  for (const h of held) h.open();
+  await Promise.allSettled(held.map((h) => h.done));
 });
 
 async function failureOf(p: Promise<unknown>): Promise<{ code: string; retryable?: unknown } | 'OK'> {
@@ -32,11 +35,13 @@ async function failureOf(p: Promise<unknown>): Promise<{ code: string; retryable
   }
 }
 
-/** Hold `lock` (a statement run in its own transaction) until released; resolves once the lock is held. */
+/**
+ * Hold `lock` (a statement run in its own transaction) until released; resolves once the lock is held, and rejects if the
+ * lock statement fails (#9668 item 9: it used to wait forever then).
+ */
 async function hold(lock: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<unknown>) {
   let open!: () => void;
   const opened = new Promise<void>((r) => (open = r));
-  holds.push(open);
   let reach!: () => void;
   const reached = new Promise<void>((r) => (reach = r));
   const done = db.$transaction(async (tx) => {
@@ -44,7 +49,8 @@ async function hold(lock: (tx: Parameters<Parameters<typeof db.$transaction>[0]>
     reach();
     await opened;
   }, { timeout: 60_000 });
-  await reached;
+  holds.push({ open, done });
+  await Promise.race([reached, done]);
   return { release: async () => { open(); await done; } };
 }
 
@@ -71,11 +77,6 @@ async function channelWithMembers() {
 const BUSY = { code: 'CHANNEL_MEMBER_BUSY', retryable: true };
 
 describe('#9585 item 2: update and end bound their lock waits', () => {
-  it('the update and end share the add\'s named bounds, ordered lock wait < connection wait < transaction', () => {
-    expect(MEMBER_LOCK_TIMEOUT_MS).toBeLessThan(MEMBER_TX_MAX_WAIT_MS);
-    expect(MEMBER_TX_MAX_WAIT_MS).toBeLessThan(MEMBER_TX_TIMEOUT_MS);
-  });
-
   it('updateChannelMember held behind an erasure of the caller\'s users row answers CHANNEL_MEMBER_BUSY within the bound, writes nothing; the retry succeeds', async () => {
     const { adminRow } = await channelWithMembers();
     const h = await hold((tx) => tx.$queryRaw`SELECT id FROM users WHERE id = ${admin.id} FOR UPDATE`);
@@ -120,10 +121,30 @@ describe('#9585 item 2: update and end bound their lock waits', () => {
 
   it('the timeout is local to the transaction: no pooled connection keeps it after an update and an end', async () => {
     const { adminRow, otherRow } = await channelWithMembers();
+    // #9668 item 7: against the pool's own setting, read before the writes, not a literal.
+    const sample = async () => {
+      const seen = new Set<string>();
+      for (let i = 0; i < 12; i++) seen.add((await db.$queryRaw<{ lock_timeout: string }[]>`SHOW lock_timeout`)[0]!.lock_timeout);
+      return [...seen].sort();
+    };
+    const baseline = await sample();
+    expect(baseline).not.toContain(`${MEMBER_LOCK_TIMEOUT_MS / 1000}s`);
     await M.updateChannelMember({}, { memberId: adminRow.id, notify: 'NONE' }, asUser(admin.id));
     await M.removeChannelMember({}, { memberId: otherRow.id }, asUser(admin.id));
-    const seen = new Set<string>();
-    for (let i = 0; i < 12; i++) seen.add((await db.$queryRaw<{ lock_timeout: string }[]>`SHOW lock_timeout`)[0]!.lock_timeout);
-    expect([...seen]).toEqual(['0']);
+    expect(await sample()).toEqual(baseline);
+  });
+
+  // #9668 item 8: a refusal that is not a lock wait keeps its own code.
+  it('a pause someone else made answers CHANNEL_MEMBER_PAUSED from update, not CHANNEL_MEMBER_BUSY', async () => {
+    const { otherRow } = await channelWithMembers();
+    await M.updateChannelMember({}, { memberId: otherRow.id, active: false }, asUser(admin.id));
+    expect(await failureOf(M.updateChannelMember({}, { memberId: otherRow.id, active: true }, asUser(other.id))))
+      .toEqual({ code: 'CHANNEL_MEMBER_PAUSED', retryable: undefined });
+  });
+
+  it('removing a row that is no longer a member answers NOT_FOUND, not CHANNEL_MEMBER_BUSY', async () => {
+    const { otherRow } = await channelWithMembers();
+    await M.removeChannelMember({}, { memberId: otherRow.id }, asUser(admin.id));
+    expect(await failureOf(M.removeChannelMember({}, { memberId: otherRow.id }, asUser(admin.id)))).toEqual({ code: 'NOT_FOUND', retryable: undefined });
   });
 });

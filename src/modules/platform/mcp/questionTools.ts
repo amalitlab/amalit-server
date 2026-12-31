@@ -27,7 +27,6 @@ import { questionFieldResolvers, questionLogsPage, questionMutations, questionQu
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -41,7 +40,7 @@ const Q = resolverView<{
   questions: Resolver<Input, { items: QuestionView[]; total: number; assignedToOthers: number }>;
 }>()(questionQueries);
 const M = resolverView<{
-  askQuestion: Resolver<{ logRef: string; input: Input }, QuestionView>;
+  askQuestion: Resolver<{ logRef?: string; appRef?: string; input: Input }, QuestionView>;
   amendQuestion: Resolver<{ ref: string; input: Input; expectedRevision: number; reason: string }, QuestionView>;
   withdrawQuestion: Resolver<{ ref: string; reason: string; expectedRevision: number }, QuestionView>;
   answerQuestion: Resolver<{ ref: string; input: Input; expectedRevision: number }, QuestionView>;
@@ -90,8 +89,9 @@ export function questionErrorText(e: unknown) {
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null } | null;
 type QActor = { userId: string | null; workerId: string | null; appId: string | null; user: ActorRef; worker: ActorRef; app: ActorRef };
 
-function refLabel(ref: ActorRef, kind: string, id: string | null): string {
-  if (kind === 'user') return `user ${(ref?.handle ? userUrn(ref.handle) : null) ?? ref?.name ?? id ?? 'unknown'}`;
+/** A person is named by the ref's own `urn` (#9791), never rebuilt from its handle (an erased or merged-away person keeps a tombstone handle and has no URN). Exported for its pins. */
+export function refLabel(ref: ActorRef, kind: string, id: string | null): string {
+  if (kind === 'user') return `user ${ref?.urn ?? ref?.name ?? id ?? 'unknown'}`;
   return `${kind} ${ref?.name ?? id ?? 'unknown'}${ref?.urn ? ` (${ref.urn})` : ''}`;
 }
 
@@ -119,6 +119,7 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     f('withdrawn') as Promise<{ at: string; reason: string; by: QActor } | null>,
     f('deciders') as Promise<ActorRef[]>,
   ]);
+  const isPrivate = await (f('private') as Promise<boolean>);
   const options = f('options') as Array<{ key: string; label: string; whyChoose: string | null; whyNot: string | null; risks: string | null }>;
   const lines = [
     `${f('code')} · ${f('title')}`,
@@ -126,6 +127,7 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     `Asked by ${actorLabel(askedBy)}${f('askedAt') ? ` at ${f('askedAt')}` : ''}`,
     `Assignee: ${assignee ? refLabel(assignee, 'user', f('effectiveAssigneeId') as string) : 'none'}`,
   ];
+  if (isPrivate) lines.push('Private: yes (asked of one member, in their personal memory; only they and the asker read it)');
   if (f('authorizes')) lines.push('Authorizes: yes (the answer authorizes an act)');
   if (f('neededBy')) lines.push(`Needed by: ${f('neededBy')}`);
   if (f('defaultAction')) lines.push(`If no answer in time: ${f('defaultAction')}`);
@@ -175,7 +177,7 @@ function pick(args: Input, keys: readonly string[]): Input {
   return out;
 }
 const ASK_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'authorizes', 'deciders', 'assignee', 'neededBy', 'defaultAction',
-  'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef'] as const;
+  'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef', 'private'] as const;
 const AMEND_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'assignee', 'neededBy', 'defaultAction',
   'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation'] as const;
 const LIST_FIELDS = ['appRef', 'logRef', 'awaitingMe', 'assignedToOthers', 'askedByMe', 'answered', 'state', 'priority', 'assigneeId', 'unassigned',
@@ -236,12 +238,13 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
 
   server.tool(
     'amalit_ask_question',
-    'Ask a human a question in a question log (cor:dmo:140:09): it gets a code, a URN and a portal link. Asking notifies nobody: '
+    'Ask a human a question in a question log (cor:dmo:140:09): it gets a code, a URN and a portal link. Give logRef, or appRef to ask in the '
+      + 'App\'s own log "Questions" (made with the first question; the App\'s default deciders decide it: for a person\'s App its owner, for an organization\'s App its owner-role members and, when none is left, its creator, until a manager sets another list). Asking notifies nobody: '
       + 'whoever asks delivers the link. Needs write access to the log\'s memory. If your session is bound to a worker, the question '
       + 'is asked by that worker. Read the answer later with amalit_get_question, or pull with amalit_list_questions (askedByMe, answeredSince).',
     SHAPE_HADRON_ASK_QUESTION,
-    async ({ logRef, ...rest }) => run(async (ctx) => {
-      const v = await M.askQuestion({}, { logRef, input: pick(rest, ASK_FIELDS) }, ctx);
+    async ({ logRef, appRef, ...rest }) => run(async (ctx) => {
+      const v = await M.askQuestion({}, { logRef, appRef, input: pick(rest, ASK_FIELDS) }, ctx);
       return `Asked ${F.code(v, {}, ctx)}.\n${DELIVER}\n\n${await renderQuestion(v, ctx)}`;
     }),
   );
@@ -380,12 +383,15 @@ const SHAPE_HADRON_LIST_QUESTION_LOGS = {
 };
 
 const SHAPE_HADRON_ASK_QUESTION = {
-  logRef: z.string().describe('The question log to ask in: its URN or id (amalit_list_question_logs finds it).'),
+  logRef: z.string().optional().describe('The question log to ask in: its URN or id (amalit_list_question_logs finds it). Give this or appRef, not both.'),
+  appRef: z.string().optional().describe('The App to ask in: its URN or id. The question goes to the log at "questions" in the App\'s shared memory; the first question makes that log; the App\'s default deciders decide it (for a person\'s App its owner, for an organization\'s App its owner-role members and, when none is left, its creator, until a manager sets another list). Give this or logRef, not both.'),
   ...QUESTION_FIELDS,
   authorizes: z.boolean().optional().describe('True when the answer authorizes an act; such a question must be at the SIGNED tier.'),
   deciders: z.array(z.string()).optional().describe('User ids who may answer, among the log\'s eligible deciders. Default: the log\'s default deciders.'),
   // #4431 (Questions S7): the asking worker\'s own open task this question blocks; an answer then wakes that task\'s assignee.
   taskRef: z.string().optional().describe('The agent task this question blocks: its id or handle (e.g. AT3.405). Only a worker session, naming its own open task in the App of the log\'s memory; anything else is QUESTION_INVALID at /taskRef. An answer then wakes the task\'s current assignee (the nudge names the task and the question code, never the answer); taking an answer back wakes nobody.'),
+  // #9642: a private ask to one member, in their personal memory in the App.
+  private: z.boolean().optional().describe('True to ask the one member named as assignee privately: give the App\'s shared log as logRef. The question goes into that member\'s personal memory; only they answer it, and only they and you read it (you read this question and its answer, nothing else there). No deciders. Refused for an App key, a run or an Agent session [question_private_asker_refused], and for a member whose personal memory is encrypted [question_log_encrypted].'),
 };
 
 const SHAPE_HADRON_GET_QUESTION = {

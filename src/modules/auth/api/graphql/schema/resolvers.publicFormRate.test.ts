@@ -18,7 +18,7 @@ import { orgQueries } from './resolvers.query.org.js';
 import express from 'express';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { admitWaitingListRate, parseSharedFormAddresses, publicFormLimits, SharedAddressesError } from '../../../lib/rateLimit/index.js';
+import { admitWaitingListRate, parseSharedFormAddresses, publicFormLimits, SharedAddressesError, STORE_UNREADABLE_RETRY_SECONDS } from '../../../lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 import { applyTrustProxy } from '../../../auth/trustedProxies.js';
 
@@ -119,11 +119,25 @@ describe('waiting list', () => {
   });
 
   it('an unreadable limit store serves the write', async () => {
-    const create = vi.fn().mockResolvedValue({});
-    const findFirst = vi.fn().mockResolvedValue(null);
-    const out = await join(at('203.0.113.23', unreadableStore({ waitingListItem: { create, findFirst } })), 'p@example.test');
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
+    const out = await join(at('203.0.113.23', unreadableStore({ waitingListItem: { createMany } })), 'p@example.test');
     expect(out).toBe(true);
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(createMany).toHaveBeenCalledTimes(1);
+  });
+
+  // #9648: the unique index decides a repeated address, so simultaneous first submissions add one row. Each call comes from its
+  // own address, so the limiter's per-address lock does not line them up one behind the other.
+  it('twelve simultaneous first submissions of one address add one row, and every call answers true', async () => {
+    const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => join(at(`198.51.100.${100 + i}`), 'Race@Example.test')));
+    expect(answers).toEqual(Array(12).fill(true));
+    expect(await db.waitingListItem.count({ where: { email: 'race@example.test' } })).toBe(1);
+  });
+
+  it('the table itself refuses a second row of one address (the unique index), and the first row keeps its requested features', async () => {
+    expect(await M.joinWaitingList(null, { email: 'keep@example.test', requestedFeatures: 'first' }, at('203.0.113.24'))).toBe(true);
+    expect(await M.joinWaitingList(null, { email: 'keep@example.test', requestedFeatures: 'second' }, at('203.0.113.24'))).toBe(true);
+    await expect(db.waitingListItem.create({ data: { email: 'keep@example.test' } })).rejects.toMatchObject({ code: 'P2002' });
+    expect(await db.waitingListItem.findMany({ where: { email: 'keep@example.test' } })).toMatchObject([{ requestedFeatures: 'first' }]);
   });
 });
 
@@ -168,7 +182,37 @@ describe('each form counts in its own bucket', () => {
   });
 });
 
+describe('an unreadable limit store (#9648)', () => {
+  it('refuses the contact form and the invitation lookup with a short retry hint, not the whole window', async () => {
+    const contactRefusal = await refusal(contact(at('203.0.113.70', unreadableStore())));
+    const lookupRefusal = await refusal(lookup(at('203.0.113.71', unreadableStore())));
+    for (const r of [contactRefusal, lookupRefusal]) {
+      expect(r).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: STORE_UNREADABLE_RETRY_SECONDS });
+    }
+    expect(STORE_UNREADABLE_RETRY_SECONDS).toBeLessThanOrEqual(10);
+  });
+});
+
 describe('the address', () => {
+  it('a call with no readable address emits one fixed observation per form, never the address; a call with one emits none', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const none = { db, limiterIdentity: undefined };
+      await join(none, 'noaddr@example.test');
+      await lookup(none);
+      await contact(none);
+      const noAddress = () => info.mock.calls.filter(c => c[0] === 'rate-limit-observation' && (c[1] as { mode?: string }).mode === 'NO_ADDRESS').map(c => c[1]);
+      expect(noAddress()).toEqual([
+        { fieldClass: 'WAITING_LIST_FORM', dimension: 'ip', mode: 'NO_ADDRESS' },
+        { fieldClass: 'INVITATION_LOOKUP', dimension: 'ip', mode: 'NO_ADDRESS' },
+        { fieldClass: 'CONTACT_FORM', dimension: 'ip', mode: 'NO_ADDRESS' },
+      ]);
+      info.mockClear();
+      await join(at('203.0.113.72'), 'addr@example.test');
+      expect(noAddress()).toEqual([]);
+    } finally { info.mockRestore(); }
+  });
+
   it('a call with no address the server could read is counted under one shared name, not skipped', async () => {
     vi.stubEnv('PUBLIC_FORM_CONTACT_PER_ADDRESS', '1');
     const none = { db, limiterIdentity: undefined };

@@ -56,6 +56,19 @@ export function appendLogEntries(
   values: ReadonlyArray<{ at: string; value: unknown }>,
 ): { value: LogValue; logNextSeq: number } {
   let next = logNextSeq;
-  const appended = values.map(({ at, value }) => ({ seq: next++, at, value }));
+  const appended = values.map(({ at, value }) => {
+    if (!ISO_UTC_MS.test(at)) throw new LogValueMalformed('at not ISO UTC with ms');
+    return { seq: next++, at, value };
+  });
   return { value: { entries: [...log.entries, ...appended] }, logNextSeq: next };
+}
+
+/** A new log's first state (A2's append): empty, numbering from 1. */
+export function emptyLog(): { log: LogValue; logNextSeq: number } {
+  return { log: { entries: [] }, logNextSeq: 1 };
+}
+
+/** The newest entry (highest `seq`), or null for an empty log. What `.last` reads. */
+export function lastLogEntry(log: LogValue): LogEntry | null {
+  return log.entries.length > 0 ? log.entries[log.entries.length - 1] : null;
 }

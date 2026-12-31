@@ -41,7 +41,7 @@ const ADMITTED_TOOLS = ['amalit_find_nodes', 'amalit_get_node', 'amalit_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
+  accountLinkOptions accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -70,7 +70,7 @@ const CLOSED_QUERY = `
   session sessionBootPrompt sessions sessionsPage signingRequest skillPlan slackConnection slackConnections specBacklinksPage
   specDocument specUnresolvedReferencesPage teamAvailability teamChatMessages teamChatSearch
   teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems teamWorkerLoad
-  telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
+  telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user userAccessEndRecords users
   validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerHistoryCounts workerWakeSettings workers
   agentTeamHostsPage dashboardWidgetDataPage agentProcessListPage agentTaskListPage attendeeRegisterPage chatAiConfigChoicesPage agentTickerSubscriptionsPage agentModelGroupsPage effectiveModelGroupsPage myPasskeysPage memoryUsageSummaryPage agentTaskTreePage secretChangeRequestsPage hostSweepRunsPage myHostLaunchConsentsPage mySecretReadClientsPage questionLogsPage
 `.split(/\s+/).filter(Boolean);

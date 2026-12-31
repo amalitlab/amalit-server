@@ -1,6 +1,12 @@
 {
   "nonEntityTypes": {
+    "AccessEndCounts": "value",
+    "OrganizationAppKeyToCheck": "value",
+    "UserAccessEndResult": "envelope",
+    "UserAccessEndRecord": "value",
     "MergeFieldOutcome": "value",
+    "LinkServer": "value",
+    "LinkServersPage": "envelope",
     "RenameServer": "value",
     "MergeEntitlementOutcome": "value",
     "MergePreviewBlocker": "value",
@@ -22,6 +28,7 @@
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
     "ChatTurnRetrieval": "value",
+    "UnsavedChatValue": "value",
     "GraphNodesPage": "envelope",
     "GraphEdgesPage": "envelope",
     "MemoriesPage": "envelope",

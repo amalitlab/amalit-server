@@ -7,7 +7,7 @@ import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/l
 import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../../../shared/lib/urnEmit.js';
 import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
-import { userUrn } from '../../../../auth/lib/userHandle.js';
+import { personUrn } from '../../../../auth/lib/userHandle.js';
 import { NODE_URN_FALLBACK_EVENT, nodeUrnFallbackEvent } from '../../../lib/nodeUrnDiagnostic.js';
 import { nodeContentValidationState } from '../../../lib/nodeContentValidation.js';
 import { type Context, getAccessibleMemoryIds, loadMemoryUrn } from './resolvers.helpers.js';
@@ -61,11 +61,14 @@ export async function resolveNodeUrnField(
  * bare ID-shaped value (isId — legacy reasons/commit messages never match)
  * look up the User PK. Returns { handle, urn } — never name/email/any PII.
  */
+const PERSON_ROW = { handle: true, deletedAt: true, mergedInto: { select: { sourceUserId: true } } } as const;
+type PersonRow = { handle: string | null; deletedAt: Date | null; mergedInto: { sourceUserId: string } | null };
+
 async function lookupRevisionEditorCandidate(
   ctx: Context,
   cand: string,
 ): Promise<{ handle: string; urn: string | null } | null> {
-  let user: { handle: string | null } | null = null;
+  let user: PersonRow | null = null;
   if (cand.startsWith('app:')) {
     return null; // App-key principal — can never be a user.
   } else if (cand.startsWith('github:')) {
@@ -73,25 +76,25 @@ async function lookupRevisionEditorCandidate(
     if (!login) return null;
     user = await ctx.db.user.findFirst({
       where: { githubUsername: { equals: escapePrismaLikePattern(login), mode: 'insensitive' }, deletedAt: null },
-      select: { handle: true },
+      select: PERSON_ROW,
     });
   } else if (cand.startsWith('email:')) {
     const addr = cand.slice('email:'.length);
     if (!addr) return null;
     user = await ctx.db.user.findFirst({
       where: { email: { equals: escapePrismaLikePattern(addr), mode: 'insensitive' }, deletedAt: null },
-      select: { handle: true },
+      select: PERSON_ROW,
     });
   } else {
     const id = cand.startsWith('user:') ? cand.slice('user:'.length) : cand;
     if (!isId(id)) return null; // shared ID-shape predicate (entityRef/shape)
     user = await ctx.db.user.findFirst({
       where: { id, deletedAt: null },
-      select: { handle: true },
+      select: PERSON_ROW,
     });
   }
   if (!user?.handle) return null;
-  return { handle: user.handle, urn: userUrn(user.handle) };
+  return { handle: user.handle, urn: personUrn(user) }; // #9817: no URN for a merged-away person (a tombstone handle)
 }
 
 /**

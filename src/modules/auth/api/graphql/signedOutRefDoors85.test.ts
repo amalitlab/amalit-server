@@ -18,6 +18,7 @@ const PINNED_DOORS = [
   'addOrgMember',
   'adjustCredits',
   'advanceChannelReadState',
+  'askQuestion',
   'assignHostWorker',
   'attachMemoryToApp',
   'authorizeContextResetStop',

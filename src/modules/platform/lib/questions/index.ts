@@ -32,6 +32,9 @@ export type QuestionRefusalCode =
   | 'QUESTION_NOT_FOUND'
   | 'QUESTION_LOG_NOT_FOUND'
   | 'QUESTION_LOG_EXISTS'
+  | 'QUESTION_LOG_AMBIGUOUS'
+  | 'QUESTION_APP_NO_SHARED_MEMORY'
+  | 'QUESTION_NO_DECIDERS'
   | 'QUESTION_LOG_ENCRYPTED'
   | 'QUESTION_LOG_MIRRORED'
   | 'QUESTION_LOG_SYSTEM_MEMORY'
@@ -57,7 +60,9 @@ export type QuestionRefusalCode =
   | 'QUESTION_ANSWERED'
   | 'QUESTION_NOT_APPROVABLE'
   | 'QUESTION_CONTAINED'
-  | 'QUESTION_FORBIDDEN';
+  | 'QUESTION_FORBIDDEN'
+  | 'QUESTION_PRIVATE_ASKER_REFUSED'
+  | 'QUESTION_PRIVATE_UNAVAILABLE';
 
 /** A typed question refusal: `extensions.code` plus the code's documented extensions. */
 export function questionError(

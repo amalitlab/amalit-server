@@ -7,7 +7,7 @@ import { GraphQLError } from 'graphql';
 import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { deleteUserAccount } from '../../modules/auth/controller/operations/deleteUser.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
-import { ADD_LOCK_TIMEOUT_MS, ADD_TX_MAX_WAIT_MS, ADD_TX_TIMEOUT_MS } from '../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
+import { MEMBER_LOCK_TIMEOUT_MS, MEMBER_TX_MAX_WAIT_MS, MEMBER_TX_TIMEOUT_MS } from '../../modules/platform/lib/channelMembers.js';
 
 // #9487 PR 1 (follow-ups of #9414): a member add that waits too long on a lock answers the retryable CHANNEL_MEMBER_BUSY and gives
 // its connection back; an add that waited on an erasure answers USER_NOT_FOUND and writes no member row.
@@ -82,8 +82,8 @@ async function channel() {
 
 describe('#9487 item 1: a long lock wait is a typed, retryable refusal', () => {
   it('the bounds are named and ordered: lock wait < connection wait < transaction', () => {
-    expect(ADD_LOCK_TIMEOUT_MS).toBeLessThan(ADD_TX_MAX_WAIT_MS);
-    expect(ADD_TX_MAX_WAIT_MS).toBeLessThan(ADD_TX_TIMEOUT_MS);
+    expect(MEMBER_LOCK_TIMEOUT_MS).toBeLessThan(MEMBER_TX_MAX_WAIT_MS);
+    expect(MEMBER_TX_MAX_WAIT_MS).toBeLessThan(MEMBER_TX_TIMEOUT_MS);
   });
 
   it('an add that waits on the memory row past the lock timeout answers CHANNEL_MEMBER_BUSY, retryable, and writes no row; once the lock is gone the retry succeeds', async () => {
@@ -99,8 +99,8 @@ describe('#9487 item 1: a long lock wait is a typed, retryable refusal', () => {
     const add = failureOf(M.addChannelMember({}, { channelRef: ch.id, userRef: other.id }, asUser(admin.id)));
     expect(await add).toEqual({ code: 'CHANNEL_MEMBER_BUSY', retryable: true });
     const waited = Date.now() - started;
-    expect(waited, 'refused after about the lock timeout, not before it').toBeGreaterThanOrEqual(ADD_LOCK_TIMEOUT_MS - 500);
-    expect(waited, 'and not after the transaction bound').toBeLessThan(ADD_LOCK_TIMEOUT_MS + 8_000);
+    expect(waited, 'refused after about the lock timeout, not before it').toBeGreaterThanOrEqual(MEMBER_LOCK_TIMEOUT_MS - 500);
+    expect(waited, 'and not after the transaction bound').toBeLessThan(MEMBER_LOCK_TIMEOUT_MS + 8_000);
     expect(await db.channelMember.count({ where: { channelId: ch.id, userId: other.id } })).toBe(0);
     g.open();
     await holder;

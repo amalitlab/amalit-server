@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../generated/prisma/index.js';
-import { RATE_WINDOW_MARGIN_MS, RATE_WINDOW_TEST_TIMEOUT_MS, assertRateWindowBudget, withinOneRateWindow } from './rateWindow.js';
+import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_MARGIN_MS, RATE_WINDOW_TEST_TIMEOUT_MS, assertRateWindowBudget, forcedPhaseHookTimeoutMs, withinOneRateWindow } from './rateWindow.js';
 
 /** A client that fails the test if the helper reads it: the guard must refuse before touching the database. */
 const untouchedDb = new Proxy({}, { get() { throw new Error('the guard did not refuse before reading the database'); } }) as unknown as PrismaClient;
@@ -73,5 +73,21 @@ describe('#8006 the budget guard of withinOneRateWindow', () => {
     it('passes the guard', async () => {
       await expect(withinOneRateWindow(untouchedDb, 'FAN_OUT_READS')).rejects.toThrow(/did not refuse/);
     });
+  });
+});
+
+describe('#9832 the hook budget of a forced phase follows the window it waits in', () => {
+  it('2 windows and 10 s: 130 s for a 1 min window (the old fixed size), 1810 s for 15 min, 7210 s for 1 h', () => {
+    expect(forcedPhaseHookTimeoutMs(60)).toBe(130_000);
+    expect(FORCED_PHASE_HOOK_TIMEOUT_MS).toBe(forcedPhaseHookTimeoutMs(60));
+    expect(forcedPhaseHookTimeoutMs(900)).toBe(1_810_000);
+    expect(forcedPhaseHookTimeoutMs(3600)).toBe(7_210_000);
+  });
+
+  it('a longer window is not held to the 1 min size: that budget is shorter than the longest wait (one whole window)', () => {
+    for (const windowSeconds of [900, 3600]) {
+      expect(FORCED_PHASE_HOOK_TIMEOUT_MS, `${windowSeconds} s window`).toBeLessThan(windowSeconds * 1000);
+      expect(forcedPhaseHookTimeoutMs(windowSeconds), `${windowSeconds} s window`).toBeGreaterThan(windowSeconds * 1000);
+    }
   });
 });

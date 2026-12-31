@@ -81,6 +81,7 @@ DashboardWidget.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidgetPreset.deleteMany {"where":{"userId":"<ANA>"}}
 MemoryConfigTemplate.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 PendingSetup.deleteMany {"where":{"userId":"<ANA>"}}
+ChatbotValue.deleteMany {"where":{"userId":"<ANA>"}}
 Secret.deleteMany {"where":{"ownerId":"<ANA>","ownerType":"user"}}
 OwnerLimit.findMany {"orderBy":{"key":"asc"},"where":{"ownerUserId":"<ANA>"}}
 User.findUnique {"select":{"email":true},"where":{"id":"<ANA>"}}

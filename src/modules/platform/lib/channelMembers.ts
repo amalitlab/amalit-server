@@ -12,6 +12,7 @@
 import { GraphQLError } from 'graphql';
 import type { ChannelMember, ChannelNotify, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { isClient, type DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
@@ -181,17 +182,45 @@ export async function boundMemberLockWaits(tx: Prisma.TransactionClient): Promis
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${MEMBER_LOCK_TIMEOUT_MS}ms`}, true)`;
 }
 
-/** A lock wait that ran past `lock_timeout` (SQLSTATE 55P03), however the driver wraps it. */
+/** Postgres's `lock_not_available`: a lock wait ran past `lock_timeout`. */
+const LOCK_TIMEOUT_SQLSTATE = '55P03';
+
+/**
+ * The query engine's rendering of a Postgres error in the message of a model query it does not map (`tx.channelMember.update`
+ * and the like raise `PrismaClientUnknownRequestError` with no code). Anchored on the engine's own struct form, so a phrase
+ * elsewhere in a message (a title, a driver note) never matches.
+ */
+const ENGINE_LOCK_TIMEOUT = /\bPostgresError \{ code: "55P03"/;
+
+/**
+ * A lock wait that ran past `lock_timeout` (SQLSTATE 55P03). #9668 item 1: the SQLSTATE first, where the client puts it; the
+ * text only as a guarded fallback. Probed against the installed client (6.19.2):
+ *
+ * - a raw statement (`$queryRaw`/`$executeRaw`) raises P2010 with the SQLSTATE in `meta.code`;
+ * - a model query raises `PrismaClientUnknownRequestError` with no code, and the SQLSTATE only in the engine's text
+ *   (`ENGINE_LOCK_TIMEOUT`), which is read on that class alone;
+ * - a driver adapter (none is configured today) carries it on `meta.driverAdapterError.cause` as `code` or `originalCode`.
+ *
+ * Reads plain properties only and never serializes the error, so a circular or BigInt value in it cannot throw here and
+ * mask the real error (the earlier `JSON.stringify` could).
+ */
 export function isLockTimeout(e: unknown): boolean {
-  const err = e as { code?: unknown; message?: unknown; meta?: { code?: unknown; message?: unknown; driverAdapterError?: unknown } } | null;
-  if (!err) return false;
-  return [err.code, err.meta?.code].some((c) => c === '55P03')
-    || /\b55P03\b|lock timeout|could not obtain lock/i.test(`${String(err.message)} ${String(err.meta?.message ?? '')} ${JSON.stringify(err.meta?.driverAdapterError ?? '')}`);
+  if (typeof e !== 'object' || e === null) return false;
+  const err = e as { code?: unknown; message?: unknown; meta?: { code?: unknown; driverAdapterError?: unknown } };
+  if (err.code === LOCK_TIMEOUT_SQLSTATE || err.meta?.code === LOCK_TIMEOUT_SQLSTATE) return true;
+  const cause = (err.meta?.driverAdapterError as { cause?: { code?: unknown; originalCode?: unknown } } | null | undefined)?.cause;
+  if (cause?.code === LOCK_TIMEOUT_SQLSTATE || cause?.originalCode === LOCK_TIMEOUT_SQLSTATE) return true;
+  return e instanceof prismaRuntime.PrismaClientUnknownRequestError && typeof err.message === 'string' && ENGINE_LOCK_TIMEOUT.test(err.message);
 }
 
-/** The retryable refusal of a member write that waited past `MEMBER_LOCK_TIMEOUT_MS`; nothing was written. */
+/**
+ * The retryable refusal of a member write that waited past `MEMBER_LOCK_TIMEOUT_MS`; nothing was written. #9668 item 2: the
+ * wording names no cause, since the holder may be another member write, and for a leave the Channel is not the cause. No
+ * client matches this text (checked on 2026-12-31 in the portal, CLI, client, iOS, Android, docs and relay mains); they key
+ * on the code.
+ */
 export function memberBusyError(): GraphQLError {
-  return new GraphQLError('The Channel is busy (a merge, a transfer, an erasure or a delete of its memory is running). Try again shortly.', {
+  return new GraphQLError('Another change was holding what this call needs, so nothing was written. Try again shortly.', {
     extensions: { code: 'CHANNEL_MEMBER_BUSY', retryable: true },
   });
 }

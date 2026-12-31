@@ -18,6 +18,9 @@ import { resolvers, type Context } from '../../../composition/memoryOnly/resolve
 import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 let admin: { id: string };
 let memory: { id: string; urn: string };

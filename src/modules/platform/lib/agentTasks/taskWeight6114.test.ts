@@ -69,7 +69,10 @@ describe('writing an expression: only the named task facts, never properties or 
   it('the edge condition keeps its own rules (memory scope and the clock stay allowed there)', () => {
     expect(validateEdgeCondition({ '<': [{ var: 'now()' }, { var: 'memory.deadline' }] }).ok).toBe(true);
     expect(validateEdgeCondition({ var: { var: 'memory.x' } }).ok).toBe(true);
-    expect(validateEdgeCondition({ var: 'task.source' }).ok).toBe(false);
+    // #6332 A3: `task.` in an edge condition is the chatbot's saved task value (read only in a chat's turn), not this
+    // file's task facts; a weight expression's other facts stay unknown there.
+    expect(validateEdgeCondition({ var: 'task.source' }).ok).toBe(true);
+    expect(validateEdgeCondition({ var: 'properties.source' }).ok).toBe(false);
   });
 });
 

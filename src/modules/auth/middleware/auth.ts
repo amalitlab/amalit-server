@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { Role, type Prisma, type PrismaClient, type UserApiKey } from '../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
-import { type verifyJwt } from '../auth/jwt.js';
+import { accessEpochOf, signInTokenEnded, type verifyJwt } from '../auth/jwt.js';
 import { verifyAuthenticatedJwt, lockLiveSignInRoot, SignInNotLive } from '../auth/signIn.js';
 import { errors as joseErrors } from 'jose';
 import type { AmalitJwtPayload } from '../auth/jwt.js';
@@ -70,6 +70,12 @@ export interface AuthContext {
   apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (not JWTs)
   /** #1328: the credential is a person's sign-in JWT, the one the portal holds. Never an impersonation JWT. */
   signInCredential?: true;
+  /**
+   * amalit-server#9637 (End access): the access number the sign-in token carries (its `ae`, 0 when none), set with
+   * `signInCredential`. A transaction's re-read of the person (`readLiveContext`) refuses the request once the account's
+   * number is higher, so a request authenticated just before an End access commits decides nothing after it.
+   */
+  signInAccessEpoch?: number;
   /** Trusted GraphQL portal principal; only the Apollo context builder sets this, never caller input. */
   portalHumanUserId?: string;
   /**
@@ -374,9 +380,7 @@ async function resolveAppKey(
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, so a test
   // boundary (cleanDb, the db-ops budget's `ask`) can wait for it; the response still never does.
-  trackUsageWrite(db, db.appKey
-    .update({ where: { id: appKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {}));
+  stampKeyUse(db, 'appKey', appKey.id, appKey.lastUsedAt);
 
   // Session binding (X-Amalit-Session) is applied by the caller via
   // `bindSession` — #934 unified it across principal shapes.
@@ -433,18 +437,21 @@ export async function getCurrentUserRoles(
 export async function getCurrentPrincipal(
   db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
-): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null } | null> {
-  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null };
+): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null; accessEpoch: number } | null> {
+  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null, accessEpoch: 0 };
   const user = await db.user.findFirst({
     where: { id: auth.userId, deletedAt: null },
-    select: { roles: true, registrySuspendedAt: true },
+    select: { roles: true, registrySuspendedAt: true, accessEpoch: true },
   });
   // `null` is deliberately distinct from an ordinary user with no platform
   // roles. Long-lived MCP transports retain the authenticated identity fields,
   // so collapsing a deleted user to [] would leave that identity usable by
   // every non-role-based tool after account deletion.
   if (!user) return null;
-  return { roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt };
+  return {
+    roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt,
+    accessEpoch: user.accessEpoch,
+  };
 }
 
 export async function hasCurrentPlatformAdminRole(
@@ -453,6 +460,34 @@ export async function hasCurrentPlatformAdminRole(
 ): Promise<boolean> {
   const roles = await getCurrentUserRoles(db, auth);
   return roles?.includes('ADMIN') === true || roles?.includes('OWNER') === true;
+}
+
+/**
+ * #9725: the key's `lastUsedAt` is stamped at most once per window. The displayed "last used" is therefore at most this
+ * old; nothing else reads it. A constant, not a setting (no new variable). At most 60 s.
+ */
+export const KEY_USE_STAMP_WINDOW_MS = 60_000;
+
+/**
+ * #9725: stamps a key's use, fire-and-forget as before (#7223 tracker, rejection swallowed, nothing awaited). The decision
+ * uses the `lastUsedAt` the hash lookup already loaded, so a request inside the window makes no store call; the write is
+ * conditional (`last_used_at IS NULL OR < threshold`), so two requests that both read a stale value cannot both rewrite a
+ * fresh one. The clock is the app's, as the stamp's own value always was.
+ */
+function stampKeyUse(
+  db: PrismaClient,
+  model: 'appKey' | 'userApiKey',
+  id: string,
+  loaded: Date | null | undefined,
+): void {
+  const now = Date.now();
+  if (loaded && now - loaded.getTime() < KEY_USE_STAMP_WINDOW_MS) return;
+  const threshold = new Date(now - KEY_USE_STAMP_WINDOW_MS);
+  const args = {
+    where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: threshold } }] },
+    data: { lastUsedAt: new Date(now) },
+  };
+  trackUsageWrite(db, (model === 'appKey' ? db.appKey.updateMany(args) : db.userApiKey.updateMany(args)).catch(() => {}));
 }
 
 async function resolveUserApiKey(
@@ -483,9 +518,7 @@ async function resolveUserApiKey(
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, as the App
   // key's stamp above.
-  trackUsageWrite(db, db.userApiKey
-    .update({ where: { id: userApiKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {}));
+  stampKeyUse(db, 'userApiKey', userApiKey.id, userApiKey.lastUsedAt);
 
   // Synthesize clientId from the resolved User. Prefer GitHub username
   // (matches the JWT path's `github:<username>`); fall back to email,
@@ -663,9 +696,12 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
     // ADMIN/OWNER authorized until the signed claim expired.
     const user = await db.user.findFirst({
       where: { id: payload.sub, deletedAt: null },
-      select: { id: true, roles: true, registrySuspendedAt: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, accessEpoch: true },
     });
     if (!user) return { workerCredential: null };
+    // #9637 (End access): a token signed before the account's access was ended is no credential, as a deleted account's
+    // is not (the same row, so no query is added). Judged before the suspension, so an ended token learns nothing of one.
+    if (signInTokenEnded(payload, user)) return { workerCredential: null };
     // #9623: the sign-in's person suspended (the same row, so no query is added).
     if (isSuspendedHere(user)) return suspended({ workerCredential: null, userId: user.id, signInCredential: true });
     const clientId = payload.githubUsername
@@ -676,6 +712,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
       userId: payload.sub,
       login: payload.login,
       signInCredential: true,
+      signInAccessEpoch: accessEpochOf(payload),
       ...(payload.sid ? { signInId: payload.sid } : {}),
       roles: validatedUserRoles(user.roles),
       workerCredential: null,

@@ -150,7 +150,7 @@ function unknownOwnerType(_ownerType: never): never {
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { loadLiveApp, appMember, appManager, requireAppMember, appAnchors } from '../../../lib/secrets/access.js';
 
-/** The WRITES rate identity every App secret write admits under, shared with withdrawSecretChangeRequest (#4717 item 5). */
+/** The rate identity every App secret write admits under (WRITES), shared with withdrawSecretChangeRequest (#4717 item 5) and issueSecretReadClient (CREDENTIALS, count-only, #9611): the same derivation as the rate class entrances' (#9673, blind F6). */
 export function appRateIdentity(ctx: Context) {
   return ctx.limiterIdentity ?? transportRateIdentity(ctx as never);
 }

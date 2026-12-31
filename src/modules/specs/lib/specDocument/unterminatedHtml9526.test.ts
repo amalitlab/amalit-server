@@ -2,7 +2,9 @@
  * #9526 (cor:spc:030:02 (b)): a `---`, `***`, `___` or `===` line that ends in CRLF. The walk ends a line at LF only, so the line keeps its CR, and the
  * patterns that end in `[ \t]*$` (a thematic break, a setext underline, a break that ends a list item) did not match it: the line read as paragraph
  * text, a lone end tag under it could not start an HTML block, and the pass appended a closer for a fence the readers do not hold open, which
- * lost the next anchor. A CRLF body now gets the change its LF twin gets. A line that ends in a lone CR is out of scope (#5401's stated limit).
+ * lost the next anchor. A CRLF body whose thematic break, setext underline or empty ATX heading line ends in CR now gets the change its LF twin
+ * gets; that is what this file pins (the `innerNoCr` of the walk, #9591), and nothing wider. A line that ends in a lone CR is out of scope
+ * (#5401's stated limit). An empty list item (`-`, `1.`) in a CRLF body is not covered: that is #9601's, and this file pins nothing about it.
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -67,6 +69,36 @@ describe('#9526 a thematic break or setext underline that ends in CRLF', () => {
     expect(lf(out)).toBe(neutraliseBodyEnd(lf(body), quiet));
   });
 
+  // #9661 (the gaps #9591's review named): a shape per branch the `innerNoCr` of #9591 changed. Each row's CRLF output is its LF twin's, and each
+  // goes red when the `innerNoCr` it names is put back to `inner` (checked by hand at each, #9661): the list-closing test, the break/ATX test, or the
+  // `===` test of the walk's `prev` label. The twin of a body that ends in a lone CR drops that CR (the CR at the text's end is the one the walk drops);
+  // a CR inside a line stays in the twin (a bare CR is no line end, #5401).
+  it.each<[string, string, string, string]>([
+    // [name, body, reverted use that turns it red, exact output]
+    ['a final lone CR after a `***`', '---\r\n</textarea>\r\n````\r\n\r\n***\r', 'break', '---\r\n</textarea>\r\n&#96;&#96;&#96;&#96;\r\n\r\n***\r'],
+    ['a final lone CR after a `===`', 'p\r\n===\r\n</x>\r\n````\r\n\r\n===\r', 'underline', 'p\r\n===\r\n</x>\r\n````\r\n\r\n===\r'],
+    ['a block quote `> ---`', '> ---\r\n</textarea>\r\n````\r\n\r\n', 'break', '> ---\r\n</textarea>\r\n&#96;&#96;&#96;&#96;\r\n\r\n'],
+    ['a block quote `> ===`', '> p\r\n> ===\r\n</textarea>\r\n````\r\n\r\n', 'underline', '> p\r\n> ===\r\n</textarea>\r\n&#96;&#96;&#96;&#96;\r\n\r\n'],
+    // A bare CR inside a CRLF body: `bareCr` picks LIST_CLOSING_LINE_MAIN, which now gets `innerNoCr` too.
+    ['a bare CR in the body, `***` ends the item', '- b\r\n***\r\n    `````\r\n</textarea>\r\n<!--\r\nx\ry\r\n~~~', 'list', '- b\r\n***\r\n    `````\r\n</textarea>\r\n&lt;!--\r\nx\ry\r\n&#126;&#126;&#126;'],
+    ['a bare CR in the body, `#` ends the item', '- a\r\n#\r\n    ```\r\n</textarea>\r\n<!--\r\nx\ry\r\n~~~', 'list', '- a\r\n#\r\n    ```\r\n</textarea>\r\n&lt;!--\r\nx\ry\r\n&#126;&#126;&#126;'],
+    // `___` (the generator has none) ends the item.
+    ['`___` ends the item, a fence run', '- a\r\n___\r\n</textarea>\r\n````\r\n\r\n', 'break', '- a\r\n___\r\n</textarea>\r\n&#96;&#96;&#96;&#96;\r\n\r\n'],
+    ['`___` ends the item, indented code and a comment', '- a\r\n___\r\n    ```\r\n</textarea>\r\n<!--\r\n~~~', 'list', '- a\r\n___\r\n    ```\r\n</textarea>\r\n&lt;!--\r\n&#126;&#126;&#126;'],
+    // `===` is no list-closing line (LIST_CLOSING_LINE has no `=`): it underlines the paragraph of the item, which is what its row pins.
+    ['`===` under a paragraph of a list item', '- a\r\n\r\n  p\r\n===\r\n</textarea>\r\n````\r\n\r\n', 'underline', '- a\r\n\r\n  p\r\n===\r\n</textarea>\r\n&#96;&#96;&#96;&#96;\r\n\r\n'],
+    // An empty ATX heading: the heading alternative of the same test now gets `innerNoCr`.
+    ['an empty ATX heading `#`', '#\r\n</x>\r\n````\r\n\r\n', 'break', '#\r\n</x>\r\n````\r\n\r\n'],
+    ['an empty ATX heading `#`, a fence run', '#\r\n</textarea>\r\n````\r\n\r\n', 'break', '#\r\n</textarea>\r\n&#96;&#96;&#96;&#96;\r\n\r\n'],
+    ['an empty ATX heading `#` ends the item', '- a\r\n#\r\n    ```\r\n</textarea>\r\n<!--\r\n~~~', 'list', '- a\r\n#\r\n    ```\r\n</textarea>\r\n&lt;!--\r\n&#126;&#126;&#126;'],
+  ])('%s', (_name, body, _use, output) => {
+    const twin = (b: string) => lf(b).replace(/\r$/, '');
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(output);
+    expect(losers(out)).toEqual([]);
+    expect(twin(out)).toBe(neutraliseBodyEnd(twin(body), quiet));
+  });
+
   // Right on main, unchanged: an end tag with no break above, a type 6 block, a break that ends in LF, a heading.
   it.each([
     '</x>\r\n````\r\n\r\n',
@@ -97,6 +129,7 @@ describe('#9526 a thematic break or setext underline that ends in CRLF', () => {
    * half of them ending in a blank line, each run once as written and once with CRLF. On main 29 of these 7,500 keep the anchor with LF and lose
    * it with CRLF, and 57 CRLF outputs differ from their LF twin's (Arden's run, 6d451b36ef). The full run (five seeds x 30,000): 435 and 930 on
    * main; 0 and 1 after the fix (the one left holds no break line, `- a`/`</textarea>`/`- b`/`# h`/`> q`/`   `````~`/`1. a`/`</textarea>`).
+   * The generator has no empty list item (`-`, `1.`) line; a body that holds one is #9601's, and 0 and 1 hold only without it.
    * Its own timeout (below), not the slow list: it is slow for the corpus it pins, but under the list's 5 s rule locally.
    */
   it('a CRLF body gets the change its LF twin gets, over generated bodies', () => {

@@ -366,6 +366,23 @@ describe('#9641 the credential half of actsAsThemselves: a plain user id with no
     for (const [what, extra] of credentials) expect(await canWriteToMemory(db, withCredential(extra), shared.id, EXPLICIT_REF), what).toBe(true);
   });
 
+  // #9665 (SECURITY P3 of #9657): the third term. A credential flag on a caller with no user id is no person acting as
+  // themselves: the type predicate promises a user id, and the gates behind it read `auth.userId` as a string. No other row
+  // holds a credentialed caller with no user id, so dropping `!!auth.userId` left the file green.
+  it('a credential flag with no user id is refused by actsAsThemselves and by canWriteToMemory (the userId term)', async () => {
+    const { userId: _bare, ...noUser } = bare();
+    for (const [what, extra] of credentials.filter(([, e]) => e.portalHumanUserId === undefined)) {
+      const caller: AuthContext = { ...noUser, ...extra } as AuthContext;
+      expect(refusedShareArm(caller), what).toBe(false);
+      expect(actsAsThemselves(caller), what).toBe(false);
+      expect(await canWriteToMemory(db, caller, shared.id, EXPLICIT_REF), what).toBe(false);
+      expect(await canWriteToMemory(db, caller, shared.id), what).toBe(false);
+    }
+    // The portal's principal compares its human to the user id: with neither set, undefined must not equal undefined.
+    const portal = { ...noUser } as AuthContext;
+    expect(actsAsThemselves(portal)).toBe(false);
+  });
+
   it('amalit_update_node over MCP refuses it and writes nothing; a sign-in credential alone writes (control)', async () => {
     const urn = `hrn:node:${sharedUrn}:probe`;
     const refused = await createTestableMcpServer(bare()).callTool('amalit_update_node', { urn, content: 'rewritten9641' });

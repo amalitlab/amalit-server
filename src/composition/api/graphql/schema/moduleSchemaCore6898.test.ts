@@ -92,7 +92,7 @@ describe("core's manifest", () => {
     expect(graphql.version).toBe('v1');
     expect(graphql.typeDefs).toBe(coreTypeDefs);
     expect(moduleGraphqlPath(moduleManifests.core)).toBe(CORE_PATH);
-    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', CORE_PATH]);
+    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', CORE_PATH, '/fed/v1/graphql']);
   });
 
   it("its resolver map holds core's type resolvers as core exports them, Node's guarded map included", () => {

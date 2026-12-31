@@ -6,8 +6,9 @@
  * The right closer depends on how the three readers parse, so the readers' versions are pinned here: after an upgrade a failure of the first
  * test means the readers changed, and the table of closers has to be checked again, not that the pass is wrong.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
@@ -34,10 +35,17 @@ function keepsAnchor(body: string, render: (source: string) => string): boolean 
 }
 const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
 const pass = (body: string) => neutraliseBodyEnd(body, () => undefined);
+/** The directory above `node_modules/marked`, found from this file upward, so the run's working directory does not matter (#9568). */
+const packageRoot = ((): string => {
+  for (let dir = dirname(fileURLToPath(import.meta.url)); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'node_modules', 'marked', 'package.json'))) return dir;
+    if (dirname(dir) === dir) throw new Error('node_modules/marked not found above the test file');
+  }
+})();
 
 describe('#9529 the readers the closer is chosen for', () => {
   it('are the versions the table of closers was checked with', () => {
-    const version = (name: string): string => (JSON.parse(readFileSync(join(process.cwd(), 'node_modules', name, 'package.json'), 'utf8')) as { version: string }).version;
+    const version = (name: string): string => (JSON.parse(readFileSync(join(packageRoot, 'node_modules', name, 'package.json'), 'utf8')) as { version: string }).version;
     expect({ commonmark: version('commonmark'), markdownIt: version('markdown-it'), marked: version('marked') })
       .toEqual({ commonmark: '0.31.2', markdownIt: '14.3.3', marked: '17.0.4' });
   });
@@ -178,4 +186,17 @@ describe('#9529 the closer never makes a reader lose the anchor it kept', () => 
     }
     expect(appended).toBeGreaterThan(0);
   });
+});
+
+// #9697 (3) pinned this body as a KNOWN LIMIT: the first pass appended `~~~~`, after which all three readers lost the anchor. #9704 fixed it (the plain
+// walk read ` ~~~` as the line that closes the item's fence; the readers end the item there, open a top-level fence and close it on `~~~~`): the first pass
+// now leaves the body as written, so it is a fixed point. This row changes on purpose, as #9703 said a fix would. The fixed-point rule for the other bodies
+// a second pass still changes is #9697's and stays a contract question for Holger.
+it('#9704 `- b`, `  ~~~`, ` ~~~`, `~~~~` is left as written by the first pass (was #9697\'s KNOWN LIMIT)', () => {
+  const body = '- b\n  ~~~\n ~~~\n~~~~';
+  const once = pass(body);
+  expect(losers(body)).toEqual([]);
+  expect(once).toBe(body);
+  expect(losers(once)).toEqual([]);
+  expect(pass(once)).toBe(once);
 });

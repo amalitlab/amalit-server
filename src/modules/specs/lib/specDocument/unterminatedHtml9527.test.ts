@@ -50,7 +50,7 @@ describe('#9527: outerFenceOpenAtEnd skips a heading or a rule only where it is 
     '%j: open', (body) => {
       expect(outerFenceOpenAtEnd(body)).toBe('open');
     });
-  it.each(['#x\n~~~\n- a', '####### h\n~~~\n- a', '--\n~~~\n- a', '    ---\n~~~\n- a', '- - -\n~~~\n- a'])('%j: not read as a heading or a rule, cannot tell', (body) => {
+  it.each(['#x\n~~~\n- a', '####### h\n~~~\n- a', '--\n~~~\n- a', '    ---\n~~~\n- a', '- - -\n~~~\n- a', '--- x\n~~~\n- a', '*** x\n~~~\n- a', '___ x\n~~~\n- a'])('%j: not read as a heading or a rule, cannot tell', (body) => {
     expect(outerFenceOpenAtEnd(body)).toBe('cannot-tell');
   });
   it('main\'s pass before #7376 (legacy) keeps its answer', () => {

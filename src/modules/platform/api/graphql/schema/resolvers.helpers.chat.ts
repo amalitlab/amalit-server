@@ -6,6 +6,7 @@
  */
 import type { ChatScript } from '../../../lib/chatScript.js';
 import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
+import { fieldToolProperty, turnFieldsOf, type FieldContext, type TurnField, type TurnFields } from '../../../lib/chatTurnValues.js';
 
 /**
  * Derive a human-readable title for a saved chat. Priority:
@@ -30,17 +31,16 @@ export function deriveChatTitle(
   return 'Untitled chat';
 }
 
-export type ExtractionSpecEntry = { field: string; description?: string; shape?: string };
+export type ExtractionSpecEntry = { field: string; description?: string; shape?: string; store?: unknown; shared?: unknown };
 
 /**
  * Merge extractionSpec from three levels: agent (config node) →
  * conversation → stage. Stage-level fields win on conflict.
  *
  * Exported (#910) because the WRITE path needs the same list the tool schema
- * was built from: a spec's `field` carries the destination prefix that says
- * where each extracted value is filed, and the model answers with the bare
- * last segment. Deriving the two from one function is what keeps the routing
- * key and the schema property name in agreement.
+ * was built from. #6332 A2: the model answers under the FULL field name
+ * (`user.age` and `channel.user.age` are two fields), so the de-duplication
+ * keys on it too.
  */
 export async function resolveExtractionSpec(
   script: ChatScript,
@@ -66,11 +66,12 @@ export async function resolveExtractionSpec(
   const stageSpec = stageData.extractionSpec as ExtractionSpecEntry[] | undefined;
   if (stageSpec?.length) allSpecs.push(...stageSpec);
 
-  // De-duplicate by field name (stage wins — added last, scanned last)
+  // De-duplicate by the full field name (stage wins — added last, scanned last)
   const seen = new Set<string>();
   const deduped: ExtractionSpecEntry[] = [];
   for (let i = allSpecs.length - 1; i >= 0; i--) {
-    const fieldName = allSpecs[i].field.split('.').pop() ?? allSpecs[i].field;
+    if (typeof allSpecs[i]?.field !== 'string') continue;
+    const fieldName = allSpecs[i].field;
     if (!seen.has(fieldName)) {
       seen.add(fieldName);
       deduped.unshift(allSpecs[i]);
@@ -80,24 +81,45 @@ export async function resolveExtractionSpec(
 }
 
 /**
+ * #6332 A2: the stage's fields, parsed into the words that say where each value is saved. A bare field takes the
+ * stage's `valueDefault`, else the conversation's, else `channel`.
+ */
+export async function resolveTurnFields(
+  script: ChatScript,
+  convName: string | null,
+  stageData: Record<string, unknown>,
+): Promise<TurnFields> {
+  const entries = await resolveExtractionSpec(script, convName, stageData);
+  const convData = convName ? ((await script.node(`conversations:${convName}`))?.data as Record<string, unknown> | undefined) ?? null : null;
+  return turnFieldsOf(entries, stageData, convData);
+}
+
+/**
  * Build the respond() tool schema from the merged spec. Always includes
  * onTrack + offTrackReason fields for continuous routing.
  *
- * The property name is the field's LAST dotted segment — the leading
- * segment is the destination (#910) and is not something the model should
- * see or answer with.
+ * #6332 A2: the property name is the FULL field name, the words included
+ * (`user.age`). A list, and a field about a person in a chat of several,
+ * take an object around the value (`fieldContext` says what this chat shows).
+ * A field whose name cannot be saved is still offered, so the turn reports it
+ * rather than dropping it silently (acceptance 19).
  */
 export async function buildRespondToolSchema(
   script: ChatScript,
   convName: string | null,
   stageData: Record<string, unknown>,
+  fieldContext?: (field: TurnField) => FieldContext,
+  fields?: TurnFields,
 ): Promise<Array<{ name: string; description: string; parameters: unknown }> | null> {
   const deduped = await resolveExtractionSpec(script, convName, stageData);
+  const parsed = fields ?? await resolveTurnFields(script, convName, stageData);
 
   const dataProps: Record<string, unknown> = {};
   for (const spec of deduped) {
-    const fieldName = spec.field.split('.').pop() ?? spec.field;
-    dataProps[fieldName] = { type: spec.shape ?? 'string', description: spec.description ?? fieldName };
+    const field = parsed.get(spec.field);
+    dataProps[spec.field] = field && !('refused' in field)
+      ? fieldToolProperty(field, fieldContext?.(field) ?? { handles: null, itemKeys: [] })
+      : { type: spec.shape ?? 'string', description: spec.description ?? spec.field };
   }
 
   return respondToolDefinition(dataProps, await conversationStageOrder(script, convName));

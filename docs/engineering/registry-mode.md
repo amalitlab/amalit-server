@@ -125,3 +125,44 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
 The acts that need a name from the registry fail closed with `REGISTRY_UNAVAILABLE`; everything else works. When the
 cause is this server's own state, key, clock or claim limit, the server writes one error line, `fed.registry.refused`
 with the registry's code, at most once a minute.
+
+## Open claims and a stuck claim
+
+A sign-up or rename that was not reported to the registry leaves a row in `registry_claims`. The job `reportOpenClaims` (at boot
+and every minute, one host at a time) reports it; past the registry's 15-minute window it claims the name again (a rename with its
+previous receipt, so the identity id stays), or gives the account a new generated name when the name is taken, and tells the
+person by mail. `pnpm admin:registry-claims` lists open and stuck claims (id, kind, age, attempts, stuck; no name, no token).
+
+A claim is **stuck** when it was given up after 20 failed attempts, or when a rename was reported late, its new name is taken and its
+old name is retired at the registry: the rename landed and only its answer was lost, so this server holds the name without a
+receipt. The server writes `fed.claim.stuck` with the claim's id and kind. The registry has no call for this: pass the claim's
+name (read it from `registry_claims.name` for that id) to the registry's operator, who re-issues the receipt by hand.
+
+## Use another server
+
+A person with an account here can take it to another server of the registry (amalit-server#8931; plan A6, D-2026-12-25-003). This server
+issues a **link**; the other server accepts it (a later slice). Issuing sends nothing to the registry: the registry is never told which
+servers a person uses. The server records the target in `registry_link_targets` (it makes the account "linked" for a merge, see
+`registrySourceUnlinked.ts`).
+
+- `accountLinkOptions` (query, the signed-in person about themselves): `available`, a `reason` when it is false (`ISLAND`,
+  `REGISTRY_CLAIM_OPEN`, `ACCOUNT_SUSPENDED`, `COPIES_STALE`; the list grows, so a client reads an unknown reason as "not available"),
+  the joined servers of the stored directory copy but this one (`servers(limit, offset)`, paged: 20 by default, at most 200), and the
+  `proofs` the person may pick: `GOOGLE` and `GITHUB` when set, `APPLE` when set and `APPLE_TEAM_ID` is configured, `EMAIL` only for an
+  address this server mailed a code to and saw confirmed (`email_code_verified_at`).
+- `issueAccountLink(targetServer, proof)` (mutation): `targetServer` is a server id or an address the person typed (matched to the
+  directory by id, or by address with the host lower-cased and no trailing slash). It needs a **fresh portal sign-in**: the ten minutes
+  of cor:aut:020:03, the same gate as `deleteUser`. That is not the passkey confirmation of cor:aut:040:09. An API key, an App key and a
+  session are refused (`FRESH_SIGN_IN_REQUIRED`). It answers `{ url, expiresAt }`; the URL is `<target address>/auth/link#<token>`.
+- Refusals: `COPIES_STALE` (the directory copy is missing or older than 60 minutes: unlike other reads, a link is never issued on an
+  old copy), `REGISTRY_CLAIM_OPEN` (no stored receipt, or a claim still open), `ACCOUNT_SUSPENDED`, `ISLAND` (no registry call is made),
+  `LINK_TARGET_UNKNOWN` (not `joined`, this server, or not in the directory; one answer for all three), `BAD_USER_INPUT` (a proof the
+  account was not offered), `LINK_INPUT_INVALID` (the registry client could not build a link from the stored receipt), `RATE_LIMITED` (at most 10 links an hour per account).
+- **The hourly limit is in memory, per host** (`lib/linkRate.ts`): the shared limiter is an Express step before a route and its classes
+  are a closed table. Several hosts allow up to 10 each; every link also needs a fresh sign-in.
+- **The token** is a compact JWS signed with this server's first key, valid 300 seconds, accepted once by the server it names. It holds
+  the receipt, the hops and one `bind` entry: a digest of the picked proof with the link's `jti`. It holds no address and no provider
+  account id. For `APPLE` it names this server's developer team.
+- **The link is a bearer credential.** It is returned in the response only (`Cache-Control: no-store`, which Apollo sets; pinned in `accountLink.test.ts` on a real Apollo response, with the log check), travels in
+  the URL fragment, is not stored and is not written to a log, a table or an analytics event. A response logger or an error envelope
+  must never record it (`internal-error-envelope-1789.md`).

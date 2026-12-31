@@ -2,13 +2,15 @@
  * amalit-server#8924 — a server whose registry settings are gone but whose database holds receipts or open claims has joined a
  * registry: production refuses to boot, naming the three settings; elsewhere it logs and boots; an island with no rows boots.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { assertNoRegistryRowsWithoutSettings } from '../../modules/fed/lib/registryBootCheck.js';
 import { createServer } from '../server.js';
 import { createMemoryOnlyServer } from '../memoryOnly/server.js';
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   for (const n of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(n, '');

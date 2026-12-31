@@ -102,11 +102,11 @@ describe.each(PROVIDERS)('#5572 POST /auth/$route/start', ({ route }) => {
 
   it('a failed liveness read is a 500, never the bad-token 401, and mints nothing', async () => {
     // Rate admission's identity lookup selects `id`; the handler's roles read (getCurrentPrincipal) selects `roles` and, since
-    // amalit-server#9623, the suspension flag beside it.
+    // amalit-server#9623, the suspension flag beside it, and since #9637 the access number.
     const real = db.user.findFirst.bind(db.user);
     let seen = 0;
     const spy = vi.spyOn(db.user, 'findFirst').mockImplementation(((args: any) =>
-      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'roles,registrySuspendedAt' && ++seen >= 1
+      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'roles,registrySuspendedAt,accessEpoch' && ++seen >= 1
         ? Promise.reject(new Error('connection lost')) : real(args)) as never);
     try {
       const r = await start(route, adminId, ['READER']);

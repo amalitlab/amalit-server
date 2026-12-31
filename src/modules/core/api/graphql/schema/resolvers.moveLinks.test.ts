@@ -5,6 +5,9 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { moveNodeSubtree } from '../../../lib/nodeSubtreeMove.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
+import { countRateInMemory } from '../../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const M = resolvers.Mutation as any;
 let ctx: Context;

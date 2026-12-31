@@ -56,6 +56,8 @@ export function fillPlatformForTests(): void {
   authNeeds.provide('releasePersonHoldsAndSessions', 'platform', async (tx, userId) => (await erasure()).releasePersonHoldsAndSessions(tx, userId));
   authNeeds.provide('erasePersonConnections', 'platform', async (tx, userId) => (await erasure()).erasePersonConnections(tx, userId));
   authNeeds.provide('erasePersonMemberships', 'platform', async (tx, userId) => (await erasure()).erasePersonMemberships(tx, userId));
+  // #6332: the chatbot values about the person. Loaded on the call, like the rest.
+  authNeeds.provide('erasePersonChatbotValues', 'platform', async (tx, userId) => (await import('../lib/chatbotValues/store.js')).eraseChatbotValuesAboutPerson(tx, userId));
   authNeeds.provide('deleteOwnerSecrets', 'platform', async (tx, ownerType, ownerId) => (await erasure()).deleteOwnerSecrets(tx, ownerType, ownerId));
 
   authNeeds.provide('endPersonGrants', 'platform', async (tx, userId) => (await erasure()).endPersonGrants(tx, userId));
