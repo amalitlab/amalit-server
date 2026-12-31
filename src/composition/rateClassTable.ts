@@ -239,7 +239,7 @@ export const rateKey = (where: RateWhere, name: string): string => (where === 'M
 
 /**
  * Builds a table from blocks. Refuses a name given twice, and a `charged` block with no class (an entrance could not say what
- * it charges: #9673, blind F13). Every `charged` row is count-only (#9611's amendment).
+ * it charges: #9673). Every `charged` row is count-only (#9611's amendment); `countOnly` describes a `charged` row only, so an `own-check` row (charged by a check of its own, not by an entrance) carries none.
  */
 export function buildRateClassTable(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
   const table = new Map<string, RateRow>();
@@ -258,7 +258,7 @@ export function buildRateClassTable(blocks: readonly Block[]): ReadonlyMap<strin
 export const RATE_CLASS_TABLE: ReadonlyMap<string, RateRow> = buildRateClassTable(BLOCKS);
 
 /**
- * #9673 (blind F14): why each row that could read as another class has the class it has, one line each. A test holds every key
+ * #9673: why each row that could read as another class has the class it has, one line each. A test holds every key
  * to a row of the table, so a rename or a move cannot leave a line behind.
  */
 export const BORDERLINE_RATIONALE: Readonly<Record<string, string>> = {
