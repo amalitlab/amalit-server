@@ -64,9 +64,9 @@ describe('#9341 §3: lists bounded by construction stay unpaged, and the bound i
     expect(rows.length).toBeLessThanOrEqual(BOUND);
   });
 
-  describe('rateLimitPolicies: one row for each of the five RATE_CLASSES', () => {
-    it('the class list is five, and the read answers exactly those rows, in class order', async () => {
-      expect(RATE_CLASSES).toHaveLength(5);
+  describe('rateLimitPolicies: one row for each of the six RATE_CLASSES', () => {
+    it('the class list is six, and the read answers exactly those rows, in class order', async () => {
+      expect(RATE_CLASSES).toHaveLength(6);
       await cleanDb(db);
       const admin = await db.user.create({ data: { githubId: 9_341_001, githubUsername: 's5-bound-admin', roles: ['ADMIN'] }, select: { id: true } });
       const ctx = { db, userId: admin.id, roles: ['ADMIN'] } as unknown as Context;

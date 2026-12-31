@@ -5,7 +5,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_TEST_TIMEOUT_MS, forceRateWindowSleepZone, untilBeforeRateBoundary, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { admitRate, admitRateInTx, assertRateReadiness, cleanupRateBuckets, configFence, RateLimited } from '../../../auth/lib/rateLimit/index.js';
 import { beginRateKeyOverlap, retireRateKey } from '../../../auth/lib/rateLimit/lifecycle.js';
-import { DEFAULTS, readRateKeys } from '../../../auth/lib/rateLimit/config.js';
+import { DEFAULTS, RATE_CLASSES, readRateKeys } from '../../../auth/lib/rateLimit/config.js';
 import { transportRateIdentity, internalRateIdentity } from '../../../auth/lib/rateLimit/identity.js';
 import { toolErrorResult } from '../../mcp/toolError.js';
 
@@ -315,7 +315,7 @@ it('#1793 a concurrent maintenance owner prevents duplicate candidate selection 
 it('#1793 a partially missing policy set is readiness failure, not env re-seeding',async()=>{
   await db.rateLimitPolicy.delete({where:{fieldClass:'FAN_OUT_READS'}});
   await expect(assertRateReadiness(db)).rejects.toThrow('readiness');
-  expect(await db.rateLimitPolicy.count()).toBe(4);
+  expect(await db.rateLimitPolicy.count()).toBe(RATE_CLASSES.length - 1);
 });
 
 it('#1793 store outage cannot turn an empty or forged internal identity into an exemption',async()=>{
