@@ -46,6 +46,16 @@ describe('#9634 (1) fenceHeldByItemBelowMarker: an item-ending line WITH indent 
     expect(referencePass(body, () => {})).toBe(body);
   });
 
+  // KNOWN UNFIXED (#9800, from #9686 item 1): the conservative answer leaves the anchor lost. All three readers hide it, before and after the pass, so
+  // the pass does not help here. When a fix closes this gap, the first assertion below turns red and reads as the gap closing: change it to `[]` then.
+  it.each([
+    ['three backticks', `- a\n  > q\n  ~~~\n# h\n  ${F}`],
+    ['four backticks', `- a\n  > q\n  ~~~\n# h\n  ${F}\``],
+  ])('KNOWN UNFIXED (#9800): the indented quote line above the held fence, %s: the pass writes nothing and commonmark.js, markdown-it and marked all lose the anchor', (_name, body) => {
+    expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt', 'marked']);
+    expect(pass(body)).toBe(body);
+  });
+
   it('the same body with a plain line in place of the indented quote line gets its closer (so the indented line is the difference)', () => {
     const body = `- a\n  x\n  ~~~\n# h\n  ${F}`;
     expect(pass(body)).toBe(`${body}\n${F}`);
@@ -79,6 +89,12 @@ describe('#9634 (2) the final confirmation and the settledOnly guards of closeFe
       expect(closeFenceAfterEndedItemForTests(body, false)).toBe(body);
       expect(pass(body)).toBe(body);
       expect(referencePass(body, () => {})).toBe(body);
+    });
+
+    // KNOWN UNFIXED (#9804, from #9686 item 1; it waits on a ruling on which readers bind): the body stays as written, and CommonMark's two readers (commonmark.js and markdown-it) still lose the next
+    // anchor; marked keeps it. A fix that closes the gap turns this red: change the list to `[]` then.
+    it(`KNOWN UNFIXED (#9804): commonmark.js and markdown-it still lose the anchor after the pass: ${JSON.stringify(body)}`, () => {
+      expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt']);
     });
   }
 });
@@ -134,6 +150,35 @@ describe('#9634 (4) settledOnly gives back the item-fence flag as it found it', 
   it('flag clear: clear after', () => {
     itemContinuationFencesForTests.set(false);
     expect(closeFenceAfterEndedItemForTests(settledText, true)).toBe(SETTLED_FOR_TESTS);
+    expect(itemContinuationFencesForTests.get()).toBe(false);
+  });
+});
+
+describe('#9686 (4) the closing branch of closeFenceAfterEndedItem gives back the item-fence flag as it found it', () => {
+  // A body whose closer the branch appends (the plain line, not the quote, is what lets the item's fence hold): `- a` / `  x` / `  ~~~` / `# h` / a fence run.
+  const closable = `- a\n  x\n  ~~~\n# h\n  ${F}`;
+  // Removing the `previous` restore from the closing branch (the branch ending in `itemContinuationFences = false`) turns the first row red.
+  it('flag set by an outer reading: still set after the closer is appended', () => {
+    itemContinuationFencesForTests.set(true);
+    try {
+      expect(closeFenceAfterEndedItemForTests(closable, false)).toBe(`${closable}\n${F}`);
+      expect(itemContinuationFencesForTests.get()).toBe(true);
+    } finally {
+      itemContinuationFencesForTests.set(false);
+    }
+  });
+  it('flag set by an outer reading: still set when the closer is refused (the final confirmation fails)', () => {
+    itemContinuationFencesForTests.set(true);
+    try {
+      expect(closeFenceAfterEndedItemForTests('- a\n> q\n  ~~~\n~~~\t\n  ~~~', false)).toBe('- a\n> q\n  ~~~\n~~~\t\n  ~~~');
+      expect(itemContinuationFencesForTests.get()).toBe(true);
+    } finally {
+      itemContinuationFencesForTests.set(false);
+    }
+  });
+  it('flag clear: clear after, whether the closer is appended or not', () => {
+    itemContinuationFencesForTests.set(false);
+    expect(closeFenceAfterEndedItemForTests(closable, false)).toBe(`${closable}\n${F}`);
     expect(itemContinuationFencesForTests.get()).toBe(false);
   });
 });
