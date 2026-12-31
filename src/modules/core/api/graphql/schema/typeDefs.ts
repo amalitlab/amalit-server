@@ -1353,7 +1353,7 @@ export const coreTypeDefs = `#graphql
     name: String
     "Users only."
     handle: String
-    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person (#9745): the user URN built from the handle this ref returns; null for a handle that cannot form one and for an erased person."
+    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person: the user URN built from the handle this ref returns, whether or not the caller may see the name; null for a handle that cannot form one, for an erased person and for an account emptied by a merge."
     urn: String
   }
 
