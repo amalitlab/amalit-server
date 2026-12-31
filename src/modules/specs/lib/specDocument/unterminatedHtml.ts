@@ -2512,12 +2512,59 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
   }
 }
 
+/**
+ * #9816 (cor:spc:030:02 (b)) — {@link firstUnterminatedInItemReading} for an item inside a block quote: `> - i\n>   ```\n> <!--`. The walk places an item's
+ * continuation-line fence only where no quote is anywhere on the line (#7593), so a `<!--` at the quote's column 0 after such a fence reads as code to it, while
+ * every reader ends the item and its fence there and opens a comment nothing ends. Each run of quote lines is read with its quote markers taken off (the quote is
+ * its own container, whose content is parsed as a document), and an opener found there is mapped back to its place in the text. A run that stands inside a
+ * fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
+ * stays as it is. Only a `<` opener, as in the item reading.
+ */
+function firstUnterminatedInQuotedItemReading(text: string, meter?: LookupMeter): number[] {
+  if (!/^ {0,3}>/m.test(text)) return [];
+  const lines = text.split('\n');
+  const found: number[] = [];
+  let pos = 0;
+  for (let k = 0; k < lines.length; ) {
+    if (!QUOTE_LINE.test(lines[k]!)) { pos += lines[k]!.length + 1; k += 1; continue; }
+    const runStart = pos;
+    const inner: string[] = [];
+    const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
+    let innerLen = 0;
+    while (k < lines.length && QUOTE_LINE.test(lines[k]!)) {
+      const line = lines[k]!;
+      const prefix = QUOTE_PREFIX.exec(line)![0];
+      starts.push([innerLen, pos + prefix.length]);
+      inner.push(line.slice(prefix.length));
+      innerLen += line.length - prefix.length + 1;
+      pos += line.length + 1;
+      k += 1;
+    }
+    const body = inner.join('\n');
+    if (!MAY_HAVE_ITEM_FENCE(body)) continue;
+    const hits = firstUnterminatedInItemReading(body, meter);
+    if (hits.length === 0) continue;
+    const above = text.slice(0, Math.max(0, runStart - 1));
+    if (runStart > 0 && (fenceHides(above, 'commonmark') || fenceHides(above, 'marked'))) continue;
+    for (const hit of hits) {
+      let e = starts.length - 1;
+      while (starts[e]![0] > hit) e -= 1;
+      found.push(starts[e]![1] + (hit - starts[e]![0]));
+    }
+  }
+  return found;
+}
+/** #9816 — a line of a block quote (up to three spaces, then `>`), and its markers: every `>` with the one space after it. */
+const QUOTE_LINE = /^ {0,3}>/;
+const QUOTE_PREFIX = /^(?: {0,3}> ?)+/;
+
 function escapeLoop(text: string, meter?: LookupMeter): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
     const ats = [
       firstUnterminated(cur, 0, 'commonmark', meter), firstUnterminated(cur, 0, 'marked', meter),
       ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur, meter) : []),
+      ...firstUnterminatedInQuotedItemReading(cur, meter),
     ].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
