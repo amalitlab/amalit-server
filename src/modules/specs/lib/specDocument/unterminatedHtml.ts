@@ -3113,6 +3113,8 @@ function closeOnce(text: string): string | null {
   if (closedPastItems(text)) return text;
   // #9524: this pass's own output (a fence that stands after an ended item, closed) is left as it is by a second pass.
   if (closeFenceAfterEndedItem(text, fenceHides, true) === SETTLED) return text;
+  // #9681: this pass's own output (an item's run, then marked's run), which the plain walk reads as hidden: left as it is by a second pass.
+  if (closedItemFenceAndMarkedRun(text)) return text;
   const main = tryCloseFenceAtEnd(text, true);
   const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
   const result = closePastItemFence(text, closed) ?? closed;
@@ -3778,18 +3780,47 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
  * not found that way (an item's fence, a quote's) is left as it is.
  */
 function closeMarkedOnlyFenceAtEnd(text: string): string {
-  if (!/`{3}|~{3}/.test(text) || fenceHides(text, 'commonmark')) return text;
+  if (!/`{3}|~{3}/.test(text)) return text;
+  // #9681: the pass's walk holds an item's fence at the end open, where CommonMark ends it with the item. The body is the case below when its last line
+  // is that fence and the walk finds the text above it live.
+  const itemRun = trailingItemFenceRun(text);
+  const itemFenceOnly = itemRun !== null && fenceHides(text, 'commonmark') && !fenceHides(text.slice(0, text.replace(/\r?\n$/, '').lastIndexOf('\n')), 'commonmark');
+  if (fenceHides(text, 'commonmark') && !itemFenceOnly) return text;
   // A bare CR is a line end to the readers and not to this walk: left to the other passes.
   if (/\r(?!\n)/.test(text)) return text;
   const run = markedTopFenceOpenAtEnd(text);
   if (run === null) return text;
   const lead = text.endsWith('\n') ? '' : bodyLineEnding(text);
   const eol = bodyLineEnding(text);
+  if (itemFenceOnly) {
+    // CommonMark ends the item's fence at a line of column 0, so `F` alone would open a fence of its own there. The item's run first (a column-0 run
+    // that opens a fence in CommonMark and is code in marked's fence), then `F`, which closes both. Only where `F` closes that run: its character, no shorter.
+    return itemRun![0] === run[0] && run.length >= itemRun!.length ? `${text}${lead}${itemRun}${eol}${run}` : text;
+  }
   for (const closer of [run, `${run}x${eol}${run}`]) {
     const t = `${text}${lead}${closer}`;
     if (!fenceHides(t, 'commonmark')) return t;
   }
   return text;
+}
+
+/** #9681: the run of the fence opener that is the last line of `text`, when the line above it is a list item's marker line and the opener stands in that item (no info string: the run is bare). Else null. */
+function trailingItemFenceRun(text: string): string | null {
+  const lines = text.replace(/\r?\n$/, '').split('\n').map(l => l.replace(/\r$/, ''));
+  if (lines.length < 2) return null;
+  const column = markerContentColumn(lines[lines.length - 2]!);
+  const m = /^( +)(`{3,}|~{3,})[ \t]*$/.exec(lines[lines.length - 1]!);
+  return column > 0 && m !== null && m[1]!.length >= column && m[1]!.length <= column + 3 ? m[2]! : null;
+}
+
+/** #9681: whether `text` is what {@link closeMarkedOnlyFenceAtEnd} wrote after an item's fence: the body above its last two lines, given the same rule, comes back as `text`. */
+function closedItemFenceAndMarkedRun(text: string): boolean {
+  const last = text.lastIndexOf('\n');
+  const above = last > 0 ? text.lastIndexOf('\n', last - 1) : -1;
+  if (above <= 0) return false;
+  const base = text.slice(0, above).replace(/\r$/, '');
+  // The body may have ended with a line end of its own, which the closer then took no line end for.
+  return [base, `${base}${bodyLineEnding(text)}`].some(b => closeMarkedOnlyFenceAtEnd(b) === text);
 }
 
 /** The content column of a list item whose marker line is `line` (a marker, then one to four spaces), or 0 for any other line. */
@@ -3810,11 +3841,28 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let itemColumn = 0;
   let blankAbove = true;
   let htmlBlock = false;
+  // #9681: an item's own fence (an opener at the item's content column). Marked ends the item, and the fence with it, at a fence opener at column 0 to
+  // 3 (less indented than the item), so that opener is a top-level fence of its own: the one marked holds open at the end. Any other line less
+  // indented than the item, and a bare run of the fence's own character that could close it or break the item, is not modelled.
+  let itemFence: OpenFence | null = null;
+  let itemClosingTag = false; // a closing type 6 tag line stands under the paragraph of the item the walk is in
+  let itemFenceRun = '';
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const blank = line.trim() === '';
+    if (open !== null && itemFence !== null && !blank && /^ */.exec(line)![0].length < itemColumn) {
+      const breaker = stepFence(line, null);
+      const breakerRun = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (breaker.open === null || breakerRun === undefined) return null;
+      if (breakerRun[0] === itemFenceRun[0] && breakerRun.length >= itemFenceRun.length) return null;
+      open = null;
+      itemFence = null;
+      itemColumn = 0;
+    }
     if (open !== null) {
       open = stepFence(line, open, 'marked').open;
+      // The item's fence closed inside the item: what follows is not modelled.
+      if (open === null && itemFence !== null) return null;
       blankAbove = false;
       continue;
     }
@@ -3827,7 +3875,15 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
     const indent = /^ */.exec(line)![0].length;
     const opener = stepFence(line, null);
     if (opener.open !== null) {
-      if (itemColumn > 0 && indent >= itemColumn) return null;
+      if (itemColumn > 0 && indent >= itemColumn) {
+        // Modelled only right under the closing type 6 line of the item's paragraph (the shape of #9681); any other item fence is not.
+        if (!itemClosingTag) return null;
+        itemFence = opener.open;
+        itemFenceRun = /^ *(`{3,}|~{3,})/.exec(line)![1]!;
+        open = opener.open;
+        blankAbove = false;
+        continue;
+      }
       open = opener.open;
       run = /^ {0,3}(`{3,}|~{3,})/.exec(line)![1]!;
       itemColumn = 0;
@@ -3837,6 +3893,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       // Under an item's paragraph marked takes a closing type 6 tag, or a tag that opens no block of types 1 to 6, as one of its lines (#9529;
       // CommonMark ends the item at the first, and the block runs on). Anywhere else a tag that follows a line is not modelled.
       if (itemColumn === 0 || indent > 0 || (HTML_BLOCK_START_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line))) return null;
+      if (CLOSING_TYPE6_LINE.test(line)) itemClosingTag = true;
     } else {
       const column = markerContentColumn(line);
       // marked ends an item at a heading or a break that is less indented than the item's content.
@@ -3845,12 +3902,13 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         // An indented marker may be a nested item, whose content column is not the one marked reads the fence against (#9529): not modelled.
         if (indent > 0) return null;
         itemColumn = column;
+        itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
     }
     blankAbove = false;
   }
-  return open !== null ? run : null;
+  return open !== null && itemFence === null ? run : null;
 }
 
 /**

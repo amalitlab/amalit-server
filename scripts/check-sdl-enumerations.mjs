@@ -202,9 +202,14 @@ const WATCHED_SETS = [
     // the schema. Watched as TWO sets rather than one for the same reason the
     // description was wrong — merging them here would encode the conflation
     // this entry exists to catch.
+    //
+    // amalit-server#6332 A3 added `app.`, `task.`, `channel.` and `user.`, which DO occur in prose about the schema
+    // ("the task.", "a field's `user.` form"), so the set is no longer distinctive and is watched only where a
+    // description promises the list: the condition's own field.
     name: 'VALID_SCOPE_PREFIXES',
     source: 'src/modules/core/lib/edge-conditions/operators.ts',
     members: VALID_SCOPE_PREFIXES,
+    coordinates: ['Edge.condition'],
     // The phrase the count attaches to. Declaring it turns on the count check
     // for THIS set only — "the five variable scopes" over a set of four is the
     // defect #1246 fixed, and completeness alone passed it.
