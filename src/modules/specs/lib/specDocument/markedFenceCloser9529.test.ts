@@ -179,3 +179,19 @@ describe('#9529 the closer never makes a reader lose the anchor it kept', () => 
     expect(appended).toBeGreaterThan(0);
   });
 });
+
+// #9697 (3), KNOWN LIMIT, not fixed: the pass is applied once (#9542), and a fixed-point rule is a contract change that goes to Holger first (gate,
+// https://github.com/amalitlab/amalit-server/issues/9697#issuecomment-8240433828). Pinned as it is, so a change to it shows here. The body keeps
+// the anchor in all three readers as it is; the first pass appends `~~~~`, after which all three lose it; a second pass appends another `~~~~`,
+// after which none does; a third appends nothing.
+it('#9697 KNOWN LIMIT: `- b`, `  ~~~`, ` ~~~`, `~~~~` takes `~~~~` on the first pass and on the second', () => {
+  const body = '- b\n  ~~~\n ~~~\n~~~~';
+  const once = pass(body);
+  const twice = pass(once);
+  expect(losers(body)).toEqual([]);
+  expect(once).toBe(`${body}\n~~~~`);
+  expect(losers(once)).toEqual(['commonmark', 'markdownIt', 'marked']);
+  expect(twice).toBe(`${once}\n~~~~`);
+  expect(losers(twice)).toEqual([]);
+  expect(pass(twice)).toBe(twice);
+});
