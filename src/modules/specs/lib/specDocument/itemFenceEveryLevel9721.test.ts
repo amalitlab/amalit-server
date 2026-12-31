@@ -1,0 +1,98 @@
+/**
+ * #9721 item 1 (cor:spc:030:02 (b), Victor's FIT https://github.com/amalitlab/amalit-server/issues/9721#issuecomment-8266122306): a line that ends a
+ * list item also ends the fence that item holds, at EVERY level of a nested list, not only the innermost.
+ *
+ * In these bodies an inner item holds the first fence. A less indented fence run ends the inner item and its fence and opens a fence in the outer
+ * item; a column-0 run then ends the outer item and that fence and opens a top-level one. `topFenceOpenPastItems` modelled items one level deep and
+ * gave no answer for a nested marker, so the pass fell back to the plain walk, took the outer item's fence for open and appended a closer for it:
+ * that closer opened a new fence, which took the anchor in all three readers.
+ */
+import { describe, expect, it } from 'vitest';
+import * as reference from '../../test/bodyEndReference.js';
+import { READERS, lives, losers } from '../../test/specDocumentDifferential.js';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+
+const pass = (body: string) => neutraliseBodyEnd(body, () => undefined);
+const mirror = (body: string) => reference.neutraliseBodyEnd(body, () => undefined);
+
+/** The three bodies of the FIT: all three readers keep the anchor as written, so the pass must append nothing. */
+const KEPT: Array<[string, string]> = [
+  ['a tilde fence in a bullet item, ended by a backtick run in the outer item', '- b\n  - d\n    ~~~\n   ```\n~~~\n~~~~'],
+  ['a backtick fence in an ordered item, ended by a tilde run in the outer item', '- b\n  1. d\n     ```\n  ~~~\n ~~~\n~~~~'],
+  ['backtick fences at every level', '- b\n  - d\n    ```\n  ```\n ```\n```'],
+];
+
+/** The FIT's lost-as-written body: the last fence really is open (a top-level `~~~`). The pass appended three backticks, which close nothing; `~~~` does. */
+const LOST = '- b\n  - d\n    ~~~\n   ```\n~~~';
+
+/**
+ * The walk's two item readings (`liveInItemReading`): a line that cuts an inner item's fence and still reaches the outer item's content column is the outer
+ * item's line. Without that, the reading without `endOnCut` keeps the inner item open (body 1), and the `endOnCut` reading ends every item (body 2).
+ */
+const MORE_KEPT: Array<[string, string]> = [
+  ['a cut at four columns, inside the outer ordered item (the reading without endOnCut)', '1. b\n   1. d\n      ~~~\n    ~~~\n   ```\n ~~~\n~~~~'],
+  ['the outer item\'s fence ended by a heading (the endOnCut reading)', '- b\n  - d\n    ~~~\n  ```\n# h\n~~~\n~~~~'],
+  ['the outer item\'s fence ended by a thematic break (the endOnCut reading)', '- b\n  - d\n    ~~~\n  ```\n---\n~~~\n~~~~'],
+];
+
+/** `topFenceOpenPastItems` holds the OUTERMOST item a plain line ended (marked may read on in it): a run at the outer item's column is then no certain answer. */
+const HELD: Array<[string, string]> = [
+  ['a backtick fence, then a tilde run at the outer column', '- b\n  - d\n    ```\nx\n  ~~~'],
+  ['a four-backtick fence, then a backtick run at the outer column', '- b\n  - d\n    ````\nx\n  ```'],
+];
+
+describe('#9721 a nested item\'s fence ends with the item, at every level', () => {
+  describe.each(KEPT)('%s', (_name, body) => {
+    it.each(READERS)('%s keeps the anchor as written', (reader) => {
+      expect(lives(body, reader)).toBe(true);
+    });
+
+    it('the pass leaves it byte for byte, and the mirror agrees', () => {
+      expect(pass(body)).toBe(body);
+      expect(mirror(body)).toBe(body);
+    });
+  });
+
+  describe('the lost-as-written body is closed with ~~~', () => {
+    it.each(READERS)('%s loses the anchor as written', (reader) => {
+      expect(lives(LOST, reader)).toBe(false);
+    });
+
+    it('the pass appends ~~~ (not three backticks), and the mirror agrees', () => {
+      expect(pass(LOST)).toBe(`${LOST}\n~~~`);
+      expect(mirror(LOST)).toBe(`${LOST}\n~~~`);
+    });
+
+    it.each(READERS)('%s keeps the anchor after the pass', (reader) => {
+      expect(lives(pass(LOST), reader)).toBe(true);
+    });
+  });
+
+  // From the old-against-new run on nested bodies (each guard of the fix has a row that is red without it).
+  describe.each(MORE_KEPT)('kept as written, %s', (_name, body) => {
+    it.each(READERS)('%s keeps the anchor as written', (reader) => {
+      expect(lives(body, reader)).toBe(true);
+    });
+
+    it('the pass leaves it byte for byte, and the mirror agrees', () => {
+      expect(pass(body)).toBe(body);
+      expect(mirror(body)).toBe(body);
+    });
+  });
+
+  it.each(HELD)('marked may hold the outer item past a plain line, %s: no answer, so the pass leaves it as main does', (_name, body) => {
+    expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
+    expect(pass(body)).toBe(body);
+    expect(mirror(body)).toBe(body);
+  });
+
+  it('a second pass changes nothing', () => {
+    for (const body of [...KEPT.map(([, b]) => b), ...MORE_KEPT.map(([, b]) => b), LOST]) expect(pass(pass(body))).toBe(pass(body));
+  });
+
+  it('control: a one-level item fence ended by a column-0 run is still closed (#9514)', () => {
+    const body = '- i\n  ```\n~~~';
+    expect(losers(pass(body))).toEqual([]);
+    expect(mirror(body)).toBe(pass(body));
+  });
+});
