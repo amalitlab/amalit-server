@@ -103,7 +103,9 @@ export async function seedRateConfig(tx: RateTx): Promise<{ credentialsModeDiffe
       }
     }
   }
-  if (await tx.rateLimitPolicy.count() !== RATE_CLASSES.length) throw new RateConfigurationError();
+  // #9631: a row of a class this release does not know is another release's (a newer one's, during a rolling deploy or after a rollback):
+  // it is not counted, not validated and not served. Every class this release knows must be present, once.
+  if (await tx.rateLimitPolicy.count({ where: { fieldClass: { in: [...RATE_CLASSES] } } }) !== RATE_CLASSES.length) throw new RateConfigurationError();
   validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
   return { credentialsModeDiffers };
 }
@@ -120,7 +122,7 @@ export async function checkRateConfiguration(db: PrismaClient): Promise<void> {
     await db.$transaction(async tx => {
       await configFence(tx);
       validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
-      const policies=await tx.rateLimitPolicy.findMany();
+      const policies=await tx.rateLimitPolicy.findMany({ where: { fieldClass: { in: [...RATE_CLASSES] } } });
       if (policies.length !== RATE_CLASSES.length) throw new RateConfigurationError();
       for (const p of policies) validatePolicy(p);
     });
