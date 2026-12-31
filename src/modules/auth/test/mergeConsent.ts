@@ -10,10 +10,10 @@ import type { LoginMethod } from '../auth/jwt.js';
  */
 export type ApprovalMethods = { source?: LoginMethod; target?: LoginMethod };
 
-/** Polls the database clock (at TIMESTAMP(3), as the merge function compares) until it is strictly later than `stamp`. */
-async function waitUntilClockPasses(db: PrismaClient, stamp: Date): Promise<void> {
+/** Polls the database clock (at TIMESTAMP(3), as the merge function compares) until it is strictly later than the consent's own created_at (compared in SQL, so a session time zone moves neither side). */
+async function waitUntilClockPasses(db: PrismaClient, consentId: string): Promise<void> {
   for (let i = 0; i < 2000; i += 1) {
-    const [{ later }] = await db.$queryRaw<{ later: boolean }[]>`SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) > ${stamp}::timestamp(3)) AS later`;
+    const [{ later }] = await db.$queryRaw<{ later: boolean }[]>`SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) > c.created_at) AS later FROM user_merge_consents c WHERE c.id = ${consentId}`;
     if (later) return;
     await new Promise((resolve) => setTimeout(resolve, 1));
   }
@@ -35,7 +35,7 @@ export async function approvedMergeProof(db: PrismaClient, sourceUserId: string,
   await db.userMergeConsent.update({ where: { id: row.id }, data: {
     sourceLoginAt: row.createdAt, sourceLoginMethod: methods.source ?? 'email', targetLoginAt: row.createdAt, targetLoginMethod: methods.target ?? 'email',
   } });
-  await waitUntilClockPasses(db, row.createdAt);
+  await waitUntilClockPasses(db, row.id);
   return proof;
 }
 

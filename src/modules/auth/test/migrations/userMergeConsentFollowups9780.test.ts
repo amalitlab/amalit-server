@@ -6,9 +6,10 @@
  *  B3  the trigger moves expires_at with the stamp, keeping the lifetime the caller wrote (item 6);
  *  B4  a consumed_at that is set never changes: not cleared, not moved, and spending it again is refused (item 4, item 9);
  *  B5  two consents never share a proof hash (item 9);
- *  B6  the guard and the record function carry `SET search_path = public, pg_temp` in the catalog (item 2).
+ *  B6  the guard and the record function, as the migration and the shared source create them, carry `SET search_path = public, pg_temp` (item 2).
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -18,6 +19,7 @@ import { transportRateIdentity } from '../../lib/rateLimit/identity.js';
 import { beginUserMergeConsent, consumeUserMergeConsent, MERGE_CONSENT_TTL_MS } from '../../lib/userMergeConsent.js';
 import { approvedMergeProof } from '../mergeConsent.js';
 
+const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const digest = (proof: string) => createHash('sha256').update(proof).digest('hex');
 let pg: Client;
 let s: string;
@@ -132,12 +134,30 @@ describe('#9780 B5: duplicate proof hashes', () => {
 });
 
 describe('#9780 B6: the search_path of the guard and of the record function', () => {
-  // Mutant: `SET search_path = public, pg_temp` dropped from either function (the shared-source test also fails, but only on the bytes: this
-  // reads what the database holds). Why the catalog: every name the guard body uses (clock_timestamp, the timezone and timestamp casts) lives
-  // in pg_catalog, which is searched first whatever the session sets, so no session can shadow one of them and make a behavioural difference.
-  it.each(['hadron_user_merge_consent_guard()', 'hadron_record_user_merge(text, text, text, text, jsonb)'])('%s carries search_path = public, pg_temp', async (fn) => {
-    const r = (await pg.query(`SELECT proconfig, prosecdef FROM pg_proc WHERE oid = to_regprocedure('public.${fn}')`)).rows[0];
-    expect(r.proconfig).toEqual(['search_path=public, pg_temp']);
-    expect(r.prosecdef).toBe(fn.startsWith('hadron_record_user_merge'));
+  // post-push.sql ends with guard-search-path-invariants.sql, which pins the search_path of EVERY function of schema public, so the live
+  // test database carries `SET search_path` on these two whatever their own CREATE says: reading pg_proc there proves nothing about the
+  // text that production runs. That text is the migration, which no sweep follows. So each source is APPLIED here, inside a transaction
+  // that is rolled back, and the catalog is read straight after, with no sweep in between.
+  // Mutant: `SET search_path = public, pg_temp` dropped from either CREATE in the migration or in the shared source (the live-database
+  // reads in the last test stay green under it, which is why they are not the pin).
+  const MIGRATION = read('migrations/20261231130000_user_merge_consent_guard_freeze/migration.sql');
+  const SOURCE = read('user-merge-record-invariants.sql');
+  const FNS = [['hadron_user_merge_consent_guard()', false], ['hadron_record_user_merge(text, text, text, text, jsonb)', true]] as const;
+  const configOf = async (fn: string) => (await pg.query(`SELECT proconfig, prosecdef FROM pg_proc WHERE oid = to_regprocedure('public.${fn}')`)).rows[0];
+
+  it.each([['the newest migration', MIGRATION], ['the shared source', SOURCE]])('%s creates both functions with search_path = public, pg_temp', async (_name, sql) => {
+    await pg.query('BEGIN');
+    try {
+      await pg.query(sql);
+      for (const [fn, definer] of FNS) {
+        const r = await configOf(fn);
+        expect(r.proconfig, fn).toEqual(['search_path=public, pg_temp']);
+        expect(r.prosecdef, fn).toBe(definer);
+      }
+    } finally { await pg.query('ROLLBACK'); }
+  });
+
+  it('the live functions are pinned too (by the sweep as well as by their own CREATE)', async () => {
+    for (const [fn] of FNS) expect((await configOf(fn)).proconfig, fn).toEqual(['search_path=public, pg_temp']);
   });
 });
