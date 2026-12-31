@@ -97,7 +97,7 @@ describe('#9721 item 2: the probes of nothingOpenPastItems', { timeout: 120_000 
   const named = (text: string, run: string) => topFenceOpenPastItems(`${text}\n\n${run}`, true) === run;
   it('the backtick probe and the tilde probe name themselves on exactly the same bodies', () => {
     let both = 0;
-    for (const body of generated(30000, 97211)) {
+    for (const body of generated(30000, 12345)) {
       const backtick = named(body, '`'.repeat(6));
       expect(named(body, '~'.repeat(6)), JSON.stringify(body)).toBe(backtick);
       if (backtick) both += 1;

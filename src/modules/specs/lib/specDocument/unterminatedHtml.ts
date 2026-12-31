@@ -3213,8 +3213,9 @@ function closeOnceMain(text: string): string | null {
   // at its end stays as written.
   // #9721: `result !== text` includes a null (no closer works): where the readers keep the body as written, null becomes the text and the caller does not warn.
   // The caller's warning means that no closing lines work AND the body loses the anchor in a reader as written, so a body that is live has no warning to
-  // give. Measured on 600,000 generated item-fence bodies: 316 find no closer, none of them live as written, so today the null never turns into text; a
-  // row pins both ({@link itemFenceLiveBody9704.test.ts}), and dropping this `!== text` (null stays null) turns it red.
+  // give. Measured on 600,000 generated item-fence bodies: 316 find no closer, none of them live as written, so on those the null never reaches this line
+  // as a body to keep. This branch is therefore UNREACHABLE on that table and pinned by nothing but the property row of itemFenceLiveBody9704.test.ts (a
+  // warning only for a body that loses the anchor as written), which would go red if a body ever reached it and warned; making null stay null here is green.
   if (result !== text && nothingOpenPastItems(text) && liveInItemReading(text)) return text;
   return result;
 }
