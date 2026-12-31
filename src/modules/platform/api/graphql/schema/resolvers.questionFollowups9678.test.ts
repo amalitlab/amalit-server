@@ -2,7 +2,7 @@
  * #9678 (follow-ups of #9655, #9576 part A): `awaitingMe` leaves out a question addressed to a member who has left the App; a stale log
  * revision says "log"; the answer-time arm names the ADDRESSED member only; `setAppQuestionDeciders` refuses impersonation and any
  * actor that is not a person; a log writer who cannot manage the App cannot tell a non-member from a member who cannot write; and
- * `createQuestionLog` checks the manage right before it says whether the App has a list. Items 4 and 6 of the issue are not built.
+ * `createQuestionLog` checks the manage right before it says whether the App has a list. Item 4 is pinned in resolvers.questionRemovedDefaultDecider9678.test.ts.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';

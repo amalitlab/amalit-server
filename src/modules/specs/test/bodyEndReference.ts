@@ -10,14 +10,14 @@
  * two blanks after a break, a closed top-level fence, a closer under a bare `[b]:`) is brought in the same way.
  * #9515 (a line that opens with an escaped start, `&lt;`, is a plain line to topFenceOpenPastItems) is brought in the same way.
  * #7708 (three closing lines where CommonMark and marked each hold a fence of the other character: a tab or a tilde after a closer) is brought in the same way.
- * #9514 (a fence opened in a list item and ended with it: `closePastItemFence`, and `topFenceOpenPastItems`' `strict` reading) is brought in the same way.
+ * #9514 (a fence opened in a list item and ended with it: `closePastItemFence`, and `topFenceOpenPastItems`' `onlyCertain` reading) is brought in the same way.
  * #9560 (a `<!--` after a fence that a list item's end closed is escaped: `escapeLoop` also asks the walk with an item's continuation-line fence placed in the item) is brought in the same way.
  * #9512 (a closer the item reading finds hiding the anchor on a text it finds live is dropped; the item reading ends an item at a fence left of it and
  * at a CRLF closing line, reads an item's fence from the item's column, and, for marked, keeps the item's fence over a lazy line) is brought in the same way.
  * #9526 (a thematic break or setext underline ending in CRLF is read as the break it is: the walk's `innerNoCr`) is brought in the same way.
  * #9596 (a `=` line underlines only a paragraph of its own containers directly above it: the walk's `underlinesAbove`) is brought in the same way.
  * #9524 and #9634 (a fence that stands after an ended item: `closeFenceAfterEndedItem`) are brought in the same way, so `referencePass(body) === neutraliseBodyEnd(body)` compares a copy with
- * its original and proves nothing about the output; what makes a comparison an ORACLE is the three-reader assertions of the tests that call both (`losers(out)` is empty in commonmark.js,
+ * its original and proves only that the copy has not drifted; what makes a comparison an ORACLE is the three-reader assertions of the tests that call both (`losers(out)` is empty in commonmark.js,
  * markdown-it and marked), together with the pins that fix the output byte for byte.
  *
  * REMOVAL CONDITION (hadron-internal#167): until then every change to the pass that alters what it writes is made here as well, unchanged. This file and the
@@ -3328,11 +3328,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   const t = `${text}${text.endsWith('\n') ? '' : '\n'}${open.ch.repeat(open.len)}`;
   // The walk places an item's continuation-line fence at the top level unless told otherwise ({@link itemContinuationFences}, #7593): the item
   // that ended above the fence may have held a fence of its own on a continuation line, so the closer is judged with those placed in the item.
+  // The flag's previous value comes back, as in the `settledOnly` branch above (#9686): no caller sets it here today, and a nested reading would not clear the outer one's.
+  const previousFlag = itemContinuationFences;
   itemContinuationFences = true;
   try {
     return !hidden(t, 'commonmark') && !hidden(t, 'marked') ? t : text;
   } finally {
-    itemContinuationFences = false;
+    itemContinuationFences = previousFlag;
   }
 }
 
@@ -3774,7 +3776,10 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
   if (lines.some((l, k) => k < n - 1 && /`{3}|~{3}/.test(l) && !(found.m2 && k === n - 3))) return text;
   // An earlier fence that may still be open holds these lines as code, and the last line closes it.
   if (windowStart > 0 && /`{3}|~{3}/.test(body.slice(0, windowStart))) return text;
-  return `${text}${eol === null ? bodyLineEnding(text) : ''}${last[2]}`;
+  // #9759: a body that ends in a lone CR has its last line ended already: the LF alone completes it to one CRLF (the body's own line ending, `\r\n`, would
+  // add an empty line between the opener and the closer on a CRLF body).
+  const lead = eol !== null ? '' : text.endsWith('\r') ? '\n' : bodyLineEnding(text);
+  return `${text}${lead}${last[2]}`;
 }
 
 /**
