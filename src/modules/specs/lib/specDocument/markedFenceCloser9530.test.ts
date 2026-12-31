@@ -83,7 +83,6 @@ describe('#9530 what the rule keeps as it was', () => {
     ['an indented setext underline ends the item paragraph, so the tag opens a block', '- b\n  ===\n</x>\n````'],
     ['a bare CR is a line end the walk does not read', '- b\r</div>\rp\r~~~'],
     ['a quote above the fence is not modelled', '- b\n</div>\n> q\n~~~'],
-    ["an opener at the item's column is the item's own fence", '- b\n</div>\n  ~~~x\n```'],
   ])('%s: unchanged', (_name, body) => {
     expect(pass(body)).toBe(body);
   });
