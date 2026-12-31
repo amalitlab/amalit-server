@@ -11343,9 +11343,9 @@ const restTypeDefs = `#graphql
     #9675 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — give exactly one of logRef and appRef. With appRef the question goes to the log at "questions" in the App's
     shared memory, and the log named Questions is made there with the first question, in the same transaction, when the App has no log: the App's list of default
     deciders is set at the same time if it has none (a person's App: its owner; an organization's App: its owner-role members, at most 20, earliest first, else its
-    creator while a live member); the asker cannot change them here. A refusal leaves nothing behind. The refusals are: QUESTION_NO_DECIDERS, QUESTION_APP_NO_SHARED_MEMORY, QUESTION_LOG_AMBIGUOUS
-    (the App has other logs and none at "questions"; the error lists them), QUESTION_LOG_EXISTS (something else at "questions"), QUESTION_LOG_ENCRYPTED, QUESTION_LOG_MIRRORED, QUESTION_LOG_SYSTEM_MEMORY,
-    QUESTION_LOG_ANONYMOUS_MEMORY and QUESTION_LOG_NOT_FOUND for an App the caller cannot see.
+    creator while a live member), until a manager sets another list; the asker cannot change them here. A refusal leaves nothing behind. The refusals are: QUESTION_NO_DECIDERS, QUESTION_APP_NO_SHARED_MEMORY, QUESTION_LOG_AMBIGUOUS
+    (the App has other logs and none at "questions"; the error lists them), QUESTION_LOG_EXISTS (something else at "questions"), QUESTION_LOG_ENCRYPTED, QUESTION_LOG_MIRRORED
+    and QUESTION_LOG_NOT_FOUND for an App the caller cannot see.
     """
     askQuestion(logRef: ID, appRef: ID, input: AskQuestionInput!): Question!
     """
