@@ -101,14 +101,14 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     expect(losers(out)).toEqual([]);
   });
 
-  // Guards, each a body from the generated old-against-new run: returned as main returns it, the same readers losing the anchor.
+  // Guards, each a body from the generated old-against-new run: returned as main returns it, the same readers losing the anchor (but the first two rows, which #9681 closes).
   it.each<[string, string, string, string[]]>([
-    ['KNOWN LIMIT: a type 6 tag line (`</div>`) interrupts a paragraph: it is no continuation, so the walk names no run', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', ['marked']],
+    ['a type 6 tag line (`</div>`) interrupts a paragraph, and the last line is an item\'s fence: its run, then the run marked holds open (#9681)', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```\n```\n````', []],
     ['KNOWN LIMIT (#9529, #9530): a fence marked closes at a run and a tilde (CommonMark reads it as code), after a heading', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', ['commonmark', 'markdownIt']],
     ['KNOWN LIMIT (#9529, #9530): the same after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', ['commonmark', 'markdownIt']],
     ['KNOWN LIMIT (#9529, #9530): the same for a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', ['commonmark', 'markdownIt']],
     ['KNOWN LIMIT (#9529, #9530): a closer that closes nothing stays where the walk (with the item ended by a cut fence) would not take the run: main\'s closer', '- a\n  ~~~\n````\n  `````~\n  `````  \n```', '- a\n  ~~~\n````\n  `````~\n  `````  \n```\n```', ['marked']],
-    ['KNOWN LIMIT: a type 6 tag line under an item paragraph with a fence run after it', '- a\n</div>\n  ~~~\n````', '- a\n</div>\n  ~~~\n````', ['marked']],
+    ['a type 6 tag line under an item paragraph, the item\'s fence, then the run marked holds open (#9681)', '- a\n</div>\n  ~~~\n````', '- a\n</div>\n  ~~~\n````\n````', []],
   ])('%s', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
     expect(losers(out)).toEqual(lost);
