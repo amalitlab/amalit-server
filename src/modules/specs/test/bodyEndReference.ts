@@ -3318,6 +3318,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   }
 }
 
+/** #9834: test access to the copy's item-fence flag and to its `closeFenceAfterEndedItem`, as the pass has them (#9634), so the pins of the flag's restore run against both. */
+export const itemContinuationFencesForTests = {
+  get: (): boolean => itemContinuationFences,
+  set: (value: boolean): void => { itemContinuationFences = value; },
+};
+export const closeFenceAfterEndedItemForTests = (text: string, settledOnly: boolean): string => closeFenceAfterEndedItem(text, fenceHides, settledOnly);
+
 /** The run of backticks or tildes of three or more that starts at `at` in `line`, read by a loop (a regex over a long run backtracks, #205). */
 function fenceRunAt(line: string, at: number): { ch: string; len: number; rest: string } | null {
   const ch = line[at];
