@@ -169,7 +169,7 @@ describe('#9605 ENFORCING (not set by this change; a policy row change alone tur
   const phases = [['ordinary', false], ['controlled boundary', true]] as const;
   async function startWindow(boundary: boolean) {
     view = boundary ? (await atRateBoundary(db, DEFAULTS.WRITES.windowSeconds)).db : db;
-    // (guard removed for the red run)
+    await withinOneRateWindow(view, 'WRITES');
   }
   const pause = (boundary: boolean) => (boundary ? new Promise(r => setTimeout(r, RATE_BOUNDARY_CROSS_MS)) : undefined);
   afterEach(() => { view = db; });
