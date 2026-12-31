@@ -91,9 +91,9 @@ describe('#9634 (2) the final confirmation and the settledOnly guards of closeFe
       expect(referencePass(body, () => {})).toBe(body);
     });
 
-    // KNOWN UNFIXED (#9800, from #9686 item 1): the body stays as written, and CommonMark's two readers (commonmark.js and markdown-it) still lose the next
+    // KNOWN UNFIXED (#9804, from #9686 item 1; it waits on a ruling on which readers bind): the body stays as written, and CommonMark's two readers (commonmark.js and markdown-it) still lose the next
     // anchor; marked keeps it. A fix that closes the gap turns this red: change the list to `[]` then.
-    it(`KNOWN UNFIXED (#9800): commonmark.js and markdown-it still lose the anchor after the pass: ${JSON.stringify(body)}`, () => {
+    it(`KNOWN UNFIXED (#9804): commonmark.js and markdown-it still lose the anchor after the pass: ${JSON.stringify(body)}`, () => {
       expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt']);
     });
   }
