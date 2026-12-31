@@ -71,6 +71,7 @@ import {
   confirmDeletionWithoutPasskey,
   deliverConfirmationRefusal,
   PasskeyNowRequired,
+  passkeyStateChanged,
   type ConfirmationContext,
 } from '../../../lib/actConfirmation/requests.js';
 
@@ -479,6 +480,12 @@ export const orgMutations = {
         // #9719: with the gate on and no completion in the context, the gate answers null only for the exception, a
         // person deleting their own account who has no live passkey. Anything else fails closed: it never reaches the
         // deletion below (#7225 BLIND P2-3).
+        // amalit-server#9748 (L-F1): this line is more than a repeat of the gate's own target check (mutant M5 survives
+        // the tests for that reason). The switches are read twice, here and again inside the gate, so if they are turned
+        // off in between, the gate answers null for ANY target, an administrator naming another account included. This
+        // line is then the only thing that keeps that call from going on to the deletion with the exception's hook.
+        // What it stops would only equal the switches-off behaviour, so it is not a hole; it stays, to keep the
+        // exception to oneself.
         if (targetUserId !== actorId) throw failClosed();
         withoutPasskey = true;
       }
@@ -494,9 +501,13 @@ export const orgMutations = {
         if (error instanceof SoleOrgOwnerError) throw soleOrgOwnerRefusal(error);
         // #9719: a passkey appeared before the deletion took its locks; nothing was deleted. Ask for it: stage the
         // confirmation (or refuse a passkey still cooling off) in a transaction of its own, as for any person with one.
+        // amalit-server#9748 (B-F6): a re-stage that answers null found no live passkey any more (revoked again in
+        // between, or the switches turned off): nothing was deleted or staged. The person's passkeys changed during the
+        // call, so the answer is the retryable PASSKEY_STATE_CHANGED, not INTERNAL_SERVER_ERROR; sent again, the call is
+        // judged afresh.
         if (error instanceof PasskeyNowRequired) {
           const staged = await stage();
-          throw staged instanceof GraphQLError ? staged : failClosed();
+          throw staged instanceof GraphQLError ? staged : passkeyStateChanged();
         }
         throw error;
       }
