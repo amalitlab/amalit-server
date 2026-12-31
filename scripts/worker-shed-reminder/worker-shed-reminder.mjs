@@ -525,7 +525,7 @@ export function run(stdinText, env, opts = {}) {
   const named = (v) => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
   const stateRoot = named(env.AMALIT_SHED_REMINDER_STATE_DIR) ?? named(env.HADRON_SHED_REMINDER_STATE_DIR) ?? join(env.HOME || homedir(), '.local', 'state', 'hadron-worker-shed');
   let name = 'unknown';
-  let event = 'unknown'; // set once the hook event is checked, to one of two fixed values; the catch-all line below carries it (#9520)
+  let event = 'unknown'; // set once the hook event is checked, to one of two fixed values; the catch-all line below carries it (#9520). In practice every logged line carries a real event: `unknown` is only the starting value and nothing between the start and the event check logs or throws
   try {
     if (typeof stdinText !== 'string') return null;
     let input;
