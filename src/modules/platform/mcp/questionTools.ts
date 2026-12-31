@@ -27,7 +27,6 @@ import { questionFieldResolvers, questionLogsPage, questionMutations, questionQu
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -90,8 +89,9 @@ export function questionErrorText(e: unknown) {
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null } | null;
 type QActor = { userId: string | null; workerId: string | null; appId: string | null; user: ActorRef; worker: ActorRef; app: ActorRef };
 
-function refLabel(ref: ActorRef, kind: string, id: string | null): string {
-  if (kind === 'user') return `user ${(ref?.handle ? userUrn(ref.handle) : null) ?? ref?.name ?? id ?? 'unknown'}`;
+/** A person is named by the ref's own `urn` (#9791), never rebuilt from its handle (an erased or merged-away person keeps a tombstone handle and has no URN). Exported for its pins. */
+export function refLabel(ref: ActorRef, kind: string, id: string | null): string {
+  if (kind === 'user') return `user ${ref?.urn ?? ref?.name ?? id ?? 'unknown'}`;
   return `${kind} ${ref?.name ?? id ?? 'unknown'}${ref?.urn ? ` (${ref.urn})` : ''}`;
 }
 
