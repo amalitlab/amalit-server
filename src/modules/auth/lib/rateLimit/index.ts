@@ -402,9 +402,21 @@ export function publicFormLimits(env: Record<string, string | undefined> = proce
     },
   };
 }
+let parsedShared: { raw: string | undefined; addresses: Set<string> } | undefined;
+/**
+ * The set `PUBLIC_FORM_SHARED_ADDRESSES` names, parsed once per distinct value (#9648 item 7): boot parses it first
+ * (applyTrustProxy), so a bad value has refused boot by the time a call arrives, and a call reads the kept set instead of
+ * splitting and normalizing the list again. A value that does not parse is never kept: it throws on every call, as before.
+ */
+export function sharedFormAddresses(raw: string | undefined): ReadonlySet<string> {
+  if (parsedShared && parsedShared.raw === raw) return parsedShared.addresses;
+  const addresses = parseSharedFormAddresses(raw);
+  parsedShared = { raw, addresses };
+  return addresses;
+}
 /** The caller of a public form is its address; a call with none the server could read shares one name, never skips the limit. */
 function isSharedAddress(identity: RateIdentity | undefined, env: Record<string, string | undefined>): boolean {
-  return !!identity?.ip && parseSharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES).has(identity.ip);
+  return !!identity?.ip && sharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES).has(identity.ip);
 }
 function addressIdentity(identity: RateIdentity | undefined): RateIdentity {
   return identity?.ip ? { ip: identity.ip, internal: false } : { principal: 'ADDRESS:UNKNOWN', internal: false };
@@ -413,8 +425,9 @@ function addressIdentity(identity: RateIdentity | undefined): RateIdentity {
 export async function admitContactFormRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   // A shared address carries every visitor: only the daily cap, which does not depend on the address, applies there.
-  if (!isSharedAddress(identity, env))
-  await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(identity), true);
+  if (!isSharedAddress(identity, env)) {
+    await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(identity), true);
+  }
   await admitConstantWindow(db, CONTACT_FORM_ALL_CLASS, l.contactAll.perWindow, l.contactAll.windowSeconds, { principal: 'ALL', internal: false }, true);
 }
 /** one waiting-list write. An unreadable store serves it (a write class, as WRITES). */
