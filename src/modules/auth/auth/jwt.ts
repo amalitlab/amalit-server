@@ -16,7 +16,8 @@ export interface AmalitJwtPayload extends JWTPayload {
   email?: string;          // email address (email users)
   /// #1897: SignIn.id of a factor-protected sign-in. Present => the row must be live (verifyAuthenticatedJwt).
   sid?: string;
-  /// amalit-server#9637 (End access): the account's access number when this token was signed. One number, four spellings: "access number" in prose, `users.access_epoch` in the database, `accessEpoch` in the code and GraphQL, `ae` in this claim. A token
+  /// amalit-server#9637 (End access): the account's access number when this token was signed.
+  /// One number, four spellings: "access number" in prose, `users.access_epoch`, `accessEpoch` in code and GraphQL, `ae` here. A token
   /// whose number is lower than the account's is ended; one with none (signed before #9637, or by an older image) counts as 0.
   /// Every person's sign-in token carries it (pinned by 'every sign site carries `ae`' in src/composition/test/endUserAccess9637.test.ts); an impersonation token
   /// does not need it (its session row is judged on every request).

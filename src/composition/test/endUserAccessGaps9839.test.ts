@@ -1,10 +1,10 @@
 /**
- * amalit-server#9839 item 4 (the smaller gaps of #9776, BLIND F11 and F12), pinned:
+ * amalit-server#9839 item 4 (the smaller gaps left open by the End access PR #9776), pinned:
  *
  *  1. `noticeStatus` of a record is an enum (`AccessEndNoticeStatus`), not a free string; a record with no notice row says UNAVAILABLE.
  *  2. USER_NOT_FOUND, a person with no email (the notice is UNAVAILABLE and nothing is sent), and the retry on
  *     `AuthoritySnapshotStale` (an App the person came to own while the act waited for the anchors is ended too).
- *  3. The email sign-in link of a person whose stored address has capitals is spent (the tokens are stored lower-cased).
+ *  3. The email sign-in links of the person's address are spent whatever their case, and no other person's link is.
  *  4. The raw `UPDATE users` that raises the access number moves `updated_at`.
  *
  * The resolver map and the executed schema, with a real portal sign-in context; no HTTP.
@@ -90,6 +90,7 @@ describe('#9839 item 4 (2): the paths no test reached', () => {
     const sent: string[] = [];
     await processUserAccessEndNotices(db, { configured: () => true, send: async (to) => { sent.push(to); } });
     expect(sent).toEqual([]);
+    expect((await db.userAccessEndNotice.findUniqueOrThrow({ where: { auditId: recordId } })).status).toBe('UNAVAILABLE');
   });
 
   it('AuthoritySnapshotStale: an App the person came to own while the act waited for the anchors is ended in the retry', async () => {
@@ -106,30 +107,51 @@ describe('#9839 item 4 (2): the paths no test reached', () => {
       locked();
       await held;
     }, { timeout: 30_000 });
-    await isLocked;
-    // The act reads the person's Apps (none yet), then waits for the anchor.
-    const act = endUserAccess(db, { actorUserId: admin.id, targetUserId: sue.id, reason: 'x' });
-    for (let i = 0; i < 200; i++) {
-      const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
-      if (n > 0n) break;
-      await new Promise((r) => setTimeout(r, 50));
+    await Promise.race([isLocked, writer]);
+    // The act reads the person's Apps (none yet), then waits for the anchor. It must be seen waiting, or nothing was raced.
+    let attempts = 0;
+    const counted = new Proxy(db, { get: (t, k, r) => (k === '$transaction' ? (...a: unknown[]) => { attempts++; return (t.$transaction as (...x: unknown[]) => unknown)(...a); } : Reflect.get(t, k, r)) });
+    const act = endUserAccess(counted, { actorUserId: admin.id, targetUserId: sue.id, reason: 'x' });
+    let waited = false;
+    for (let i = 0; i < 200 && !waited; i++) {
+      const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE l.locktype = 'advisory' AND NOT l.granted AND a.datname = current_database()`;
+      waited = n > 0n;
+      if (!waited) await new Promise((r) => setTimeout(r, 50));
     }
     release();
     await writer;
     const result = await act;
+    expect(waited, 'the act waited on the person\'s anchor while the writer held it').toBe(true);
+    expect(attempts, 'the first attempt went stale and the act ran a second time').toBe(2);
     expect(result.ended.ownedAppKeys).toBe(1);
     expect((await db.appKey.findFirstOrThrow({ where: { keyHash: hashAppKey(keyRaw) } })).revokedAt).not.toBeNull();
     expect(await db.userAccessEndAudit.count({ where: { targetUserId: sue.id } })).toBe(1);
   });
 });
 
-describe('#9839 item 4 (3): the email sign-in link of an address with capitals', () => {
-  it('is spent (the link is stored lower-cased, the account keeps its capitals)', async () => {
+describe('#9839 item 4 (3): the email sign-in links of the person\'s address', () => {
+  const link = (email: string) => db.emailVerificationToken.create({ data: { email, token: `t-${generateId()}`, expiresAt: new Date(Date.now() + 600_000) } });
+  const spent = async (id: string) => (await db.emailVerificationToken.findUniqueOrThrow({ where: { id } })).usedAt !== null;
+
+  it('are spent whatever the case they are stored in, and another person\'s link is not', async () => {
     const mixed = await mkUser(`mix-${generateId().slice(-6).toLowerCase()}`, { email: 'Mixed.Case@Example.test' });
-    const link = await db.emailVerificationToken.create({ data: { email: 'mixed.case@example.test', token: `t-${generateId()}`, expiresAt: new Date(Date.now() + 600_000) } });
+    const lower = await link('mixed.case@example.test');
+    const original = await link('Mixed.Case@Example.test');
+    const other = await link(sue.email!);
     const result = await endAccess(mixed.id);
-    expect(result.ended.pendingSignIns).toBe(1);
-    expect((await db.emailVerificationToken.findUniqueOrThrow({ where: { id: link.id } })).usedAt).not.toBeNull();
+    expect(result.ended.pendingSignIns).toBe(2);
+    expect(await spent(lower.id)).toBe(true);
+    expect(await spent(original.id)).toBe(true);
+    expect(await spent(other.id), 'another person\'s unused link stays live').toBe(false);
+  });
+
+  it('are spent when the stored address carries padding (the writer lower-cases and does not trim)', async () => {
+    const padded = await mkUser(`pad-${generateId().slice(-6).toLowerCase()}`, { email: ' Pad.Me@Example.test ' });
+    const l = await link(' pad.me@example.test ');
+    await endAccess(padded.id);
+    expect(await spent(l.id)).toBe(true);
   });
 });
 

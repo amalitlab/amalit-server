@@ -90,7 +90,7 @@ export async function endPersonAccessInAuth(
     (await tx.pendingEmailSignIn.deleteMany({ where: { userId: targetUserId, completedAt: null } })).count,
     (await tx.freshSignIn.deleteMany({ where: { userId: targetUserId, consumedAt: null } })).count,
     target.email
-      ? (await tx.emailVerificationToken.updateMany({ where: { email: target.email.trim().toLowerCase(), usedAt: null }, data: { usedAt: now } })).count
+      ? (await tx.emailVerificationToken.updateMany({ where: { email: { equals: target.email, mode: 'insensitive' }, usedAt: null }, data: { usedAt: now } })).count
       : 0,
   ]);
   const pendingActs = sum([
@@ -111,7 +111,7 @@ export async function endPersonAccessInAuth(
   };
 }
 
-/** How many of each kind one End access ended: the one set of nine counts the act's answer, the audit row and the GraphQL type share. */
+/** How many of each kind one End access ended: the nine counts the act's answer, the audit row and the GraphQL type share (the audit row adds `organizationAppKeysListed`, see `AccessEndRecordCounts`). */
 export interface AccessEndCounts {
   apiKeys: number; connectedClientKeys: number; workerCredentials: number; hostLaunchPermissions: number; ownedAppKeys: number;
   signIns: number; pendingSignIns: number; pendingActs: number; impersonations: number;
