@@ -187,7 +187,8 @@ export interface AuthNeeds {
    * Removes what `fed` stores for the account (receipt with its hops, open claims, link targets, refused and pending
    * links), in the caller's transaction. `principalId` and `identityId` are the account's as they were before the
    * caller clears them. Answers what was there before the removal: the servers the account asked links to, and whether
-   * it had a stored receipt (the release reason `deletion` needs one, #8927).
+   * it had a stored receipt (the release reason `deletion` needs one, #8927): the receipt the erasure read and removed, so a
+   * report that finished while it ran counts (#9757).
    */
   erasePersonRegistryRows: (
     tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,

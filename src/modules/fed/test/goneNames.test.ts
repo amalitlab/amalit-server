@@ -92,6 +92,13 @@ describe('#8938 the names of deleted accounts', () => {
     expect(await names()).toEqual(['g8938-di']);
   });
 
+  it('#9757 (3) the name is kept in lower case, as `principals.name` stores it, whatever case the receipt gives', async () => {
+    await join();
+    const mo = await withReceipt('g9757-mo', { receipt: receiptNaming('G9757-Mo-On-Receipt') });
+    await remove(mo.id);
+    expect(await names()).toEqual(['g9757-mo-on-receipt']);
+  });
+
   it('a name recorded before is left alone', async () => {
     await join();
     await db.registryGoneName.create({ data: { name: 'g8938-ed', seeded: true } });
@@ -138,7 +145,16 @@ describe('#8938 the names of deleted accounts', () => {
 
   it('the migration seeds released user names since the first stored receipt, marked `seeded`', async () => {
     const sql = readFileSync(new URL('../../../../prisma/migrations/20261230010000_registry_gone_names/migration.sql', import.meta.url), 'utf8');
-    const seed = sql.slice(sql.indexOf('INSERT INTO "registry_gone_names"'));
+    // #9757 (5): the whole statement, so an edit to any clause of it (or a statement after it) fails here rather than running a cut.
+    const seed = [
+      'INSERT INTO "registry_gone_names" ("name", "seeded")',
+      'SELECT p."name", true FROM "principals" p',
+      'WHERE p."kind" = \'user\' AND p."status" = \'released\'',
+      '  AND p."released_at" > (SELECT min(r."stored_at") FROM "registry_receipts" r)',
+      'ON CONFLICT ("name") DO NOTHING;',
+    ].join('\n');
+    expect(sql.split(seed)).toHaveLength(2);
+    expect(sql.slice(sql.indexOf(seed) + seed.length).trim()).toBe('');
     const released = (name: string, at: Date, kind = 'user') =>
       db.principal.create({ data: { name, kind, status: 'released', releasedAt: at } });
     await released('g8938-before', new Date('2020-01-01'));
