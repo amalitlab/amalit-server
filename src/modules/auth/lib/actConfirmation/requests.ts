@@ -221,10 +221,14 @@ export class PasskeyNowRequired extends Error {
  *
  * amalit-server#9833: the same answer, meaning unchanged, when a call that names ANOTHER account finds the gate's null
  * explained by the switches, read again by the door and now off. A null with the switches still on stays
- * INTERNAL_SERVER_ERROR. The message speaks to the person whose passkeys changed; the code is what clients branch on.
+ * INTERNAL_SERVER_ERROR.
+ *
+ * amalit-server#9854: the one text fits both paths. On the own-account path a passkey was revoked or the switches were turned
+ * off; on the other-account path only the switches were, and the administrator's passkeys did not change, so the text does not
+ * say "your passkeys". The code is what clients branch on; the text is not.
  */
 export function passkeyStateChanged(): GraphQLError {
-  return new GraphQLError('Your passkeys changed while this was being done; nothing was changed. Send the same request again.', {
+  return new GraphQLError('The passkey state changed while this was being done; nothing was changed. Send the same request again.', {
     extensions: { code: 'PASSKEY_STATE_CHANGED' },
   });
 }
