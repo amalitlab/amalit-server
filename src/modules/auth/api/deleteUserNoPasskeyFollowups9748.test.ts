@@ -147,30 +147,60 @@ describe('#9748 L-F2 / B-F6: a passkey revoked again before the re-stage answers
     expect(await orgMutations.deleteUser(undefined, {}, person(mia))).toBe(true);
     expect(await isLive(mia)).toBe(false);
   });
+});
 
-  it('#9788: the switches turned off while a call naming another account is judged still answer INTERNAL_SERVER_ERROR (stated in the SDL, unchanged)', async () => {
-    // The door reads the switches on, then opens its staging transaction; they are turned off as it opens, so the gate
-    // inside answers null for any target and the door's own target check refuses the call (resolvers.mutation.org.ts).
+/**
+ * amalit-server#9833: a call that names ANOTHER account, and the passkey switches turned off while it is judged. The door
+ * reads the switches on and opens its staging transaction; the gate inside reads them again and, off, answers null for any
+ * target. The door then reads them once more: off now, the null is the race, and the answer is the retryable
+ * PASSKEY_STATE_CHANGED; still on, the null is unexplained and the call fails closed with INTERNAL_SERVER_ERROR. Either
+ * way nothing is deleted, staged or audited.
+ */
+describe('deleteUser naming another account: the gate answers null during the call', () => {
+  beforeEach(switchesOn);
+
+  /** The door's database, whose first `$transaction` (the door's staging) turns the switches off as it opens and runs `after` once it has ended. */
+  function switchesOffDuringStaging(after: () => void = () => {}): { client: typeof db; flipped: () => boolean } {
     let flipped = false;
     const client = new Proxy(db, {
       get(target, prop) {
         if (prop === '$transaction' && !flipped) {
           flipped = true;
-          vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+          return (...args: unknown[]) => {
+            vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+            return (target.$transaction as (...a: unknown[]) => Promise<unknown>)(...args).finally(after);
+          };
         }
         const v = Reflect.get(target, prop, target);
         return typeof v === 'function' ? v.bind(target) : v;
       },
     });
-    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client as typeof db })));
-    expect(flipped).toBe(true);
-    expect(e.extensions).toEqual({ code: 'INTERNAL_SERVER_ERROR' });
+    return { client: client as typeof db, flipped: () => flipped };
+  }
+  const nothingDone = async () => {
     expect(await isLive(ben)).toBe(true);
     expect(await requests()).toEqual([]);
     expect(await db.userDeletionAudit.count()).toBe(0);
-    // Sent again, it is judged afresh: with the switches off, the administrator deletes the account.
+  };
+
+  it('the switches are off when the door reads them again: PASSKEY_STATE_CHANGED, nothing deleted, staged or audited; sent again, the call deletes', async () => {
+    const { client, flipped } = switchesOffDuringStaging();
+    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client })));
+    expect(flipped()).toBe(true);
+    expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
+    await nothingDone();
+    // Retryable: judged afresh with the switches off, the administrator deletes the account.
     expect(await orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'] }))).toBe(true);
     expect(await isLive(ben)).toBe(false);
+    expect(await db.userDeletionAudit.count()).toBe(1);
+  });
+
+  it('the switches are on again when the door reads them again: the null is unexplained, INTERNAL_SERVER_ERROR, nothing deleted, staged or audited', async () => {
+    const { client, flipped } = switchesOffDuringStaging(() => { vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true'); });
+    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client })));
+    expect(flipped()).toBe(true);
+    expect(e.extensions).toEqual({ code: 'INTERNAL_SERVER_ERROR' });
+    await nothingDone();
   });
 });
 
