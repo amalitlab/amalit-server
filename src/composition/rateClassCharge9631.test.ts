@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net';
 import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
-import { admitRate } from '../modules/auth/lib/rateLimit/index.js';
+import { admitRate, seedRateConfig, type RateTx } from '../modules/auth/lib/rateLimit/index.js';
 import { DEFAULTS, RATE_CLASSES } from '../modules/auth/lib/rateLimit/config.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
@@ -42,6 +42,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   if (ring !== undefined) process.env.RATE_LIMIT_KEYRING = ring;
   await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
 });
@@ -57,13 +58,22 @@ async function used(bucketClass: string, dimension: 'principal' | 'key' | 'ip' =
 
 describe('#9631 the class and its policy row', () => {
   it('the class is the second of six, with the numbers of QAQT a, and the table charges the four calls to it, count-only', () => {
-    expect(RATE_CLASSES).toContain('SESSION_CREDENTIALS');
+    expect(RATE_CLASSES).toHaveLength(6);
+    expect(RATE_CLASSES[1]).toBe('SESSION_CREDENTIALS');
     expect(DEFAULTS.SESSION_CREDENTIALS).toEqual({ windowSeconds: 900, principalLimit: 200, keyLimit: 200, ipLimit: 400 });
     for (const n of Object.keys(CALLS)) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`), n).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
   });
   it('a new database is seeded with the row LOG_ONLY, also where CREDENTIALS is ENFORCING', async () => {
     const row = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'SESSION_CREDENTIALS' } });
     expect([row.enforcementMode, row.principalLimit, row.keyLimit, row.ipLimit, row.windowSeconds]).toEqual(['LOG_ONLY', 200, 200, 400, 900]);
+    // The same seed with the env choosing ENFORCING for CREDENTIALS (#8333): it reaches that class only, never the new one.
+    await cleanDb(db);
+    vi.stubEnv('RATE_LIMIT_CREDENTIALS_MODE', 'ENFORCING');
+    await seedRateConfig(db as unknown as RateTx);
+    const credentials = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'CREDENTIALS' } });
+    const seeded = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'SESSION_CREDENTIALS' } });
+    expect(credentials.enforcementMode).toBe('ENFORCING');
+    expect([seeded.enforcementMode, seeded.principalLimit, seeded.keyLimit, seeded.ipLimit, seeded.windowSeconds]).toEqual(['LOG_ONLY', 200, 200, 400, 900]);
   });
 });
 
@@ -98,6 +108,12 @@ describe('#9631 LOG_ONLY and ENFORCING (acceptance 4, and the second amendment o
     for (let i = 0; i < 4; i++) expect((await post(CALLS.reissueSessionCredential!)).errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
     expect(await used('SESSION_CREDENTIALS:count')).toBe(4);
     expect(await used('SESSION_CREDENTIALS')).toBe(0);
+    // The same person, past the limit by count-only calls, still makes an exact call of the class: it is admitted and counted in the exact bucket.
+    const person = { principal: 'enforcing-person', key: 'enforcing-key', ip: '203.0.113.7', internal: false };
+    for (let i = 0; i < 4; i++) await admitRate(db, 'SESSION_CREDENTIALS', person, 1, true);
+    const exact = await admitRate(db, 'SESSION_CREDENTIALS', person, 1, false);
+    expect(exact.admitted).toBe(true);
+    expect(await used('SESSION_CREDENTIALS')).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
@@ -118,6 +134,7 @@ describe('#9631 an unreadable policy refuses the calls, even LOG_ONLY (acceptanc
 });
 
 describe('#9631 41 workers restarting twice in one window (acceptance 6)', () => {
+  // The arithmetic of the fleet against the defaults, through admitRate with one synthetic identity; how each call is charged is pinned above.
   it('stay under every number of the class, counted by one person, one key and one address', async () => {
     const identity = { principal: 'fleet-person', key: 'fleet-key', ip: '203.0.113.9', internal: false };
     const workers = 41, restarts = 2, callsPerRestart = 2;
