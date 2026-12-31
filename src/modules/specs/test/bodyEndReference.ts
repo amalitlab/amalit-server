@@ -2955,7 +2955,21 @@ function closeOnce(text: string): string | null {
   if (closeFenceAfterEndedItem(text, fenceHides, true) === SETTLED) return text;
   const main = tryCloseFenceAtEnd(text, true);
   const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
-  return closePastItemFence(text, closed) ?? closed;
+  const result = closePastItemFence(text, closed) ?? closed;
+  // #9704: the plain walk reads an item's fence that a less indented fence line ends as a fence the next line closes, and so finds the anchor hidden
+  // in a body the readers keep it in (`- b` / `  ~~~` / ` ~~~` / `~~~~`: the item ends at the second line, a top-level fence opens and the third closes it),
+  // and what it appended opens a fence of its own. A body the readers' own walk ({@link topFenceOpenPastItems}, certain answers only) leaves nothing open
+  // at its end stays as written.
+  if (result !== text && nothingOpenPastItems(text) && liveInItemReading(text)) return text;
+  return result;
+}
+
+/**
+ * #9704 — whether {@link topFenceOpenPastItems} reads `text` as the readers do and leaves no fence open at its end: a run of either character put after a
+ * blank line is then the open fence the walk names (a fence open in `text` would hold or close it, and a text the walk has no answer for names nothing).
+ */
+function nothingOpenPastItems(text: string): boolean {
+  return topFenceOpenPastItems(`${text}\n\n${'`'.repeat(6)}`, true) === '`'.repeat(6) && topFenceOpenPastItems(`${text}\n\n${'~'.repeat(6)}`, true) === '~'.repeat(6);
 }
 
 /** Whether the walk, with an item's continuation-line fence placed in the item (#7593's reading), finds the next anchor live after `text` in both models. */
