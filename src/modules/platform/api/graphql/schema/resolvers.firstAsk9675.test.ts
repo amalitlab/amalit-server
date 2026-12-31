@@ -383,7 +383,7 @@ describe('#9675 acceptance 5 and item 6: refusals leave nothing; reading makes n
   });
 
   it('a private ask by App is refused (a private ask names the shared log) and leaves nothing (#9642 beside #9675)', async () => {
-    expect(await codeOf(askApp(orgApp.id, simple({ private: true })))).toBe('QUESTION_INVALID');
+    expect(await codeOf(askApp(orgApp.id, simple({ private: true, assignee: orgOwnerB.id })))).toBe('QUESTION_INVALID');
     expect(await nodesIn(orgMem.id)).toBe(0);
     expect(await audits(orgApp.id)).toHaveLength(0);
   });
