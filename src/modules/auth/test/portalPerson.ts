@@ -33,10 +33,10 @@ export function portalPersonFields(userId: string, signIn: PortalSignIn = {}) {
 
 /** The context of a real sign-in JWT for `userId`, as `/graphql` resolves it. `login: false` signs one with no login evidence. */
 export async function portalPersonCtx(db: PrismaClient, userId: string, signIn: PortalSignIn = {}): Promise<AuthContext & { db: PrismaClient; portalHumanUserId?: string }> {
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { roles: true, email: true } });
+  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { roles: true, email: true, accessEpoch: true } });
   const [{ now }] = await db.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
   const login = signIn.login === false ? {} : { login: { at: now.getTime() - (signIn.ageMs ?? DEFAULT_AGE_MS), method: signIn.method ?? 'github' } };
-  const jwt = await signJwt({ sub: userId, roles: user.roles, ...(user.email ? { email: user.email } : {}), ...login });
+  const jwt = await signJwt({ sub: userId, ae: user.accessEpoch, roles: user.roles, ...(user.email ? { email: user.email } : {}), ...login });
   const auth = await credentialContextOf(bearerRequest(jwt), db);
   const portalHuman = portalHumanUserId(auth);
   return { db, ...auth, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };

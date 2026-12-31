@@ -297,7 +297,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
   // #6321: pii_access_records is the same. #6737: pii_access_app_owners is FK-free too.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'user_access_end_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
   // amalit-server#8922 — `fed`'s registry tables. Only the receipts, refused links and link targets have a foreign key
   // that would take them; the rest must be emptied here.
   await db.registryRefusedLink.deleteMany();
