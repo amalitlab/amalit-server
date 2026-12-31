@@ -4188,7 +4188,7 @@ model WaitingListItem {
   requestedFeatures String?  @map("requested_features")
   createdAt         DateTime @default(now()) @map("created_at")
 
-  @@index([email])
+  @@unique([email])
   @@map("waiting_list")
 }
 
