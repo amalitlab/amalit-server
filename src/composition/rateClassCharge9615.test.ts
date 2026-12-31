@@ -158,7 +158,7 @@ describe('#9615 over the real entrances', () => {
     expect(await db.rateLimitBucket.count()).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it.each(['{ serverInfo { __typename } }', '{ authenticationStatus { __typename } }', '{ marketplaceAgents { __typename } }'])(
+  it.each(['{ serverInfo { __typename } }', '{ authenticationStatus }', '{ marketplaceAgents { __typename } }'])(
     '%s still answers without sign-in, and is counted by address (acceptance 3)', async (query) => {
       const out = await post(query, false);
       expect(out.errors).toBeUndefined();
@@ -214,8 +214,8 @@ describe('#9615 the secrets of a person or an organization are counted like an A
   async function secretOf(ownerType: 'user' | 'org') {
     let ownerId = userId;
     if (ownerType === 'org') {
-      const org = await db.organization.create({ data: { name: 'o9615', slug: 'o9615' } });
-      await db.orgMember.create({ data: { orgId: org.id, userId, role: 'ADMIN' } });
+      const org = await db.organization.create({ data: { name: 'o9615', urn: 'o9615' } });
+      await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
       ownerId = org.id;
     }
     const s = await db.secret.create({ data: { name: 'k', ownerType, ownerId, kind: 'token', valueEncrypted: 'x' } });

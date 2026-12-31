@@ -10,8 +10,8 @@
  *   server; an unreadable policy store refuses a closed class (CREDENTIALS, OUTBOUND) and serves a count-only row of a busy one.
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9615), or a WRITES call made on a timer, held until its counting
- *   cost is measured (#9614). A lookup is in memory: such a call does no database work.
+ * - `not-charged-yet`: a call made on a timer, held until its counting cost is measured (#9614 for the WRITES ones, #9615
+ *   for the reads). A lookup is in memory: such a call does no database work.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
  * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
@@ -90,21 +90,26 @@ const BLOCKS: readonly Block[] = [
     'teamMetrics', 'teamRoster', 'teamUtilization', 'teamWorkerLoad', 'usageActivity', 'validateMemory',
     'verifyMemoryNodes', 'webPolls', 'webPollsPage', 'workerHistoryCounts',
   ]],
-  ['not-charged-yet', 'OTHER_READS', 'MCP', [
+  ['charged', 'OTHER_READS', 'MCP', [
     'agent_processes', 'agent_task_lint', 'agent_ticker_subscription_list', 'check_node_schema',
     'get_automation_team_snapshot_grant', 'get_comment', 'get_node', 'get_object', 'get_question',
     'get_recovery_node', 'get_run', 'get_signing_request', 'list_apps', 'list_automation_team_snapshot_grants',
     'list_comments', 'list_memories', 'list_question_logs', 'list_questions', 'list_scopes', 'preview_automation',
     'server_info', 'set_active_app', 'set_active_memory', 'set_active_org', 'set_active_scope', 'whoami',
   ]],
+  // #9615: called on a timer by the host commands. Held until the cost of counting them is measured.
   ['not-charged-yet', 'OTHER_READS', 'Query', [
+    'agentTasksPage', 'deliveryBatches', 'dueWakes', 'hostDesiredState', 'hostRegistrations', 'hostSetup', 'myApp',
+    'session', 'teamChatMessages',
+  ]],
+  ['charged', 'OTHER_READS', 'Query', [
     'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
     'agentProcessList', 'agentProcessListPage', 'agentRevisions', 'agentSchedules', 'agentSubscriptions',
     'agentSubscriptionsPage', 'agentTask', 'agentTaskExternalIdChanges', 'agentTaskLint', 'agentTaskStallSchedule',
-    'agentTasks', 'agentTasksPage', 'agentTeamEvents', 'agentTeamEventsPage', 'agentTeamHost', 'agentTeamHosts',
-    'agentTeamHostsPage', 'agentTickerSubscriptions', 'agentTickerSubscriptionsPage', 'agentTickerTemplates',
-    'agentWebhooks', 'agents', 'aiModelPrice', 'aiModelPrices', 'aiProviderEndpoints', 'aiServiceConfig',
-    'aiServiceConfigs', 'app', 'appDeliverySettings', 'appQuestionDeciders', 'appGrants', 'appKeyScopeCatalogue', 'appKeys', 'appKeysPage',
+    'agentTasks', 'agentTeamEvents', 'agentTeamEventsPage', 'agentTeamHost', 'agentTeamHosts', 'agentTeamHostsPage',
+    'agentTickerSubscriptions', 'agentTickerSubscriptionsPage', 'agentTickerTemplates', 'agentWebhooks', 'agents',
+    'aiModelPrice', 'aiModelPrices', 'aiProviderEndpoints', 'aiServiceConfig', 'aiServiceConfigs', 'app',
+    'appDeliverySettings', 'appQuestionDeciders', 'appGrants', 'appKeyScopeCatalogue', 'appKeys', 'appKeysPage',
     'appMemoryScope', 'appRoleLists', 'appRun', 'appRuns', 'appTickerSettings', 'appWorkerGrants', 'apps',
     'assetDownloadUrl', 'assets', 'attendeeRegister', 'attendeeRegisterPage', 'authContext', 'authenticationStatus',
     'automationApproval', 'automationApprovals', 'automationTeamSnapshotGrant', 'automationTeamSnapshotGrants',
@@ -113,28 +118,27 @@ const BLOCKS: readonly Block[] = [
     'chatToolChoiceFor', 'chatTurnLimitMaximums', 'checkNodeSchema', 'comment', 'commentThreads',
     'compiledPromptProvenance', 'connectionFlow', 'connectionGrant', 'connectionGrants', 'contextReset',
     'creditBalance', 'creditLedgerEntries', 'dashboardWidgetPresets', 'dashboardWidgetPresetsPage',
-    'dashboardWidgets', 'dashboardWidgetsPage', 'deliveryBatches', 'dueWakes', 'edge', 'effectiveActionPolicy',
-    'effectiveModelGroups', 'effectiveModelGroupsPage', 'exchangeConnections', 'exchangeConnectionsPage',
-    'externalTasksReport', 'grant', 'grantActions', 'grantSigningRequest', 'grantSigningSelection', 'grants',
-    'heldWorkers', 'homeAssistantInstance', 'homeAssistantInstanceOps', 'homeAssistantInstances', 'hostDesiredState',
-    'hostOperations', 'hostRegistrations', 'hostRegistrationsPage', 'hostSetup', 'hostSweepRuns', 'hostSweepRunsPage',
-    'hostWorkerView', 'impersonationSession', 'impersonationSessions', 'installMemory', 'latestAppRun',
-    'marketplaceAgents', 'marketplaceMemories', 'marketplaceOrganizations', 'mcpServer', 'mcpServers', 'me',
-    'memories', 'memory', 'memoryAssets', 'memoryConfig', 'memoryConfigTemplate', 'memoryConfigTemplates',
-    'memoryMembers', 'mergeUsersPreview', 'myAgentSubscriptions', 'myAgentSubscriptionsPage', 'myApp',
-    'myChannelMembership', 'myChannels', 'myChats', 'myChatsPage', 'myGrants', 'myHostLaunchConsents',
-    'myHostLaunchConsentsPage', 'myPasskeys', 'myPasskeysPage', 'mySignIns', 'myUserApiKeys', 'myUserApiKeysPage',
-    'nextNode', 'node', 'nodeAuthoringCheck', 'nodeEdgeRemovals', 'nodeEdgeRemovalsPage', 'nodeRevision',
-    'nodeRevisions', 'nodeRevisionsPage', 'nodeUsage', 'object', 'orgBootPromptSigning', 'organization',
-    'organizations', 'ownerLimits', 'previewAgentSchedule', 'previewAutomation', 'principalGrant', 'principalGrants',
-    'publicAgents', 'publicOrganization', 'question', 'questionLog', 'questionLogs', 'questionLogsPage', 'questions',
-    'quotaCounters', 'rateLimitPolicies', 'recoveryNode', 'registerEntries', 'registerEntry', 'resendSender',
-    'resendSenders', 'resolveAIConfig', 'resolveAiServiceConfigs', 'resolveAiServiceConfigsPage', 'resolveUrn',
+    'dashboardWidgets', 'dashboardWidgetsPage', 'edge', 'effectiveActionPolicy', 'effectiveModelGroups',
+    'effectiveModelGroupsPage', 'exchangeConnections', 'exchangeConnectionsPage', 'externalTasksReport', 'grant',
+    'grantActions', 'grantSigningRequest', 'grantSigningSelection', 'grants', 'heldWorkers', 'homeAssistantInstance',
+    'homeAssistantInstanceOps', 'homeAssistantInstances', 'hostOperations', 'hostRegistrationsPage', 'hostSweepRuns',
+    'hostSweepRunsPage', 'hostWorkerView', 'impersonationSession', 'impersonationSessions', 'installMemory',
+    'latestAppRun', 'marketplaceAgents', 'marketplaceMemories', 'marketplaceOrganizations', 'mcpServer', 'mcpServers',
+    'me', 'memories', 'memory', 'memoryAssets', 'memoryConfig', 'memoryConfigTemplate', 'memoryConfigTemplates',
+    'memoryMembers', 'mergeUsersPreview', 'myAgentSubscriptions', 'myAgentSubscriptionsPage', 'myChannelMembership',
+    'myChannels', 'myChats', 'myChatsPage', 'myGrants', 'myHostLaunchConsents', 'myHostLaunchConsentsPage',
+    'myPasskeys', 'myPasskeysPage', 'mySignIns', 'myUserApiKeys', 'myUserApiKeysPage', 'nextNode', 'node',
+    'nodeAuthoringCheck', 'nodeEdgeRemovals', 'nodeEdgeRemovalsPage', 'nodeRevision', 'nodeRevisions',
+    'nodeRevisionsPage', 'nodeUsage', 'object', 'orgBootPromptSigning', 'organization', 'organizations',
+    'ownerLimits', 'previewAgentSchedule', 'previewAutomation', 'principalGrant', 'principalGrants', 'publicAgents',
+    'publicOrganization', 'question', 'questionLog', 'questionLogs', 'questionLogsPage', 'questions', 'quotaCounters',
+    'rateLimitPolicies', 'recoveryNode', 'registerEntries', 'registerEntry', 'resendSender', 'resendSenders',
+    'resolveAIConfig', 'resolveAiServiceConfigs', 'resolveAiServiceConfigsPage', 'resolveUrn',
     'saturationAlarmWakeRoles', 'scope', 'scopes', 'secretChangeRequest', 'secretChangeRequests',
-    'secretChangeRequestsPage', 'serverInfo', 'session', 'sessions', 'sessionsPage', 'signingRequest',
-    'slackConnection', 'slackConnections', 'teamChatMessages', 'teamRoles', 'teamSpecSchema', 'teamStopSignals',
-    'teamWorkItems', 'telegramConnection', 'telegramConnections', 'ticker', 'tickers', 'tickersPage', 'usageEvents',
-    'usageEventsPage', 'user', 'userAccessEndRecords', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
+    'secretChangeRequestsPage', 'serverInfo', 'sessions', 'sessionsPage', 'signingRequest', 'slackConnection',
+    'slackConnections', 'teamRoles', 'teamSpecSchema', 'teamStopSignals', 'teamWorkItems', 'telegramConnection',
+    'telegramConnections', 'ticker', 'tickers', 'tickersPage', 'usageEvents', 'usageEventsPage', 'user',
+    'userAccessEndRecords', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
   ]],
   ['charged', 'WRITES', 'MCP', [
     'agent_set_base', 'agent_set_index_refs', 'agent_ticker_subscription_add', 'agent_ticker_subscription_remove',
