@@ -31,7 +31,7 @@ const WANT = 'CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE O
 const OTHER_FN = `CREATE FUNCTION public.zz_kt_other_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`;
 const FIELDS = [
   ['the events (INSERT only)', 'BEFORE INSERT ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
-  ['a superset of the events (INSERT OR UPDATE OR DELETE, tgtype 27)', 'BEFORE INSERT OR UPDATE OR DELETE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['a superset of the events (INSERT OR UPDATE OR DELETE, tgtype 31)', 'BEFORE INSERT OR UPDATE OR DELETE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
   ['the timing (AFTER)', 'AFTER INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
   ['the level (FOR EACH STATEMENT)', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH STATEMENT EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
   ['a column list (UPDATE OF)', 'BEFORE INSERT OR UPDATE OF consumed_at ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
@@ -133,7 +133,7 @@ describe('#9842: a trigger that is not the guard\'s is re-created', () => {
 
   // K3. Mutant: the DO block always returns early (never re-creates): every row is red. Mutant per field: the predicate of that field
   // removed from the DO block (tgtype for events, timing and level; tgattr, tgqual, tgfoid, tgnargs): its row is red. The superset row
-  // (#9874, SECURITY F2) is red under `(t.tgtype & 23) = 23` in place of `t.tgtype = 23`: a trigger that also fires on DELETE is kept.
+  // (#9874, SECURITY F2; tgtype 1 + 2 + 4 + 8 + 16 = 31) is red under `(t.tgtype & 23) = 23` in place of `t.tgtype = 23`: a trigger that also fires on DELETE is kept.
   it.each(CASES)('K3 %s: a trigger that differs in %s is re-created, and the guard refuses as before', async (_name, _field, def, sql) => {
     await inTx(async () => {
       await pg.query(OTHER_FN);

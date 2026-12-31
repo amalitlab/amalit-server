@@ -142,12 +142,13 @@ END $$;
 -- #9842: the trigger is re-created only when it is not already the one below. It calls the guard by name, so replacing the function
 -- above is what changes the guard's behaviour; DROP TRIGGER takes an ACCESS EXCLUSIVE lock on user_merge_consents and CREATE TRIGGER a
 -- SHARE ROW EXCLUSIVE one, so the pair holds ACCESS EXCLUSIVE until the migration's transaction ends, and one long open transaction on
--- the table would queue every consent write behind the boot. The re-create path sets no lock_timeout, on purpose: it is the path every
--- earlier run took (20261231060000 and 20261231130000 wait for the lock the same way), and a timeout would turn that wait into a failed
--- boot with the migration rolled back. Reading pg_trigger takes no lock on the table. The trigger is kept only when every field that makes up its
--- definition is the one the CREATE below writes: the function, ROW + BEFORE + INSERT + UPDATE (tgtype 1 + 2 + 4 + 16 = 23) and nothing
--- else, no column list, no WHEN clause, no arguments, and enabled (tgenabled 'O', so a trigger switched off by ALTER TABLE ... DISABLE
--- TRIGGER is re-created). BEFORE also rules out a constraint trigger, an internal one and transition tables, which are AFTER only.
+-- the table would queue every consent write behind the boot. The re-create path sets no lock_timeout, on purpose: a timeout would turn
+-- that wait into a failed boot with the migration rolled back, and a boot that is held up a while is the better of the two; the earlier
+-- runs (20261231060000 and 20261231130000) wait for the lock the same way. Reading pg_trigger takes no lock on the table. The trigger is
+-- kept only when every field that makes up its definition is the one the CREATE below writes: the function, ROW + BEFORE + INSERT +
+-- UPDATE (tgtype 1 + 2 + 4 + 16 = 23) and nothing else, no column list, no WHEN clause, no arguments, and enabled (tgenabled 'O'): a
+-- trigger switched off (DISABLE TRIGGER), or set to fire only in replica sessions (ENABLE REPLICA) or in every session (ENABLE ALWAYS),
+-- is re-created as the CREATE writes it, so the guard stands exactly as this source defines it. BEFORE also rules out a constraint trigger, an internal one and transition tables, which are AFTER only.
 -- Anything else, a missing trigger included, is dropped and created as every earlier run did. The fields are compared rather than pg_get_triggerdef's text: the DDL stands only in the two
 -- EXECUTEs, which is where the post-push inventory reads DDL inside a DO block (scripts/db/postPushInventory.mjs), and the field
 -- comparison does not depend on the caller's search_path. userMergeConsentGuardKeepTrigger9842.test.ts holds one row per field.
