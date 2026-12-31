@@ -16,6 +16,8 @@ import { generateId } from '../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
 import { admitRate, COUNT_ONLY_SUFFIX } from '../modules/auth/lib/rateLimit/index.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
+import { encryptToken } from '../shared/lib/tokenCrypto.js';
+import { admitTest, resetAiConfigTestLimiter, AI_CONFIG_TEST_LIMIT } from '../modules/platform/controller/operations/testAiServiceConfig.js';
 import { createServer } from './server.js';
 import { RATE_CLASS_TABLE } from './rateClassTable.js';
 import { withRootFieldClassCharge } from './rateClassCharge.js';
@@ -110,20 +112,50 @@ describe('#9612 a call refused before it would send is counted, and sends nothin
 });
 
 describe('#9612 what is counted: per key; and a caller with no access (acceptance 3)', () => {
-  it('a call made with a key is counted in the key dimension too (the real row, through the real wrapper)', async () => {
-    const wrapped = withRootFieldClassCharge({ Mutation: { pushMemoryToGit: async () => true } }).Mutation.pushMemoryToGit as (...a: unknown[]) => Promise<unknown>;
-    await wrapped({}, {}, { db, userId, roles: ['ADMIN'], apiKeyId: 'k9612' }, {});
-    expect(await used('key')).toBe(1);
-    expect(await used('principal')).toBe(1);
-  }, RATE_WINDOW_TEST_TIMEOUT_MS);
   it('a person with no access to the target: refused by the resolver as before, counted once, nothing written', async () => {
-    const other = await db.user.create({ data: { githubId: 961202, githubUsername: 'rate-class-9612-b', roles: [] } });
+    const other = await db.user.create({ data: { githubId: 961300 + Math.floor(Math.random() * 90000), githubUsername: 'rate-class-9612-b', roles: [] } });
     const otherToken = await signJwt({ sub: other.id, githubId: other.githubId!, githubUsername: other.githubUsername!, roles: [] });
     const r = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${otherToken}` }, body: JSON.stringify({ query: CHARGED_CALLS.importNode }) });
     const out = (await r.json()) as { errors?: Array<{ extensions?: Record<string, unknown> }> };
     expect(out.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
     expect(out.errors?.[0]?.extensions?.code).not.toBe('GRAPHQL_VALIDATION_FAILED');
     expect(await db.node.count()).toBe(0);
+    expect(await used('principal')).toBe(1);
+    const principals = (await db.rateLimitBucket.findMany({ where: { fieldClass: `OUTBOUND${COUNT_ONLY_SUFFIX}`, dimension: 'principal' } })).map((r) => r.subject);
+    expect(principals).toHaveLength(1);
+    expect(await db.rateLimitBucket.count({ where: { fieldClass: `OUTBOUND${COUNT_ONLY_SUFFIX}`, dimension: 'principal', subject: { not: principals[0]! } } })).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9612 a call made with a key is counted in the key dimension (the real row, through the real wrapper; the entrance supplying the key is #9611\'s pin)', () => {
+  it('a call made with a key is counted in the key dimension too (the real row, through the real wrapper)', async () => {
+    const wrapped = withRootFieldClassCharge({ Mutation: { pushMemoryToGit: async () => true } }).Mutation.pushMemoryToGit as (...a: unknown[]) => Promise<unknown>;
+    await wrapped({}, {}, { db, userId, roles: ['ADMIN'], apiKeyId: 'k9612' }, {});
+    expect(await used('key')).toBe(1);
+    expect(await used('principal')).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9612 a call refused for bad input is counted, and sends and writes nothing (acceptance 3)', () => {
+  it('importNode with no target: refused by the resolver as bad input, counted once, no node', async () => {
+    const out = await post('mutation { importNode(input:{content:"<p>x</p>"}) { __typename } }');
+    expect(out.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    expect(out.errors?.[0]?.extensions?.code).not.toBe('GRAPHQL_VALIDATION_FAILED');
+    expect(await db.node.count()).toBe(0);
+    expect(await used('principal')).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9612 testAiServiceConfig keeps its own limit (acceptance 2)', () => {
+  afterEach(() => resetAiConfigTestLimiter());
+  it('past its own allowance the call is refused by its own limit, the class counts it, and the class does not refuse it', async () => {
+    const org = await db.organization.create({ data: { id: generateId(), name: 'o9612c', urn: `o9612c-${generateId().slice(-6)}` } });
+    const cfg = await db.aiServiceConfig.create({ data: { id: generateId(), name: 'c9612', provider: 'openai', model: 'm', apiKeyEncrypted: encryptToken('k'), organizationId: org.id } });
+    for (let i = 0; i < AI_CONFIG_TEST_LIMIT; i += 1) admitTest(`${userId}:${cfg.id}`, Date.now());
+    const out = await post(`mutation { testAiServiceConfig(ref:"${cfg.id}") { __typename } }`);
+    expect(out.errors?.[0]?.message).toMatch(/Too many tests of this config/);
+    expect(out.errors?.[0]?.extensions).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(out.errors?.[0]?.extensions?.fieldClass).toBeUndefined();
     expect(await used('principal')).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
