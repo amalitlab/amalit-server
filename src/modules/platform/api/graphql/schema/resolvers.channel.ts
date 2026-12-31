@@ -35,7 +35,7 @@ import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js'
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { deleteChatbotValuesOfChat } from '../../../lib/chatbotValues/store.js';
+import { removeValuesOfDeletedChat } from '../../../lib/chatDeletionValues.js';
 
 /**
  * A Channel row as a field resolver may receive it: the `channels` page
@@ -215,8 +215,8 @@ export const channelMutations = {
         data: { deletedAt: now, deletedBy: ctx.userId ?? null },
       });
       await tx.app.updateMany({ where: { defaultChannelId: row.id }, data: { defaultChannelId: null } });
-      // #6332 A4 (item 12): the chat's own `channel.` values go for good with it.
-      await deleteChatbotValuesOfChat(tx, row.id);
+      // #6332 A4 (item 12): the values the chat saved for itself go for good with it.
+      await removeValuesOfDeletedChat(tx, row.id);
     });
     return true;
   },
