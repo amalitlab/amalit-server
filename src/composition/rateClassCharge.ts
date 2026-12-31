@@ -17,7 +17,7 @@
  * throws `RATE_LIMITED` for it; a busy (memory) class with no one to count by is not counted (#9613). A row that is not `charged`
  * does nothing here, no database work.
  *
- * The table is an option of each entrance (#9673, blind F10): `withRootFieldClassCharge(resolvers, table)` and the MCP server
+ * The table is an option of each entrance (#9673: a test passes its own table, so no production code is a test hook): `withRootFieldClassCharge(resolvers, table)` and the MCP server
  * instance's `rateTable` option. Production passes neither and reads {@link RATE_CLASS_TABLE}; nothing here is a test hook.
  */
 import type { PrismaClient } from '../generated/prisma/index.js';
@@ -62,7 +62,9 @@ function unitsOf(key: string, args: unknown): number {
 export async function chargeClass(operation: object, ctx: ChargeContext, where: RateWhere, name: string, args?: unknown, table: RateTable = RATE_CLASS_TABLE): Promise<void> {
   const key = rateKey(where, name);
   const row = table.get(key);
-  if (row?.status !== 'charged' || row.fieldClass === null) return;
+  if (row?.status !== 'charged') return;
+  // `buildRateClassTable` refuses a charged block with no class; a plain Map passed as the table does not go through it (#9781).
+  if (row.fieldClass === null) throw new Error(`rate class charge: ${key} is charged by the table but has no class`);
   const identity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
   // A busy class is log-only here and changes no answer: with no person, App or address there is nothing to count, and the call
   // goes on to its own sign-in check. CREDENTIALS and OUTBOUND keep the limiter's refusal of such a call.
@@ -74,7 +76,9 @@ export async function chargeClass(operation: object, ctx: ChargeContext, where: 
  * The MCP tool gate's charge. The connection's own auth is the identity's source and the object its admissions queue on, so a batch
  * of charged tool calls never holds a connection each while it waits. On a session that object is the session's: its `auth` lives
  * across the session's requests (`transportRegistry.ts` refreshes `limiterIdentity` on it per request), so the calls of one session
- * queue together, which costs latency only, never a count (#9673, blind F7). A sessionless request builds its own.
+ * queue together, which costs latency. The identity is read when the charge runs, after the gate's earlier awaits: a request of the
+ * same session from another address that refreshes it in between is charged under that address (one count, the right total, the
+ * address of the latest request; #9781). A sessionless request builds its own.
  */
 export function chargeToolClass(auth: AuthContext, db: PrismaClient, toolName: string, args?: unknown, table: RateTable = RATE_CLASS_TABLE): Promise<void> {
   return chargeClass(auth, { ...auth, db }, 'MCP', toolName, args, table);

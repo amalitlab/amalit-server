@@ -9,7 +9,7 @@
  *   alias, a destructured name and a bracket access, which the #9611 regex did not.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, Kind } from 'graphql';
 import ts from 'typescript';
@@ -19,7 +19,7 @@ import { resolvers } from './api/graphql/schema/resolvers.js';
 import { BORDERLINE_RATIONALE, buildRateClassTable, RATE_CLASS_TABLE } from './rateClassTable.js';
 import { withRootFieldClassCharge } from './rateClassCharge.js';
 
-/** `src/`, from this file's own place (#9673, blind F11: never the process's working directory). */
+/** `src/`, from this file's own place (#9673: never the process's working directory). */
 const SRC = fileURLToPath(new URL('..', import.meta.url));
 
 describe('#9673 F13: building a table', () => {
@@ -47,8 +47,14 @@ describe('#9673 F14: the borderline rows', () => {
       expect(line!.split(':')[0], k).toBe(RATE_CLASS_TABLE.get(k)?.fieldClass);
     }
   });
-  it('every rationale names a row of the table', () => {
-    for (const k of Object.keys(BORDERLINE_RATIONALE)) expect(RATE_CLASS_TABLE.has(k), k).toBe(true);
+  it('every rationale names a row of the table, has one line, and starts with the class its row has (#9781: any entry, not only the six)', () => {
+    for (const k of SIX) expect(BORDERLINE_RATIONALE, k).toHaveProperty([k]);
+    for (const [k, line] of Object.entries(BORDERLINE_RATIONALE)) {
+      expect(RATE_CLASS_TABLE.has(k), k).toBe(true);
+      expect(line, k).toMatch(/^[A-Z_]+: \S/);
+      expect(line, k).not.toMatch(/\n/);
+      expect(line.split(':')[0], k).toBe(RATE_CLASS_TABLE.get(k)?.fieldClass);
+    }
   });
 });
 
@@ -90,8 +96,10 @@ describe('#9673 the wrapper changes only the charged fields', () => {
  * reached when it is read from a root map: `M.createAppKey`, `M['createAppKey']`, or `const { createAppKey } = M`.
  * A variable, a helper or a tool description that shares a field's name (`edges`, `globalSearch`) is not a read of the map.
  *
- * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function or held by `let`, and a call made
- * through a helper module outside an `mcp/` folder, are not seen. None exists today; a tool reaches a field's resolver directly in its
+ * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function (a parameter, a returned value)
+  * or assigned after its declaration (`M = resolvers.Mutation`), a map held in an object (`{ m: resolvers.Mutation }.m`), and a
+ * call made through a helper module outside an `mcp/` folder, are not seen (#9781: the known limit stays; the forms it does see
+ * are pinned in the self-test below). None exists today; a tool reaches a field's resolver directly in its
  * own file.
  */
 function chargedReads(fileName: string, text: string, charged: ReadonlySet<string>): Read[] {
@@ -145,13 +153,14 @@ interface Read { name: string; tool: string | null; off: boolean }
 const chargedNamesReached = (fileName: string, text: string, charged: ReadonlySet<string>): string[] =>
   [...new Set(chargedReads(fileName, text, charged).map((r) => r.name))].sort();
 
-describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, is charged by its own row', () => {
+describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, is charged by its own row, in the spellings the scanner reads', () => {
   const charged = new Set([...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k.split('.')[1]!));
   function mcpSources(dir: string, out: string[] = []): string[] {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) { if (name !== 'node_modules' && name !== 'generated') mcpSources(p, out); continue; }
-      if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name) && /(^|\/)mcp(\/|$)/.test(p)) out.push(p);
+      // The folder is judged on the path below `src/`, so a checkout that sits under a directory named `mcp` does not turn every file into one.
+      if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name) && relative(SRC, p).split(sep).includes('mcp')) out.push(p);
     }
     return out;
   }
@@ -166,6 +175,23 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     expect(seen('const createAppKey = 1; const edges = { createAppKey }; await lib.createAppKey(a);')).toEqual([]);
   });
 
+  it('the forms the scanner reads beyond those (#9781): a renamed destructured name, an alias of an alias, a cast map, a map held by let', () => {
+    const seen = (src: string) => chargedNamesReached('probe.ts', src, new Set(['createAppKey']));
+    expect(seen('const { createAppKey: make } = resolvers.Mutation; await make(_, a, ctx);')).toEqual(['createAppKey']);
+    expect(seen("const { 'createAppKey': make } = resolvers.Mutation; await make(_, a, ctx);")).toEqual(['createAppKey']);
+    expect(seen('const A = resolvers.Mutation; const B = A; await B.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
+    expect(seen('await (resolvers as unknown as R).Mutation.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
+    expect(seen('let M = resolvers.Mutation; await M.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
+  });
+
+  it('the known limit, pinned so a change to it is deliberate (#9781): these forms are not seen', () => {
+    const seen = (src: string) => chargedNamesReached('probe.ts', src, new Set(['createAppKey']));
+    expect(seen("await resolvers.Mutation['create' + 'AppKey'](_, a, ctx);")).toEqual([]);
+    expect(seen('const h = { m: resolvers.Mutation }; await h.m.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('function call(M: R) { return M.createAppKey(_, a, ctx); } call(resolvers.Mutation);')).toEqual([]);
+    expect(seen('let M; M = resolvers.Mutation; await M.createAppKey(_, a, ctx);')).toEqual([]);
+  });
+
   // #9614: write tools call write resolvers, which the table charges. The raw map is never wrapped, so such a tool is charged
   // once, by its own row, or not at all.
   it('a tool that reads a charged field from the resolver map has a charged row of its own, or is switched off', () => {
@@ -175,6 +201,11 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     expect(reads.length).toBeGreaterThan(20);
     const uncharged = reads.filter((r) => r.tool !== null && !r.off && RATE_CLASS_TABLE.get(`MCP.${r.tool}`)?.status !== 'charged');
     expect(uncharged.map((r) => `${r.tool}: ${r.name}`)).toEqual([]);
+    // #9781: the switched-off team-chat search is excepted by the span of its own off() call, not by its file.
+    const teamChatText = readFileSync(join(SRC, 'composition/mcp/teamChatTools.ts'), 'utf8');
+    const span = offCallSpan(teamChatText, 'amalit_team_chat_search');
+    expect(span, 'the off() call of amalit_team_chat_search').not.toBeNull();
+    expect(chargedNamesReached('teamChatTools.ts', teamChatText.slice(span!.start, span!.end), charged)).toEqual(['channelMessageSearch', 'teamChatSearch']);
     // Calls outside any registration are shared helpers. Each is behind charged tools (the node and app-memory writes) or
     // behind switched-off ones (team chat). A new name here needs the same reading.
     expect([...new Set(reads.filter((r) => r.tool === null).map((r) => `${r.file}: ${r.name}`))].sort()).toEqual([
@@ -185,3 +216,16 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     ]);
   });
 });
+
+/** The text range of the call \`off('<tool>', ...)\` in a source, or null: the one place a switched-off tool is registered. */
+function offCallSpan(text: string, tool: string): { start: number; end: number } | null {
+  const source = ts.createSourceFile('probe.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let found: { start: number; end: number } | null = null;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'off'
+      && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) && node.arguments[0].text === tool) found = { start: node.getStart(source), end: node.getEnd() };
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}

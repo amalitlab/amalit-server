@@ -23,7 +23,7 @@ import {
   resetEmbeddingClientForTests,
 } from '../../lib/embedding/index.js';
 import { embedNode } from '../../jobs/embedNodes.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 import { InvalidChunkConfigError } from '../../../../shared/lib/entityRef/errors.js';
 
 const DIM = 768;

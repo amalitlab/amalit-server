@@ -19,7 +19,7 @@ import { embeddingDispatcher } from '../../jobs/embedNodes.js';
 import { upsertChunkVectors } from '../../services/embedding/vectors.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { encryptWithSecret } from '../../../platform/test/encryptMemoryWithSecret.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 
 // A pass-through spy: the database trigger would mask a writer that still passes text, so the writer is pinned directly.
 vi.mock('../../services/embedding/vectors.js', async (orig) => {

@@ -73,6 +73,10 @@ describe('#9602 an empty list item that has ended or never began, then a fence i
       `2)\n   ~~~`,
       `- a\n  ${F}`,
       '1. a\n2)\n+\n</x>\n  ~~~', // a lone tag under an ended empty item starts a type 7 block, which holds the fence line
+      // #9755 (F5 of #9656): a line indented four or more is indented code, never the paragraph text an empty marker cannot interrupt, so the `+` begins an
+      // item (empty and open) and the fence two columns in is its own content. markerBeginsNoItem's run is PLAIN_TEXT_LINE lines only, which start at a letter.
+      `    c\n+\n  ${F}`,
+      `    c\n+\n   ~~~`,
     ];
     for (const body of kept) {
       it(`${JSON.stringify(body)}: the output is the body, byte for byte`, () => {
