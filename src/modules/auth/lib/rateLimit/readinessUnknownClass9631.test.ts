@@ -37,6 +37,14 @@ describe('#9631 a table with a row of a class this release does not know', () =>
 });
 
 describe('#9631 what still refuses', () => {
+  it('#9763: a fresh database (no manifest) holding only a row of an unknown class still refuses: the seed counts every row there', async () => {
+    // Deliberate and unpinned until now: with no manifest this release cannot tell the row is a newer release's, so a table that is not empty is not fresh.
+    await cleanDb(db);
+    await addUnknownRow();
+    expect(await db.rateLimitManifest.count()).toBe(0);
+    await expect(db.$transaction(seedRateConfig)).rejects.toBeInstanceOf(RateConfigurationError);
+    expect(await db.rateLimitManifest.count(), 'refused with nothing seeded').toBe(0);
+  });
   it('a known class with no row, even when an unknown row makes the count right', async () => {
     await addUnknownRow();
     await db.$executeRaw`DELETE FROM rate_limit_policies WHERE field_class = 'OTHER_READS'`;
