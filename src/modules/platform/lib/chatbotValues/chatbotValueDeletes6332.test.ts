@@ -317,6 +317,48 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
     expect(await db.$transaction((tx) => sealChatbotValuesOfMemory(tx, { memoryId: mine.id, key }))).toBe(0);
   });
 
+  // BLIND N1 on #9777 (73a23ffc): a chat's row with no memory becomes kept with the memory as it is sealed. A person's
+  // chat row keeps its person and share setting, and every place rule still holds (the row is read back as it now is).
+  it("a person's chat row with no memory becomes kept with the memory, sealed, its person and share setting kept", async () => {
+    await value({ scope: 'CHANNEL', channelId: chat, userId: admin, key: 'adopted-admin' });
+    const dataKey = generateDataKey().raw.toString('base64');
+    await encryptWithSecret(null, { memoryRef: mine.urn, dataKey }, ctx(admin));
+    const row = await db.chatbotValue.findFirstOrThrow({ where: { key: 'adopted-admin' } });
+    expect([row.memoryId, row.channelId, row.userId, row.shared, row.scope, row.isEncrypted]).toEqual([mine.id, chat, admin, false, 'CHANNEL', true]);
+    expect(isAuthenticatedDataEnvelope(row.value, parseDataKey(dataKey))).toBe(true);
+  });
+
+  // BLIND N1: the same place both with no memory and kept with the memory cannot arise (only the promotion takes a memory out
+  // of the App class, and it seals in the same transaction; a transfer refuses an App-class memory), but if it did, the
+  // unique place index refuses loudly and the pass changes nothing: no row is sealed, merged or lost.
+  it('a forged pair, the same place with no memory and kept with the memory: the pass refuses and changes nothing', async () => {
+    const { sealChatbotValuesOfMemory } = await import('./store.js');
+    await value({ scope: 'CHANNEL', channelId: chat, key: 'twice' });
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, key: 'twice' });
+    const before = await db.chatbotValue.findMany({ orderBy: { id: 'asc' } });
+    const key = parseDataKey(generateDataKey().raw.toString('base64'));
+    const err: any = await db.$transaction((tx) => sealChatbotValuesOfMemory(tx, { memoryId: mine.id, key })).then(() => null, (e) => e);
+    expect(String(err?.message ?? err)).toMatch(/uq_chatbot_values_place|23505|Unique constraint/);
+    expect(await db.chatbotValue.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+  });
+
+  // BLIND N2 on #9777: the turn's write door seals as the rows pass does, so a JSON null written after the flip is an
+  // envelope too and no later pass holds it back.
+  it("the turn's write door seals every shape as the rows pass does, a JSON null included", async () => {
+    const { chatbotValueSealingFor } = await import('../chatTurnValues.js');
+    const { decryptNodeFieldsWithKey } = await import('../../../core/lib/nodeCrypto.js');
+    const key = generateDataKey();
+    sessionKeyCache.set(generateId(), mine.id, key, { memoryClass: 'private' });
+    const sealing = chatbotValueSealingFor(mine.id);
+    if (sealing === 'locked') throw new Error('the key is open in this process');
+    for (const v of [null, 'words', 7, [1, 2], { __enc: 'plain-looking' }]) {
+      const stored = sealing.seal(v);
+      expect(isAuthenticatedDataEnvelope(stored, key), JSON.stringify(v)).toBe(true);
+      expect(decryptNodeFieldsWithKey({ data: stored }, key).data).toEqual(v);
+      expect(sealing.open(stored)).toEqual(v);
+    }
+  });
+
   it('a row marked sealed that does not open under the key: ENCRYPTION_INCOMPLETE, with no key, value or row id', async () => {
     const bad = await db.chatbotValue.create({ data: {
       appId: app, scope: 'APP', memoryId: mine.id, userId: admin, shared: false, key: 'forged', value: { __enc: 'not-a-ciphertext' }, isEncrypted: true, writtenByKind: 'AGENT',

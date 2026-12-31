@@ -140,7 +140,7 @@ function listPlace(turn: ChatbotValueTurn, field: TurnField, people: ChatPeople)
 }
 
 /** The node-style envelope under the memory's open key; `'locked'` when the key is not open in this process. */
-function sealingFor(memoryId: string): ChatbotValueSealing | 'locked' {
+export function chatbotValueSealingFor(memoryId: string): ChatbotValueSealing | 'locked' {
   if (!sessionKeyCache.getByMemoryId(memoryId)) return 'locked';
   const memory = { id: memoryId, isEncrypted: true };
   return {
@@ -165,7 +165,7 @@ export function turnValueWords(db: Db, chat: TurnChat, who: TurnWho): ValueWords
       return chatTurnOf(db, chat, who.speakerId, people);
     })();
     const resolved = await turn;
-    return resolved ? readTurnValueWords(db, resolved, refs, sealingFor) : {};
+    return resolved ? readTurnValueWords(db, resolved, refs, chatbotValueSealingFor) : {};
   };
 }
 
@@ -220,7 +220,7 @@ export function startValueWords(db: Db, start: ChatStarter & {
       };
     })();
     const resolved = await turn;
-    return resolved ? readTurnValueWords(db, resolved, refs, sealingFor) : {};
+    return resolved ? readTurnValueWords(db, resolved, refs, chatbotValueSealingFor) : {};
   };
 }
 
@@ -250,6 +250,6 @@ export async function saveTurnValuesOfChat(tx: Db, input: {
     data: input.data,
     keyTurn: input.keyTurn,
     writer: { agentId: input.agentId, workerId, userId: input.who.speakerId },
-    sealingFor,
+    sealingFor: chatbotValueSealingFor,
   });
 }
