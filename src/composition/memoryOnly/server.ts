@@ -48,7 +48,7 @@ import { authModule } from '../../modules/auth/module.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { assertProductionSigningSecret } from '../../modules/auth/auth/signingSecret.js';
 import { applyTrustProxy } from '../../modules/auth/auth/trustedProxies.js';
-import { assertRateReadiness, checkRateConfiguration } from '../../modules/auth/lib/rateLimit/index.js';
+import { assertRateReadiness, checkRateConfiguration, startServerRateMemoryCounting } from '../../modules/auth/lib/rateLimit/index.js';
 import { recordInstalledModules } from '../../modules/auth/lib/installedModules.js';
 import { loadOwnerDefaultLimits } from '../../modules/auth/lib/ownerLimits/defaults.js';
 import { impersonationReadOnlyPlugin } from '../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
@@ -112,6 +112,8 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   // D-2026-12-05-005: before the first write of the start and before any route or job.
   await recordInstalledModules(db, MEMORY_ONLY_MODULE_NAMES);
   await assertRateReadiness(db);
+  // #9622: the busy classes are counted in memory while LOG_ONLY; the stop writes what memory holds after the requests drain.
+  const stopRateMemory = await startServerRateMemoryCounting(db);
 
   mountRequestFrame(app, { modules: MEMORY_ONLY_MODULES });
 
@@ -169,6 +171,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   // No responder of a module above: `platform`'s superseded-session refusal cannot occur without sessions.
   mountFaultTail(app);
 
+  app.locals.stopRateMemory = stopRateMemory;
   app.locals.stopEmbeddingWorker = (): Promise<EmbeddingStopOutcomes> => Promise.all([
     settleStep(stopEmbeddingWorkerOutcome(db)), settleStep(stopEmbeddingPublisherOutcome()),
   ]).then(([worker, publisher]) => ({ worker, publisher }));

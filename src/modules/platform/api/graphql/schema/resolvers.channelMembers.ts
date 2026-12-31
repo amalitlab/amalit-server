@@ -50,7 +50,6 @@ import {
   isLockTimeout,
   memberBusyError,
   memberWriteTransaction,
-  MEMBER_LOCK_TIMEOUT_MS,
   MEMBER_TX_MAX_WAIT_MS,
   MEMBER_TX_TIMEOUT_MS,
   hostMemoryOpen,
@@ -220,21 +219,15 @@ class HostMoved extends Error {
  */
 const MAX_HOST_ATTEMPTS = 3;
 
-/**
- * The add's transaction bounds (#9487). `ADD_TX_TIMEOUT_MS` equals the merge's per-Channel transaction bound (`BATCH_TX_OPTS`), so
- * the add never outlives the act it waits for; `ADD_TX_MAX_WAIT_MS` bounds the wait for a pooled connection. `ADD_LOCK_TIMEOUT_MS`
- * bounds EACH lock wait inside the transaction (the structure key, the person's row, the memory row): an add that waits longer
- * than this answers the retryable `CHANNEL_MEMBER_BUSY` and gives its connection back, instead of holding it for the whole
- * transaction bound and then surfacing as an internal error (P2028).
+/*
+ * The add's transaction bounds (#9487) are the member writes' `MEMBER_TX_TIMEOUT_MS`, `MEMBER_TX_MAX_WAIT_MS` and
+ * `MEMBER_LOCK_TIMEOUT_MS` (`lib/channelMembers.ts`; #9668 item 4 removed the add's aliases). The lock timeout bounds EACH lock
+ * wait inside the transaction (the structure key, the person's row, the memory row).
  *
  * Isolation assumption: the transaction runs at the database default, READ COMMITTED. There a serialization failure (P2034) cannot
  * happen, and a deadlock (40P01) is ruled out by the lock order above (structure key, the person's row, the memory row), which
  * every act that takes two of them takes in the same order; neither is retried here. Only a lock timeout (55P03) is.
  */
-export const ADD_TX_TIMEOUT_MS = MEMBER_TX_TIMEOUT_MS;
-export const ADD_TX_MAX_WAIT_MS = MEMBER_TX_MAX_WAIT_MS;
-export const ADD_LOCK_TIMEOUT_MS = MEMBER_LOCK_TIMEOUT_MS;
-
 /** What a door's checks answer: the person whose `users` row the insert's foreign key will share (none for a Worker), and the write. */
 type PreparedAdd = {
   personId: string | null;
@@ -293,7 +286,7 @@ async function addUnderHostLocks(
         if (channel.memoryId !== gate.memoryId) throw new HostMoved();
         if (!host || host.deleted_at) throw makeChannelNoMatch();
         return write(tx, { class: host.class, userId: host.user_id });
-      }, { timeout: ADD_TX_TIMEOUT_MS, maxWait: ADD_TX_MAX_WAIT_MS });
+      }, { timeout: MEMBER_TX_TIMEOUT_MS, maxWait: MEMBER_TX_MAX_WAIT_MS });
     } catch (e) {
       if (isLockTimeout(e)) throw memberBusyError();
       if (!(e instanceof HostMoved)) throw e;
