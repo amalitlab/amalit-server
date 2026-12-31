@@ -9,7 +9,6 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { ChannelsOfMemory, MemoryChannel } from '../../core/needs.js';
-import { deleteChatbotValuesOfMemory } from './chatbotValues/store.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
 
@@ -40,6 +39,9 @@ async function softDeleteAll(
     await tx.app.updateMany({ where: { defaultChannelId: ch.id }, data: { defaultChannelId: null } });
   }
   // #6332 A4 (acceptance 14): the values kept with the memory and the values of these chats go for good with them.
+  // Loaded when asked, like the lock module above: a static import would put the store's graph (the GraphQL helpers and the
+  // generated client) under the test setup's fill (coldImportGraph8004.test.ts) and ahead of a test's `vi.mock`.
+  const { deleteChatbotValuesOfMemory } = await import('./chatbotValues/store.js');
   await deleteChatbotValuesOfMemory(tx, { memoryId, channelIds: live.map((ch) => ch.id) });
   return live.map((ch) => ch.chatRootNodeId);
 }
