@@ -189,6 +189,16 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     expect(await used('FAN_OUT_READS')).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
+  it('effectiveAccess past the limit under ENFORCING leaves effectiveAccesses served, and its own refusal as it was', async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { principalLimit: 2, keyLimit: 2, ipLimit: 2, enforcementMode: 'ENFORCING' } });
+    for (let i = 0; i < 4; i += 1) expect((await post(access())).errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    const many = () => post(`query { effectiveAccesses(user:"${userId}", resources:["missing"]) { __typename } }`);
+    const codes: unknown[] = [];
+    for (let i = 0; i < 3; i += 1) codes.push((await many()).errors?.[0]?.extensions?.code);
+    expect(codes.slice(0, 2)).not.toContain('RATE_LIMITED');
+    expect(codes[2]).toBe('RATE_LIMITED');
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
   it('the call is served when the limit store cannot be read', async () => {
     const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
     vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
