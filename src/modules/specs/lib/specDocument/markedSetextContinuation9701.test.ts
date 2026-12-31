@@ -109,8 +109,9 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
   ])('%s', (_name, body) => {
     for (const b of [body, crlf(body)]) {
       const out = neutraliseBodyEnd(b, quiet);
+      // Exact: the rule writes nothing here, and the other passes write nothing either (the body comes back as main returns it).
+      expect(out).toBe(b);
       expect(neutraliseBodyEnd(out, quiet)).toBe(out);
-      if (losers(b).length === 0) expect(out).toBe(b);
     }
   });
 
