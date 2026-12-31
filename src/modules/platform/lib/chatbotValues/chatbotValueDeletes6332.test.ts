@@ -156,8 +156,17 @@ describe('#6332 A4 deleting a memory or an App (acceptance 14)', () => {
     await value({ scope: 'CHANNEL', channelId: inKb, key: 'kb-chat-only' });
     await value({ scope: 'CHANNEL', channelId: inApp, key: 'app-chat' });
     await value({ scope: 'APP', key: 'app' });
+    // BLIND F3 on #9777: a chat of the memory tombstoned before (by a door that left its rows, or before A4 shipped) is
+    // followed too, not only the Channels this delete tombstones.
+    const gone = await channel(kb.id, 'kb-gone');
+    await value({ scope: 'CHANNEL', channelId: gone, key: 'kb-gone-only' });
+    await db.channel.update({ where: { id: gone }, data: { deletedAt: new Date() } });
+    // Security P3 1 on #9777: another memory's rows, kept with it or only through its chat, stay.
+    const kb2 = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:kb2`, name: 'kb2', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    await value({ scope: 'APP', memoryId: kb2.id, userId: ben, key: 'kb2-ben' });
+    await value({ scope: 'CHANNEL', channelId: await channel(kb2.id, 'kb2-chat'), key: 'kb2-chat-only' });
     expect(await M.deleteMemory({}, { ref: kb.urn }, ctx(admin))).toBe(true);
-    expect(await keysLeft()).toEqual(['app', 'app-chat']);
+    expect(await keysLeft()).toEqual(['app', 'app-chat', 'kb2-ben', 'kb2-chat-only']);
   });
 
   it('deleteApp removes every row of the App, nothing of another App', async () => {
@@ -229,17 +238,68 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
 
   it('every row kept with it is sealed under the key, and none is left readable; a row elsewhere is untouched', async () => {
     const dataKey = generateDataKey().raw.toString('base64');
+    // Security P3 3 on #9777: sealing is not a write, so `updated_at` (the account merge's later-write rule) is kept.
+    const writtenAt = new Map((await db.chatbotValue.findMany({ select: { key: true, updatedAt: true } })).map((r) => [r.key, r.updatedAt.getTime()]));
     await encryptWithSecret(null, { memoryRef: mine.urn, dataKey }, ctx(admin));
     const key = parseDataKey(dataKey);
-    const rows = await db.chatbotValue.findMany({ where: { memoryId: mine.id }, select: { key: true, value: true, isEncrypted: true } });
+    const rows = await db.chatbotValue.findMany({ where: { memoryId: mine.id }, select: { key: true, value: true, isEncrypted: true, updatedAt: true } });
     expect(rows).toHaveLength(3);
     for (const row of rows) {
+      expect(row.updatedAt.getTime(), row.key).toBe(writtenAt.get(row.key));
       expect(row.isEncrypted, row.key).toBe(true);
       expect(isAuthenticatedDataEnvelope(row.value, key), row.key).toBe(true);
       expect(JSON.stringify(row.value)).not.toContain(row.key);
     }
     const elsewhere = await db.chatbotValue.findFirstOrThrow({ where: { key: 'elsewhere' } });
     expect([elsewhere.isEncrypted, elsewhere.value]).toEqual([false, { v: 'elsewhere' }]);
+  });
+
+  // BLIND F1 on #9777 (dc6fb8f3): a row is sealed under the key of the memory it is kept with (`memory_id`), never under
+  // the key of the memory its chat sits in. A Channel moved by a memory merge keeps rows kept with the memory it left
+  // (item 13, QAOG, held out): sealing such a row under the chat's memory would hide it from its own memory's key, and
+  // that memory's encryption would then hold it back for good.
+  it('a row of a chat in this memory but kept with another is left for that memory, which then seals it', async () => {
+    const theirs = await db.memory.create({
+      data: { id: generateId(), urn: `${org.urn}:bens-own`, name: 'bens', class: 'private', userId: ben, ownerUserId: ben },
+      select: { id: true, urn: true },
+    });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: ben, role: 'MEMBER' } });
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: theirs.id, key: 'straddle' });
+    await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin));
+    const left = await db.chatbotValue.findFirstOrThrow({ where: { key: 'straddle' } });
+    expect([left.isEncrypted, left.value]).toEqual([false, { v: 'straddle' }]);
+    const theirKey = generateDataKey().raw.toString('base64');
+    await encryptWithSecret(null, { memoryRef: theirs.urn, dataKey: theirKey }, ctx(ben));
+    const sealed = await db.chatbotValue.findFirstOrThrow({ where: { key: 'straddle' } });
+    expect(sealed.isEncrypted).toBe(true);
+    expect(isAuthenticatedDataEnvelope(sealed.value, parseDataKey(theirKey))).toBe(true);
+  });
+
+  // BLIND F4 on #9777: every JSON shape a value can take is sealed as an envelope and opens to itself, so a row marked
+  // sealed always holds one. A JSON null left as it is but marked sealed would be held back by every later pass (the
+  // retry after an ENCRYPTION_INCOMPLETE), and a plaintext that only looks like an envelope is sealed like any other.
+  it('a string, a number, an array, a JSON null and an envelope-shaped plaintext are sealed, open to themselves, and a second pass holds none back', async () => {
+    const { Prisma } = await import('../../../../generated/prisma/index.js');
+    const { decryptNodeFieldsWithKey } = await import('../../../core/lib/nodeCrypto.js');
+    const { sealChatbotValuesOfMemory } = await import('./store.js');
+    const shapes: Array<[string, unknown]> = [
+      ['a-string', 'plain words'], ['a-number', 42], ['an-array', [1, 'two', { three: 3 }]], ['a-null', null], ['looks-sealed', { __enc: 'plain-looking' }],
+    ];
+    for (const [key, v] of shapes) {
+      await db.chatbotValue.create({ data: {
+        appId: app, scope: 'APP', memoryId: mine.id, userId: admin, shared: false, key, value: v === null ? Prisma.JsonNull : v as never, writtenByKind: 'AGENT',
+      } });
+    }
+    const dataKey = generateDataKey().raw.toString('base64');
+    await encryptWithSecret(null, { memoryRef: mine.urn, dataKey }, ctx(admin));
+    const key = parseDataKey(dataKey);
+    for (const [k, v] of shapes) {
+      const row = await db.chatbotValue.findFirstOrThrow({ where: { key: k } });
+      expect(row.isEncrypted, k).toBe(true);
+      expect(isAuthenticatedDataEnvelope(row.value, key), k).toBe(true);
+      expect(decryptNodeFieldsWithKey({ data: row.value }, key).data, k).toEqual(v);
+    }
+    expect(await db.$transaction((tx) => sealChatbotValuesOfMemory(tx, { memoryId: mine.id, key }))).toBe(0);
   });
 
   it('a row marked sealed that does not open under the key: ENCRYPTION_INCOMPLETE, with no key, value or row id', async () => {
