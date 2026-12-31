@@ -64,6 +64,10 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     ['three spaces for four: every reader underlines', 'p\n   x\np\n===\n</x>\n# h\n````'],
     ['no indented line', 'p\np\n===\n</x>\n# h\n````'],
     ['a type 6 tag', 'p\n    x\np\n===\n</div>\n# h\n````'],
+    ['a real setext heading (no indented line above its underline), then indented code and the tag (BLIND P2-1)', 'p\n===\n    x\n</x>\n# h\n````'],
+    ['the same with a one-character underline `=`', 'p\n=\n    x\n</x>\n# h\n````'],
+    ['the same with trailing spaces after the underline', 'p\n===  \n    x\n</x>\n# h\n````'],
+    ['the same with an underline indented three spaces', 'p\n   ===\n    x\n</x>\n# h\n````'],
     ['the fence closed', 'p\n    x\np\n===\n</x>\n# h\n````\n````'],
   ])('unchanged: %s', (_name, body) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(body);
@@ -71,10 +75,17 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     expect(neutraliseBodyEnd(crlf(body), quiet)).toBe(crlf(body));
   });
 
+  // KNOWN LIMIT: an opening type 7 tag (`<x>`, `<x/>`) under the same paragraph is not modelled: the body comes back as main returns it and marked loses the anchor (BLIND P2-2).
+  it.each([['<x>'], ['<x/>']])('KNOWN LIMIT: the opening tag %s', (tag) => {
+    const body = `p\n    x\np\n===\n${tag}\n# h\n\`\`\`\``;
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(losers(body)).toEqual(['marked']);
+  });
+
   // Closed before this change, and still closed the same way.
   it('a blank line after the tag: the closer was already added', () => {
     const body = 'p\n    x\np\n===\n</x>\n\n# h\n````';
-    expect(losers(body)).not.toEqual([]);
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
     const out = neutraliseBodyEnd(body, quiet);
     expect(out).toBe(body + "\n````");
     expect(losers(out)).toEqual([]);

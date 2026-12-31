@@ -3940,6 +3940,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       itemColumn = 0;
     } else if (tag && blankAbove) {
       htmlBlock = true;
+    // Only a closing tag line: an opening type 7 tag (`<x>`, `<x/>`) takes the path below as before (not modelled; pinned in markedSetextContinuation9701.test.ts).
     } else if (tag && itemColumn === 0 && paragraphIndented && !markerOrFenceSeen && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
       // #9701: one more line of the paragraph.
     } else if (tag) {
@@ -3960,7 +3961,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
       if (itemColumn === 0) {
         // #9701: a heading or a break ends the paragraph; any other line is a line of it.
-        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line)) { paragraphOpen = false; paragraphIndented = false; }
+        // A `=` line over a paragraph with no indented line is a real setext underline: the heading ends the paragraph (a later indented line is code, a tag line a block of its own).
+        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}=+[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
         else {
           if (paragraphOpen && indent >= 4) paragraphIndented = true;
           paragraphOpen = true;
