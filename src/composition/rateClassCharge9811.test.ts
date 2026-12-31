@@ -3,8 +3,8 @@
  *
  * 1. The no-identity skip in `chargeClass` reads `!identity.principal && !identity.ip && row.countOnly === true && isRateMemoryClass(...)`.
  *    The two identity terms are each pinned here: a memory-class call with only an address, and one with only a person, is counted once.
- *    Mutants (each shown red): drop `!identity.ip` (a call with a person and no address is skipped), drop `!identity.principal` (a call with
- *    an address and no person is skipped).
+ *    Mutants (each shown red): drop `!identity.ip` (the skip then holds for every call with no person, so one with only an address is skipped),
+ *    drop `!identity.principal` (the skip then holds for every call with no address, so one with only a person is skipped).
  * 2. The HTTP server's memory counter can be given an injected store (`startRateMemoryCounting(db, { store })` registers the counter the
  *    server's admissions read, by the database client), so the `auth` that reaches the MCP tool gate is read through what the counter
  *    writes: it carries the request's address. Mutant: the tool gate charges with an identity that has no address.
