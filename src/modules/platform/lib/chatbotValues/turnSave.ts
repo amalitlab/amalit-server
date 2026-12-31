@@ -26,8 +26,6 @@ export interface TurnSaveInput {
   fields: ReadonlyMap<string, TurnField | { refused: 'UNKNOWN_WORD' | 'BAD_KEY' }>;
   /** What the model returned under `data`. */
   data: Record<string, unknown>;
-  /** A turn an App key takes: it saves nothing about a person until A5 (QAOH). */
-  keyTurn: boolean;
   writer: { agentId: string | null; workerId: string | null; userId: string | null };
   sealingFor: (memoryId: string) => ChatbotValueSealing | 'locked';
 }
@@ -108,7 +106,6 @@ export async function saveTurnValues(tx: Prisma.TransactionClient, input: TurnSa
     if ('refused' in declared) { refuse(declared.refused); continue; }
     const field = declared;
     if (!input.turn) { refuse('NO_PLACE'); continue; }
-    if (field.aboutPerson && input.keyTurn) { refuse('KEY_TURN_PERSONAL'); continue; }
 
     const answer = readFieldAnswer(field, raw, several);
     if ('refused' in answer) { refuse(answer.refused); continue; }

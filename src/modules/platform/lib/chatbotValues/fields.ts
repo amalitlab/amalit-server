@@ -18,6 +18,7 @@ export const UNSAVED_REASONS = [
   // The place (`access.ts`, `chatbotValueTurnPlace`).
   'NO_TASK', 'APP_OUTSIDE_SHARED_MEMORY', 'TASK_OUTSIDE_SHARED_MEMORY', 'NOT_IN_CHAT', 'NOT_OWN_WORDS', 'NO_PERSON',
   // The turn.
+  // KEY_TURN_PERSONAL is no longer given (#6332 A5, QAOH), and stays as a deprecated value of the SDL enum.
   'NO_PLACE', 'KEY_TURN_PERSONAL', 'MEMORY_LOCKED', 'NOT_STORED',
 ] as const;
 export type UnsavedReason = (typeof UNSAVED_REASONS)[number];
