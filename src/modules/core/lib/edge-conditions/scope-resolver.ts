@@ -80,6 +80,9 @@ export async function preResolveVariables(
   // #6332 A3: the four words read the turn's saved values only, for the names the condition gives (`valueWords.ts`).
   const valueRefs = pathValueWordRefs(refs);
   if (valueRefs.length > 0) {
+    // A value that cannot be read (locked, malformed, a seal that does not open) is absent, as a value never saved is:
+    // the reader leaves it out and logs it. A failure of the read itself (the database) is not a condition's answer and
+    // is thrown on purpose: the turn fails loudly rather than routing as though nothing were saved.
     const words = await readValueWords(ctx.valueWords, valueRefs);
     for (const word of VALUE_WORDS) bag[word] = words[word as keyof typeof words];
   }

@@ -135,6 +135,9 @@ export async function readTurnValueWords(
       into[row.key] = value;
     }
   }
+  // A list reads by item key whatever order the rows came in (the query orders them too); a log's entries are already
+  // oldest first, `parseLogValue` refusing any that are not strictly ascending by `seq`.
+  for (const items of lists.values()) items.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return view;
 }
 

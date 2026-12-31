@@ -18,7 +18,7 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { evaluateEdgeCondition } from '../../../../core/lib/edge-conditions/index.js';
 import { validateEntryCondition } from '../../../../core/lib/edge-conditions/entryCondition.js';
-import { startValueWords, turnValueWords } from '../../../lib/chatTurnValues.js';
+import { startValueWords, turnValueWords, turnWhoOf } from '../../../lib/chatTurnValues.js';
 import { log } from '../../../../../shared/lib/log/index.js';
 import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
@@ -186,6 +186,10 @@ describe('#6332 A3 acceptance 11: the four words read the store; a bare name rea
     expect(new Set(hidden.map(f => f.word))).toEqual(new Set(['user', 'app', 'channel']));
     expect(hidden.every(f => f.memoryId === chat.memoryId)).toBe(true);
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/NODE-/);
+    // Once per memory and word in a process: the next prompt of the same chat says nothing more.
+    warn.mockClear();
+    await promptFor(ana.id, chat.chatId);
+    expect(warn.mock.calls.filter(([f]) => (f as { event?: string }).event === 'template_value_word_shadows_authored_field')).toEqual([]);
     expect([read(prompt, 'age'), read(prompt, 'plan'), read(prompt, 'topic'), read(prompt, 'goal')]).toEqual(['30', 'gold', 'Lisbon', '']);
     expect(prompt).not.toMatch(/NODE-|=\[N\]/);
   });
@@ -484,6 +488,27 @@ describe('#6332 A3 the seats\' findings at cc144bfc', () => {
     const out = await resolvers.Mutation.startChat({}, { agentRef: agentId, scope: 'shared', appRef: other.id, conversationName: 'intake' }, ctxFor(ana.id));
     const prompt = out.systemMessage as string;
     expect([read(prompt, 'plan'), read(prompt, 'age'), read(prompt, 'nick')]).toEqual(['', '', '']);
+  });
+
+  it('BLIND delta 4: on the turn path too, each App reads only its own values (the same Agent, the same person)', async () => {
+    const first = await anaSavesEverything(); // read-app: app.plan gold, user.age 30, channel.topic Lisbon
+    const other = await db.app.create({
+      data: { id: generateId(), name: 'other-app-t', urn: `${org.urn}:other-app-t`, organizationId: org.id, appAgents: { create: { agentId } } },
+    });
+    await db.appMember.create({ data: { appId: other.id, userId: ana.id, role: 'member' } });
+    await serveEveryAgent(db);
+    const out = await resolvers.Mutation.startChat({}, { agentRef: agentId, scope: 'shared', appRef: other.id, conversationName: 'intake' }, ctxFor(ana.id));
+    expect((await turn(ana.id, out.chatId, { 'app.plan': 'silver', 'user.age': 50, 'channel.topic': 'Porto' })).unsavedValues).toEqual([]);
+    const theirs = await promptFor(ana.id, out.chatId);
+    expect([read(theirs, 'plan'), read(theirs, 'age'), read(theirs, 'topic'), read(theirs, 'nick')]).toEqual(['silver', '50', 'Porto', '']);
+    const ours = await promptFor(ana.id, first.chatId);
+    expect([read(ours, 'plan'), read(ours, 'age'), read(ours, 'topic')]).toEqual(['gold', '30', 'Lisbon']);
+  });
+
+  it('BLIND delta P3: a key turn has no person whatever user the request carries (turnWhoOf)', () => {
+    expect(turnWhoOf(ana.id, { forUserId: ana.id })).toEqual({ speakerId: null, admittedForUserId: ana.id });
+    expect(turnWhoOf(ana.id, null)).toEqual({ speakerId: ana.id, admittedForUserId: null });
+    expect(turnWhoOf(undefined, null)).toEqual({ speakerId: null, admittedForUserId: null });
   });
 
   it('George P3 / Riana P3: a word\'s bag has no prototype, so a template never reads an inherited member', async () => {

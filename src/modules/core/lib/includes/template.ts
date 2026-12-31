@@ -42,6 +42,17 @@ import { log } from '../../../../shared/lib/log/index.js';
  * one `ResolutionBudget` — `includes.budget`, or a fresh default one, so no caller compiles
  * unbounded. Over a limit it throws `ContentResolutionLimitError`; it never returns partial text.
  */
+/** The (memory, word) pairs already logged as hiding an authored field; bounded, so a long-lived process cannot grow it. */
+const loggedShadows = new Set<string>();
+const LOGGED_SHADOWS_MAX = 10_000;
+function firstShadowOf(memoryId: string, word: string): boolean {
+  const key = `${memoryId}\u0000${word}`;
+  if (loggedShadows.has(key)) return false;
+  if (loggedShadows.size >= LOGGED_SHADOWS_MAX) loggedShadows.clear();
+  loggedShadows.add(key);
+  return true;
+}
+
 export async function compileTemplate(
   rawContent: string,
   nodeData: Record<string, unknown> | null,
@@ -127,9 +138,9 @@ export async function compileTemplate(
     const words = await readValueWords(includes.valueWords, valueRefs);
     for (const word of VALUE_WORDS) {
       // An authored field named like a word is no longer read by `{{word.x}}` or `{{#word}}` (#6332 acceptance 11, item 16:
-      // the authors rewrite those chatbots). Said once per compile, by word and memory, never by value, so the chatbots
-      // still holding one can be found.
-      if (Object.prototype.hasOwnProperty.call(view, word)) {
+      // the authors rewrite those chatbots). Said once per memory and word in a process, by word and memory, never by
+      // value, so the chatbots still holding one can be found without a line on every prompt.
+      if (Object.prototype.hasOwnProperty.call(view, word) && firstShadowOf(memoryId, word)) {
         log.warn({ event: 'template_value_word_shadows_authored_field', word, memoryId }, 'an authored field is named like a value word; the word reads the saved values');
       }
       view[word] = words[word as keyof typeof words];
