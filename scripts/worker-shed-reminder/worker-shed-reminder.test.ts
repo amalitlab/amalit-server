@@ -1165,6 +1165,17 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       expectNoPathBytes(b);
     });
 
+    // #9699: a PRESENT file in a sibling whose name only begins with "projects" is outside the root. The check is "starts with
+    // <projects> + separator"; without the separator, "<config>/projects-x/" passes it (the missing-file branch has its own pin).
+    it('bad-transcript-path:outside-root: a PRESENT file in a sibling directory <config>/projects-x is outside the root', () => {
+      const b = box();
+      const sibling = join(b.config, 'projects-x'); mkdirSync(sibling);
+      const file = join(sibling, `${CANARY}.jsonl`);
+      writeFileSync(file, asst(occ(200_000)) + '\n');
+      expect(reason(b, { transcript_path: file }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expectNoPathBytes(b);
+    });
+
     it('bad-transcript-path:not-file: the transcript is a directory', () => {
       const b = box();
       const dirPath = join(b.projects, `${CANARY}.jsonl`); mkdirSync(dirPath);

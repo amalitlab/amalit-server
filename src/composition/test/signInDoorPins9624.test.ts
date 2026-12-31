@@ -15,6 +15,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { SignJWT, exportJWK, generateKeyPair, type JWK } from 'jose';
 
 const { db } = await import('../../shared/integrations/db/client.js');
+const { AUTH_COOKIE_NAME } = await import('../../modules/auth/auth/cookieName.js');
 const { applyChanges } = await import('../../modules/fed/lib/applyChange.js');
 const { resetSignInGateLogForTests } = await import('../../modules/auth/lib/registry/signInGate.js');
 const { joinFake, leaveFake, userWithIdentity } = await import('../../modules/fed/test/registryFixture.js');
@@ -51,23 +52,54 @@ afterEach(() => { leaveFake(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const suspend = () => applyChanges(db, [{ seq: 1, id: ID, change: 'suspended' }]);
 const lift = () => applyChanges(db, [{ seq: 2, id: ID, change: 'lifted' }]);
-const sessionCookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith('amalit_token=') && !c.startsWith('amalit_token=;'));
+/** The session cookie a response sets (a cookie that clears it, `name=;`, is not one). */
+const sessionCookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${AUTH_COOKIE_NAME}=`) && !c.startsWith(`${AUTH_COOKIE_NAME}=;`));
+
+const HTML_ENTITIES: Record<string, string> = { '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' };
+/** The hidden inputs of a form page, each value as the browser would submit it (`&amp;` is `&`, and so on). */
+function hiddenFields(html: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const tag of html.matchAll(/<input\b[^>]*>/g)) {
+    const attrs = Object.fromEntries([...tag[0].matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    if (attrs.type === 'hidden' && attrs.name !== undefined) out[attrs.name] = (attrs.value ?? '').replace(/&(?:quot|#39|lt|gt|amp);/g, (e) => HTML_ENTITIES[e]!);
+  }
+  return out;
+}
+/** One hidden field of a page; a page that lacks it fails the test by naming the field and what the page does carry. */
+function getHiddenField(html: string, name: string): string {
+  const fields = hiddenFields(html);
+  const value = fields[name];
+  if (value === undefined) throw new Error(`the page has no hidden field "${name}"; its hidden fields: ${Object.keys(fields).join(', ') || '(none)'}`);
+  return value;
+}
+/** The CSRF cookie a form page sets, as the `name=value` pair to send back. */
+function csrfCookie(res: Response): string {
+  const pair = (res.headers.get('set-cookie') ?? '').match(/_amalit_csrf=[^;]+/);
+  if (!pair) throw new Error('the page set no _amalit_csrf cookie');
+  return pair[0];
+}
 
 /**
- * A refusal that issued nothing: 403, no session cookie, no redirect, no hand-off code row. The two provider callbacks answer a
- * browser navigation with the login-error page and log the reason `account_suspended` (`failLoginCallback`); every other door
- * answers `{ code: 'ACCOUNT_SUSPENDED' }`. Either way the 403 is the suspension's, not a failure earlier in the walk.
+ * What a door answers a refusal with, and what it would have issued. The two provider callbacks answer a browser navigation with
+ * the login-error page and log the reason `account_suspended` (`failLoginCallback`); the page is the same for every failure, so the
+ * log line is the only place the reason is, and the spy that reads it is required there. Every other door answers
+ * `{ code: 'ACCOUNT_SUSPENDED' }`. `issues` names the door's own artifact: a hand-off code row, or the session cookie.
  */
-async function expectRefusedWithNothingIssued(res: Response, as: 'json' | 'page' = 'json', logged?: ReturnType<typeof vi.spyOn>) {
+type Refusal = { issues: 'handoff' | 'cookie' } & ({ as: 'json' } | { as: 'page'; logged: ReturnType<typeof vi.spyOn> });
+
+/** A refusal that issued nothing: 403 for the suspension (not a failure earlier in the walk), and none of the door's artifact. */
+async function expectRefusedWithNothingIssued(res: Response, door: Refusal) {
   expect(res.status).toBe(403);
-  if (as === 'json') expect(await res.json()).toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
+  if (door.as === 'json') expect(await res.json()).toMatchObject({ code: 'ACCOUNT_SUSPENDED' });
   else {
     expect(res.headers.get('content-type')).toContain('text/html');
-    expect(logged!.mock.calls.flat().join('\n')).toContain('login callback failed: account_suspended');
+    expect(await res.text(), 'the login-error page').toContain("Sign-in didn&#39;t complete");
+    expect(door.logged.mock.calls.flat().join('\n')).toContain('login callback failed: account_suspended');
   }
   expect(sessionCookie(res)).toBeUndefined();
   expect(res.headers.get('location')).toBeNull();
-  expect(await db.authHandoffCode.count()).toBe(0);
+  // The count is the door's own artifact only for the doors that hand a code over; the cookie door issues the cookie, checked above.
+  if (door.issues === 'handoff') expect(await db.authHandoffCode.count()).toBe(0);
 }
 
 /** The control: the same door, flag lifted, lets the person in (a hand-off code, or the session cookie for the cookie doors). */
@@ -78,7 +110,10 @@ function expectSignedIn(res: Response, how: 'handoff' | 'cookie') {
   else expect(sessionCookie(res)).toBeDefined();
 }
 
-/** Layers `answer` over whatever `fetch` is now (the registry's fake); an `undefined` answer goes on to the layer below. */
+/**
+ * Layers `answer` over whatever `fetch` is now (the registry's fake); an `undefined` answer goes on to the layer below. Nothing here
+ * puts it back: `leaveFake()` in `afterEach` does, by restoring the real `fetch` the fake replaced.
+ */
 function stubFetch(answer: (url: string, init?: RequestInit) => Response | undefined) {
   const inner = globalThis.fetch;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -91,10 +126,11 @@ function stubFetch(answer: (url: string, init?: RequestInit) => Response | undef
  * One key for the whole file: jose caches a provider's key set in the process once it has fetched it, so a second walk that
  * signed with a new key would fail verification for a reason that has nothing to do with the gate.
  */
-const signingKey = generateKeyPair('RS256').then(async ({ publicKey, privateKey }) => ({
+let signingKey: Promise<{ privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey']; jwk: JWK }> | undefined;
+const getSigningKey = () => (signingKey ??= generateKeyPair('RS256').then(async ({ publicKey, privateKey }) => ({
   privateKey,
   jwk: { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' } as JWK,
-}));
+})));
 
 /** A provider's ID-token walk: start (for the state and the nonce the server minted), then the callback the provider would send. */
 async function providerSignIn(opts: {
@@ -105,7 +141,7 @@ async function providerSignIn(opts: {
   tokenUrl: string;
   jwksUrl: string;
 }): Promise<Response> {
-  const { privateKey, jwk } = await signingKey;
+  const { privateKey, jwk } = await getSigningKey();
   const start = await fetch(`${base}/auth/${opts.provider}?client_state=${CLIENT_STATE}`, { redirect: 'manual' });
   expect(start.status).toBe(302);
   const authorize = new URL(start.headers.get('location')!);
@@ -130,39 +166,31 @@ async function providerSignIn(opts: {
 }
 
 describe('#9624: a flagged account is refused at each sign-in door that only had a count pin', () => {
-  it('the Google callback', async () => {
-    vi.stubEnv('GOOGLE_CLIENT_ID', GOOGLE_AUD);
-    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'google-secret');
-    await userWithIdentity(ID, 'sue');
-    await db.user.update({ where: { identityId: ID }, data: { googleId: GOOGLE_SUB } });
-    const walk = () => providerSignIn({
-      provider: 'google', sub: GOOGLE_SUB, aud: GOOGLE_AUD, iss: 'https://accounts.google.com',
+  const PROVIDERS = [
+    {
+      name: 'Google', provider: 'google', column: 'googleId', sub: GOOGLE_SUB, aud: GOOGLE_AUD, iss: 'https://accounts.google.com',
       tokenUrl: 'https://oauth2.googleapis.com/token', jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs',
-    });
-
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await suspend();
-    await expectRefusedWithNothingIssued(await walk(), 'page', logged);
-    await lift();
-    expectSignedIn(await walk(), 'handoff');
-  });
-
-  it('the Apple callback', async () => {
-    const pem = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    vi.stubEnv('APPLE_CLIENT_ID', APPLE_AUD);
-    vi.stubEnv('APPLE_TEAM_ID', 'TEAM9624XX');
-    vi.stubEnv('APPLE_KEY_ID', 'KEY9624XXX');
-    vi.stubEnv('APPLE_PRIVATE_KEY', pem);
-    await userWithIdentity(ID, 'sue');
-    await db.user.update({ where: { identityId: ID }, data: { appleId: APPLE_SUB } });
-    const walk = () => providerSignIn({
-      provider: 'apple', sub: APPLE_SUB, aud: APPLE_AUD, iss: 'https://appleid.apple.com',
+      env: () => ({ GOOGLE_CLIENT_ID: GOOGLE_AUD, GOOGLE_CLIENT_SECRET: 'google-secret' }),
+    },
+    {
+      name: 'Apple', provider: 'apple', column: 'appleId', sub: APPLE_SUB, aud: APPLE_AUD, iss: 'https://appleid.apple.com',
       tokenUrl: 'https://appleid.apple.com/auth/token', jwksUrl: 'https://appleid.apple.com/auth/keys',
-    });
+      env: () => ({
+        APPLE_CLIENT_ID: APPLE_AUD, APPLE_TEAM_ID: 'TEAM9624XX', APPLE_KEY_ID: 'KEY9624XXX',
+        APPLE_PRIVATE_KEY: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      }),
+    },
+  ] as const;
+
+  it.each(PROVIDERS)('the $name callback', async ({ name: _name, env, column, ...walkOptions }) => {
+    for (const [key, value] of Object.entries(env())) vi.stubEnv(key, value);
+    await userWithIdentity(ID, 'sue');
+    await db.user.update({ where: { identityId: ID }, data: { [column]: walkOptions.sub } });
+    const walk = () => providerSignIn(walkOptions);
 
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     await suspend();
-    await expectRefusedWithNothingIssued(await walk(), 'page', logged);
+    await expectRefusedWithNothingIssued(await walk(), { issues: 'handoff', as: 'page', logged });
     await lift();
     expectSignedIn(await walk(), 'handoff');
   });
@@ -176,18 +204,16 @@ describe('#9624: a flagged account is refused at each sign-in door that only had
       const page = await fetch(`${base}/auth/email/code?${new URLSearchParams({ client_state: CLIENT_STATE, redirect: '/' })}`, { redirect: 'manual' });
       expect(page.status).toBe(200);
       const html = await page.text();
-      const fields = Object.fromEntries([...html.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
-      expect(fields._csrf, 'the page carries its CSRF token').toBeTruthy();
-      const cookie = (page.headers.get('set-cookie') ?? '').match(/_amalit_csrf=[^;]+/)![0];
+      expect(getHiddenField(html, '_csrf'), 'the page carries its CSRF token').toBeTruthy();
       return fetch(`${base}/auth/email/code`, {
         method: 'POST', redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
-        body: new URLSearchParams({ ...fields, email: DEMO_EMAIL, code: DEMO_CODE }).toString(),
+        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: csrfCookie(page) },
+        body: new URLSearchParams({ ...hiddenFields(html), email: DEMO_EMAIL, code: DEMO_CODE }).toString(),
       });
     };
 
     await suspend();
-    await expectRefusedWithNothingIssued(await submit());
+    await expectRefusedWithNothingIssued(await submit(), { issues: 'handoff', as: 'json' });
     await lift();
     expectSignedIn(await submit(), 'handoff');
   });
@@ -209,18 +235,15 @@ describe('#9624: a flagged account is refused at each sign-in door that only had
       const entry = await fetch(`${base}/oauth/authorize?${query}`, { redirect: 'manual' });
       expect(entry.status).toBe(200);
       const html = await entry.text();
-      const csrf = html.match(/name="_csrf"\s+value="([^"]+)"/)![1];
-      const returnTo = html.match(/name="return_to"\s+value="([^"]+)"/)![1].replace(/&amp;/g, '&');
-      const cookie = (entry.headers.get('set-cookie') ?? '').match(/_amalit_csrf=[^;]+/)![0];
       return fetch(`${base}/oauth/authorize/email/code`, {
         method: 'POST', redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
-        body: new URLSearchParams({ _csrf: csrf, return_to: returnTo, email: DEMO_EMAIL, code: DEMO_CODE }).toString(),
+        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: csrfCookie(entry) },
+        body: new URLSearchParams({ _csrf: getHiddenField(html, '_csrf'), return_to: getHiddenField(html, 'return_to'), email: DEMO_EMAIL, code: DEMO_CODE }).toString(),
       });
     };
 
     await suspend();
-    await expectRefusedWithNothingIssued(await submit());
+    await expectRefusedWithNothingIssued(await submit(), { issues: 'cookie', as: 'json' });
     await lift();
     expectSignedIn(await submit(), 'cookie');
   });
@@ -233,9 +256,19 @@ describe('#9624: a flagged account is refused at each sign-in door that only had
     const walk = () => fetch(`${base}/auth/dev/login?${new URLSearchParams({ email: EMAIL })}`, { redirect: 'manual' });
 
     await suspend();
-    await expectRefusedWithNothingIssued(await walk());
+    await expectRefusedWithNothingIssued(await walk(), { issues: 'handoff', as: 'json' });
     await lift();
     expectSignedIn(await walk(), 'handoff');
   });
 });
 
+describe('#9624 the page helpers', () => {
+  const page = '<form><input type="hidden" name="a" value="x&amp;y=1&quot;z"><input type="text" name="b" value="no"><input name="c" type="hidden" value=""></form>';
+  it('getHiddenField gives a value as the browser would submit it, and an empty one as empty', () => {
+    expect(getHiddenField(page, 'a')).toBe('x&y=1"z');
+    expect(getHiddenField(page, 'c')).toBe('');
+  });
+  it('getHiddenField names the missing field and the hidden fields the page does have (a text input is not one)', () => {
+    expect(() => getHiddenField(page, 'b')).toThrow('the page has no hidden field "b"; its hidden fields: a, c');
+  });
+});
