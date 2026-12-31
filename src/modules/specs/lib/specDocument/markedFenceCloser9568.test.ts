@@ -1,12 +1,18 @@
 /**
- * #9568 (part 2 of the follow-ups to #9549; cor:spc:030:02 (b)): the rows the review seats of the held-fence closer (#9529) asked for, each with the
- * mutant that turns it red (named in the row's comment). No behaviour of the pass changes here.
+ * #9568 (part 2 of the follow-ups to #9549; cor:spc:030:02 (b)): the rows the review seats of the held-fence closer (#9529) asked for. No behaviour of the
+ * pass changes here.
+ *
+ * What each row pins: the rows call `neutraliseBodyEnd`, the whole pipeline, and on most shapes the held-fence closer (#9529) and #9530's walk write the
+ * SAME line, so a row names the mutant that turns it red only where it can: the lookback, the two CR rows, the bare-CR guard and the info-string row tell the
+ * held closer apart (made to return its text, those fail); the F1 marker-shape rows pin the output of the pipeline and go red under a refusal made in BOTH
+ * marker readers (`itemContentColumn` and `markerContentColumn`), not under one of them. The measure behind F1 (generator and refusal patch) is in
+ * https://github.com/amalitlab/amalit-server/issues/9758.
  *
  * F1, decided: the closers read a marker line whose content is a heading or a thematic break, or that has four or more spaces after the marker, as an
  * item, and rewrite a body that all three readers keep as written (the anchor is kept either way). A refusal of those lines alone is NOT safe: over
  * 14,400 generated bodies (5 markers, 5 gaps, 9 contents, extra lines, two tags, four fence indents, two runs) it turns 444 bodies per heading content
  * that the closer fixes today into ones that lose the anchor in marked, and a blanket refusal of a thematic-break content does the same to 132 per
- * shape (7,680 bodies). So the rows below pin what the pass does, and the narrower rule (the marker line directly above the tag) is a follow-up.
+ * shape (7,680 bodies). So the rows below pin what the pass does, and the narrower rule (the marker line directly above the tag) is #9758.
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -37,7 +43,7 @@ const pass = (body: string) => neutraliseBodyEnd(body, () => undefined);
 
 describe('#9568 F1: the marker line of the item decides whether the closer writes', () => {
   // Pinned as it is (see the header): the body is rewritten although all three readers keep the anchor; the anchor is still kept, and the body is kept
-  // whole. Mutant: a refusal of these marker lines in `itemContentColumn` and `markerContentColumn`: every row is red (the body comes back as it came), and
+  // whole. Mutant: a refusal of these marker lines in BOTH `itemContentColumn` and `markerContentColumn`: every row is red (the body comes back as it came), and
   // the follow-up flips them on purpose.
   it.each([
     ['a heading is the item\'s content', '- # h\n</div>\n~~~'],
@@ -60,7 +66,7 @@ describe('#9568 F1: the marker line of the item decides whether the closer write
     expect(losers(pass(body))).toEqual([]);
   });
 
-  // Mutant: the item reading returning -1 for these (a quote, a tag, a `+`, `*`, `1)`, `2.` marker, three spaces): each row is red, marked keeps losing it.
+  // Mutant: a refusal in both readers of these marker lines (a quote, a tag, a `+`, `*`, `1)`, `2.` marker, three spaces): each row is red, marked keeps losing it.
   it.each([
     ['a quote is the item\'s content', '- > q\n</div>\n~~~'],
     ['a tag is the item\'s content', '- <i>\n</div>\n~~~'],
@@ -145,9 +151,9 @@ describe('#9568 F3: a trailing CR', () => {
     expect(losers(pass(body))).toEqual([]);
   });
 
-  // #9568 KNOWN LIMIT, not fixed here (the gate is tests and comments, and one named change): a CRLF body that ends in a lone CR takes the body's own
+  // #9568 KNOWN LIMIT, not fixed here (the gate is tests and comments): a CRLF body that ends in a lone CR takes the body's own
   // line ending, `\r\n`, after that CR, which is an empty line between the opener and the closer; commonmark and markdown-it then lose the anchor marked
-  // used to lose. The fix is to complete the CR with `\n` alone. Pinned as it is, so a change shows here; it goes to its own issue.
+  // used to lose. The fix is to complete the CR with `\n` alone. Pinned as it is, so a change shows here; it is amalit-server#9759.
   it('KNOWN LIMIT: a CRLF body that ends in a lone CR gets the closer after an empty line', () => {
     const body = '- b\r\n</div>\r\n~~~\r';
     expect(losers(body)).toEqual(['marked']);
