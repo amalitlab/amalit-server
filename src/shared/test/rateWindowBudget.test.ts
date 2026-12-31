@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../generated/prisma/index.js';
-import { RATE_WINDOW_MARGIN_MS, RATE_WINDOW_TEST_TIMEOUT_MS, assertRateWindowBudget, withinOneRateWindow } from './rateWindow.js';
+import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_MARGIN_MS, RATE_WINDOW_TEST_TIMEOUT_MS, assertBoundaryLeadReached, assertForcedPhaseHookBudget, assertRateWindowBudget, forcedPhaseHookTimeoutMs, withinOneRateWindow } from './rateWindow.js';
 
 /** A client that fails the test if the helper reads it: the guard must refuse before touching the database. */
 const untouchedDb = new Proxy({}, { get() { throw new Error('the guard did not refuse before reading the database'); } }) as unknown as PrismaClient;
@@ -73,5 +73,29 @@ describe('#8006 the budget guard of withinOneRateWindow', () => {
     it('passes the guard', async () => {
       await expect(withinOneRateWindow(untouchedDb, 'FAN_OUT_READS')).rejects.toThrow(/did not refuse/);
     });
+  });
+});
+
+describe('#9832 the forced-phase guards', () => {
+  it('the hook budget follows the window: 1 min keeps its 130 s, 15 min and 1 h need more, and a short hook budget fails by name', () => {
+    expect(FORCED_PHASE_HOOK_TIMEOUT_MS).toBe(130_000);
+    expect(forcedPhaseHookTimeoutMs(60)).toBe(130_000);
+    expect(forcedPhaseHookTimeoutMs(900)).toBe(1_810_000);
+    expect(forcedPhaseHookTimeoutMs(3600)).toBe(7_210_000);
+    expect(() => assertForcedPhaseHookBudget(130_000, 60)).not.toThrow();
+    expect(() => assertForcedPhaseHookBudget(130_000, 30)).not.toThrow();
+    expect(() => assertForcedPhaseHookBudget(130_000, 900)).toThrow(/needs a hook budget of 1810000 ms for a 900 s window; this hook has 130000 ms/);
+    expect(() => assertForcedPhaseHookBudget(1_809_999, 900)).toThrow(/1810000 ms/);
+    expect(() => assertForcedPhaseHookBudget(1_810_000, 900)).not.toThrow();
+  });
+
+  it('a lead that was reached passes; one that was lost (the clock past the boundary reads almost a whole window) fails with that reason', () => {
+    expect(() => assertBoundaryLeadReached(50, 50, 25)).not.toThrow();
+    expect(() => assertBoundaryLeadReached(12, 50, 25)).not.toThrow();
+    expect(() => assertBoundaryLeadReached(75, 50, 25)).not.toThrow();
+    expect(() => assertBoundaryLeadReached(76, 50, 25)).toThrow(/boundary lead lost: 76 ms left/);
+    expect(() => assertBoundaryLeadReached(59_980, 50, 25)).toThrow(/boundary lead lost/);
+    expect(() => assertBoundaryLeadReached(0, 50, 25)).toThrow(/boundary lead lost/);
+    expect(() => assertBoundaryLeadReached(-3, 50, 25)).toThrow(/boundary lead lost/);
   });
 });

@@ -21,10 +21,36 @@ const VITEST_DEFAULT_TIMEOUT_MS = 5_000;
  */
 export const RATE_WINDOW_TEST_TIMEOUT_MS = RATE_WINDOW_MAX_SLEEP_MS + VITEST_DEFAULT_TIMEOUT_MS;
 /**
- * #3480. Hook budget for `untilRateWindowRemaining` on a 1 min window: it can wait almost a
- * whole window (60 s) plus a clock read, so 2 windows leaves ample scheduling slack.
+ * #3480, #9832. Hook budget for `untilRateWindowRemaining` on a window of `windowSeconds`: it can wait almost a whole window plus a
+ * clock read, so 2 windows and 10 s leave ample scheduling slack. Derived from the window, so a 15 min window is not given a 1 min budget.
  */
-export const FORCED_PHASE_HOOK_TIMEOUT_MS = 2 * 60_000 + 10_000;
+export const forcedPhaseHookTimeoutMs = (windowSeconds: number): number => 2 * windowSeconds * 1000 + 10_000;
+/** The hook budget on a 1 min window (what a class with the default 60 s window needs). */
+export const FORCED_PHASE_HOOK_TIMEOUT_MS = forcedPhaseHookTimeoutMs(60);
+
+/**
+ * #9832. Throws, naming the window, the budget and the required one, when a hook registered with `hookBudgetMs` cannot hold the wait
+ * of `untilRateWindowRemaining` on a window of `windowSeconds`: a policy row with a longer window then fails by name and not as a
+ * hook timeout. The hook budget is fixed when the hook is registered, so the registration derives it from the class's default window
+ * and the hook checks the window the database holds.
+ */
+export function assertForcedPhaseHookBudget(hookBudgetMs: number, windowSeconds: number): void {
+  const required = forcedPhaseHookTimeoutMs(windowSeconds);
+  if (hookBudgetMs < required) {
+    throw new Error(`forced phase needs a hook budget of ${required} ms for a ${windowSeconds} s window; this hook has ${hookBudgetMs} ms. Register it with forcedPhaseHookTimeoutMs(<the window>)`);
+  }
+}
+
+/**
+ * #9832. Throws when `untilRateWindowRemaining` did not leave the lead it was asked for: `remainingMs` must lie in (0, leadMs + slackMs].
+ * Past the boundary the clock reads almost a whole window, so a run that lost its lead (a hook-to-guard gap that outlasted it) fails
+ * here with that reason and not by passing without crossing the boundary.
+ */
+export function assertBoundaryLeadReached(remainingMs: number, leadMs: number, slackMs: number): void {
+  if (!(remainingMs > 0 && remainingMs <= leadMs + slackMs)) {
+    throw new Error(`boundary lead lost: ${remainingMs} ms left in the window, need (0, ${leadMs + slackMs}] (lead ${leadMs} ms, slack ${slackMs} ms)`);
+  }
+}
 /** #3480 forced-phase pins: time left in the window when the pinned site starts (inside the helper's sleep zone). */
 export const FORCED_REMAINING_MS = RATE_WINDOW_MARGIN_MS - 10;
 

@@ -12,7 +12,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { assertRateReadiness } from '../../../auth/lib/rateLimit/index.js';
-import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_TEST_TIMEOUT_MS, untilRateWindowRemaining, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
+import { DEFAULTS } from '../../../auth/lib/rateLimit/config.js';
+import { RATE_WINDOW_TEST_TIMEOUT_MS, assertBoundaryLeadReached, assertForcedPhaseHookBudget, forcedPhaseHookTimeoutMs, untilRateWindowRemaining, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
@@ -132,17 +133,25 @@ describe('#9635 ENFORCING (not set by this change; a policy row change alone tur
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
+const BOUNDARY_LEAD_MS = 50; // less than one clone takes, so the second clone lands in the next window unless the guard sleeps past the boundary first
+// Slack above the lead: a timer may wake a few ms early. Past the boundary the clock reads almost a whole window, far above it.
+const LEAD_SLACK_MS = 25;
+// Registered for the class's default window; the hook checks the window the database holds (#9832).
+const HOOK_BUDGET_MS = forcedPhaseHookTimeoutMs(DEFAULTS.WRITES.windowSeconds);
+/** Waits until BOUNDARY_LEAD_MS remain in the WRITES window and asserts it was reached; a longer window than the hook's budget fails by name. */
+async function forceBoundaryLead(hookBudgetMs: number): Promise<void> {
+  const { windowSeconds } = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' }, select: { windowSeconds: true } });
+  assertForcedPhaseHookBudget(hookBudgetMs, windowSeconds);
+  assertBoundaryLeadReached(await untilRateWindowRemaining(db, windowSeconds, BOUNDARY_LEAD_MS), BOUNDARY_LEAD_MS, LEAD_SLACK_MS);
+}
+
 /**
  * #9792: the boundary itself. Each case starts with 50 ms left in the WRITES window, so the clones below
  * straddle the boundary unless `withinOneRateWindow` first sleeps past it: without that call the row reads [1, 3] for [4]
  * (the failure that blocked #9775). One row: the ENFORCING case's own set-up outlasts 50 ms, so it could not be pinned to straddle.
  */
 describe('#9792 the clones start moments before a WRITES window boundary', () => {
-  const BOUNDARY_LEAD_MS = 50; // less than one clone takes, so the second clone lands in the next window unless the guard sleeps past the boundary first
-  beforeEach(async () => {
-    const { windowSeconds } = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' }, select: { windowSeconds: true } });
-    await untilRateWindowRemaining(db, windowSeconds, BOUNDARY_LEAD_MS);
-  }, FORCED_PHASE_HOOK_TIMEOUT_MS);
+  beforeEach(() => forceBoundaryLead(HOOK_BUDGET_MS), HOOK_BUDGET_MS);
 
   it('LOG_ONLY counts every clone in one bucket row', async () => {
     await withinOneRateWindow(db, 'WRITES');
@@ -150,4 +159,11 @@ describe('#9792 the clones start moments before a WRITES window boundary', () =>
     for (let n = 0; n < 4; n++) await expect(clone(root.id, { title: `Copy ${n}` })).resolves.toMatchObject({ title: `Copy ${n}` });
     expect(await spent()).toEqual([4]);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#9832 the forced phase fails for the right reason', () => {
+  it('a WRITES window longer than the hook budget fails by name, before any sleep', async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'WRITES' }, data: { windowSeconds: 900 } });
+    await expect(forceBoundaryLead(HOOK_BUDGET_MS)).rejects.toThrow(/needs a hook budget of 1810000 ms for a 900 s window; this hook has 130000 ms/);
+  });
 });
