@@ -36,7 +36,11 @@
  *     `where: { urn: param }` inside it): the guard follows a value inside one function and into the listed doors only;
  *   - the FAIL-CLOSED channels (an unreadable spread, an `AND`/`OR`/`NOT`, an unreadable `where`) fire only on the client's OWN object
  *     (`args.where`, `...args`, a name destructured from it), not on a local or a helper's result built from one: the tree has many
- *     filters built from fixed keys. So `where: w` with `w` assigned from a call, a `let` reassigned later, and a relation or operator
+ *     filters built from fixed keys. These tainted shapes therefore stay green, by design (Rico, SECURITY N1): a const alias of
+ *     `args.where`, `where: args` (the whole object), `args.where ?? {}`, `cond ? args.where : undefined`, `const { where } = args`, and a
+ *     relation filter fed by a client value (`{ memory: args.rel }`). Covering the alias and destructuring shapes would turn the real-tree
+ *     sweep red at five NodeWhere sites (`nodeFindTools.ts`, `objectTools.ts`, `resolvers.object.ts`, `resolvers.query.agent.ts`), the
+ *     node grammar's own predicates, which are not Prisma URN reads. So `where: w` with `w` assigned from a call, a `let` reassigned later, and a relation or operator
  *     filter fed by a client object are not refused. A `let` is read by its initializer; a `w.urn = <client value>` is read;
  *   - a resolver that is a named `function` or `const`, referenced from a resolver map, and a handler passed to `.tool(` by name, are not
  *     sources (an inline wrapped resolver, `withAuth(async (p, args) => ...)`, is: the second parameter is `args`, `input` or `params`
