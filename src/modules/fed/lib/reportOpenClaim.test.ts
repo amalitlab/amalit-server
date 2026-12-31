@@ -284,6 +284,31 @@ describe('a claim row that outlived its account is dropped, not re-picked (blind
   });
 });
 
+describe('a claim row that outlived its account: the other branches (blind N2, P3)', () => {
+  it('replace, organization: the org is gone, only that row is removed and a sibling row stays', async () => {
+    const owner = await provisionEmailUser(db, 'orphanorg8927@example.test');
+    fake.failNext('/v1/names/commit', 'network');
+    const org = await M.createOrganization({}, { name: 'Orph', urn: 'orph8927' }, ctxOf(owner.id));
+    const claim = await onlyClaim();
+    const sibling = await db.registryClaim.create({ data: { reservation: 'sibling-token-8927', name: 'sibling8927', kind: 'user', principalId: null } });
+    fake.advance(901);
+    await takeAtOtherServer('orph8927', 'org');
+    await db.organization.delete({ where: { id: org.id } });
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    expect(await db.registryClaim.count({ where: { id: claim.id } })).toBe(0);
+    expect(await db.registryClaim.count({ where: { id: sibling.id } })).toBe(1);
+  });
+
+  it('revert, user: the account is gone, the row is removed', async () => {
+    const { before, claim } = await renameWithOpenClaim('orphanv8927@example.test', 'neworphanv8927');
+    fake.advance(901);
+    await takeAtOtherServer('neworphanv8927');
+    await db.user.delete({ where: { id: before.id } });
+    expect(await reportOpenClaim(db, claim)).toBe('gone');
+    expect(await db.registryClaim.count({ where: { id: claim.id } })).toBe(0);
+  });
+});
+
 describe('the batch and the logs', () => {
   it('one failing claim does not stop the others (each has its own result)', async () => {
     await signUpWithOpenClaim('a8927@example.test');
@@ -414,8 +439,9 @@ describe('a confirm that lands at the registry after the 3-second local timeout 
     await expect(provisionEmailUser(db, 'slow8927@example.test')).rejects.toBeInstanceOf(RegistryUnavailable);
     const elapsed = Date.now() - started;
     expect(aborted).toBe(true);
-    expect(elapsed).toBeGreaterThanOrEqual(CONFIRM_TIMEOUT_MS - 100);
-    expect(elapsed).toBeLessThan(CONFIRM_TIMEOUT_MS + 1_500);
+    expect(CONFIRM_TIMEOUT_MS).toBe(3_000); // the limit's value, pinned by its literal
+    expect(elapsed).toBeGreaterThanOrEqual(3_000 - 100);
+    expect(elapsed).toBeLessThan(5_000); // the stub's own answer comes at 5 s: ended by the abort, not by it
     expect(confirmedAtRegistry).toBe(true);
     expect(reserved).toHaveLength(1);
     const confirmedName = reserved[0]!;
@@ -423,12 +449,12 @@ describe('a confirm that lands at the registry after the 3-second local timeout 
     expect(await db.user.findUnique({ where: { email: 'slow8927@example.test' } })).toBeNull();
     expect(await db.registryClaim.count()).toBe(0);
     expect(await db.principal.count()).toBe(0);
-    // Registry side: confirmed but never committed, the name is not active, and it is free again once the window passed.
-    expect(fake.nameState(confirmedName)).not.toBe('active');
-    const heldState = fake.nameState(confirmedName);
-    fake.advance(901);
-    expect(fake.nameState(confirmedName)).not.toBe('active');
-    expect({ heldState, afterWindow: fake.nameState(confirmedName) }).toMatchObject({ afterWindow: expect.anything() });
+    // Registry side: confirmed but never committed. The name is held as `pending` for the 900-second commit window, and `free` after it.
+    expect(fake.nameState(confirmedName)).toBe('pending');
+    fake.advance(899);
+    expect(fake.nameState(confirmedName)).toBe('pending'); // still held just before the window ends
+    fake.advance(2);
+    expect(fake.nameState(confirmedName)).toBe('free');
     globalThis.fetch = fake.fetch;
     const again = await provisionEmailUser(db, 'slow8927@example.test');
     expect(again.email).toBe('slow8927@example.test');

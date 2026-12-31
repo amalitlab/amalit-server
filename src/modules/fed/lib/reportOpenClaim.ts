@@ -13,8 +13,8 @@
  *
  * Isolation (blind F6): the transactions run at the default READ COMMITTED, with no serialization or deadlock retry, on purpose. Every
  * write is guarded by explicit row locks taken in one order (the account row, then the claim row: the order of deleteUser and
- * mergeUsers), not by a snapshot, so there is no serialization failure to retry; a lost race ends as `gone` or `later`, and the job
- * picks the row up again on its next run.
+ * mergeUsers), not by a snapshot, so there is no serialization failure to retry; a lost race ends as `gone` (the row is dropped) or `later` (the job
+ * picks the row up again on its next run).
  */
 import { randomBytes } from 'node:crypto';
 import { RegistryClientError } from '@amalit/registry-client';
