@@ -61,6 +61,18 @@ describe('#9789 an item fence that ended with its item is not escaped', () => {
     expect(referencePass(body)).toBe(out);
   });
 
+  // Victor's review of #9828: bodies another generator found, where leaving the opener lost an anchor `main` keeps.
+  it.each([
+    ['an indented tag after text', '</textarea>\n1. i\n   ```\n  code\n  </div>\n```'],
+    ['an upper-case tag after text', '</textarea>\n- i\n  ```\ncode\n<DIV>\n```'],
+    ['a nested item and a comment opener after it', '<!\n\n</textarea>\n- a\n  - b\n    ```\n  ~~~~~\n<td>\n<!--'],
+    ['CRLF, an iframe line ends the item', '> q\r\n\r\n</textarea>\r\n- i\r\n   ~~~x\r\n  code\r\n<iframe>\r\n\t~~~\r\n<b>x</b>\r\n> q\r\n~~~\r\n# h\r\n<x>'],
+  ])('%s: the anchor is kept in every reader', (_name, body) => {
+    const out = neutraliseBodyEnd(body);
+    expectAllKeep(out);
+    expect(referencePass(body)).toBe(out);
+  });
+
   // The same step rescues a body whose later fence does stay open: the walk must go on past the ended item and find it.
   it('a later opener that stays open is still dealt with', () => {
     const body = '</textarea>\n- i\n  ```\n```';

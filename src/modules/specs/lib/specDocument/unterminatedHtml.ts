@@ -2179,7 +2179,7 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups,
       }
       // #9789: ended by a line that starts an HTML block no blank line closes, the item leaves only raw HTML behind it, where no later fence
       // opens: the fence ended with its item and the escape step has nothing to escape.
-      if (codeAt !== -1) return itemEndCloses && lastBlankLineOf(text) < s && htmlRunsFrom(text, s) ? -1 : codeAt;
+      if (codeAt !== -1) return itemEndCloses && lastBlankLineOf(text) < s && text.indexOf('<!', s) === -1 && htmlRunsFrom(text, s) ? -1 : codeAt;
       codeCol = 0;
       const out = columnAfter(lead);
       while (listed.length > 0 && listed.at(-1)! > out) listed.pop();
@@ -3264,18 +3264,22 @@ const DANGLING_LINK_LABEL = /^ {0,3}\[(?!\s*\])(?:\\[^]|[^[\]\\])+\]:[ \t]*\r?$/
 const HTML_BLOCK_START_LINE = new RegExp(`^ {0,3}(?:<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!|<\\?|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`, 'i');
 /** A line, indent and trailing blanks cut, that is one complete open or close tag alone: an HTML block of type 7. */
 const HTML_ONE_TAG_LINE = { test: (line: string): boolean => CM_OPEN_TAG.test(line) || CM_CLOSE_TAG.test(line) };
+/** #9789 — a tag the pass may itself escape (its element holds raw text): once escaped, the line is no HTML and the reasoning below fails. */
+const RAW_TEXT_TAG = /^<\/?(?:script|pre|style|textarea|title|xmp|iframe|noembed|noframes|noscript|template|plaintext)(?![a-z0-9-])/i;
 /** #9789 — a line that is only paragraph text: a letter, or one or two backticks, at its start, and no pipe, bracket or `<`. */
 const PARAGRAPH_ONLY_LINE = /^ {0,3}(?:`{1,2}(?!`)|[A-Za-z])[^|[<]*\r?$/;
 /**
- * #9789 — whether the text from the line at `at` is HTML for every reader up to its end, given that no blank line follows: that line starts a
- * block of type 6 or 7 (not a type 1 tag, a comment or a declaration), or plain text lines lead to a type 6 start, which interrupts them.
+ * #9789 — whether the text from the line at `at` is HTML for every reader up to its end, given that no blank line follows: that line, or the
+ * first after plain text lines, is a tag in column 0 and in lower case that starts a block of type 6 (after text) or of type 6 or 7 (at once).
+ * An indented or upper-case tag is not counted: after paragraph text marked starts no HTML there, and the next fence opens.
  */
 function htmlRunsFrom(text: string, at: number): boolean {
   for (let s = at, first = true; s < text.length; first = false) {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
-    const rest = line.replace(/\r$/, '').replace(/^ {0,3}/, '').replace(/[ \t]+$/, '');
-    if ((HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) && !/^<(?:[!?]|\/?(?:script|pre|style|textarea)(?![a-z0-9-]))/i.test(rest)) return true;
+    const rest = line.replace(/\r$/, '').replace(/[ \t]+$/, '');
+    if (/^<\/?[a-z]/.test(rest) && (HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) &&
+      !RAW_TEXT_TAG.test(rest)) return true;
     if (e === -1 || !PARAGRAPH_ONLY_LINE.test(line)) return false;
     s = e + 1;
   }
