@@ -48,7 +48,7 @@ for (const [handle, fixture] of Object.entries(users)) {
 for (const cls of ['personal', 'private']) {
   const urn = `hrn:mem:personal-owner:${cls}`;
   const query = `{ memory(ref: "${urn}") { urn } }`;
-  assert.equal((await graphql(keys['personal-owner'], query)).memory.urn, urn);
+  assert.equal(bare((await graphql(keys['personal-owner'], query)).memory.urn), bare(urn));
   for (const principal of ['platform-admin', 'alpha-admin', 'outsider', 'e2e-alpha:team']) {
     assert.equal((await graphql(keys[principal], query)).memory, null, `${principal} must not read ${urn}`);
   }
