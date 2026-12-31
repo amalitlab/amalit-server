@@ -79,6 +79,8 @@ const PAGE_ARG = /^(first|last|limit|top|take|pageSize|count)$/;
  * with a pin that its resolver really clamps through `pageTake`.
  */
 export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
+  // #8931: pageArgs (default 20, cap 200) over the directory copy's joined servers.
+  'AccountLinkOptions.servers',
   // #2662: pageArgs (default20, cap200); immutable result is bounded at100 findings.
   'AgentTaskResult.findings',
   'AgentTask.findingDispositions',

@@ -1,5 +1,6 @@
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
+import { fedTypeDefs } from '../../../../modules/fed/api/graphql/schema/typeDefs.js';
 import { baseTypeDefs, PAGE_ARGS_TEXT } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
@@ -18248,4 +18249,4 @@ const restTypeDefs = `#graphql
  * module's part. The uncut text stands before the parts because it holds the definitions of Query and Mutation that
  * the parts extend.
  */
-export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs].join('\n');
+export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs, fedTypeDefs].join('\n');
