@@ -47,12 +47,16 @@ const switchesOn = () => {
 };
 
 /**
- * The door's database, with one difference: the deletion's fresh read of the live passkeys (the one `$queryRaw` on the
- * door's own client that reads passkey_credentials; the gate's reads run on a transaction) is wrapped, and right after it
- * every live passkey of `userId` is revoked (committed). So the deletion sees the passkey and gives way, and the door's
+ * The door's database, with one difference: the deletion's fresh read of the live passkeys is wrapped, and right after it
+ * every live passkey of `userId` is revoked (committed). The wrapper knows that read by its own query
+ * (`FRESH_READ`, the count in `confirmDeletionWithoutPasskey`, requests.ts), not by being the first read of
+ * passkey_credentials on this client, so another read placed ahead of it cannot fire the revoke too early (#9788, #9754
+ * BLIND F5). The gate's own count reads `count(*) AS n,` and runs on a transaction, so it never matches. So the deletion sees the passkey and gives way, and the door's
  * re-stage, which runs next, finds none. Nothing else is changed. (The passkey cannot be registered from inside that read:
  * its INSERT waits on the user row the deletion holds FOR UPDATE, which is why the fresh read is enough.)
  */
+/** The fresh read's query text (requests.ts, `confirmDeletionWithoutPasskey`); `ran()` in the tests proves it still matches. */
+const FRESH_READ = /^\s*SELECT count\(\*\) AS n FROM passkey_credentials\s+WHERE owner_id = \?/;
 function revokedRightAfterFreshRead(userId: string): { client: typeof db; ran: () => boolean } {
   let done = false;
   const client = new Proxy(db, {
@@ -61,7 +65,7 @@ function revokedRightAfterFreshRead(userId: string): { client: typeof db; ran: (
         return async (strings: TemplateStringsArray, ...values: unknown[]) => {
           // A tagged template only (a Prisma.sql value passes straight through).
           const text = Array.isArray(strings) ? strings.join('?') : '';
-          if (done || !text.includes('passkey_credentials')) return target.$queryRaw(strings, ...values);
+          if (done || !FRESH_READ.test(text)) return target.$queryRaw(strings, ...values);
           done = true;
           try { return await target.$queryRaw(strings, ...values); } finally { await revokeAll(userId); }
         };
@@ -191,11 +195,12 @@ describe('#9748 B-F4: the fresh read sees every passkey because registration is 
     walk(join(root, 'src'));
     walk(join(root, 'prisma'));
     // #9754 BLIND F1: a raw INSERT (any spacing or quoting, COPY too), and every Prisma method of the model that can add a
-    // row (create, createMany, createManyAndReturn, upsert), on the client, a transaction or any other receiver.
+    // row (create, createMany, createManyAndReturn, upsert), on the client, a transaction or any other receiver, with or
+    // without a type argument before the parenthesis (#9788).
     const creates = [
       /INSERT\s+INTO\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
       /COPY\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
-      /\.passkeyCredential\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\s*\(/,
+      /\.passkeyCredential\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\s*(?:<[^>]*>)?\s*\(/,
     ];
     // #9788 (#9754 BLIND delta F1): each shape must be caught, a type argument before the parenthesis included.
     const mustCatch = [
