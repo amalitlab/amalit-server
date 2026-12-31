@@ -70,7 +70,7 @@ const CLOSED_QUERY = `
   session sessionBootPrompt sessions sessionsPage signingRequest skillPlan slackConnection slackConnections specBacklinksPage
   specDocument specUnresolvedReferencesPage teamAvailability teamChatMessages teamChatSearch
   teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems teamWorkerLoad
-  telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
+  telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user userAccessEndRecords users
   validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerHistoryCounts workerWakeSettings workers
   agentTeamHostsPage dashboardWidgetDataPage agentProcessListPage agentTaskListPage attendeeRegisterPage chatAiConfigChoicesPage agentTickerSubscriptionsPage agentModelGroupsPage effectiveModelGroupsPage myPasskeysPage memoryUsageSummaryPage agentTaskTreePage secretChangeRequestsPage hostSweepRunsPage myHostLaunchConsentsPage mySecretReadClientsPage questionLogsPage
 `.split(/\s+/).filter(Boolean);

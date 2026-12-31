@@ -75,8 +75,8 @@ describe('#9611 the table is closed over both entrances (acceptance 1)', () => {
 describe('#9611 what the rows say', () => {
   const rows = (status: string) => [...RATE_CLASS_TABLE].filter(([, r]) => r.status === status).map(([k]) => k).sort();
 
-  it('818 names in all: 718 root fields and 100 tools, each once', () => {
-    expect(RATE_CLASS_TABLE.size).toBe(818);
+  it('820 names in all: 720 root fields and 100 tools, each once', () => {
+    expect(RATE_CLASS_TABLE.size).toBe(820);
   });
   it('33 are charged today by a check of their own, and the entrances never charge them again', () => {
     expect(rows('own-check')).toHaveLength(33);

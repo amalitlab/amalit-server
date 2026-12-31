@@ -871,15 +871,16 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
 async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
   const token = readRenamedParsedCookie(req, AUTH_COOKIE_NAME);
   if (typeof token !== 'string' || token.length === 0) return null;
-  let session: { userId: string; signInId: string | null; payload: AmalitJwtPayload };
+  let session: { userId: string; signInId: string | null };
+  let payload: AmalitJwtPayload;
   try {
-    const payload = await verifyAuthenticatedJwt(token, db);
+    payload = await verifyAuthenticatedJwt(token, db);
     // Admin impersonation: an impersonation token must never authenticate the
     // OAuth consent screen (it could mint long-lived credentials as the
     // target). Treat it as anonymous.
     if (payload.imp) return null;
     if (typeof payload.sub !== 'string') return null;
-    session = { userId: payload.sub, signInId: payload.sid ?? null, payload };
+    session = { userId: payload.sub, signInId: payload.sid ?? null };
   } catch {
     return null;
   }
@@ -893,11 +894,11 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
   });
   if (!live || live.deletedAt !== null) return null;
   // amalit-server#9637 (End access): a cookie signed before the access was ended is no sign-in (the same row, no query added).
-  if (signInTokenEnded(session.payload, live)) return null;
+  if (signInTokenEnded(payload, live)) return null;
   // amalit-server#9623: a suspended person is refused the consent page and its approval, never read as signed out (which
   // would only bounce them to a sign-in that is refused too). Same row, so no query is added.
   if (isSuspendedHere(live)) throw new AccountSuspended();
-  return { userId: session.userId, signInId: session.signInId };
+  return session;
 }
 
 /**

@@ -14111,7 +14111,7 @@ const restTypeDefs = `#graphql
     revokeUserApiKey(id: ID!): UserApiKey!
 
     """
-    amalit-server#9637 (End access; Holger's QAQZ = a, 2026-12-30; next to account deletion,
+    amalit-server#9637 (End access; next to account deletion,
     hrn:node:hadronmemory.com:specs:cor:aut:020:03): a platform administrator ends every sign-in and key the person
     has now, for good, and keeps the account. The person can sign in again and make new keys; nothing made before
     can give their access back. Ended, each from the next request on (an open MCP connection too): sign-in tokens,
