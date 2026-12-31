@@ -23,7 +23,7 @@ function schemaFields(): Set<string> {
 
 /**
  * The tools `tools/list` answers for one principal of each kind that changes which register, with passkey signing off and on
- * (#9673, blind F11: the signing tools are listed by the server itself, not by a hand-kept list).
+ * (#9673: the signing tools are listed by the server itself, not by a hand-kept list).
  */
 async function registeredTools(): Promise<Set<string>> {
   const out = new Set<string>();
@@ -81,6 +81,45 @@ describe('#9611 what the rows say', () => {
   it('one row for each root field and each tool, and nothing else', async () => {
     expect(RATE_CLASS_TABLE.size).toBe(schemaFields().size + (await registeredTools()).size);
   }, 60_000);
+  it('the own-check rows are exactly these (#9781: by name, so a row cannot move to another status unnoticed)', () => {
+    expect(rows('own-check')).toEqual([
+    'MCP.amalit_find_nodes',
+    'MCP.amalit_find_objects',
+    'MCP.amalit_get_secret',
+    'MCP.amalit_list_secrets',
+    'MCP.amalit_match_paths',
+    'Mutation.beginMergeUsersConsent',
+    'Mutation.createSecret',
+    'Mutation.deleteSecret',
+    'Mutation.issueSecretReadClient',
+    'Mutation.judgeChatReply',
+    'Mutation.recordPiiAccess',
+    'Mutation.revealSecret',
+    'Mutation.runChatTurn',
+    'Mutation.setAppPiiAccessList',
+    'Mutation.setAppSecurityReviewers',
+    'Mutation.setSecretProtected',
+    'Mutation.updateSecret',
+    'Mutation.withdrawSecretChangeRequest',
+    'Query.appPiiAccessList',
+    'Query.appSecurityReviewers',
+    'Query.attachableMemories',
+    'Query.deletedAppsWithPiiAccessRecord',
+    'Query.effectiveAccesses',
+    'Query.findNodes',
+    'Query.findObjects',
+    'Query.matchPaths',
+    'Query.memoryLocSegments',
+    'Query.mySecretReadClients',
+    'Query.mySecretReadClientsPage',
+    'Query.piiAccessRecords',
+    'Query.secret',
+    'Query.secretEvents',
+    'Query.secrets',
+    ].sort());
+    // `countOnly` describes a charged row only: an own-check row carries none, whatever its resolver's comment says of counting.
+    for (const k of rows('own-check')) expect(RATE_CLASS_TABLE.get(k), k).not.toHaveProperty('countOnly');
+  });
   it('issueSecretReadClient and beginMergeUsersConsent are charged by a check of their own, as CREDENTIALS', () => {
     expect(rows('own-check')).toContain('Mutation.issueSecretReadClient');
     expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });

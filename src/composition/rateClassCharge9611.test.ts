@@ -134,8 +134,8 @@ describe('#9611 LOG_ONLY (acceptance 6)', () => {
 
 /**
  * Every transaction that reads the rate limit store fails at that read with `error`: the limiter's manifest read, its first, throws.
- * A transaction that never reads it is left alone. (#9673, blind F11: chosen by what the transaction does, not by the source text of
- * the function that opened it.)
+ * A transaction that never reads it is left alone. (#9673: chosen by what the transaction does, not by the source text of the function that
+ * opened it.)
  */
 function failRateStoreWith(error: Error) {
   const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
@@ -155,15 +155,15 @@ function failRateStoreWith(error: Error) {
 const policyStoreDown = () => failRateStoreWith(Object.assign(new Error('connection lost'), { code: 'P1001' }));
 
 /**
- * An MCP server instance with its own table (#9673, blind F10: the `rateTable` option, no test hook in production code), for the
+ * An MCP server instance with its own table (#9673: the `rateTable` option, so production code carries no test hook), for the
  * signed-in user with the identity the auth middleware gives a call from 203.0.113.7.
  */
 async function connectWithTable(table: RateTable): Promise<Client> {
   const auth = { userId, roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ userId, workerCredential: null }, '203.0.113.7') };
-  const server = createMcpServerInstance(auth as never, () => undefined, null, { rateTable: table });
+  const mcpServer = createMcpServerInstance(auth as never, () => undefined, null, { rateTable: table });
   const c = new Client({ name: 'rate9611', version: '1' });
   const [local, remote] = InMemoryTransport.createLinkedPair();
-  await server.connect(remote);
+  await mcpServer.connect(remote);
   await c.connect(local);
   return c;
 }
@@ -215,17 +215,28 @@ describe('#9611 several charged fields in one request (acceptance 8)', () => {
     const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
     let open = 0;
     let most = 0;
+    let admissions = 0;
+    // An admission is a transaction that reads the limiter's manifest (as `failRateStoreWith` tells them apart, #9781); other work
+    // that opens a transaction neither raises `most` nor counts as an admission.
     vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
-      if (typeof args[0] !== 'function') return real(...args);
-      open += 1;
-      most = Math.max(most, open);
-      return real(...args).finally(() => { open -= 1; });
+      const body = args[0];
+      if (typeof body !== 'function') return real(...args);
+      let admission = false;
+      const run = real((tx: object) => body(new Proxy(tx, {
+        get(target, prop) {
+          if (prop === 'rateLimitManifest' && !admission) { admission = true; open += 1; most = Math.max(most, open); admissions += 1; }
+          const value = Reflect.get(target, prop, target) as unknown;
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      })), ...args.slice(1));
+      return run.finally(() => { if (admission) open -= 1; });
     }) as never);
     // The root fields of a QUERY run together (a mutation's run in series), so the wrapper is called concurrently with one context.
     const table = new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: 'CREDENTIALS' }]]);
     const wrapped = withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, table).Query.probe as (...a: unknown[]) => Promise<string>;
     const ctx = { db, userId, roles: ['ADMIN'] };
     expect(await Promise.all(Array.from({ length: 12 }, () => wrapped({}, {}, ctx, {})))).toEqual(Array(12).fill('ok'));
+    expect(admissions).toBeGreaterThanOrEqual(12);
     expect(most).toBe(1);
     expect(await used('principal', 'CREDENTIALS')).toBe(12);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
@@ -244,6 +255,26 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     const keyRows = await db.rateLimitBucket.findMany({ where: { fieldClass: { startsWith: 'CREDENTIALS' }, dimension: 'key' } });
     expect(keyRows.length).toBeGreaterThan(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  // #9781 (the no-identity skip of #9613): a memory class with no person, App or address to count by is not counted and the call goes
+  // on; CREDENTIALS and OUTBOUND keep the limiter's refusal of such a call. Widening the skip to either of them fails the first two.
+  it.each(['CREDENTIALS', 'OUTBOUND'] as const)('%s: a call with no person, App or address is refused, and its resolver does not run', async (fieldClass) => {
+    const ran = vi.fn(async () => 'ok');
+    const wrapped = withRootFieldClassCharge({ Query: { probe: ran } }, new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass, countOnly: true }]])).Query.probe as (...a: unknown[]) => Promise<string>;
+    await expect(wrapped({}, {}, { db }, {})).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(ran).not.toHaveBeenCalled();
+  });
+  it('FAN_OUT_READS: the same call is not counted and its resolver runs', async () => {
+    const ran = vi.fn(async () => 'ok');
+    const wrapped = withRootFieldClassCharge({ Query: { probe: ran } }, new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: 'FAN_OUT_READS', countOnly: true }]])).Query.probe as (...a: unknown[]) => Promise<string>;
+    expect(await wrapped({}, {}, { db }, {})).toBe('ok');
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  it('a charged row with no class, in a table that did not go through the builder, throws', async () => {
+    const wrapped = withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: null }]])).Query.probe as (...a: unknown[]) => Promise<string>;
+    await expect(wrapped({}, {}, { db, userId }, {})).rejects.toThrow(/has no class/);
+  });
 
   it('a charged field called without a request context is refused, and its resolver does not run', async () => {
     const ran = vi.fn(async () => 'ok');
