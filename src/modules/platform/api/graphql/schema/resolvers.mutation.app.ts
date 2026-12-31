@@ -107,6 +107,7 @@ import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../aut
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ensureProjectZero } from '../../../lib/projNeedsCalls.js';
 import { isId as isEntityId } from '../../../../../shared/lib/entityRef/shape.js';
+import { deleteChatbotValuesOfApp } from '../../../lib/chatbotValues/store.js';
 
 /**
  * #3474 (cor:acl:040:07 S7): an App's policy link is exactly `{ allow: string[] }`, or null, or left out. `parsePolicyLink`
@@ -1385,6 +1386,9 @@ export const appMutations = {
           // #3690: an App that HOLDS a grant (another App's grantee) is a holder that went: those grants end here, after the apps FOR
           // UPDATE lock. Its OWN grants allow nothing already (the live check reads `apps.deleted_at`) and cascade at the reclaim.
           if (deleted.count > 0) await endHeldGrants(tx, 'app', resolvedId, 'APP_DELETED');
+          // #6332 A4 (acceptance 14): every chatbot value of the App goes for good, in this transaction (a soft delete fires no
+          // foreign key). Unconditional, so a repeated delete leaves none either.
+          await deleteChatbotValuesOfApp(tx, resolvedId);
           if (deleted.count > 0) {
             const actor = secretActorOf(ctx);
             const secrets = await tx.secret.findMany({ where: { ownerType: 'app', ownerId: resolvedId }, select: { id: true, name: true } });

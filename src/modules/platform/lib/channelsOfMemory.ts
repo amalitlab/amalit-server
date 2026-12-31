@@ -9,6 +9,7 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { ChannelsOfMemory, MemoryChannel } from '../../core/needs.js';
+import { deleteChatbotValuesOfMemory } from './chatbotValues/store.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
 
@@ -38,6 +39,8 @@ async function softDeleteAll(
     await tx.channel.update({ where: { id: ch.id }, data: { deletedAt: at, deletedBy: actor } });
     await tx.app.updateMany({ where: { defaultChannelId: ch.id }, data: { defaultChannelId: null } });
   }
+  // #6332 A4 (acceptance 14): the values kept with the memory and the values of these chats go for good with them.
+  await deleteChatbotValuesOfMemory(tx, { memoryId, channelIds: live.map((ch) => ch.id) });
   return live.map((ch) => ch.chatRootNodeId);
 }
 

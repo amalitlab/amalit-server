@@ -13,8 +13,9 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { AfterCommit } from '../../../auth/needs.js';
 import { purgeCollectedAssetObjects } from '../../../core/lib/asset/purge.js';
 import {
-  collectPersonMemoryAssetKeys, erasePersonConfigTemplates, erasePersonMemories, erasePersonMemoryLinks,
+  collectPersonMemoryAssetKeys, erasePersonConfigTemplates, erasePersonMemories, erasePersonMemoryLinks, personErasedMemoryIds,
 } from '../../../core/controller/operations/erasePersonMemories.js';
+import { eraseChatbotValuesWithAccount } from '../../lib/chatbotValues/store.js';
 import { dispatchChatToolTeardown, recordMailboxTeardown, softDeleteChatToolConnections, type ChatToolTeardown } from '../../lib/chatToolTeardown.js';
 import { endHeldGrants } from '../../lib/grants/departure.js';
 import { deleteSecretsForOwner } from '../../lib/secrets.js';
@@ -35,6 +36,9 @@ export async function erasePersonOwnedData(tx: Prisma.TransactionClient, userId:
   const ownedApps = await tx.app.findMany({ where: { ownerUserId: userId }, select: { id: true } });
   await detachAppOwnerMemories(tx, ownedApps.map(app => app.id), userId);
   const assetKeys = await collectPersonMemoryAssetKeys(tx, userId);
+  // #6332 A4 (item 12, acceptance 14; cor:aut:020:03): the chatbot values of the person's Apps, of the memories erased with
+  // the account and of the chats in them go first and explicitly, whoever they are about, so no cascade below is left to do it.
+  await eraseChatbotValuesWithAccount(tx, { appIds: ownedApps.map((a) => a.id), memoryIds: await personErasedMemoryIds(tx, userId) });
 
   // AgentImport.importedAgent is ON DELETE RESTRICT — drop import edges
   // onto the target's agents first (the parent-side FK cascades).

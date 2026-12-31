@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { log } from '../../../../shared/lib/log/index.js';
+import type { EncryptionKey } from '../../../../shared/lib/crypto.js';
+import { encryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
 import { chatbotValueReadFilter, type ChatbotValuePlace, type ChatbotValueReader, type ChatbotValueTurn } from './access.js';
 import { activeItemKey, CHATBOT_VALUE_LIMITS, newItemKey, type ValueStore } from './fields.js';
 import { appendLogEntries, emptyLog, LogValueMalformed, parseLogValue } from './logValue.js';
@@ -480,4 +482,89 @@ export async function mergeChatbotValuesOfUsers(
   // the account merge's transaction: a later step of that merge that aborts it (or a 40001 the merge retries) can still leave
   // a line for a merge that did not commit, so it reports what was settled in an attempt, not what committed.
   if (settled > 0) log.info({ event: 'merge.chatbot_values_shape_settled', deleted: settled }, 'chatbot values settled by shape on an account merge');
+}
+
+/**
+ * #6332 A4 (item 12, acceptance 14; D-2026-12-13-009 "outright, never soft"): a chat is deleted, so its own `channel.`
+ * values go for good, in the delete's transaction. What it saved for the App, a task or a person has no channel id (the
+ * place rules of `chatbot-values-invariants.sql`) and stays. A soft delete fires no foreign key, so this is the delete; the
+ * cascade on `channel_id` is a backstop for a hard delete only. Answers a count, never a row.
+ */
+export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, channelId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { channelId } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
+ * with it go, whoever they are about, and so do the values of its chats (`channelIds`, the Channels the same delete
+ * tombstones). A value of the App kept nowhere else stays. Answers a count only.
+ */
+export async function deleteChatbotValuesOfMemory(
+  tx: Prisma.TransactionClient,
+  { memoryId, channelIds }: { memoryId: string; channelIds: readonly string[] },
+): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({
+    where: { OR: [{ memoryId }, ...(channelIds.length > 0 ? [{ channelId: { in: [...channelIds] } }] : [])] },
+  });
+  return { removed: count };
+}
+
+/** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
+export async function deleteChatbotValuesOfApp(tx: Prisma.TransactionClient, appId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { appId } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4 (item 12, acceptance 14; cor:aut:020:03): an account deletion is about to hard-delete the person's Apps
+ * (`appIds`) and memories (`memoryIds`, the same set the erasure's memory pass removes, the Apps' memories included). Their
+ * values go first and explicitly, whoever they are about: the rows of those Apps, the rows kept with those memories and the
+ * rows of the chats in them. The values about the person elsewhere go by {@link eraseChatbotValuesAboutPerson}. With the
+ * rows deleted here no cascade is left to fire. A count only.
+ */
+export async function eraseChatbotValuesWithAccount(
+  tx: Prisma.TransactionClient,
+  { appIds, memoryIds }: { appIds: readonly string[]; memoryIds: readonly string[] },
+): Promise<{ removed: number }> {
+  if (appIds.length === 0 && memoryIds.length === 0) return { removed: 0 };
+  const memories = [...memoryIds];
+  const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [
+    ...(appIds.length > 0 ? [{ appId: { in: [...appIds] } }] : []),
+    ...(memories.length > 0 ? [{ memoryId: { in: memories } }, { channel: { memoryId: { in: memories } } }] : []),
+  ] } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4, `core`'s slot member `memoryRowsEncrypted` (acceptance 24; the slot decision of issue comments 8188195945 and
+ * 8188217037): a memory is being encrypted, or promoted as an encrypted one, so every value kept with it, or with a chat in
+ * it, is sealed under `key`. Asked once by each door, after the flag flipped and under the memory row `FOR SHARE` (the
+ * promotion: `FOR UPDATE`), so a turn that read the flag unset has committed before it and is sealed here, and a turn after
+ * it seals its own write (`chatbotValueSealingOf`). The rows are locked `FOR UPDATE` in id order before they are judged.
+ *
+ * A plaintext row is sealed. A row already marked sealed is left as it is when its envelope authenticates under `key`;
+ * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were
+ * held back, so `core` answers its existing `ENCRYPTION_INCOMPLETE`: never a key, a value or a row id.
+ */
+export async function sealChatbotValuesOfMemory(
+  tx: Prisma.TransactionClient,
+  { memoryId, key }: { memoryId: string; key: EncryptionKey },
+): Promise<number> {
+  const rows = await tx.$queryRaw<Array<{ id: string; value: Prisma.JsonValue; is_encrypted: boolean }>>`
+    SELECT v.id, v.value, v.is_encrypted FROM chatbot_values v
+    WHERE v.memory_id = ${memoryId} OR v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ${memoryId})
+    ORDER BY v.id FOR UPDATE OF v`;
+  let heldBack = 0;
+  for (const row of rows) {
+    if (row.is_encrypted) {
+      if (!isAuthenticatedDataEnvelope(row.value, key)) heldBack += 1;
+      continue;
+    }
+    const sealed = encryptNodeFieldsWithKey({ data: row.value as Prisma.InputJsonValue }, key).data as Prisma.InputJsonValue;
+    // Raw, so `updated_at` is not restamped: sealing is not a write, and the account merge's later-write rule compares
+    // real write times.
+    await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(sealed)}::jsonb, is_encrypted = true WHERE id = ${row.id}`;
+  }
+  return heldBack;
 }
