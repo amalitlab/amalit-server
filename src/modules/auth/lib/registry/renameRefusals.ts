@@ -14,7 +14,13 @@ export interface RootHolder {
   readonly state: 'joined' | 'suspended' | 'revoked' | 'unknown';
 }
 
-/** Only the server that holds a name's receipt may rename it (D-2026-12-25-008): this is not that server. Raised before any registry call. */
+/**
+ * Only the server that holds a name's receipt may rename it (D-2026-12-25-008): this is not that server. Raised before any registry call.
+ *
+ * `extensions.homeServerState` is lowercase on purpose (`joined`, `suspended`, `revoked`, `unknown`), beside the uppercase
+ * `RenameServerState` enum that `RenameServer.state` answers in the schema (amalit-server#9650). It is a deployed wire value a client may
+ * match on, so it is not remapped to the enum's words; one spelling would be a wire change, a question for Holger first.
+ */
 export class RenameNotOnHolder extends GraphQLError {
   constructor(holder: RootHolder) {
     super(
