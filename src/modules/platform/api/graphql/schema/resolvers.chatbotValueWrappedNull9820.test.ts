@@ -2,10 +2,11 @@
  * amalit-server#9820: a chat turn's wrapped `{ value: null }` answer is not saved and not reported: it is "nothing said", like a bare null.
  * Driven through the real `processChatResponse` on a real database (the harness of resolvers.chatbotValueTurnWrite6332.test.ts).
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { isAuthenticatedDataEnvelope } from '../../../../core/lib/nodeCrypto.js';
 import { saidNothing } from '../../../lib/chatbotValues/fields.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
@@ -15,7 +16,6 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 let org: { id: string; urn: string };
 let ana: { id: string };
 let ben: { id: string };
-let cy: { id: string };
 let agentId: string;
 let systemMemoryId: string;
 let appId: string;
@@ -47,7 +47,7 @@ beforeEach(async () => {
   const admin = await db.user.create({ data: { handle: 'admin-6332', roles: ['ADMIN'] } });
   ana = await db.user.create({ data: { handle: 'ana-6332', roles: ['READER'] } });
   ben = await db.user.create({ data: { handle: 'ben-6332', roles: ['READER'] } });
-  cy = await db.user.create({ data: { handle: 'cy-6332', roles: ['READER'] } });
+  const cy = await db.user.create({ data: { handle: 'cy-6332', roles: ['READER'] } });
   for (const u of [admin, ana, ben, cy]) {
     await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: u === admin ? 'ADMIN' : 'CONTRIBUTOR' } });
   }
@@ -67,7 +67,7 @@ beforeEach(async () => {
     { loc: 'conversations' },
     { loc: 'conversations:intake', data: { stageOrder: ['scope', 'detail'], isSetup: false } },
     { loc: 'conversations:intake:scope', data: { promptRef: 'prompts:intake:scope', extractionSpec: SCOPE_FIELDS } },
-    // A second stage that declares `user.age` as shared, where the first does not (acceptance 21).
+    // A second stage that declares `user.age` as shared, where the first does not.
     { loc: 'conversations:intake:detail', data: { promptRef: 'prompts:intake:scope', extractionSpec: [{ field: 'user.age', shared: true }] } },
     { loc: 'prompts' },
     { loc: 'prompts:intake' },
@@ -107,7 +107,7 @@ const reasons = (unsaved: Unsaved) => Object.fromEntries(unsaved.map(u => [u.fie
 
 const rows = () => db.chatbotValue.findMany({
   where: { appId },
-  select: { scope: true, channelId: true, memoryId: true, userId: true, key: true, itemKey: true, shape: true, shared: true, value: true, isEncrypted: true, logNextSeq: true },
+  select: { key: true, value: true, isEncrypted: true },
   orderBy: [{ key: 'asc' }, { itemKey: 'asc' }, { userId: 'asc' }],
 });
 
@@ -150,9 +150,12 @@ describe('#9820 a wrapped null is nothing said (the rule: a wrapped null is a nu
     const chat = await start(ana.id, 'private');
     await db.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
     sessionKeyCache.set('chat-9820', chat.memoryId, key, { memoryClass: 'private' });
-    const out = await turn(ana.id, chat.chatId, WRAPPED_NULLS);
+    const out = await turn(ana.id, chat.chatId, { ...WRAPPED_NULLS, industry: 'SaaS' });
     expect(out.unsavedValues).toEqual([]);
-    expect(await countRows()).toBe(0);
+    // The positive control: the same turn's real value is sealed and saved, so the key was honoured and the nulls are what made no row.
+    const stored = await rows();
+    expect(stored.map(r => [r.key, r.isEncrypted])).toEqual([['industry', true]]);
+    expect(isAuthenticatedDataEnvelope(stored[0]!.value, key)).toBe(true);
   });
 
   it('with two people, a wrapped null that names nobody is nothing said, not PERSON_NOT_NAMED', async () => {
@@ -161,6 +164,23 @@ describe('#9820 a wrapped null is nothing said (the rule: a wrapped null is a nu
     const out = await turn(ana.id, chat.chatId, { 'user.age': { value: null }, 'channel.user.mood': { value: null }, 'user.nickname': { value: null, person: '@nobody' } });
     expect(out.unsavedValues).toEqual([]);
     expect(await countRows()).toBe(0);
+  });
+
+  it('a null the model nests inside a value is a value: {value: {value: null}}, {value: [null]} and {value: {a: null}} are saved as said', async () => {
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { 'channel.topic': { value: { value: null } }, industry: { value: [null] }, 'user.age': { value: { a: null } } });
+    expect(out.unsavedValues).toEqual([]);
+    expect((await rows()).map(r => [r.key, r.value])).toEqual([['age', { a: null }], ['industry', [null]], ['topic', { value: null }]]);
+  });
+
+  it('a wrapped null on a name that cannot be saved is silent, like a bare null (the skip comes before the name checks)', async () => {
+    const chat = await start(ana.id);
+    const out = await turn(ana.id, chat.chatId, { nope: { value: null }, 'app.user': { value: null }, 'channel.User': { value: null }, 'user.diet.kind': null });
+    expect(out.unsavedValues).toEqual([]);
+    expect(await countRows()).toBe(0);
+    // ... while the same names with a real value are still reported, so the silence is the null's.
+    const loud = await turn(ana.id, chat.chatId, { nope: { value: 'x' } });
+    expect(loud.unsavedValues.map(u => u.field)).toEqual(['nope']);
   });
 
   it('a bare null still skips, and a real value beside a wrapped null still saves', async () => {
@@ -194,7 +214,7 @@ describe('#9820 saidNothing, the one decision', () => {
     for (const nothing of [null, undefined, { value: null }, { value: undefined }, { value: null, person: '@a' }, { value: null, item: 'new' }, { value: null, person: '@a', item: 'new' }]) {
       expect(saidNothing(nothing), JSON.stringify(nothing)).toBe(true);
     }
-    for (const said of [0, false, '', [], {}, { value: 0 }, { value: false }, { value: '' }, { value: [] }, { value: {} }, { value: 'x', person: '@a' }, { other: null }, { value: null, extra: 1 }]) {
+    for (const said of [0, false, '', [], {}, { value: { value: null } }, { value: [null] }, { value: { a: null } }, { value: 0 }, { value: false }, { value: '' }, { value: [] }, { value: {} }, { value: 'x', person: '@a' }, { other: null }, { value: null, extra: 1 }]) {
       expect(saidNothing(said), JSON.stringify(said)).toBe(false);
     }
   });
