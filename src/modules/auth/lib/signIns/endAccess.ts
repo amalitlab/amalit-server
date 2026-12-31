@@ -4,6 +4,18 @@
  * `auth`'s part of the act: what lives in `auth`'s tables. The act itself, its anchors and the parts in `platform`'s
  * tables (worker session credentials, host launch permissions, App keys) are `platform/controller/operations/endUserAccess.ts`,
  * which calls these inside its one transaction.
+ *
+ * What else could act for the person without a new sign-in, and why it needs nothing here:
+ * - OAuth refresh tokens: there are none. The token endpoint issues long-lived keys (D-2026-05-17-001), revoked here
+ *   as connected clients' keys; unredeemed authorization codes are removed, and a code mint racing the act re-reads the
+ *   number under the person's anchor (`oauth.ts`).
+ * - Personal access tokens are the API keys, revoked here.
+ * - Slack and Telegram connections are an App's bot: no chat account maps to a person, so they act as the App, never
+ *   as the person.
+ * - A secret-read client reveals only to a worker bound by a live worker session credential; End access ends every
+ *   one of the person's, and a new one needs a new sign-in or a launch permission, which also ends.
+ * - Passkeys and linked sign-ins stay (the gate's decision): using them is a new sign-in, which the rule allows.
+ * Scheduled runs and webhooks are not stopped: they are an App's, not the person's sign-in.
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { forbiddenError, notFoundError } from '../../../../shared/lib/refusals.js';
@@ -60,7 +72,7 @@ export async function endPersonAccessInAuth(
   const [{ access_epoch: accessEpoch }] = await tx.$queryRaw<Array<{ access_epoch: number }>>`
     UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${targetUserId} RETURNING access_epoch`;
 
-  // One statement revokes and names what it revoked, so the two counts come from the same rows (BLIND P3: a read
+  // One statement revokes and names what it revoked, so the two counts come from the same rows (a read
   // before the update could count a key another transaction revoked meanwhile, and the difference go negative).
   const revoked = await tx.$queryRaw<Array<{ issued_via: string | null }>>`
     UPDATE user_api_keys SET revoked_at = ${now} WHERE user_id = ${targetUserId} AND revoked_at IS NULL RETURNING issued_via`;

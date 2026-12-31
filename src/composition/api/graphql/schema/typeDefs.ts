@@ -7535,8 +7535,8 @@ const restTypeDefs = `#graphql
     amalit-server#9637: the records of End access (endUserAccess), newest first, at most first (default 50, at most
     200) after skip. userRef narrows them to one account (a deleted account by its id). Platform administrators
     only, as a person, by their sign-in or their API key (reading needs no fresh sign-in); a worker session, a run,
-    an App or an impersonated session is FORBIDDEN, and so is anyone else. Never a key or a
-    token: only who, whose account, the reason, when, and how many of each kind ended.
+    an App or an impersonated session is FORBIDDEN, and so is anyone else. A record never holds a key or a token:
+    only who, whose account, the reason, when, and how many of each kind ended.
     """
     userAccessEndRecords(userRef: ID, first: Int, skip: Int): [UserAccessEndRecord!]!
     "#6103: platform maximums for the seven configurable Agent and App chat limits."

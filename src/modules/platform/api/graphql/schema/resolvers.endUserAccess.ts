@@ -8,6 +8,7 @@ import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalS
 import { isPlatformAdmin } from '../../../../auth/lib/auth/platformRole.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
+import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { endUserAccess, type AccessEndCounts } from '../../../controller/operations/endUserAccess.js';
 
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
@@ -54,7 +55,10 @@ export const endUserAccessQueries = {
     // A deleted account no longer resolves by its ref; its records stay, so its id still finds them (platform
     // administrators only, so the fallback answers no one who may not ask).
     const targetUserId = args.userRef != null
-      ? await resolveUserRef(ctx.db, args.userRef).then((u) => u.id, () => args.userRef!.trim())
+      ? await resolveUserRef(ctx.db, args.userRef).then((u) => u.id, (e: unknown) => {
+        if (!(e instanceof UserNotFoundError)) throw e;
+        return args.userRef!.trim();
+      })
       : undefined;
     const rows = await ctx.db.userAccessEndAudit.findMany({
       where: targetUserId ? { targetUserId } : {},

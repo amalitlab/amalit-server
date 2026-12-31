@@ -216,7 +216,7 @@ describe('#9637 (1): each credential of the person is refused from the next requ
   });
 });
 
-// ── the routes that read the sign-in token or cookie themselves (BLIND P2-3) ────────────────────────────────────
+// ── the routes that read the sign-in token or cookie themselves ────────────────────────────────────────────
 
 describe('#9637 (1): the routes that read the sign-in themselves refuse a token from before', () => {
   // Tokens with no sign-in row (`sid`), so only the number refuses them: the sign-in row's own end would hide the check.
@@ -236,7 +236,7 @@ describe('#9637 (1): the routes that read the sign-in themselves refuse a token 
     expect(await consentForm(await tokenOf(w.sue.id))).toBe(true);
   });
 
-  // SECURITY F1 on #9776: an approve that read its cookie before End access committed waits on the person's anchor, and
+  // An approve that read its cookie before End access committed waits on the person's anchor, and
   // then sees the new number under it: no code, so no connected client's key.
   it('an approve racing End access mints no code', async () => {
     await db.oAuthClient.create({ data: { clientId: 'client-9637r', clientName: 'R', redirectUris: ['https://r.example/cb'] } });
@@ -257,12 +257,15 @@ describe('#9637 (1): the routes that read the sign-in themselves refuse a token 
     await isLocked;
     const approve = post!();
     // The approve has read its cookie (the old number is still the committed one) and waits on the anchor.
-    for (let i = 0; i < 100; i++) {
+    // Seen waiting on an advisory lock (the anchor) before the act commits, or the test has not raced anything.
+    let waited = false;
+    for (let i = 0; i < 200 && !waited; i++) {
       const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
-      if (n > 0n) break;
-      await new Promise((r) => setTimeout(r, 50));
+      waited = n > 0n;
+      if (!waited) await new Promise((r) => setTimeout(r, 50));
     }
     release();
+    expect(waited, 'the approve waited on the person\'s anchor while the act held it').toBe(true);
     await act;
     const res = await approve;
     expect(res.status).toBe(401);
@@ -460,7 +463,7 @@ describe('#9637 (6): the record and the notice', () => {
     const admin = await portalPersonCtx(db, w.admin.id);
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, clientId: 'run:x' }))).toBe('FORBIDDEN');
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, appId: 'a' }))).toBe('FORBIDDEN');
-    // SECURITY F4: a session-bound administrator keeps their roles, so the session arm is what refuses it.
+    // A session-bound administrator keeps their roles, so the session arm is what refuses it.
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, sessionId: 's-9637' }))).toBe('FORBIDDEN');
     expect(await Q.userAccessEndRecords({}, {}, admin)).toHaveLength(1);
     // A deleted account's records are still found by its id.
@@ -530,7 +533,7 @@ describe('#9637: every sign site carries `ae`', () => {
       for (let i = text.indexOf('signJwt('); i !== -1; i = text.indexOf('signJwt(', i + 1)) {
         if (text.slice(Math.max(0, i - 25), i).includes('function')) continue;
         const call = text.slice(i, text.indexOf(');', i));
-        // LOCAL P3 (d): the value is the account's own number (`<row>.accessEpoch`), not a constant such as 0.
+        // The value is the account's own number (`<row>.accessEpoch`), not a constant such as 0.
         calls.push(`${f.slice(SRC.length)}: ${/\bae:\s*\w+\.accessEpoch\b|\bimp\b/.test(call) ? 'ok' : 'MISSING'}`);
       }
     }
@@ -538,7 +541,7 @@ describe('#9637: every sign site carries `ae`', () => {
     expect(calls.filter((c) => c.endsWith('MISSING'))).toEqual([]);
   });
 
-  // BLIND P2-1: the verify side. Each file that verifies a person's sign-in token also asks `signInTokenEnded`, so a
+  // The verify side. Each file that verifies a person's sign-in token also asks `signInTokenEnded`, so a
   // new reader of the token cannot skip the number. A new verifier must be added here, with its check.
   it('each reader of a sign-in token checks the number; raw jwtVerify is only for other tokens', () => {
     const verifiers: Record<string, boolean> = {};

@@ -1508,7 +1508,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
       const live = await tx.$queryRaw<Array<{ id: string; access_epoch: number }>>`
         SELECT id, access_epoch FROM users WHERE id = ${userId} AND deleted_at IS NULL FOR SHARE`;
       if (!live[0]) throw new SignInNotLive();
-      // amalit-server#9637 (SECURITY F1 on #9776): the cookie's access number, judged again under the anchor. An approve
+      // amalit-server#9637: the cookie's access number, judged again under the anchor. An approve
       // whose cookie read came before an End access waits here for the act and then sees its number: no code is born.
       if ((session?.accessEpoch ?? 0) < live[0].access_epoch) throw new SignInNotLive();
       if (session?.signInId) await lockLiveSignInRoot(tx, session.signInId, userId);
