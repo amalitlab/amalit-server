@@ -1,6 +1,8 @@
 /**
- * #9199 (the remainder): pins the findings the #9190 (#8888) seats deferred, tests only. Each test names the line it holds, and each was
- * run against a mutant that removes that line (the PR lists them). Rows already pinned on main are not repeated here:
+ * #9199 (the remainder): pins the findings the #9190 (#8888) seats deferred, tests only. Each test names, in a `Mutant:` comment, the line
+ * it holds; the PR table lists the same mutants and how many tests each turns red. The row numbers are the rows of the #9199 comment of
+ * 2026-12-28. The holder-path ask of that issue (a REAL worker-session credential adds its removed holder back) is #9216's, at
+ * `resolvers.channelMembers8888.test.ts` 'the session adds its removed holder back, read mark kept'. Rows already pinned on main are not repeated here:
  * - `removedBy` cleared on restore: `resolvers.channelMembers8888.test.ts`, 'a person removed by someone else joins again, active, mark kept'.
  * - one worker-session test, one refusal: each worker-session test on main pins one refusal (8888 'a Worker never joins by itself',
  *   9212 'a Worker paused by a person cannot end the pause itself', 8890 'the seated Worker cannot leave').
@@ -57,7 +59,8 @@ beforeEach(async () => {
   oc = await channel(orgMem.id, 'chats:hall');
 });
 
-describe('#9199 row 1: a removed row is not ended again', () => {
+describe('#9199 a removed row is not ended again (row 1)', () => {
+  // Mutants: `gateMember` without `|| row.removedAt` (resolvers.channelMembers.ts); `endChannelMember` without `removedAt: null` in its where (lib/channelMembers.ts).
   it('every door answers a removed row as no match (gateMember), and the row\'s stamps stay the first removal\'s (endChannelMember)', async () => {
     const row = await join(writer);
     await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
@@ -71,18 +74,20 @@ describe('#9199 row 1: a removed row is not ended again', () => {
     // The owner, who may write, meets the same answer, and the first removal stands.
     await code(M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id)), 'NOT_FOUND');
     // endChannelMember's `removedAt: null` filter, asked directly: a second end changes nothing and says so.
-    expect(await endChannelMember(db, row.id, writer.id)).toBe(false);
+    const removedByWriter = writer.id; // endChannelMember(db, memberId, removedBy): a second remover whose stamp must not land
+    expect(await endChannelMember(db, row.id, removedByWriter)).toBe(false);
     const after = await rowOf(row.id);
     expect(after.removedBy).toBe(owner.id);
     expect(after.removedAt).toEqual(first.removedAt);
   });
 });
 
-describe('#9199 row 3: a new row carries the Channel\'s incarnation (createMember), and a restored read-mark row takes it too (restore)', () => {
+describe('#9199 a new row carries the Channel\'s incarnation, and a restored read-mark row takes it too (row 3)', () => {
   beforeEach(async () => {
     await db.channel.update({ where: { id: pc.id }, data: { incarnation: 3, lastSeq: 9 } });
   });
 
+  // Mutant: `createMember` without `channelIncarnation: head.incarnation`.
   it('a join, an add of a person and an add of a Worker each start at the head under incarnation 3', async () => {
     expect(await join(writer)).toMatchObject({ lastSeenSeq: 9, channelIncarnation: 3 });
     expect(await addReader()).toMatchObject({ lastSeenSeq: 9, channelIncarnation: 3 });
@@ -90,7 +95,9 @@ describe('#9199 row 3: a new row carries the Channel\'s incarnation (createMembe
     expect(await M.addChannelMember({}, { channelRef: pc.id, workerRef: w.id }, ctx(owner.id))).toMatchObject({ lastSeenSeq: 9, channelIncarnation: 3 });
   });
 
+  // Mutant: `restore` without `channelIncarnation: head.incarnation` in the read-mark branch.
   it('an add that meets a removed row only a read mark made starts it at the head under incarnation 3', async () => {
+    // A real read mark (a delivery or a read) makes a row with no `addedBy`; the test writes one that was then removed, with no remover.
     const mark = await db.channelMember.create({ data: { channelId: pc.id, userId: writer.id, lastSeenSeq: 1, removedAt: new Date() } });
     expect(await M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, ctx(owner.id))).toMatchObject({
       id: mark.id, removedAt: null, lastSeenSeq: 9, channelIncarnation: 3,
@@ -98,7 +105,9 @@ describe('#9199 row 3: a new row carries the Channel\'s incarnation (createMembe
   });
 });
 
-describe('#9199 row 4: myChannels', () => {
+// The rows below come back oldest first by `createdAt`: each join is its own statement, so the order is the order of the calls.
+describe('#9199 myChannels (row 4)', () => {
+  // Mutants: no `memory: { appId }` filter; a bad `appRef` rethrown instead of answering the empty page.
   it('appRef narrows to the Channels of that App\'s memories, and a ref that names no App answers an empty page', async () => {
     const host = await db.memory.create({ data: { organizationId: org.id, appId: app.id, urn: `${org.urn}:appmem`, name: 'appmem', class: 'app' as never } });
     const ac = (await ensureChannelWithRoot(db, { memoryId: host.id, loc: 'chats:desk', name: 'desk', createdBy: owner.id })).channel;
@@ -108,17 +117,18 @@ describe('#9199 row 4: myChannels', () => {
     expect(await Q.myChannels({}, { appRef: `${org.urn}:no-such-app` }, ctx(owner.id))).toEqual({ items: [], endCursor: null, hasNextPage: false });
   });
 
+  // Mutant: `channel: { deletedAt: null, ...}` without `deletedAt: null`.
   it('leaves out the rows of a deleted Channel before it counts the page: first 1 still returns the live row', async () => {
-    const gone = await join(owner, pc);
+    await join(owner, pc);
     const live = await join(owner, oc);
     await db.channel.update({ where: { id: pc.id }, data: { deletedAt: new Date() } });
     const page = await Q.myChannels({}, { first: 1 }, ctx(owner.id));
     expect(ids(page.items)).toEqual([live.id]);
     expect(page.hasNextPage).toBe(false);
     expect(page.endCursor).toBe(live.id);
-    expect(gone.id).not.toBe(live.id);
   });
 
+  // Mutants: `myChannels` returning `endCursor` from the kept items; returning `hasNextPage` only when items are kept.
   it('a row the read gate drops still moves the page on: hasNextPage and endCursor follow the rows read, and the next page holds the readable row', async () => {
     const hidden = await addReader(pc);
     const shown = await addReader(oc);
@@ -135,24 +145,24 @@ describe('#9199 row 4: myChannels', () => {
   });
 });
 
-describe('#9199 row 5: the page size', () => {
+describe('#9199 the page size: MAX_PAGE and first 0 (row 5)', () => {
   const EMPTY = { items: [], endCursor: null, hasNextPage: false };
-  let crowd: Row;
 
   beforeEach(async () => {
     // 205 members of one Channel, made straight in the table (the doors are not what is under test).
     const userIds = Array.from({ length: 205 }, () => generateId());
     const t = generateId().toLowerCase();
     await db.user.createMany({ data: userIds.map((id, i) => ({ id, handle: `pin-crowd-${i}-${t}` })) });
-    crowd = pc;
-    await db.channelMember.createMany({ data: userIds.map((userId) => ({ channelId: crowd.id, userId })) });
+    await db.channelMember.createMany({ data: userIds.map((userId) => ({ channelId: pc.id, userId })) });
   });
 
+  // Mutants: no `take === 0` return; no `Math.max(0, ...)` floor.
   it('Channel.members: first 0 and a negative first answer an empty page though rows exist', async () => {
     expect(await membersOf(owner, { first: 0 })).toEqual(EMPTY);
     expect(await membersOf(owner, { first: -3 })).toEqual(EMPTY);
   });
 
+  // Mutants: MAX_PAGE 500 or 100; the default 50 changed to 100.
   it('Channel.members: no first answers 50, and a first of 1000 answers MAX_PAGE (200) with hasNextPage true', async () => {
     const dflt = await membersOf(owner, {});
     expect(dflt.items).toHaveLength(50);
@@ -171,7 +181,9 @@ describe('#9199 row 5: the page size', () => {
   });
 });
 
-describe('#9199 row 6: Channel.members pages by cursor', () => {
+describe('#9199 Channel.members pages by cursor (row 6)', () => {
+  // The Channel is made by `ensureChannelWithRoot`, which makes no member row; every row of the page is made here.
+  // Mutants: no `skip: 1` after the cursor; `rows.length >= take` for `hasNextPage`; `removedAt: null` dropped from the page's where.
   it('a cursor continues after its row, a short last page says hasNextPage false, a page past the end is empty, and a removed row is never listed', async () => {
     const t = generateId().toLowerCase();
     const extra = await Promise.all([1, 2].map((n) => db.user.create({ data: { handle: `pin-more-${n}-${t}` } })));
@@ -200,8 +212,9 @@ describe('#9199 row 6: Channel.members pages by cursor', () => {
   });
 });
 
-describe('#9199 row 7: addChannelMember separates a database fault from a ref that names nobody', () => {
+describe('#9199 addChannelMember separates a database fault from a ref that names nobody (row 7)', () => {
   /** A client whose `user.findFirst` of the id-only select for `target` fails as a driver would, and nothing else does. */
+  let fired = 0;
   const failingUserLookup = (target: string): typeof db => {
     const wrap = (client: any): any => new Proxy(client, {
       get(t, prop) {
@@ -211,7 +224,7 @@ describe('#9199 row 7: addChannelMember separates a database fault from a ref th
               if (m === 'findFirst') {
                 return (args: { where?: { id?: string }; select?: Record<string, boolean> }) =>
                   args?.where?.id === target && args.select && Object.keys(args.select).join() === 'id'
-                    ? Promise.reject(new Error('connection reset by the database'))
+                    ? (fired += 1, Promise.reject(new Error('connection reset by the database')))
                     : u.findFirst(args);
               }
               const v = u[m];
@@ -226,9 +239,11 @@ describe('#9199 row 7: addChannelMember separates a database fault from a ref th
     return wrap(db);
   };
 
+  // Mutant: the `catch` in `addChannelMember` without `throw e` for a fault (every error becomes USER_NOT_FOUND).
   it('a fault from resolveUserRef propagates as itself, and no row is made; a ref that names nobody is USER_NOT_FOUND', async () => {
     const faulty = { ...ctx(owner.id), db: failingUserLookup(writer.id) } as Context;
     await expect(M.addChannelMember({}, { channelRef: pc.id, userRef: writer.id }, faulty)).rejects.toThrow('connection reset by the database');
+    expect(fired).toBe(1); // the stub is what failed, and exactly once
     expect(await db.channelMember.count({ where: { userId: writer.id } })).toBe(0);
     await code(M.addChannelMember({}, { channelRef: pc.id, userRef: generateId() }, ctx(owner.id)), 'USER_NOT_FOUND');
   });
