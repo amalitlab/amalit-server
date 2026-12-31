@@ -12,7 +12,6 @@ export async function erasePersonRegistryRows(
   tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,
 ): Promise<{ linkedServers: string[]; hadReceipt: boolean }> {
   const targets = await tx.registryLinkTarget.findMany({ where: { userId }, select: { serverId: true }, orderBy: { serverId: 'asc' } });
-  const hadReceipt = principalId !== null && (await tx.registryReceipt.count({ where: { principalId } })) > 0;
 
   // A claim not yet confirmed names the account by its identity id alone. An organization's claim is not the person's.
   const claims: Prisma.RegistryClaimWhereInput[] = [
@@ -25,7 +24,8 @@ export async function erasePersonRegistryRows(
   // receipt for a deleted account under ReadCommitted.
   if (claims.length > 0) await tx.registryClaim.deleteMany({ where: { OR: claims } });
   // #8938: before the receipt goes, the last record that this server held the name. Read after the claims are deleted, so a
-  // report that has already stored its receipt is seen.
+  // report that has already stored its receipt is seen; read before them, a report committing between the read and the claim
+  // delete would have its receipt deleted below with no name recorded (#9757, pinned in erasePersonRegistryRowsOrder9595.test.ts).
   const receipt = principalId === null ? null : await tx.registryReceipt.findUnique({
     where: { principalId }, select: { receipt: true, hops: true, holderServer: true, principal: { select: { name: true } } },
   });
@@ -35,5 +35,7 @@ export async function erasePersonRegistryRows(
   await tx.registryRefusedLink.deleteMany({ where: { existingUserId: userId } });
   if (identityId !== null) await tx.registryPendingLink.deleteMany({ where: { identityId } });
 
-  return { linkedServers: targets.map((t) => t.serverId), hadReceipt };
+  // #9757: from the receipt read above, the one this erasure removes. A count taken before the claim delete missed a report that
+  // finished in between, and answered false for a receipt it then deleted (a gap older than #9597).
+  return { linkedServers: targets.map((t) => t.serverId), hadReceipt: receipt !== null };
 }
