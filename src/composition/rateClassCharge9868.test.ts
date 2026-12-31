@@ -50,6 +50,14 @@ describe('#9868 the nine calls made on a timer are charged', () => {
     expect(await used()).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
+  it.each(TIMER_CALLED)('%s, called by a host with its App key and no person, is counted on the App and the key, and served', async (name) => {
+    // The host poller's real caller: an App key (`hostKeyEntry` refuses anything else), so no userId, a principal APP:<id> and a key APP_KEY:<id>.
+    const ctx = { appId: 'app-9868', appKeyId: 'key-9868', roles: [], workerCredential: null, db } as never;
+    await expect(chargeClass(ctx, ctx, 'Mutation', name)).resolves.toBeUndefined();
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: COUNTED } });
+    expect(rows.map((r) => [r.dimension, Number(r.used)]).sort()).toEqual([['key', 1], ['principal', 1]]);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
   it('each is a count-only WRITES row and each GraphQL field is wrapped by the charge', () => {
     const raw = resolvers as unknown as { Mutation: Record<string, unknown> };
     const wrapped = withRootFieldClassCharge(raw);
@@ -144,7 +152,7 @@ describe('#9868 the WRITES class fails open with memory counting on (#9614 accep
       expect(writes, 'the second flush wrote what the first kept').toBe(2);
       // The principal dimension alone carries the nine units; the batch of the failed write and the next one hold the same.
       expect(units[1], 'the units the second flush wrote').toBe(units[0]);
-      expect(units[1]! > 0n).toBe(true);
+      expect(units[1]! >= BigInt(TIMER_CALLED.length), 'at least the nine units of the nine calls').toBe(true);
     } finally {
       await memory.stop().catch(() => undefined);
     }

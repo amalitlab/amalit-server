@@ -14,7 +14,7 @@
  *
  * The nine WRITES calls a host's poller makes on a timer are `charged`, count-only (#9868; they were held until their counting cost
  * was measured, #9614). While the class is LOG_ONLY and memory counting runs, a counted call is an addition in memory: no statement, no
- * lock, no wait (measured on 41 callers of one person, 11 070 calls: 0 transactions, 0 lock waiters, 0.6 ms median; counted exactly it
+ * lock, no wait (measured with 41 callers of one person, in runs of 369, 1 107 and 11 070 calls (the test pins 1 107): 0 transactions, 0 lock waiters, 0.6 ms median; counted exactly it
  * is 1.1 to 1.3 transactions a call, 3 waiters and 210 to 255 ms median). If WRITES turns ENFORCING the same rows are counted exactly, call by
  * call, and take the slower figure: that is for whoever decides the switch (#9868 leaves it).
  *
