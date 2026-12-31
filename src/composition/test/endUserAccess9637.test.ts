@@ -176,9 +176,11 @@ describe('#9637 (1): each credential of the person is refused from the next requ
   });
 
   it('GET /auth/me: the sign-in token gets the answer an invalid token gets', async () => {
-    expect(await me(w.jwt)).toBe(200);
+    // A token with no sign-in row (`sid`), so only the number refuses it.
+    const noRow = await tokenOf(w.sue.id);
+    expect(await me(noRow)).toBe(200);
     await endAccess(w.sue.id);
-    expect(await me(w.jwt)).toBe(401);
+    expect(await me(noRow)).toBe(401);
     expect(await me('not.a.token')).toBe(401);
   });
 
