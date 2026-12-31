@@ -173,6 +173,8 @@ describe('#9739 (2) access that ends between the resolve and the write (SECURITY
   });
 
   it('the member\'s memory is encrypted while the ask waits: refused as encrypted, nothing written', async () => {
+    // Both the in-transaction right and the write's own check answer QUESTION_LOG_ENCRYPTED, so this pins the refusal, not which
+    // of the two fired (#9806 BLIND F6); the PR's mutant run removes both to show the pin goes red.
     await askAs(as(mia.id));
     const holding = (await holdingOf(rupali.id))!;
     const before = await footprint();
@@ -185,6 +187,24 @@ describe('#9739 (2) access that ends between the resolve and the write (SECURITY
     const before = await footprint();
     expect(await askAcross(async () => undefined)).toBe('NO_ERROR');
     expect((await footprint()).questions).toBe(before.questions + 1);
+  });
+});
+
+describe('#9739 (2) two first asks at once: one makes the member\'s memory, the other asks into it (#9806 BLIND F2, SECURITY F3)', () => {
+  it('both wait on the member\'s user anchor before either makes the memory: one memory, two questions, no error', async () => {
+    // Held on Rupali's user anchor, so both asks have passed every check before their transaction and found no memory: each
+    // goes the first-ask way. Released, one makes the memory; the other sees it under the locks and asks into it.
+    let one!: Promise<string>;
+    let two!: Promise<string>;
+    await whileAnchorHeld({ kind: 'user', id: rupali.id }, async (pid) => {
+      one = codeOf(workerAsks(privately({ title: 'One' })));
+      two = codeOf(askAs(as(mia.id), privately({ title: 'Two' })));
+      await waitForLockWaitersBlockedBy(db, pid, 2);
+    });
+    expect([await one, await two]).toEqual(['NO_ERROR', 'NO_ERROR']);
+    expect(await db.memory.count({ where: { appId, userId: rupali.id, appMemberHolding: true } })).toBe(1);
+    const holding = (await holdingOf(rupali.id))!;
+    expect((await db.node.findMany({ where: { memoryId: holding.id, role: 'question' }, select: { name: true } })).map((n) => n.name.replace(/^Q[A-Z]+: /, '')).sort()).toEqual(['One', 'Two']);
   });
 });
 
@@ -300,7 +320,13 @@ describe('#9739 (3) the refs an asker\'s amend carries are kept as given, as for
     expect(data.sources).toEqual(refs.sources);
     expect(data.blocks).toEqual(refs.blocks);
     const view = await asWorker((c) => Q.question(null, { ref: q.row.id }, c));
+    expect(view).not.toBeNull();
     expect(JSON.stringify(view.shown ?? view)).not.toContain('secret9739');
+    // The sources as the asker is shown them, through the field resolver (#9806 BLIND F7): one entry, nothing of the node's content.
+    const QF = (resolvers as unknown as { Question: Record<string, (v: unknown, a: unknown, c: Context) => unknown> }).Question;
+    const shownSources = await asWorker(async (c) => QF.sources(view, {}, c)) as unknown[];
+    expect(shownSources).toHaveLength(1);
+    expect(JSON.stringify(shownSources)).not.toContain('secret9739');
 
     // The same amend of a shared question keeps them the same way.
     const shared = await M.askQuestion(null, { logRef: logId, input: simple() }, as(mia.id));
