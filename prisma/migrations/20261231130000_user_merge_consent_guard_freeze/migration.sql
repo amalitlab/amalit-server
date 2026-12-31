@@ -41,7 +41,7 @@
 --     approval counts only if its login is not older than created_at, so the clock after the caller's own statements, not the
 --     transaction's start), moves `expires_at` with that stamp (#9780: the caller's expires_at - created_at is the lifetime it asks
 --     for, counted from the stamp, so one INSERT is the whole write) and refuses any UPDATE that changes created_at, proof_hash,
---     source_user_id, target_user_id or requested_by, or that changes consumed_at once it is set (#9780: a spent consent stays spent);
+--     source_user_id, target_user_id or requested_by, or that changes consumed_at once it is set (#9780: a spent consent stays spent, against UPDATE: a role with DML can still delete a spent row and insert a fresh one, which opens nothing, since user_merges refuses a second merge of a retired source);
 --   * the function requires the consent's created_at to be earlier than this transaction's start (compared at the column's
 --     precision: TIMESTAMP(3), UTC), so the consent was created by an EARLIER committed transaction;
 --   * the function locks both user rows FOR UPDATE in id order itself (mergeUsers holds them already, in the same transaction). It

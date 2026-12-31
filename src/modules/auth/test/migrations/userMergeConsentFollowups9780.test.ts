@@ -55,6 +55,8 @@ const inTx = async (fn: () => Promise<void>) => { await pg.query('BEGIN'); try {
 const begin = () => beginUserMergeConsent(db, s, t, admin, transportRateIdentity({ workerCredential: null, userId: admin }));
 
 describe('#9780 B1/B2: beginUserMergeConsent', () => {
+  // Only usually red under that mutant: on a fast database the stamp can round to the same millisecond as the application's clock read. B3 is the
+  // deterministic pin of the move (a backdated raw insert), and is red under it every time.
   // Mutant: the trigger without the move of expires_at (`NEW.expires_at := NEW.expires_at + (stamp - NEW.created_at)`), so the expiry stays
   // counted from the clock the application read some statements before the insert: the difference is then TTL minus those milliseconds.
   it('expires exactly MERGE_CONSENT_TTL_MS after the created_at the database stamped, and answers that expiry', async () => {
@@ -85,7 +87,7 @@ describe('#9780 B3: the guard moves expires_at with the stamp', () => {
   // Mutant: the INSERT branch without the move of expires_at.
   it('keeps the lifetime the caller wrote, counted from the stamp, whatever created_at it wrote', async () => {
     await insertConsent('moved', { createdAt: '2001-01-01T00:00:00Z', expiresAt: '2001-01-01T00:15:00Z' });
-    const r = (await pg.query(`SELECT extract(epoch FROM (expires_at - created_at)) AS life, created_at > now() - interval '1 minute' AS stamped FROM user_merge_consents WHERE proof_hash = 'moved'`)).rows[0];
+    const r = (await pg.query(`SELECT extract(epoch FROM (expires_at - created_at)) AS life, created_at > (now() AT TIME ZONE 'UTC') - interval '1 minute' AS stamped FROM user_merge_consents WHERE proof_hash = 'moved'`)).rows[0];
     expect(Number(r.life)).toBe(900);
     expect(r.stamped).toBe(true);
   });
