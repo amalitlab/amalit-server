@@ -139,24 +139,39 @@ describe('#9612 a call made with a key is counted in the key dimension (the real
 describe('#9612 a call refused for bad input is counted, and sends and writes nothing (acceptance 3)', () => {
   it('importNode with no target: refused by the resolver as bad input, counted once, no node', async () => {
     const out = await post('mutation { importNode(input:{content:"<p>x</p>"}) { __typename } }');
-    expect(out.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
-    expect(out.errors?.[0]?.extensions?.code).not.toBe('GRAPHQL_VALIDATION_FAILED');
+    expect(out.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(out.errors?.[0]?.message).toMatch(/importNode/);
     expect(await db.node.count()).toBe(0);
     expect(await used('principal')).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
 describe('#9612 testAiServiceConfig keeps its own limit (acceptance 2)', () => {
-  afterEach(() => resetAiConfigTestLimiter());
-  it('past its own allowance the call is refused by its own limit, the class counts it, and the class does not refuse it', async () => {
+  const created: { org?: string; cfg?: string } = {};
+  afterEach(async () => {
+    resetAiConfigTestLimiter();
+    if (created.cfg) await db.aiServiceConfig.deleteMany({ where: { id: created.cfg } });
+    if (created.org) await db.organization.deleteMany({ where: { id: created.org } });
+    created.cfg = undefined;
+    created.org = undefined;
+  });
+  /** The limiter's key is `<caller>:<config>` (testAiServiceConfig.ts, `admitTest`); the refusal text below fails the test if that changes. */
+  const ownKey = (cfgId: string) => `${userId}:${cfgId}`;
+  it('ENFORCING on the class, over its own allowance: the call is refused by its own limit, and the class counts it without refusing it', async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'OUTBOUND' }, data: { principalLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
     const org = await db.organization.create({ data: { id: generateId(), name: 'o9612c', urn: `o9612c-${generateId().slice(-6)}` } });
+    created.org = org.id;
     const cfg = await db.aiServiceConfig.create({ data: { id: generateId(), name: 'c9612', provider: 'openai', model: 'm', apiKeyEncrypted: encryptToken('k'), organizationId: org.id } });
-    for (let i = 0; i < AI_CONFIG_TEST_LIMIT; i += 1) admitTest(`${userId}:${cfg.id}`, Date.now());
-    const out = await post(`mutation { testAiServiceConfig(ref:"${cfg.id}") { __typename } }`);
-    expect(out.errors?.[0]?.message).toMatch(/Too many tests of this config/);
-    expect(out.errors?.[0]?.extensions).toMatchObject({ code: 'RATE_LIMITED' });
-    expect(out.errors?.[0]?.extensions?.fieldClass).toBeUndefined();
-    expect(await used('principal')).toBe(1);
+    created.cfg = cfg.id;
+    for (let i = 0; i < AI_CONFIG_TEST_LIMIT; i += 1) admitTest(ownKey(cfg.id), Date.now());
+    const first = await post(`mutation { testAiServiceConfig(ref:"${cfg.id}") { __typename } }`);
+    const second = await post(`mutation { testAiServiceConfig(ref:"${cfg.id}") { __typename } }`);
+    for (const out of [first, second]) {
+      expect(out.errors?.[0]?.message).toMatch(/Too many tests of this config/);
+      expect(out.errors?.[0]?.extensions).toMatchObject({ code: 'RATE_LIMITED' });
+      expect(out.errors?.[0]?.extensions?.fieldClass).toBeUndefined();
+    }
+    expect(await used('principal')).toBe(2);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
