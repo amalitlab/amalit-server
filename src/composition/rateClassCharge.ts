@@ -8,36 +8,42 @@
  * - MCP: {@link chargeToolClass} is called by the tool gate in `createMcpServerInstance` before a handler runs. A tool reaches the raw
  *   resolver map, not this wrapper, so a tool is charged by its own table row, once, never through the field it calls.
  *
- * LOG_ONLY: a call over the limit is admitted as before (the one exception follows). A class that cannot read its policy store refuses even in LOG_ONLY (the
- * standing rule for CREDENTIALS, #1793, cor:api:260:02): `admitRate` throws `RATE_LIMITED` for it. A row that is not `charged` does
- * nothing here, no database work.
+ * Count-only (every `charged` row, #9611's amendment): a call over the limit is admitted as before, whatever the class's mode. A class
+ * that cannot read its policy store refuses all the same (the standing rule for CREDENTIALS, #1793, cor:api:260:02): `admitRate`
+ * throws `RATE_LIMITED` for it. A row that is not `charged` does nothing here, no database work.
+ *
+ * The table is an option of each entrance (#9673, blind F10): `withRootFieldClassCharge(resolvers, table)` and the MCP server
+ * instance's `rateTable` option. Production passes neither and reads {@link RATE_CLASS_TABLE}; nothing here is a test hook.
  */
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { admitOperationRate } from '../modules/auth/lib/rateLimit/index.js';
-import { transportRateIdentity, type RateIdentity } from '../modules/auth/lib/rateLimit/identity.js';
+import { transportRateIdentity } from '../modules/auth/lib/rateLimit/identity.js';
+import type { AuthContext } from '../modules/auth/middleware/auth.js';
 import { RATE_CLASS_TABLE, rateKey, type RateRow, type RateWhere } from './rateClassTable.js';
 
 type FieldResolver = (...args: unknown[]) => unknown;
-type RateTable = ReadonlyMap<string, RateRow>;
-/** A test's own table for the tool gate (no tool is `charged` in the real one yet); null restores the real one. */
-let toolTableForTests: RateTable | null = null;
-export function setToolRateTableForTests(table: RateTable | null): void { toolTableForTests = table; }
-/** What a charge reads from a call: the connection, the identity the limiter counts, and the object one request's admissions queue on. */
-interface ChargeContext { db: PrismaClient; limiterIdentity?: Readonly<RateIdentity> }
+export type RateTable = ReadonlyMap<string, RateRow>;
+/**
+ * What a charge reads from a call: the connection, and the identity the limiter counts (the one the auth middleware set, else one
+ * read from the context's own fields, with no address). The object one request's admissions queue on is passed beside it.
+ */
+type ChargeContext = AuthContext & { db: PrismaClient };
 
 /** Charges one admission of the class the table gives `where`/`name`, when that row is `charged`; otherwise nothing. */
 export async function chargeClass(operation: object, ctx: ChargeContext, where: RateWhere, name: string, table: RateTable = RATE_CLASS_TABLE): Promise<void> {
   const row = table.get(rateKey(where, name));
   if (row?.status !== 'charged' || row.fieldClass === null) return;
-  await admitOperationRate(operation, ctx.db, row.fieldClass, ctx.limiterIdentity ?? transportRateIdentity(ctx as never), 1, row.countOnly === true);
+  await admitOperationRate(operation, ctx.db, row.fieldClass, ctx.limiterIdentity ?? transportRateIdentity(ctx), 1, row.countOnly === true);
 }
 
 /**
- * The MCP tool gate's charge. The connection's own auth is the identity's source and the object the admissions of one request queue on
- * (as a GraphQL request's context is for its aliases), so a batch of charged tool calls never holds a connection each while it waits.
+ * The MCP tool gate's charge. The connection's own auth is the identity's source and the object its admissions queue on, so a batch
+ * of charged tool calls never holds a connection each while it waits. On a session that object is the session's: its `auth` lives
+ * across the session's requests (`transportRegistry.ts` refreshes `limiterIdentity` on it per request), so the calls of one session
+ * queue together, which costs latency only, never a count (#9673, blind F7). A sessionless request builds its own.
  */
-export function chargeToolClass(auth: { limiterIdentity?: Readonly<RateIdentity> } & object, db: PrismaClient, toolName: string, table: RateTable = toolTableForTests ?? RATE_CLASS_TABLE): Promise<void> {
-  return chargeClass(auth, { db, limiterIdentity: auth.limiterIdentity ?? transportRateIdentity(auth as never) }, 'MCP', toolName, table);
+export function chargeToolClass(auth: AuthContext, db: PrismaClient, toolName: string, table: RateTable = RATE_CLASS_TABLE): Promise<void> {
+  return chargeClass(auth, { ...auth, db }, 'MCP', toolName, table);
 }
 
 function charging(where: 'Query' | 'Mutation', name: string, resolve: FieldResolver, table: RateTable): FieldResolver {

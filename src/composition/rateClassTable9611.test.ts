@@ -2,11 +2,9 @@
  * amalit-server#9611 (acceptance 1): the one closed table of the rate classes names every root GraphQL field and every MCP tool,
  * and nothing that is gone. A new field or tool that is not in the table, and a row for one that no longer exists, each fail here.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { parse, Kind } from 'graphql';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { typeDefs } from './api/graphql/schema/typeDefs.js';
 import { createMcpServerInstance } from './mcp/server.js';
 import { MCP_SURFACE_PRINCIPALS } from '../shared/test/mcpSurfacePrincipals.js';
@@ -23,21 +21,27 @@ function schemaFields(): Set<string> {
   return out;
 }
 
-/** The tools `tools/list` answers for one principal of each kind that changes which register. */
+/**
+ * The tools `tools/list` answers for one principal of each kind that changes which register, with passkey signing off and on
+ * (#9673, blind F11: the signing tools are listed by the server itself, not by a hand-kept list).
+ */
 async function registeredTools(): Promise<Set<string>> {
   const out = new Set<string>();
-  for (const auth of Object.values(MCP_SURFACE_PRINCIPALS)) {
-    const server = createMcpServerInstance(auth as never, () => undefined, { kind: 'multi-app' });
-    const client = new Client({ name: 'rate-table-9611', version: '1' });
-    const [local, remote] = InMemoryTransport.createLinkedPair();
-    await server.connect(remote);
-    await client.connect(local);
-    try { for (const t of (await client.listTools()).tools) out.add(rateKey('MCP', t.name)); } finally { await client.close(); await server.close(); }
+  for (const signing of ['false', 'true']) {
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', signing);
+    for (const auth of Object.values(MCP_SURFACE_PRINCIPALS)) {
+      const server = createMcpServerInstance(auth as never, () => undefined, { kind: 'multi-app' });
+      const client = new Client({ name: 'rate-table-9611', version: '1' });
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await server.connect(remote);
+      await client.connect(local);
+      try { for (const t of (await client.listTools()).tools) out.add(rateKey('MCP', t.name)); } finally { await client.close(); await server.close(); }
+    }
   }
+  vi.unstubAllEnvs();
   return out;
 }
-/** Registered only where passkey signing is switched on (`deploymentSchema.ts`), so no default build lists them; the table must still class them. */
-const SIGNING_SWITCHED = ['create_grant', 'get_signing_request', 'record_grant_use', 'request_signature', 'withdraw_signing_request'].map((n) => rateKey('MCP', `amalit_${n}`));
+afterEach(() => { vi.unstubAllEnvs(); });
 
 const tableKeys = (where: 'GraphQL' | 'MCP'): Set<string> =>
   new Set([...RATE_CLASS_TABLE.keys()].filter((k) => (where === 'MCP') === k.startsWith('MCP.')));
@@ -45,15 +49,14 @@ const missingFrom = (universe: ReadonlySet<string>, keys: ReadonlySet<string>) =
 
 describe('#9611 the table is closed over both entrances (acceptance 1)', () => {
   it('every root field of the schema is in it, and every GraphQL row is a field of the schema', () => {
+    // Both directions: an empty universe would leave every row of the table unmatched, so neither can pass vacuously.
     const fields = schemaFields();
-    expect(fields.size).toBeGreaterThan(700);
     expect(missingFrom(fields, tableKeys('GraphQL'))).toEqual([]);
     expect(missingFrom(tableKeys('GraphQL'), fields)).toEqual([]);
   });
 
   it('every tool of the tool list is in it, and every tool row is a tool', async () => {
-    const universe = new Set([...(await registeredTools()), ...SIGNING_SWITCHED]);
-    expect(universe.size).toBeGreaterThan(95);
+    const universe = await registeredTools();
     expect(missingFrom(universe, tableKeys('MCP'))).toEqual([]);
     expect(missingFrom(tableKeys('MCP'), universe)).toEqual([]);
   }, 60_000);
@@ -75,11 +78,11 @@ describe('#9611 the table is closed over both entrances (acceptance 1)', () => {
 describe('#9611 what the rows say', () => {
   const rows = (status: string) => [...RATE_CLASS_TABLE].filter(([, r]) => r.status === status).map(([k]) => k).sort();
 
-  it('815 names in all: 715 root fields and 100 tools, each once', () => {
-    expect(RATE_CLASS_TABLE.size).toBe(815);
-  });
-  it('33 are charged today by a check of their own, and the entrances never charge them again', () => {
-    expect(rows('own-check')).toHaveLength(33);
+  it('one row for each root field and each tool, and nothing else', async () => {
+    expect(RATE_CLASS_TABLE.size).toBe(schemaFields().size + (await registeredTools()).size);
+  }, 60_000);
+  it('issueSecretReadClient and beginMergeUsersConsent are charged by a check of their own, as CREDENTIALS', () => {
+    expect(rows('own-check')).toContain('Mutation.issueSecretReadClient');
     expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });
     expect(RATE_CLASS_TABLE.get('Mutation.beginMergeUsersConsent')).toMatchObject({ status: 'own-check', fieldClass: 'CREDENTIALS' });
   });
@@ -91,30 +94,10 @@ describe('#9611 what the rows say', () => {
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
   });
   it('only CREDENTIALS rows are charged by this issue', () => {
+    // Which ones, by name: `rateClassCharge9611.test.ts` holds the charged set equal to the calls it makes.
+    expect(rows('charged').length).toBeGreaterThan(0);
     for (const k of rows('charged')) expect(RATE_CLASS_TABLE.get(k)?.fieldClass, k).toBe('CREDENTIALS');
-    expect(rows('charged')).toHaveLength(9);
   });
 });
 
-describe('#9611 a tool is charged by its own row, never through a field it calls', () => {
-  /** Every MCP tool source file: a tool that called a charged field's resolver would reach the raw map, which the endpoint's wrapper does not see. */
-  function toolSources(dir: string, out: string[] = []): string[] {
-    for (const name of readdirSync(dir)) {
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) { if (name !== 'node_modules' && name !== 'generated') toolSources(p, out); continue; }
-      if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name) && /(^|\/)mcp(\/|$)/.test(p)) out.push(p);
-    }
-    return out;
-  }
-  it('no tool calls the resolver of a field the table charges', () => {
-    const charged = [...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k.split('.')[1]!);
-    const files = toolSources(join(process.cwd(), 'src'));
-    expect(files.length).toBeGreaterThan(20);
-    const hits: string[] = [];
-    for (const f of files) {
-      const text = readFileSync(f, 'utf8');
-      for (const n of charged) if (new RegExp(`resolvers\\.(Mutation|Query)\\.${n}\\b`).test(text)) hits.push(`${f}: ${n}`);
-    }
-    expect(hits).toEqual([]);
-  });
-});
+// The guard that no tool calls a charged field's resolver is `rateClassTable9673.test.ts` (F12): it reads the syntax, not a regex.
