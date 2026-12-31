@@ -5,7 +5,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { ASSET_RETENTION_WINDOW_MS } from '../../lib/asset/retention.js';
 import { restoreAsset } from './restoreAsset.js';
 import { resetAssetBytesMissingDedupe } from '../../lib/asset/bytesMissingAlarm.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../composition/memoryOnly/resolvers.js';
 import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
 const isAdminFor = isOrgAdminForCaller({});
 

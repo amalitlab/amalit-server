@@ -3,7 +3,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role, or changes or removes an owner; an
 // admin manages admins and below. One check serves the four doors that write an organization role: addOrgMember,

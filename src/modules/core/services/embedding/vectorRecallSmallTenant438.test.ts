@@ -23,7 +23,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import type { EmbeddingClient } from '../../lib/embedding/index.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../lib/embedding/index.js';
 import { getRetrievalProvider } from '../../lib/retrieval/postgres.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 
 const DIM = 768;
 const BIG_N = 3000;
