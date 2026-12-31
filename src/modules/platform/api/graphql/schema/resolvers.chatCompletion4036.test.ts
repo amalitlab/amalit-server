@@ -42,7 +42,7 @@ beforeEach(async () => {
   appId = (await db.app.create({ data: { name: 'completion-app', urn: `${org.urn}:completion-app`, organizationId: org.id, appAgents: { create: { agentId } }, members: { create: { userId, role: 'member' } } } })).id;
   for (const [loc, data] of [
     ['config', {}], ['conversations', {}],
-    ['conversations:main', { stageOrder: ['one', 'two'] }], ['conversations:main:one', {}], ['conversations:main:two', {}],
+    ['conversations:main', { stageOrder: ['one', 'two'], extractionSpec: [{ field: 'channel.fact' }] }], ['conversations:main:one', {}], ['conversations:main:two', {}],
     ['conversations:target', { stageOrder: ['arrive'] }], ['conversations:target:arrive', {}],
     ['conversations:rerouted', { stageOrder: ['fresh'] }], ['conversations:rerouted:fresh', {}],
   ] as const) {
@@ -96,7 +96,7 @@ describe('#4036 completion by explicit goal_reached', () => {
   });
   it.each([false, true])('reports failed-condition partial turn, extraction=%s, with no routing writes', async extraction => {
     await rule('on_complete', { unknown_operator: [] }); const chat = await start();
-    const error = await respond(chat.chatId, { goal_reached: true, ...(extraction ? { data: { fact: 'saved' } } : {}) }).catch((e: unknown) => e);
+    const error = await respond(chat.chatId, { goal_reached: true, ...(extraction ? { data: { 'channel.fact': 'saved' } } : {}) }).catch((e: unknown) => e);
     expect(error.extensions).toMatchObject({ code: 'EDGE_CONDITION_FAILED', partialTurn: {
       persisted: ['ASSISTANT_MESSAGE', 'MESSAGE_COUNTER', ...(extraction ? ['EXTRACTION'] : [])],
       refused: [{ component: 'STAGE_PROGRESSION', code: 'EDGE_CONDITION_FAILED' }], notRun: [],
@@ -105,16 +105,16 @@ describe('#4036 completion by explicit goal_reached', () => {
     expect(engine.conversationName).toBe('main'); expect(engine.completedConversations ?? []).toEqual([]);
     expect(engine.routeHistory.some((r: any) => r.action === 'COMPLETED')).toBe(false);
     expect(await db.chatRootCounter.findUniqueOrThrow({ where: { chatRootNodeId: root.id } })).toMatchObject({ messageCount: 1 });
-    if (extraction) expect((await db.node.findFirstOrThrow({ where: { memoryId: root.memoryId, loc: 'data' } })).data).toMatchObject({ fact: 'saved' });
+    // #6332 A2: the value committed with the message, in the value store, never in a node.
+    expect((await db.chatbotValue.findFirst({ where: { key: 'fact' } }))?.value ?? null).toBe(extraction ? 'saved' : null);
+    expect(await db.node.count({ where: { memoryId: root.memoryId, loc: 'data' } })).toBe(0);
   });
-  it('does not report EXTRACTION as persisted when an equal extraction wrote nothing', async () => {
-    const chat = await start(); await respond(chat.chatId, { data: { fact: 'saved' } });
-    const { root } = await state(chat.chatId);
-    const prior = await db.node.findFirstOrThrow({ where: { memoryId: root.memoryId, loc: 'data' } });
+  it('does not report EXTRACTION as persisted when the turn saved no value (#6332 A2: each value it returned was refused)', async () => {
+    const chat = await start();
     await rule('on_complete', { unknown_operator: [] });
-    const error = await respond(chat.chatId, { goal_reached: true, data: { fact: 'saved' } }).catch((e: unknown) => e);
+    const error = await respond(chat.chatId, { goal_reached: true, data: { undeclared: 'x', 'memory.fact': 'y' } }).catch((e: unknown) => e);
     expect(error.extensions.partialTurn.persisted).toEqual(['ASSISTANT_MESSAGE', 'MESSAGE_COUNTER']);
-    expect((await db.node.findUniqueOrThrow({ where: { id: prior.id } })).updatedAt).toEqual(prior.updatedAt);
+    expect(await db.chatbotValue.count()).toBe(0);
   });
   it('does not expose completed names on encrypted chat rows', async () => {
     const chat = await start(); await respond(chat.chatId, { goal_reached: true });

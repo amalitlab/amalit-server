@@ -60,7 +60,9 @@ export type QuestionRefusalCode =
   | 'QUESTION_ANSWERED'
   | 'QUESTION_NOT_APPROVABLE'
   | 'QUESTION_CONTAINED'
-  | 'QUESTION_FORBIDDEN';
+  | 'QUESTION_FORBIDDEN'
+  | 'QUESTION_PRIVATE_ASKER_REFUSED'
+  | 'QUESTION_PRIVATE_UNAVAILABLE';
 
 /** A typed question refusal: `extensions.code` plus the code's documented extensions. */
 export function questionError(

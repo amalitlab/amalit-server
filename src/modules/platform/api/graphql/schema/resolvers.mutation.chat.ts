@@ -25,12 +25,6 @@ import { clientReportedChatModel } from '../../../lib/bootPrompt/chatModel.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockAncestorsForCreateMany, lockLocForWrite, lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import {
-  DATA_HOST_MEMORY_SELECT,
-  declaredMemoryWideFields,
-  isMultiHumanChatHost,
-  mergeTurnExtraction,
-} from '../../../../core/lib/memoryDataView.js';
-import {
   appendChatMessage,
   chatHasLiveMessage,
   updateChatRootData,
@@ -88,7 +82,7 @@ import {
 import { appKeyChatLocFilter, chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
 import { admitAppKeyChatTurn, appKeyMayTakeChatTurns, appKeyTenant, type SentByApp } from './appKeyChatTurn.js';
 import { decideChatRouting, applyChatRoutingDecision, getGoalStack } from '../../../lib/chatRouting.js';
-import { reportPartialTurn, routingRefusedReport } from '../../../lib/chatPartialTurn.js';
+import { routingRefusedReport } from '../../../lib/chatPartialTurn.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import type { NodeRef } from '../../../../core/needs.js';
 import { type Context,
@@ -98,7 +92,8 @@ import { type Context,
   memoryAccessFilter,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
+import { buildRespondToolSchema, resolveTurnFields } from './resolvers.helpers.chat.js';
+import { saveTurnValuesOfChat, turnToolContext, writerHandles, type TurnFields, type UnsavedValue } from '../../../lib/chatTurnValues.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../lib/chatAiConfig.js';
@@ -172,6 +167,43 @@ async function requireChatHostWrite(ctx: ContextBase, memoryId: string): Promise
   } catch (err) {
     if (isMemoryWriteRefusal(err) && await chatHostSoftDeleted(ctx, memoryId)) throw chatNotFoundError();
     throw err;
+  }
+}
+
+/**
+ * #6332 A2: the fields the chat's current stage declares, from the chat's script (its pinned revision when it has one), and
+ * the Agent whose turn it is. Read in the turn's write, from the chat data read under the chat lock; a chat whose Agent or
+ * script cannot be read declares nothing.
+ */
+async function turnFieldsOfChat(
+  ctx: Context,
+  // The message's transaction: a read on a second connection while it holds the chat lock could exhaust the pool under
+  // load (BLIND F4 on #9482).
+  tx: Prisma.TransactionClient,
+  chatNode: { id: string; memoryId: string },
+  chatData: Record<string, unknown>,
+): Promise<{ fields: TurnFields; agentId: string | null }> {
+  // Its own savepoint (BLIND delta N1 on #9482): a read refused here is undone alone, so the message's transaction can go on.
+  await tx.$executeRaw`SAVEPOINT turn_fields`;
+  try {
+    const memory = await tx.memory.findUnique({ where: { id: chatNode.memoryId } });
+    const agent = memory ? (await resolveChatHomeAgent(tx, memory, ctx, chatNode.id)).agent as { id?: string; systemMemoryId?: string | null } | null : null;
+    if (!agent?.systemMemoryId) {
+      await tx.$executeRaw`RELEASE SAVEPOINT turn_fields`;
+      return { fields: new Map(), agentId: agent?.id ?? null };
+    }
+    const script = await loadChatScript(tx, agent.systemMemoryId, (chatData.startedWithRevision as string | null) ?? null);
+    const conv = typeof chatData.conversationName === 'string' ? chatData.conversationName : null;
+    const stage = await script.node(`conversations:${conv}:${chatData.stageName as string}`);
+    const stageData = (stage?.data as Record<string, unknown> | undefined) ?? {};
+    const fields = await resolveTurnFields(script, conv, stageData);
+    await tx.$executeRaw`RELEASE SAVEPOINT turn_fields`;
+    return { fields, agentId: agent.id ?? null };
+  } catch (e) {
+    if (!(e instanceof GraphQLError)) throw e;
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT turn_fields`;
+    await tx.$executeRaw`RELEASE SAVEPOINT turn_fields`;
+    return { fields: new Map(), agentId: null };
   }
 }
 
@@ -1410,6 +1442,7 @@ export const chatMutations = {
       const buildRequest = async (activeConvName: string, activeStageName: string, pending?: string) => {
         let systemMessage = '';
         let tools = null;
+        let memberHandleList: string[] | null = null;
 
         if (systemMemoryId && activeConvName && activeStageName) {
           const stageNode = await findSystemNode(`conversations:${activeConvName}:${activeStageName}`);
@@ -1467,7 +1500,13 @@ export const chatMutations = {
           }
 
           // Build tools from hierarchical extraction spec
-          tools = await buildRespondToolSchema(script!, activeConvName, stageData);
+          // #6332 A2: what this chat shows the model for its fields (whom it may name, a list's item keys); with more
+          // than one person in the chat, the prompt lists the members by handle and marks each message with its writer.
+          const turnFields = await resolveTurnFields(script!, activeConvName, stageData);
+          const shown = await turnToolContext(ctx.db as Prisma.TransactionClient, chatRef, { speakerId: senderUserId, admittedForUserId: sentByApp?.forUserId ?? null }, turnFields);
+          tools = await buildRespondToolSchema(script!, activeConvName, stageData, shown.fieldContext, turnFields);
+          memberHandleList = shown.memberHandleList;
+          if (memberHandleList) systemMessage += `\n\nPeople in this chat, by handle: ${memberHandleList.map(h => `@${h}`).join(', ')}. Each of their messages starts with its writer's handle.`;
         }
 
         // Build message history — the most recent MODEL_HISTORY_LIMIT messages.
@@ -1497,7 +1536,7 @@ export const chatMutations = {
         const messages = await ctx.db.node.findMany({
           ...historyWindow,
           take: MODEL_HISTORY_LIMIT,
-          select: { id: true, loc: true, content: true, data: true, seq: true, nodeType: true, memoryId: true },
+          select: { id: true, loc: true, content: true, data: true, seq: true, nodeType: true, memoryId: true, createdBy: true },
         });
         const newestId = messages[0]?.id ?? null;
         // Chronological again: the window is the newest N, but a model reads a
@@ -1507,6 +1546,7 @@ export const chatMutations = {
           for (const m of messages) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(m, memEncInfo));
         }
 
+        const handleOf = memberHandleList ? await writerHandles(ctx.db, messages.map(m => m.createdBy ?? (m.data as { sentByApp?: { forUserId?: unknown } } | null)?.sentByApp?.forUserId).concat(senderUserId ?? sentByApp?.forUserId)) : new Map<string, string>();
         // Role detection is agent-agnostic (Constitution Invariant #14):
         // - Primary: read `data.role` from the message node. New messages
         //   created post-cleanup always carry this.
@@ -1528,9 +1568,16 @@ export const chatMutations = {
                 : (m.loc.split(':').pop() ?? '').endsWith('-assistant')
                   ? 'assistant'
                   : 'user';
-          return { role, content: m.content ?? '' };
+          // #6332 A2: in a chat of several people, a person's message is marked with its writer's handle (an App key's
+          // message with the person it was sent for), so a value about a person can name whom.
+          const writer = role === 'user' && memberHandleList ? m.createdBy ?? (data as { sentByApp?: { forUserId?: unknown } } | null)?.sentByApp?.forUserId : null;
+          const mark = typeof writer === 'string' ? handleOf.get(writer) : undefined;
+          return { role, content: mark ? `@${mark}: ${m.content ?? ''}` : m.content ?? '' };
         });
-        if (pending !== undefined) messageHistory.push({ role: 'user', content: pending });
+        if (pending !== undefined) {
+          const mark = memberHandleList ? handleOf.get(senderUserId ?? sentByApp?.forUserId ?? '') : undefined;
+          messageHistory.push({ role: 'user', content: mark ? `@${mark}: ${pending}` : pending });
+        }
         return { request: { systemMessage, tools, messageHistory: messageHistory.slice(-MODEL_HISTORY_LIMIT) }, newestId };
       };
 
@@ -1871,10 +1918,11 @@ export const chatMutations = {
       // `data.role = 'assistant'` is what the message-history reader uses
       // to identify the role — agent-agnostic per Constitution Invariant
       // #14 (no hardcoded agent names anywhere in the platform).
-      const encMsg = encryptNodeFields(
-        { content: message, data: { role: 'assistant', ...(sentByApp ? { sentByApp } : {}) } },
-        memEncInfo,
-      );
+      // #6332 A2: a chat whose Agent or script cannot be read declares no field, so every value is reported NOT_DECLARED;
+      // routing below reports the cause.
+      const hasExtraction = !!data && Object.keys(data).length > 0;
+      let unsavedValues: UnsavedValue[] = [];
+      let savedValueCount = 0;
       // #919: the assistant turn allocates its number the same way a user turn
       // does — inside the inserting transaction, under the chat lock (which is
       // still the #664/#752 ancestor-path lock, so an ancestor delete can't
@@ -1893,10 +1941,30 @@ export const chatMutations = {
         ctx.db,
         chatRef,
         memEncInfo,
-        async ({ tx, seq, msgNum }) => {
+        async ({ tx, seq, msgNum, chatData: lockedChatData }) => {
           if (welcomeOnly && await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) {
             throw new GraphQLError('A message arrived before the welcome could be stored; the welcome was dropped.', { extensions: { code: 'WELCOME_SUPERSEDED' } });
           }
+          // #6332 A2: the values commit with the message, and the message records each that was not saved (its field
+          // name and reason, never the value). The turn never fails over a value (item 6). The stage is the one read under
+          // the chat lock (its engine state), so the fields are those of the stage this turn answers.
+          const turnValueFields = hasExtraction ? await turnFieldsOfChat(ctx, tx, chatNode, lockedChatData) : null;
+          if (data && turnValueFields) {
+            const values = await saveTurnValuesOfChat(tx, {
+              chat: chatRef,
+              who: { speakerId: sentByApp ? null : ctx.userId ?? null, admittedForUserId: sentByApp?.forUserId ?? null },
+              keyTurn: !!sentByApp,
+              agentId: turnValueFields.agentId,
+              fields: turnValueFields.fields,
+              data,
+            });
+            unsavedValues = values.unsaved;
+            savedValueCount = values.saved;
+          }
+          const encMsg = encryptNodeFields(
+            { content: message, data: { role: 'assistant', ...(sentByApp ? { sentByApp } : {}), ...(unsavedValues.length > 0 ? { unsavedValues } : {}) } },
+            memEncInfo,
+          );
           const msgId = generateId();
           const msgLoc = `${chatId}:messages:${msgNum}-assistant`;
           assistantMsgRef = { id: msgId, loc: msgLoc, memoryId: chatNode.memoryId };
@@ -1906,7 +1974,7 @@ export const chatMutations = {
               loc: msgLoc,
               name: `${msgNum}-assistant`,
               nodeType: 'record', content: encMsg.content ?? null,
-              data: (encMsg.data ?? null) as InputJsonValue,
+              data: (encMsg.data ?? null) as unknown as InputJsonValue,
               seq,
             },
           });
@@ -1923,108 +1991,8 @@ export const chatMutations = {
       if (assistantMsgRef) onAssistantMessage?.((assistantMsgRef as { id: string }).id);
       chatData = allocatedChatData;
 
-      // Save extracted data to memory's default data node
-      // #1717: under the same anchored gate as the turn itself; the write is
-      // recorded once it has committed (#1061).
-      // #910: in a multi-human host the values are filed per person — the
-      // speaker's under `users.<speakerId>`, declared memory-wide ones flat —
-      // so one member's answer is never another's prompt variable.
-      const hasExtraction = !!data && Object.keys(data).length > 0;
-      const hostMemory = hasExtraction
-        ? await ctx.db.memory.findUniqueOrThrow({
-            where: { id: chatNode.memoryId },
-            select: DATA_HOST_MEMORY_SELECT,
-          })
-        : null;
-      const declaredMemoryWide = hostMemory && isMultiHumanChatHost(hostMemory)
-        ? await declaredMemoryWideFields(ctx.db, hostMemory)
-        : null;
-      const fold = (stored: Record<string, unknown> | null, extracted: Record<string, unknown>) =>
-        declaredMemoryWide
-          ? mergeTurnExtraction(stored, extracted, declaredMemoryWide, ctx.userId ?? null)
-          : { ...(stored ?? {}), ...extracted };
-      let extractionPersisted = false;
-      // #4102 F3 — the extraction transaction's report contract: it resolves to a NodeRef only
-      // after its write committed in this transaction (the update path or the create path below), or
-      // to null exactly when the fold changed nothing authored — nothing is written then, so an
-      // encrypted row is not re-encrypted and a stamp is not cleared. A refusal never resolves to
-      // null: it throws (AuthoringAttestationError → reportPartialTurn's #3514 partial-turn error),
-      // so `extractionPersisted` (ref !== null) means "a write committed", never "refused" — the
-      // distinction routingRefusedReport reports on a later refused leg, whose wire shape rides the
-      // Proposed partial-turn rule in cor:cht:020:01 (R1 on #4036) and is unchanged here.
-      if (data && hasExtraction) nodesUsed(ctx.db, 'write', await inTx(async (tx): Promise<NodeRef | null> => {
-        // #910: two members extract into the same memory from different chats,
-        // under different chat locks. Serialize the read-modify-write on the
-        // `data` loc so neither turn loses the other's bucket.
-        await lockLocForWrite(tx, chatNode.memoryId, 'data');
-        const dataNodeWhere = { loc: 'data', memoryId: chatNode.memoryId, deletedAt: null };
-        // #1328 — the row lock, not only the loc lock: the check below judges
-        // this row, and a writer that takes no loc lock (git sync) can change it.
-        const located = await tx.node.findFirst({ where: dataNodeWhere, select: { id: true } });
-        if (located) await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${located.id} FOR UPDATE`;
-        const dataNode = located ? await tx.node.findFirst({ where: dataNodeWhere }) : null;
-        if (dataNode) {
-          if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(dataNode, memEncInfo));
-          const existingData = (dataNode.data as Record<string, unknown>) ?? {};
-          const merged = fold(existingData, data);
-          // #1328 — extraction states no task, so it cannot change a `data`
-          // node a rule governs. Compared on plaintext: a turn that extracts
-          // what is stored changes nothing authored, and needs no claim.
-          const authoredChange = authoredContentChanged(diffNodeChanges({ data: existingData }, { data: merged }));
-          const stamp = await assertAuthoring(tx, chatNode.memoryId, {
-            priorRole: dataNode.role, priorRunnable: dataNode.isRunnable,
-            role: dataNode.role, runnable: dataNode.isRunnable, mintHuman: true, authoredChange,
-          }, attestedAuthoring(ctx));
-          // Nothing changed, so nothing is written. Rewriting would re-encrypt
-          // an encrypted row, and fresh ciphertext reads as drift that clears the stamp.
-          if (!authoredChange) return null;
-          // A stamp is about to go: keep the stamped predecessor in history.
-          // Reconciling first means a stamp raw drift already falsified is
-          // dropped rather than snapshotted as if it described this content.
-          // An unstamped row has no attribution to lose, and keeps the
-          // revision-free write extraction has always made.
-          let revisioned = false;
-          if (dataNode.authorshipKind != null) {
-            await ensureCurrentNodeRevisionInTransaction(tx, dataNode.id, { expectedMemoryId: chatNode.memoryId });
-            const current = await tx.node.findUniqueOrThrow({ where: { id: dataNode.id } });
-            if (current.authorshipKind != null) {
-              await createNodeRevision(tx, buildNodeRevisionSnapshot(current, editorFromAuth(ctx), { changes: ['data'] }));
-              revisioned = true;
-            }
-          }
-          const encData = encryptNodeFields({ content: null, data: merged }, memEncInfo);
-          await tx.node.update({
-            where: { id: dataNode.id },
-            data: {
-              data: (encData.data ?? null) as InputJsonValue,
-              updatedBy: ctx.userId ?? null,
-              ...(stamp ?? clearNodeAuthorship()),
-              ...(revisioned ? { revisionContentHash: revisionStateHashRefreshMarker() } : {}),
-            },
-          });
-          // #1061 — folding extracted data into the memory's `data` node
-          // rewrites a real node, so it is its own write.
-          return { id: dataNode.id, loc: dataNode.loc, memoryId: dataNode.memoryId };
-        } else {
-          const encNew = encryptNodeFields({ content: null, data: fold(null, data) }, memEncInfo);
-          const dataNodeId = generateId();
-          await tx.node.create({
-            data: {
-              id: dataNodeId, memoryId: chatNode.memoryId,
-              loc: 'data', name: 'data', nodeType: 'info',
-              createdBy: ctx.userId ?? null, // cor:dmo:010:01 — submitting principal, independent of Worker lineage.
-              data: (encNew.data ?? null) as InputJsonValue,
-            },
-          });
-          // #1061 — first extraction into this memory mints the `data` node.
-          return { id: dataNodeId, loc: 'data', memoryId: chatNode.memoryId };
-        }
-      // #3514: the assistant message and counter are already committed above; a refused extraction says so.
-      }).catch(reportPartialTurn).then(ref => {
-        // null is "no authored change, nothing written", never a refusal — a refusal throws above (#4102 F3).
-        extractionPersisted = ref !== null;
-        return ref;
-      }), ctx);
+      // #6332 A2: extraction writes the store, never a node (item 11, acceptance 1): the values committed with the message.
+      const extractionPersisted = savedValueCount > 0;
 
       // #4036 D1/D6: gather licensed, pinned inputs, decide outside the lock, then apply one CAS batch.
       const origin = { conversationName: chatData.conversationName as string | undefined, stageName: chatData.stageName as string | undefined };
@@ -2106,6 +2074,7 @@ export const chatMutations = {
         chatEnded: false,
         onTrack: onTrack ?? true,
         offTrackReason: offTrackReason ?? null,
+        unsavedValues,
       };
     },
 

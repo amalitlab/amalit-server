@@ -517,6 +517,15 @@ async function writeNodeCoreRaw(
     /** #1326 — an internal clone carries the source's already-stored stamp. */
     copiedAuthorship?: NodeAuthorshipStamp;
     /**
+     * #9642 (cor:acl:010:01's exception for a private question, Holger's QAQV a) — the question door has judged, by its own
+     * predicate, that this caller may write THIS question in a member's personal memory they cannot otherwise write: the
+     * asker of a private question. It stands in for the memory write gate on both of its runs (the preflight and the
+     * in-transaction re-check), and for nothing else: every other check of the core still runs. Accepted only together with
+     * `ownsKind: 'question'` (anything else is a server fault, thrown loudly), so no other door can lend it out, and it adds
+     * nothing to `requireMemoryWriteAccess`, which every other write still asks.
+     */
+    doorWriteGate?: { kind: 'question'; target: { memoryId: string; loc: string; nodeId?: string }; authorize: (authCtx: ContextBase) => Promise<void> };
+    /**
      * #1330 — a node the SERVER writes on its own account, exempt from the
      * strict-sub-role refusal (`assertRoleDeclaredForWrite`). Only server code
      * can pass it, never a client, which is what makes the exemption
@@ -567,6 +576,15 @@ async function writeNodeCoreRaw(
       // memory without record-read access. Internal callers pass no
       // concealUnreadable and keep the bare denial.
       const conceal = opts?.concealUnreadable;
+      const doorGate = opts?.doorWriteGate;
+      if (doorGate && (doorGate.kind !== 'question' || opts?.ownsKind !== 'question' || conceal)) {
+        throw new Error('doorWriteGate is the question door\'s alone (ownsKind: question, no concealUnreadable)');
+      }
+      // #9642: the gate stands in only for the one write the door judged: this memory, this loc, and on an update this node.
+      if (doorGate && (doorGate.target.memoryId !== resolvedMemoryId || doorGate.target.loc !== input.loc
+        || (mode === 'create' ? doorGate.target.nodeId != null : (doorGate.target.nodeId == null || opts?.targetNodeId !== doorGate.target.nodeId)))) {
+        throw new Error('doorWriteGate names another write than this one (memory, loc or node)');
+      }
       // #2484: the destination an App's write grant for its userless runs is judged against — this create or update, at
       // this loc. Named only when the write carries no inline edges: a grant permits node create/update under a
       // prefix and "no edges outside the prefix", and an `edges` list (even an empty one, which replaces the node's
@@ -591,7 +609,9 @@ async function writeNodeCoreRaw(
       const noNewIncludeEdges = isUserlessRunPrincipal(ctx);
       const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
-        if (!conceal) {
+        if (doorGate) {
+          await doorGate.authorize(authCtx);
+        } else if (!conceal) {
           await gate();
         } else if (conceal.entity === 'node') {
           await concealUnreadableNodeDenial(authCtx, resolvedMemoryId, () => nodeNotFoundError(conceal.ref), gate);
