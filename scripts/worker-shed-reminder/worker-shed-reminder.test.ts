@@ -39,7 +39,6 @@ function box(over: { configEnv?: boolean } = {}): Box {
   return { root, home, config, projects, stateDir, env, transcript: join(projects, `${SID}.jsonl`) };
 }
 
-const statRealpath = (p: string) => realpathSync(p);
 const iso = (ms: number) => new Date(ms).toISOString();
 const asst = (tokens: number, o: { model?: string; ts?: number; input?: unknown; read?: unknown; create?: unknown; text?: string } = {}) => JSON.stringify({
   type: 'assistant', timestamp: iso(o.ts ?? NOW - 5_000),
@@ -1165,6 +1164,17 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       expectNoPathBytes(b);
     });
 
+    // #9699: a PRESENT file in a sibling whose name only begins with "projects" is outside the root. The check is "starts with
+    // <projects> + separator"; without the separator, "<config>/projects-x/" passes it (the missing-file branch has its own pin).
+    it('bad-transcript-path:outside-root: a PRESENT file in a sibling directory <config>/projects-x is outside the root', () => {
+      const b = box();
+      const sibling = join(b.config, 'projects-x'); mkdirSync(sibling);
+      const file = join(sibling, `${CANARY}.jsonl`);
+      writeFileSync(file, asst(occ(200_000)) + '\n');
+      expect(reason(b, { transcript_path: file }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expectNoPathBytes(b);
+    });
+
     it('bad-transcript-path:not-file: the transcript is a directory', () => {
       const b = box();
       const dirPath = join(b.projects, `${CANARY}.jsonl`); mkdirSync(dirPath);
@@ -1191,6 +1201,14 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       const b = box();
       const elsewhere = join(b.root, `${CANARY}-dir`); mkdirSync(elsewhere);
       expect(reason(b, { transcript_path: join(elsewhere, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:outside-root: a MISSING file in a sibling directory that only shares the name prefix (<config>/projects-x) is not "not yet"', () => {
+      const b = box();
+      const sibling = join(b.config, 'projects-x'); mkdirSync(sibling);
+      expect(reason(b, { transcript_path: join(sibling, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:outside-root'));
       expect(logOf(b)).not.toContain('no-transcript-yet');
       expectNoPathBytes(b);
     });
@@ -1245,14 +1263,15 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     });
   });
 
-  it('a transcript that passes every rule logs no refusal', () => {
+  it('a transcript that passes every rule logs nothing', () => {
     const b = box();
     write(b, [asst(occ(10_000))]);
     expect(call(b)).toBeNull();
-    expect(logOf(b)).not.toMatch(/no-transcript-yet|bad-transcript-path|transcript-stat-failed/);
+    expect(logOf(b)).toBe(''); // no line at all: a refusal of any reason, a new one included, would write one
   });
 
   // #9520 item 4: every reachable skip reason, on both events, ends with the event.
+  const TEN_DAYS_AHEAD = 10 * 86_400_000;
   describe.each(EVENTS)('every skip reason carries event=%s', (event) => {
     const line = (b: Box, over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}) => {
       expect(run(hook({ transcript_path: b.transcript, hook_event_name: event, ...over }), b.env, { now: NOW, ...opts })).toBeNull();
@@ -1263,7 +1282,8 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       ['empty-transcript', (b) => { writeFileSync(b.transcript, ''); return line(b); }],
       ['no-usage:fresh', (b) => { write(b, [JSON.stringify({ type: 'user', message: { content: 'hi' } })]); return line(b); }],
       ['bad-usage', (b) => { write(b, [asst(occ(200_000), { input: 'x' })]); return line(b); }],
-      ['stale', (b) => { write(b, [asst(occ(200_000), { ts: NOW + 10 * 86_400_000 })]); return line(b); }],
+      // 'stale' is the skip for an untrustworthy timestamp; the future one is intended (a past one is the normal idle gap).
+      ['stale', (b) => { write(b, [asst(occ(200_000), { ts: NOW + TEN_DAYS_AHEAD })]); return line(b); }],
       ['unknown-model family=\\S+', (b) => { write(b, [asst(occ(200_000), { model: 'mystery-1' })]); return line(b); }],
       ['bad-boundary', (b) => { write(b, [boundary('B1', Number.NaN)]); return line(b); }],
       ['lock-timeout', (b) => {
@@ -1286,17 +1306,23 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
 
 describe('vetTranscript, called directly (#9520)', () => {
   const uid = process.getuid?.();
-  it('answers the resolved path for a regular own file under <config>/projects, and null for every refusal', () => {
+  it('answers the resolved path for a regular own file under <config>/projects', () => {
     const b = box();
     write(b, [asst(occ(10_000))]);
-    expect(vetTranscript(b.transcript, b.env, uid)).toBe(statRealpath(b.transcript));
-    expect(vetTranscript(join(b.projects, 'missing.jsonl'), b.env, uid)).toBeNull();
-    expect(vetTranscript(join(b.projects, 'nodir', 'x.jsonl'), b.env, uid)).toBeNull();
-    expect(vetTranscript(join(b.transcript, 'x.jsonl'), b.env, uid)).toBeNull();
-    expect(vetTranscript('', b.env, uid)).toBeNull();
-    const outside = join(b.root, 'elsewhere.jsonl'); writeFileSync(outside, 'x\n');
-    expect(vetTranscript(outside, b.env, uid)).toBeNull();
-    expect(vetTranscript(b.transcript, b.env, (uid ?? 1000) + 1)).toBeNull();
+    expect(vetTranscript(b.transcript, b.env, uid)).toBe(realpathSync(b.transcript));
+  });
+  it.each<[string, (b: Box) => { path: string; uid?: number }]>([
+    ['a missing file in <config>/projects', (b) => ({ path: join(b.projects, 'missing.jsonl') })],
+    ['a missing file in a missing directory', (b) => ({ path: join(b.projects, 'nodir', 'x.jsonl') })],
+    ['a path below a file', (b) => ({ path: join(b.transcript, 'x.jsonl') })],
+    ['an empty path', () => ({ path: '' })],
+    ['a file outside <config>/projects', (b) => { const outside = join(b.root, 'elsewhere.jsonl'); writeFileSync(outside, 'x\n'); return { path: outside }; }],
+    ['a file owned by another user', (b) => ({ path: b.transcript, uid: (uid ?? 1000) + 1 })],
+  ])('answers null for %s', (_name, make) => {
+    const b = box();
+    write(b, [asst(occ(10_000))]);
+    const c = make(b);
+    expect(vetTranscript(c.path, b.env, c.uid ?? uid)).toBeNull();
   });
 });
 

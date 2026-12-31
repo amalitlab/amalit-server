@@ -22,10 +22,12 @@ const SENDERS: Array<[string, () => Promise<void>]> = [
   ['sendCeremonySignInLink', () => sendCeremonySignInLink(TO, 'https://api.example.test/v?t=1')],
   ['sendPasskeyRegisteredNotice', () => sendPasskeyRegisteredNotice(TO, { kind: 'later', label: 'laptop', registeredAt: new Date() })],
 ];
+// The form is limited by address, so each call comes from an address of its own: counted up in 198.18.0.0/24 (RFC 2544),
+// never drawn at random, and outside the 192.0.2.x, 198.51.100.x and 203.0.113.x addresses resolvers.publicFormRate.test.ts uses (#9648).
+let nextContactAddress = 0;
 const sendContact = () => (orgMutations as unknown as {
   sendContactMessage: (p: unknown, a: { name: string; email: string; message: string }, ctx: unknown) => Promise<boolean>;
-  // the form is limited by address, so each call comes from an address of its own.
-}).sendContactMessage(null, { name: 'A', email: TO, message: 'hello' }, { db, limiterIdentity: { ip: `203.0.113.${1 + Math.floor(Math.random() * 250)}`, internal: false } });
+}).sendContactMessage(null, { name: 'A', email: TO, message: 'hello' }, { db, limiterIdentity: { ip: `198.18.0.${++nextContactAddress}`, internal: false } });
 
 const fetchSpy = vi.fn();
 
