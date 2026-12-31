@@ -413,7 +413,7 @@ export async function resolveAppSharedMemoryId(db: DbClient, appId: string, work
   const worklogRoot = await db.node.findFirst({
     // loc-scope-ok: deliberately spans the App's OWN team-space memories; the tenant scope is the resolved id set.
     where: { loc: worklogLoc, deletedAt: null, memoryId: { in: teamSpaceIds } },
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { memoryId: true },
   });
   return worklogRoot?.memoryId ?? teamSpaceIds[0] ?? null;

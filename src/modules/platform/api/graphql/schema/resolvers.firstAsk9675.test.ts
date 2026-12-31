@@ -240,7 +240,7 @@ describe('#9675 acceptance 7 and 8: what exists is kept; the renamed log is foun
   });
 });
 
-describe('#9675 review (blind P2s): the memory choice, the list, the caps, the locks', () => {
+describe('#9675 the memory choice, the list, the caps, the locks', () => {
   it('an App with two shared memories asks in the oldest, whoever asks, and makes no log in the other', async () => {
     const agent2 = await db.agent.create({ data: { id: generateId(), name: 'Second Agent', urn: `first9675.example:second-agent`, organizationId: orgId } });
     const second = await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: 'second-shared' }, as(orgAdmin.id));
@@ -335,15 +335,35 @@ describe('#9675 review (blind P2s): the memory choice, the list, the caps, the l
     expect(await logsIn(orgMem.id)).toHaveLength(0);
   });
 
-  it('a first ask and setAppQuestionDeciders at once: one list wins whole, the audit shows both in order, no deadlock', async () => {
-    const set = M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [orgOwnerB.id], reason: 'chosen' }, as(orgAdmin.id));
-    const first = askApp(orgApp.id);
-    const settled = await Promise.allSettled([set, first]);
-    expect(settled[0].status).toBe('fulfilled');
-    expect(settled[1].status).toBe('fulfilled');
-    const list = await listOf(orgApp.id);
-    expect([[orgOwnerB.id], [orgOwnerA.id, orgOwnerB.id]]).toContainEqual(list);
+  it('a first ask, then a manager\'s list: the manager\'s list wins and the audit shows auto then set', async () => {
+    await askApp(orgApp.id);
+    await M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [orgOwnerB.id], reason: 'chosen' }, as(orgAdmin.id));
+    expect(await listOf(orgApp.id)).toEqual([orgOwnerB.id]);
+    expect((await audits(orgApp.id)).map((a) => a.op).sort()).toEqual(['auto', 'set']);
+  });
+
+  it('a manager\'s list, then a first ask: the list is kept and no auto row is written', async () => {
+    await M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [orgOwnerB.id], reason: 'chosen' }, as(orgAdmin.id));
+    await askApp(orgApp.id);
+    expect(await listOf(orgApp.id)).toEqual([orgOwnerB.id]);
+    expect((await audits(orgApp.id)).map((a) => a.op)).toEqual(['set']);
+  });
+
+  it('a first ask and setAppQuestionDeciders at once: the manager\'s list is the end state either way, no deadlock', async () => {
+    const settled = await Promise.allSettled([
+      M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [orgOwnerB.id], reason: 'chosen' }, as(orgAdmin.id)),
+      askApp(orgApp.id),
+    ]);
+    expect(settled.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await listOf(orgApp.id)).toEqual([orgOwnerB.id]);
     expect(await logsIn(orgMem.id)).toHaveLength(1);
+  });
+
+  it('an ask in a log that exists takes no App-wide lock: it is not held up by a manager\'s open list change', async () => {
+    await askApp(orgApp.id);
+    const second = await askApp(orgApp.id);
+    expect(second.row.loc).toMatch(/^questions:/);
+    expect(await audits(orgApp.id)).toHaveLength(1);
   });
 });
 
@@ -371,7 +391,7 @@ describe('#9675 acceptance 5 and item 6: refusals leave nothing; reading makes n
   it('a caller with no user (an App key, a run) is refused and leaves nothing', async () => {
     const keyCtx = { db, userId: undefined, roles: [], workerCredential: null, appId: orgApp.id } as unknown as Context;
     const code = await codeOf(M.askQuestion(null, { appRef: orgApp.id, input: simple() }, keyCtx));
-    expect(code).not.toBe('NO_ERROR');
+    expect(code).toBe('QUESTION_FORBIDDEN');
     expect(await nodesIn(orgMem.id)).toBe(0);
     expect(await listOf(orgApp.id)).toEqual([]);
   });

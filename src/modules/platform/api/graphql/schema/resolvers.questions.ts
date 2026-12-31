@@ -534,7 +534,7 @@ async function withQuestionEntry<T>(
   plan: () => Promise<EntryPlan>,
   authorize: (txCtx: ContextBase) => Promise<void>,
   write: (tx: Tx, txCtx: ContextBase, planned: EntryPlan) => Promise<T>,
-  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number; advisory?: (tx: Tx) => Promise<void> } = {},
+  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number; advisory?: (tx: Tx, planned: EntryPlan) => Promise<void> } = {},
 ): Promise<T> {
   const { advisory, ...passOn } = options;
   return mapDeadlockToWriteConflict(memoryId, async () => {
@@ -546,7 +546,7 @@ async function withQuestionEntry<T>(
           afterAnchors: async (tx) => {
             await lockEdgeEndpointMemories(tx, [memoryId]);
             await acquireLockSet(tx, planned.keys.map((loc) => ({ memoryId, loc })));
-            await advisory?.(tx); // #9675: advisory only, before every row lock, like the keys above
+            await advisory?.(tx, planned); // #9675: advisory only, before every row lock, like the keys above
           },
         });
       } catch (error) {
@@ -742,6 +742,9 @@ async function createFirstLogOfApp(
   effects: Array<() => void>,
 ): Promise<{ row: LogRow; data: QuestionLogData }> {
   const { memoryId } = home;
+  // The App row FOR SHARE first, as `holdAppOwnerRow` does: a demotion or an uninstall (each FOR UPDATE on this row) cannot land between
+  // the owners read below and the commit, so no just-demoted owner is written as a decider and no uninstalled App gets a list.
+  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR SHARE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
     select: { id: true, organizationId: true, ownerUserId: true, createdBy: true, questionDefaultDeciders: true },
@@ -765,7 +768,7 @@ async function createFirstLogOfApp(
   if (defaults.length === 0) {
     defaults = await firstDeciders(tx, app, (userId) => canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId));
     if (defaults.length === 0) {
-      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders and nobody who can decide was found to start with: ask a manager of this App to choose them (setAppQuestionDeciders) before a question can be asked.');
+      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders and no owner was found to start with: ask a manager of this App to choose them (setAppQuestionDeciders) before a question can be asked.');
     }
     await tx.app.update({ where: { id: app.id }, data: { questionDefaultDeciders: defaults } });
     // No actor: nobody chose this list (the asker did not), and `before` is what the App stored, even a list whose people are all gone.
@@ -1076,7 +1079,8 @@ interface AskAppHome { appId: string; memoryId: string }
 
 /**
  * #9675: the advisory lock on one App's question deciders, taken BEFORE any row lock by the two doors that write the App's list: a
- * first ask that makes the list (`afterAnchors` of its entry) and `setAppQuestionDeciders`. One order everywhere (advisory, then the
+ * first ask that makes the log and the list (`afterAnchors` of its entry; an ask in a log that exists takes nothing) and
+ * `setAppQuestionDeciders`. One order everywhere (advisory, then the
  * anchors and rows), so the two never wait on each other's rows; they serialize here instead.
  */
 async function lockAppDeciders(tx: Pick<Tx, '$executeRaw'>, appId: string): Promise<void> {
@@ -1503,7 +1507,7 @@ export const questionMutations = {
         },
       });
       return (node as { id: string }).id;
-    }, { timeout: 60_000, advisory: home ? (tx) => lockAppDeciders(tx, home.appId) : undefined });
+    }, { timeout: 60_000, advisory: home ? async (tx, planned) => { if (planned.createsLog) await lockAppDeciders(tx, home.appId); } : undefined });
     for (const effect of effects) effect();
     return loadQuestionView(ctx, id);
   },
