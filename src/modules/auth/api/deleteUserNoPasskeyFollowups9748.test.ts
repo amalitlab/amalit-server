@@ -157,8 +157,8 @@ describe('#9748 B-F7: the rows #9724 lacked', () => {
 
 describe('#9748 B-F4: the fresh read sees every passkey because registration is the one way in, and it takes the anchor', () => {
   // The lock itself is pinned by registration1631.test.ts ("finish waits on the user authority anchor ..."). This pins the
-  // other half: no other source inserts a passkey, so no passkey can appear past the deletion's anchor.
-  it('the only INSERT INTO passkey_credentials outside the tests is finishRegistration\'s (passkeys/registration.ts)', async () => {
+  // other half: no other source creates a passkey row (raw SQL or Prisma), so no passkey can appear past the deletion's anchor.
+  it('the only write that creates a passkey outside the tests is finishRegistration\'s (passkeys/registration.ts): raw SQL or Prisma', async () => {
     const { readFileSync, readdirSync } = await import('node:fs');
     const { join, relative } = await import('node:path');
     const { fileURLToPath } = await import('node:url');
@@ -173,7 +173,14 @@ describe('#9748 B-F4: the fresh read sees every passkey because registration is 
     };
     walk(join(root, 'src'));
     walk(join(root, 'prisma'));
-    const inserting = files.filter((f) => /INSERT\s+INTO\s+"?passkey_credentials"?/i.test(readFileSync(f, 'utf8'))).map((f) => relative(root, f));
+    // #9754 BLIND F1: a raw INSERT (any spacing or quoting, COPY too), and every Prisma method of the model that can add a
+    // row (create, createMany, createManyAndReturn, upsert), on the client, a transaction or any other receiver.
+    const creates = [
+      /INSERT\s+INTO\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
+      /COPY\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
+      /\.passkeyCredential\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\s*\(/,
+    ];
+    const inserting = files.filter((f) => { const t = readFileSync(f, 'utf8'); return creates.some((re) => re.test(t)); }).map((f) => relative(root, f));
     expect(inserting).toEqual(['src/modules/auth/lib/passkeys/registration.ts']);
   });
 });

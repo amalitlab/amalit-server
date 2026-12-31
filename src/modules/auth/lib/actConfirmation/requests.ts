@@ -236,8 +236,9 @@ export function passkeyStateChanged(): GraphQLError {
  *    amalit-server#9748 (B-F4), documented rather than re-pinned here: this rests on two facts, each held by a test.
  *    `finishRegistration` (passkeys/registration.ts) takes the user anchor exclusively before its INSERT, pinned by
  *    registration1631.test.ts, "finish waits on the user authority anchor, and refuses once a passkey committed meanwhile":
- *    with that lock dropped, the finish no longer waits and that test is red. And it is the only INSERT into
- *    passkey_credentials outside the tests, pinned by deleteUserNoPasskeyFollowups9748.test.ts.
+ *    with that lock dropped, the finish no longer waits and that test is red. And it is the only write that creates a
+ *    passkey_credentials row outside the tests (a raw INSERT or COPY, or a Prisma create, createMany, createManyAndReturn
+ *    or upsert), pinned by deleteUserNoPasskeyFollowups9748.test.ts.
  *
  * The door catches PasskeyNowRequired and stages the confirmation in a transaction of its own, so the person is asked for
  * the passkey they now have; nothing was deleted.
