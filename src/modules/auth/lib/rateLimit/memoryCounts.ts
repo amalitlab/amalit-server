@@ -198,6 +198,12 @@ export class RateMemoryCounter {
    * when it ends is not waited for, and the counts not written are dropped on purpose and reported (`rate-limit-memory-stop-dropped`,
    * numbers only) so the shutdown ends on time. `dropped` also holds a batch whose write was still running (it may yet land), so it
    * is an upper bound. Without `budgetMs` the stop writes everything, however long it takes, and throws on a failed batch.
+   *
+   * The line's fields: `counts` and `units` are what was dropped; `inFlight` is true when a write (or an interval's flush) was still
+   * running when the budget ended; `failed` is true when a batch was rejected inside the budget and those counts were lost with the
+   * process. A flush the interval had already started and that hangs on a lock before the stop gets no timeout (a statement already
+   * running cannot be given one afterwards): the stop waits for it only within the budget and the process ends at the drain's hard
+   * deadline, and the line then reads `counts: 0, inFlight: true` (#9750 item 2).
    */
   async stop(options: { budgetMs?: number } = {}): Promise<RateMemoryStopResult> {
     this.stopped = true;
@@ -213,7 +219,7 @@ export class RateMemoryCounter {
     let failed = false;
     let result: RateMemoryStopResult = { written: 0, dropped: 0, droppedUnits: 0n };
     try {
-      if (this.ticking && !(await within(this.ticking.then(() => true, () => true), left()))) inFlight = true;
+      if (this.ticking && !(await within(this.ticking, left()).catch(() => true))) inFlight = true; // an interval that failed is over, not running
       const flushed = await this.flushPendingWithin(left);
       result = { written: flushed.written, dropped: flushed.cut.length, droppedUnits: flushed.cut.reduce((n, c) => n + c.units, 0n) };
       inFlight ||= flushed.unfinished;
@@ -244,7 +250,7 @@ export class RateMemoryCounter {
       if (left() <= 0) return { written, cut: all.slice(i), unfinished: false };
       try {
         const write = this.store.write(batch, this.view?.policies ?? null, { timeoutMs: Math.max(1, left()) });
-        if (!(await within(write.then(() => true), left()))) return { written, cut: all.slice(i), unfinished: true };
+        if (!(await within(write, left()))) return { written, cut: all.slice(i), unfinished: true };
         written += batch.length;
       } catch (error) {
         for (const c of all.slice(i)) this.add(c);
@@ -255,13 +261,21 @@ export class RateMemoryCounter {
   }
 }
 
-/** True when `p` settled within `ms`; false when the time ran out first (`p` goes on, and a later rejection of it is not unhandled). */
-export function within(p: Promise<boolean>, ms: number): Promise<boolean> {
+/**
+ * True when `p` settled within `ms`; false when the time ran out first (`p` goes on, and a later rejection of it is not unhandled).
+ * With no time left it is true for a `p` that had already settled, so `p` is the write itself: a promise derived from it
+ * (`write.then(...)`) settles a tick after the write and would read as unfinished (#9750 item 3). A settled rejection rejects here too.
+ */
+export function within<T>(p: Promise<T>, ms: number): Promise<boolean> {
   p.catch(() => undefined);
   // No time left: still say true for a `p` that had already settled (its handler runs before this microtask), so a finished write is not reported as running.
-  if (ms <= 0) { let settled = false; p.then(() => { settled = true; }, () => undefined); return Promise.resolve().then(() => settled); }
+  if (ms <= 0) {
+    let outcome: { error?: unknown; failed: boolean } | null = null;
+    p.then(() => { outcome = { failed: false }; }, error => { outcome = { error, failed: true }; });
+    return Promise.resolve().then(() => { if (outcome === null) return false; if ((outcome as { failed: boolean }).failed) throw (outcome as { error: unknown }).error; return true; });
+  }
   return new Promise<boolean>((resolve, reject) => {
     const timer = setTimeout(() => resolve(false), ms);
-    p.then(v => { clearTimeout(timer); resolve(v); }, e => { clearTimeout(timer); reject(e); });
+    p.then(() => { clearTimeout(timer); resolve(true); }, e => { clearTimeout(timer); reject(e); });
   });
 }

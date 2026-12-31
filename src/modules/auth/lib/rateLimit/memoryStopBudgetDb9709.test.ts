@@ -3,6 +3,7 @@
  * server's own stop step, and a write that outlives the budget is ended by the budget itself (its transaction times out), so the
  * disconnect that follows the step does not wait for it.
  */
+import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -82,5 +83,22 @@ describe('#9709 the stop budget on the real store', { timeout: RATE_WINDOW_TEST_
     expect(await step()).toBe('ok');
     expect(stopLines()).toEqual([]);
     expect(await db.rateLimitBucket.count()).toBeGreaterThan(0);
+  });
+  it('the timeouts a budgeted write sets end with its transaction: the connection is back to its defaults after the commit (#9750 item 1)', async () => {
+    await withinOneRateWindow(db, 'FAN_OUT_READS');
+    // One connection only, so the read after the write is on the connection the write used.
+    const url = new URL(process.env.DATABASE_URL as string);
+    url.searchParams.set('connection_limit', '1');
+    const one = new PrismaClient({ datasourceUrl: url.toString() });
+    try {
+      const h: RateMemoryHandle = await startRateMemoryCounting(db, { store: rateMemoryStore(one), settings: { intervalMs: 60_000, maxEntries: 1000, batchSize: 50 } });
+      await admitRate(db, 'FAN_OUT_READS', who);
+      const before = await one.$queryRaw<Array<{ s: string; l: string }>>`SELECT current_setting('statement_timeout') AS s, current_setting('lock_timeout') AS l`;
+      const result = await h.stop({ budgetMs: 5000 });
+      expect(result.written).toBeGreaterThan(0); // the budgeted write ran and committed
+      const after = await one.$queryRaw<Array<{ s: string; l: string }>>`SELECT current_setting('statement_timeout') AS s, current_setting('lock_timeout') AS l`;
+      expect(after).toEqual(before);
+      expect(after[0]!.s).not.toMatch(/^[1-9]\d*(ms)?$/); // not the budget's few seconds
+    } finally { await one.$disconnect(); }
   });
 });

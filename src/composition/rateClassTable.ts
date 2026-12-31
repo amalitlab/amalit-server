@@ -7,7 +7,7 @@
  * `status`:
  * - `charged`: this table's entrance charges it, one admission per call (per alias in GraphQL), counted by person or App, key and
  *   address. Count-only (#9611's amendment): a call over the limit gets the answer it had before, whatever the class's mode on a
- *   server; an unreadable policy store refuses (a closed class).
+ *   server; an unreadable policy store refuses a closed class (CREDENTIALS, OUTBOUND) and serves a count-only row of a busy one.
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
  * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, #9615, and the rows that wait for QAQL). A lookup is
@@ -239,7 +239,7 @@ export const rateKey = (where: RateWhere, name: string): string => (where === 'M
 
 /**
  * Builds a table from blocks. Refuses a name given twice, and a `charged` block with no class (an entrance could not say what
- * it charges: #9673, blind F13). Every `charged` row is count-only (#9611's amendment).
+ * it charges: #9673). Every `charged` row is count-only (#9611's amendment); `countOnly` describes a `charged` row only, so an `own-check` row (charged by a check of its own, not by an entrance) carries none.
  */
 export function buildRateClassTable(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
   const table = new Map<string, RateRow>();
@@ -258,7 +258,7 @@ export function buildRateClassTable(blocks: readonly Block[]): ReadonlyMap<strin
 export const RATE_CLASS_TABLE: ReadonlyMap<string, RateRow> = buildRateClassTable(BLOCKS);
 
 /**
- * #9673 (blind F14): why each row that could read as another class has the class it has, one line each. A test holds every key
+ * #9673: why each row that could read as another class has the class it has, one line each. A test holds every key
  * to a row of the table, so a rename or a move cannot leave a line behind.
  */
 export const BORDERLINE_RATIONALE: Readonly<Record<string, string>> = {

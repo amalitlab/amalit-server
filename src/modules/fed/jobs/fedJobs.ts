@@ -1,6 +1,7 @@
 import type { ModuleJob } from '../../../shared/lib/moduleManifest.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
+import { startReportOpenClaimsLoop } from './reportOpenClaims.js';
 import { startDirectoryLoop, startFeedLoop, startPrefixLengthLoop } from './feedJobs.js';
 import { startRegistryRowSweepLoop } from './sweepRegistryRows.js';
 
@@ -19,6 +20,15 @@ export const fedJobs: readonly ModuleJob[] = [
       return activeRegistryConfig() ? null : 'no registry is configured';
     },
     start: () => { startRegistryRowSweepLoop(db); },
+  },
+  {
+    // amalit-server#8927: reports the open claims at boot and every minute. Off in tests, and on an island, which makes no call.
+    name: 'reportOpenClaims',
+    disabledReason: () => {
+      if (process.env.NODE_ENV === 'test') return 'NODE_ENV=test';
+      return activeRegistryConfig() ? null : 'no registry is configured';
+    },
+    start: () => { startReportOpenClaimsLoop(db); },
   },
   // amalit-server#8929: the copy of the registry's directory, at boot and every 4 minutes.
   { name: 'refreshDirectory', disabledReason: offUnlessRegistry, start: () => { startDirectoryLoop(db); } },
