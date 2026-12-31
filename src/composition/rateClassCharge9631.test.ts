@@ -119,7 +119,7 @@ describe('#9631 an unreadable policy refuses the calls, even LOG_ONLY (acceptanc
 
 describe('#9631 41 workers restarting twice in one window (acceptance 6)', () => {
   it('stay under every number of the class, counted by one person, one key and one address', async () => {
-    const identity = { principal: 'fleet-person', key: 'fleet-key', ip: '203.0.113.9' };
+    const identity = { principal: 'fleet-person', key: 'fleet-key', ip: '203.0.113.9', internal: false };
     const workers = 41, restarts = 2, callsPerRestart = 2;
     for (let i = 0; i < workers * restarts * callsPerRestart; i++) await admitRate(db, 'SESSION_CREDENTIALS', identity, 1, true);
     const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'SESSION_CREDENTIALS:count' } });
