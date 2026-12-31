@@ -613,8 +613,8 @@ export async function admitInvitationLookupRate(db: PrismaClient, identity: Rate
 
 /** #9648: the retry hint of a call refused because the limit store could not be read: short, as the outage is not the window. */
 export const STORE_UNREADABLE_RETRY_SECONDS = 5;
-/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. */
-async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
+/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. Exported for the test of that refusal's retry clamp (#9753): no caller passes a window under it. */
+export async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
   readRateKeys();
   validateIdentity(identity);
   const dim = identity.principal ? 'principal' as const : 'ip' as const;
