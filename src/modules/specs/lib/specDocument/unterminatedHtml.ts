@@ -1130,6 +1130,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let inList = false;
   // #5211 — the column the content of the innermost open list item starts at, or -1: a line indented to it continues the item.
   let listCol = -1;
+  // #9805 — the content columns of the open list items, outermost first (the last is {@link listCol}): a nested marker line replaces `listCol` with its own, and a fence indented to an outer item's column belongs to that item.
+  let itemCols: number[] = [];
   let listDepth = 0;
   // The quote depth of the line before: a line that opens a deeper quote starts a container, with no paragraph open in it.
   let prevDepth = 0;
@@ -1525,10 +1527,13 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // cases and bodyEndLookups153 for the column). Dropping any one of `here.list.length === 0`, `listCol > 0`, `listDepth === 0` or the quote test changed no output of
         // `neutraliseBodyEnd` in 20,000 generated bodies (and `listDepth === 0` changes one only with the flag forced on, in bodies the flagged pass never reaches), so no test can pin
         // them from outside; they say which lines cannot be the item's (a line with a container of its own, no item open, an item inside a quote, a quote marker).
-        const inItem = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1)) &&
-          columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) >= listCol;
-        fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
-        fenceItemCol = inItem ? listCol : -1;
+        const fenceIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
+        // #9805: the item the fence is indented to is the innermost open one whose content column it reaches, not the last marker line's: a nested item above the fence has a deeper column.
+        const itemCol = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1))
+          ? itemCols.filter((c) => c <= fenceIndent).pop() ?? -1 : -1;
+        const inItem = itemCol > 0;
+        fenceContainers = inItem ? [{ quote: false, width: itemCol }] : here.list;
+        fenceItemCol = inItem ? itemCol : -1;
         // #9512 (item reading only): a fence opened at a column short of the item's content interrupts the item and ends it; the walk skips the
         // item check below on fence lines, so without this a later line indented to the old item read as the item's. A line that cut the item's own
         // fence is #9534's to judge (it ends the item only where itemEndsOnCut says so), so it is left to that rule.
@@ -1555,7 +1560,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const depth = quoteDepth(here.list);
       const lineCols = columnAfter((/^[ \t]*/.exec(inner) as RegExpExecArray)[0], from) - from;
       const listedHere = here.list.some((c) => !c.quote);
-      if (listedHere) { listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth; }
+      if (listedHere) {
+        // #9805: a marker at an indent an open item's content column does not reach is a sibling or a parent of it, and ends it; one inside is nested in it.
+        itemCols = listCol > 0 && depth === listDepth ? itemCols.filter((c) => c <= lineCols) : [];
+        listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth;
+        itemCols.push(listCol);
+      }
       // A quote that opens inside the item continues it when its marker sits at the item's content; leaving the item's own quote ends it.
       else if (depth > listDepth && listCol > 0 && quoteColumns(line, listDepth + 1).marker - quoteColumns(line, listDepth).content < listCol) listCol = -1;
       else if (depth < listDepth) listCol = -1;
