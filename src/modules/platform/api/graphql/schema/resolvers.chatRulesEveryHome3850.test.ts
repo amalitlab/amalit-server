@@ -85,8 +85,17 @@ async function observeDefinitionReads<T>(run: () => Promise<T>) {
 }
 
 describe('#4038 shared chat', () => {
+  // #6332 A2: a turn's values go to the value store, which conditions read from A3 on; until then a condition reads the
+  // `data` node the old path wrote, so these plant it rather than write it through a turn.
+  const plantIndustry = async (byUser: Record<string, string>) => {
+    const shared = (await db.memory.findFirstOrThrow({ where: { appId, class: 'app' } })).id;
+    const users = Object.fromEntries(Object.entries(byUser).map(([u, industry]) => [u, { industry }]));
+    await db.node.create({ data: { memoryId: shared, loc: 'data', name: 'data', nodeType: 'data', data: { users } as never } });
+  };
+
   it('a flagged completion fires the rule in a shared chat', async () => {
     const chat = await startShared(aliceId);
+    await plantIndustry({ [aliceId]: 'farming' });
     const result = await complete(as(aliceId), chat.chatId, { industry: 'farming' });
     expect(result.conversationHandoff).toBe('done');
   });
@@ -104,7 +113,7 @@ describe('#4038 shared chat', () => {
 
   it("member A's condition does not see member B's bucket", async () => {
     const chat = await startShared(aliceId);
-    await M.processChatResponse({}, { chatId: chat.chatId, toolResponse: { message: 'ok', data: { industry: 'farming' }, next_stage: 'scope', onTrack: true } }, as(aliceId));
+    await plantIndustry({ [aliceId]: 'farming' });
     // Bob speaks in the same shared chat: Alice's `industry` is not his, so the condition is false for him.
     expect((await complete(as(bobId), chat.chatId)).conversationHandoff).toBeNull();
     // Alice's own turn reads her own bucket.
@@ -249,17 +258,15 @@ describe('#4038 C1 a lapsed AgentOrgGrant (live App, Agent still installed)', ()
     expect(await view(bobId)).toMatchObject({ region: 'EU' });
   });
 
-  it.each(['revoked', 'expired', 'inactive'] as const)('a %s grant: shared extraction reads no definition and files the declared field under the speaker, not flat; renewal restores Bob\'s view of the old flat value', async (state) => {
+  it.each(['revoked', 'expired', 'inactive'] as const)('a %s grant: a shared turn reads no definition and leaves the node (#6332 A2); renewal restores Bob\'s view of the old flat value', async (state) => {
     const chat = await startShared(aliceId);
-    await complete(as(aliceId), chat.chatId, { region: 'EU' });
-    expect(((await db.node.findFirstOrThrow({ where: { memoryId: shared, loc: 'data' } })).data as any).region).toBe('EU');
+    const planted = { region: 'EU', users: { [aliceId]: { region: 'XX' } } };
+    await db.node.create({ data: { memoryId: shared, loc: 'data', name: 'data', nodeType: 'data', data: planted as never } });
     await lapse(state);
-    const done = await observeDefinitionReads(() => complete(as(aliceId), chat.chatId, { region: 'XX' }));
+    const done = await observeDefinitionReads(() => complete(as(aliceId), chat.chatId, { region: 'YY' }));
     expect(done.reads).toEqual([]);
     const data = (await db.node.findFirstOrThrow({ where: { memoryId: shared, loc: 'data' } })).data as any;
-    expect(data.region).toBe('EU');
-    expect(data.users[aliceId].region).toBe('XX');
-    expect(data.users[bobId]?.region).toBeUndefined();
+    expect(data).toEqual(planted);
     expect(await dataViewFor(db, shared, data, bobId)).not.toHaveProperty('region');
     await renew();
     expect(await dataViewFor(db, shared, data, bobId)).toMatchObject({ region: 'EU' });

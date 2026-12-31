@@ -331,10 +331,9 @@ describe('#6560 (7) with either passkey switch off the acts behave as on main', 
   });
 });
 
-describe('#6560 (8) QLG = C: a person with no registered passkey is refused, nothing staged', () => {
+describe('#6560 (8) QLG = C: a person with no registered passkey is refused, nothing staged (deleteUser of oneself excepted, #9719)', () => {
   it.each([
     ['createUserApiKey', () => createUserApiKeyDoor(me(), 'x')],
-    ['deleteUser', () => orgMutations.deleteUser(undefined, {}, person())],
     ['addOrgMember(OWNER)', () => orgMutations.addOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' }, me())],
     ['createUserInvitation(OWNER)', () => orgMutations.createUserInvitation(undefined, { orgRef: orgId, memberRole: 'OWNER' }, me())],
   ])('%s', async (_, door) => {
@@ -344,6 +343,13 @@ describe('#6560 (8) QLG = C: a person with no registered passkey is refused, not
     expect(await memberRole(ben)).toBeNull();
     expect(await db.userApiKey.count()).toBe(0);
     expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).toBeNull();
+  });
+
+  it('deleteUser of oneself (#9719, Holger 2026-12-31; cor:aut:020:03): deleted in the call, nothing staged', async () => {
+    await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE owner_id = ${holger}`;
+    expect(await orgMutations.deleteUser(undefined, {}, person())).toBe(true);
+    expect(await requests()).toEqual([]);
+    expect((await db.user.findUnique({ where: { id: holger } }))?.deletedAt).not.toBeNull();
   });
 });
 

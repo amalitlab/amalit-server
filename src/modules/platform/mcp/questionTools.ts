@@ -119,6 +119,7 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     f('withdrawn') as Promise<{ at: string; reason: string; by: QActor } | null>,
     f('deciders') as Promise<ActorRef[]>,
   ]);
+  const isPrivate = await (f('private') as Promise<boolean>);
   const options = f('options') as Array<{ key: string; label: string; whyChoose: string | null; whyNot: string | null; risks: string | null }>;
   const lines = [
     `${f('code')} · ${f('title')}`,
@@ -126,6 +127,7 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     `Asked by ${actorLabel(askedBy)}${f('askedAt') ? ` at ${f('askedAt')}` : ''}`,
     `Assignee: ${assignee ? refLabel(assignee, 'user', f('effectiveAssigneeId') as string) : 'none'}`,
   ];
+  if (isPrivate) lines.push('Private: yes (asked of one member, in their personal memory; only they and the asker read it)');
   if (f('authorizes')) lines.push('Authorizes: yes (the answer authorizes an act)');
   if (f('neededBy')) lines.push(`Needed by: ${f('neededBy')}`);
   if (f('defaultAction')) lines.push(`If no answer in time: ${f('defaultAction')}`);
@@ -175,7 +177,7 @@ function pick(args: Input, keys: readonly string[]): Input {
   return out;
 }
 const ASK_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'authorizes', 'deciders', 'assignee', 'neededBy', 'defaultAction',
-  'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef'] as const;
+  'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef', 'private'] as const;
 const AMEND_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'assignee', 'neededBy', 'defaultAction',
   'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation'] as const;
 const LIST_FIELDS = ['appRef', 'logRef', 'awaitingMe', 'assignedToOthers', 'askedByMe', 'answered', 'state', 'priority', 'assigneeId', 'unassigned',
@@ -386,6 +388,8 @@ const SHAPE_HADRON_ASK_QUESTION = {
   deciders: z.array(z.string()).optional().describe('User ids who may answer, among the log\'s eligible deciders. Default: the log\'s default deciders.'),
   // #4431 (Questions S7): the asking worker\'s own open task this question blocks; an answer then wakes that task\'s assignee.
   taskRef: z.string().optional().describe('The agent task this question blocks: its id or handle (e.g. AT3.405). Only a worker session, naming its own open task in the App of the log\'s memory; anything else is QUESTION_INVALID at /taskRef. An answer then wakes the task\'s current assignee (the nudge names the task and the question code, never the answer); taking an answer back wakes nobody.'),
+  // #9642: a private ask to one member, in their personal memory in the App.
+  private: z.boolean().optional().describe('True to ask the one member named as assignee privately: give the App\'s shared log as logRef. The question goes into that member\'s personal memory; only they answer it, and only they and you read it (you read this question and its answer, nothing else there). No deciders. Refused for an App key, a run or an Agent session [question_private_asker_refused], and for a member whose personal memory is encrypted [question_log_encrypted].'),
 };
 
 const SHAPE_HADRON_GET_QUESTION = {

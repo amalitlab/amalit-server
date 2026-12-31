@@ -3,7 +3,7 @@
  * (one statement in flight, 10 a minute, counted on the principal). Refusals carry fixed words, never the pattern;
  * the pattern refusals are BAD_USER_INPUT (the portal's "invalid pattern"), the throttle is RATE_LIMITED.
  */
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, afterAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -82,6 +82,9 @@ beforeEach(async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'doc:1', name: 'Doc', content: 'foo bar baz' } });
 });
 afterEach(() => vi.unstubAllEnvs());
+// #9715: the server path writes a rate manifest for the stubbed key ring `k1`; leave none behind, or the next file in
+// this worker that boots the server refuses readiness (validateManifest).
+afterAll(() => cleanDb(db));
 
 describe('#5486 findNodes regex through the resolver', () => {
   const base = (q: string) => ({ query: q, mode: 'regex', filter: { memoryRefs: [memoryId] }, limit: 5 });

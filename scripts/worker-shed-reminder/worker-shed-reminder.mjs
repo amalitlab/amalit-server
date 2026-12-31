@@ -13,13 +13,12 @@
  *    the transcript tail. If a compact_boundary line is NEWER than that line, the estimate is the boundary's
  *    `postTokens` instead (an older assistant usage is never used after a newer boundary). Both are OCCUPIED
  *    context; reclaimable = max(0, occupied - FLOOR_TOKENS), then compared with the model's policy threshold.
- *  - Policy: claude-opus >= 150k, claude-sonnet >= 100k, glm >= 50k, claude-fable and claude-haiku >= 100k reclaimable
- *    (#9476); any other model is silent, and its skip line names its family (below). The GLM value is a DELIBERATE change
- *    to the earlier glm >= 100k (#4518): 67k + 100k is the measured GLM auto-compaction point, so that value could never
- *    fire. The source of each number is in the THRESHOLDS comment. The model is the last assistant line's; a model change
- *    does not erase the arm's fire count.
- *  - One arm: the threshold fire, then ONE escalation at +escalationFor(model) reclaimable (ESCALATION_TOKENS, 50k, for
- *    Opus and Sonnet; 20k for GLM, so it too lands before the compaction), never a third. An arm resets
+ *  - Policy: each model family in THRESHOLDS (claude-opus, claude-sonnet, glm, claude-fable, claude-haiku), matched at the family
+ *    boundary, has a reclaimable threshold; any other model is silent, and its skip line names its family (below). THRESHOLDS is the
+ *    one place the figures are written: its comment gives the source of each, and a test pins the table (#9660), so this header
+ *    repeats none. The model is the last assistant line's; a model change does not erase the arm's fire count.
+ *  - One arm: the threshold fire, then ONE escalation at +escalationFor(model) reclaimable (the entry's own step, else
+ *    ESCALATION_TOKENS), never a third. An arm resets
  *    on a new session_id (a /clear or a shed relaunch), on a compaction boundary NOT YET CONSUMED (identity kept in
  *    the same serialized state, so a boundary resets exactly once), and on a genuine drop of HYSTERESIS_TOKENS below
  *    the threshold. No worktree-wide cooldown.
@@ -42,7 +41,7 @@
  *    emitted text, the log and the state never carry transcript text, tool output, usage objects or credentials. ONE
  *    exception (#9476): the `unknown-model` skip line carries `family=<modelFamily(model)>`, which is derived from the
  *    model string but bounded to `claude-<1 to 12 lowercase letters>` (only when the model matches CLAUDE_FAMILY), a fixed
- *    name from OTHER_FAMILIES, or `other`; no other byte of the model string reaches the log.
+ *    name from OTHER_FAMILIES, `none` (no model) or `other`; no other byte of the model string reaches the log.
  *  - One mkdir lock per session serializes BOTH fires and the boundary reset; state is written (atomically) BEFORE
  *    anything is printed, so a crash can cause at most one missed reminder, never a double fire.
  *
@@ -122,24 +121,35 @@ export const REMINDER_TEXT = (reclaimableK, thresholdK) =>
   'boundary, run the shed procedure (task base-agent-system:tasks:reset-my-context, skill hadron-reset-context). Do not interrupt an irreversible operation; ' +
   'finish or record it first. This is a reminder: nothing is stopped for you.';
 
-export function thresholdFor(model) {
+/**
+ * #9660: the THRESHOLDS entry of a model, matched at the family boundary: the model is the entry's name, or starts with the name and
+ * `-` (so `claude-fablex-1` is no Fable, as `modelFamily` already reads it). Every real model name of the five families has that
+ * shape; a name that does not is silent.
+ */
+function entryFor(model) {
   if (typeof model !== 'string') return null;
-  for (const [prefix, t] of THRESHOLDS) if (model.startsWith(prefix)) return t;
+  for (const entry of THRESHOLDS) if (model === entry[0] || model.startsWith(`${entry[0]}-`)) return entry;
   return null;
+}
+
+export function thresholdFor(model) {
+  const entry = entryFor(model);
+  return entry === null ? null : entry[1];
 }
 
 /** The model shape whose family may be logged as itself: `claude-` plus 1 to 12 lowercase letters, then `-` and a digit. */
 const CLAUDE_FAMILY = /^(claude-[a-z]{1,12})-[0-9]/;
 /** Other families the hook names by a fixed value: the model is the name itself or starts with the name and `-`. */
-export const OTHER_FAMILIES = ['gpt', 'kimi', 'gemini', 'glm'];
+export const OTHER_FAMILIES = ['gpt', 'kimi', 'gemini'];
 
 /**
  * The family logged on `skip: unknown-model` (#9476), so the next unknown model is visible. The only model-derived text the
  * log carries, bounded exactly: `claude-<1 to 12 lowercase letters>` when the model matches CLAUDE_FAMILY, a fixed name
- * from OTHER_FAMILIES, otherwise `other` (also for a missing or non-string model).
+ * from OTHER_FAMILIES, `none` for a missing or non-string model (#9660: no model at all, apart from an unlisted one), otherwise
+ * `other`. `glm` is not listed: a GLM model has a THRESHOLDS entry of its own, so it never reaches `skip: unknown-model`.
  */
 export function modelFamily(model) {
-  if (typeof model !== 'string') return 'other';
+  if (typeof model !== 'string') return 'none';
   const m = model.match(CLAUDE_FAMILY);
   if (m) return m[1];
   for (const f of OTHER_FAMILIES) if (model === f || model.startsWith(`${f}-`)) return f;
@@ -148,9 +158,8 @@ export function modelFamily(model) {
 
 /** Reclaimable growth after the first fire that earns the one escalation; the default unless the model's entry names one. */
 export function escalationFor(model) {
-  if (typeof model !== 'string') return ESCALATION_TOKENS;
-  for (const [prefix, , step] of THRESHOLDS) if (model.startsWith(prefix)) return isCount(step) && step > 0 ? step : ESCALATION_TOKENS;
-  return ESCALATION_TOKENS;
+  const step = entryFor(model)?.[2];
+  return isCount(step) && step > 0 ? step : ESCALATION_TOKENS;
 }
 
 /** Tool-use ids longer than this are not ids Claude Code writes; such a call is ignored. */
@@ -300,14 +309,14 @@ export function observe({ assistant, boundary }, now, startedAtBeginning = true)
     // With no assistant line in the read and the file's start not reached, the model is not known yet: that is a miss.
     if (!assistant && !startedAtBeginning) return { skip: 'no-usage:tail' };
     // The model comes from the last assistant line seen; with none in the file the policy is unknown, so silent.
-    if (!assistant || thresholdFor(assistant.model) === null) return { skip: 'unknown-model' };
+    if (!assistant || thresholdFor(assistant.model) === null) return { skip: 'unknown-model', model: assistant?.model };
     return { occupied: boundary.postTokens, model: assistant.model, boundaryId: boundary.uuid };
   }
   // A fresh session before its first reply (the read reached the file's start) is expected; a tail that is not is a miss.
   if (!assistant) return { skip: startedAtBeginning ? 'no-usage:fresh' : 'no-usage:tail' };
   if (![assistant.input, assistant.read, assistant.create].every(isCount)) return { skip: 'bad-usage' };
   if (!fresh(assistant.ts)) return { skip: 'stale' };
-  if (thresholdFor(assistant.model) === null) return { skip: 'unknown-model' };
+  if (thresholdFor(assistant.model) === null) return { skip: 'unknown-model', model: assistant.model };
   return { occupied: assistant.input + assistant.read + assistant.create, model: assistant.model, boundaryId: null };
 }
 
@@ -516,7 +525,7 @@ export function run(stdinText, env, opts = {}) {
   const named = (v) => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
   const stateRoot = named(env.AMALIT_SHED_REMINDER_STATE_DIR) ?? named(env.HADRON_SHED_REMINDER_STATE_DIR) ?? join(env.HOME || homedir(), '.local', 'state', 'hadron-worker-shed');
   let name = 'unknown';
-  let event = 'unknown'; // set once the hook event is checked, to one of two fixed values; the catch-all line below carries it (#9520)
+  let event = 'unknown'; // set once the hook event is checked, to one of two fixed values; the catch-all line below carries it (#9520). In practice every logged line carries a real event: `unknown` is only the starting value and nothing between the start and the event check logs or throws
   try {
     if (typeof stdinText !== 'string') return null;
     let input;
@@ -542,7 +551,7 @@ export function run(stdinText, env, opts = {}) {
     const finish = isStop && scan.finish ? sha8(scan.finish) : null;
     if (obs.skip) {
       // #9476: name the family (bounded by modelFamily, never the model string) so an unknown model can be attributed.
-      skip(obs.skip === 'unknown-model' ? `unknown-model family=${modelFamily(scan.assistant?.model)}` : obs.skip);
+      skip(obs.skip === 'unknown-model' ? `unknown-model family=${modelFamily(obs.model)}` : obs.skip);
       return null;
     }
 

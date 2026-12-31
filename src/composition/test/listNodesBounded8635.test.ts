@@ -64,7 +64,16 @@ async function measured(srv: Srv, args: Record<string, unknown>) {
 }
 
 describe('#8635 slice B: the rows a listing reads follow its window, not the subtree under it', () => {
-  beforeEach(async () => { await cleanDb(db); });
+  beforeEach(async () => {
+    await cleanDb(db);
+    // #9613: the tool is charged before it runs. The exact path's statements and rows vary with what the counters already hold
+    // (a running server counts in memory, with none), and this file measures the listing's own reads, so the admission is stubbed.
+    const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
+    vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+      if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.resolve({ admitted: true, retryAfterSeconds: 0, fieldClass: 'FAN_OUT_READS' });
+      return real(...args);
+    }) as never);
+  });
 
   /**
    * `top` with four children, each the head of a chain reaching exactly `depth` levels below `top` (the window, the same in

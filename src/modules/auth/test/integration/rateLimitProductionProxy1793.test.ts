@@ -1,5 +1,5 @@
 /** Real production boot/CIDR path, private worker DB and local synthetic API only. */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -64,6 +64,8 @@ it.skipIf(!PARALLEL_DBS)('#1793 actual production CIDR boot ignores forged XFF f
       CLOUDFLARE_IPS_API_URL: `http://127.0.0.1:${address.port}/ips`,
       CLOUDFLARE_IPS_CACHE_PATH: join(cache, 'ips.json'),
       DISABLE_RUN_WORKER: 'true', DISABLE_SCHEDULER: 'true',
+      // #9622: a production server counts LOG_ONLY FAN_OUT_READS in memory and writes the rows each interval; a short one here.
+      RATE_LIMIT_MEMORY_FLUSH_MS: '100',
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
@@ -88,7 +90,10 @@ it.skipIf(!PARALLEL_DBS)('#1793 actual production CIDR boot ignores forged XFF f
     });
     expect((await response.json() as { errors?: unknown }).errors).toBeUndefined();
   }
-  const buckets = await db.rateLimitBucket.findMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'ip' } });
+  // #9622: the rows arrive with the next interval's write, not with the call.
+  const readBuckets = () => db.rateLimitBucket.findMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'ip' } });
+  await vi.waitFor(async () => expect((await readBuckets()).reduce((sum, b) => sum + b.used, 0n)).toBe(2n), { timeout: 10_000, interval: 100 });
+  const buckets = await readBuckets();
   // #5181: a bucket is per minute window, so two requests that straddle a :00 make two rows.
   // The claim is one subject for both forged addresses, whatever the wall clock: one
   // distinct subject, one row per window, two admissions between them.

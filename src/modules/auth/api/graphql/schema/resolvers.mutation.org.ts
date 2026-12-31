@@ -68,7 +68,9 @@ import { authNeeds } from '../../../needs.js';
 import {
   actConfirmationEnabled,
   confirmActOrStage,
+  confirmDeletionWithoutPasskey,
   deliverConfirmationRefusal,
+  PasskeyNowRequired,
   type ConfirmationContext,
 } from '../../../lib/actConfirmation/requests.js';
 
@@ -449,36 +451,53 @@ export const orgMutations = {
       // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, QJR = A): the deletion needs the acting person's passkey
       // confirmation. Judged after every refusal above; the call stages a request and answers with its link, and the
       // completion runs this door again, consuming the confirmation inside the deletion transaction.
+      // amalit-server#9719 (Holger, 2026-12-31; hrn:node:hadronmemory.com:specs:cor:aut:020:03): the one exception, a
+      // person with no live passkey deleting their own account, is deleted in this call with nothing staged; the deletion
+      // transaction judges "no live passkey" again (confirmDeletionWithoutPasskey).
       const terms = { door: 'deleteUser', targetUserId, reason: auditReason ?? null };
       const cctx = ctx as AuthRequest & ConfirmationContext;
+      const actorId = ctx.userId;
+      const failClosed = () => new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+      const stage = () => withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
+        async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
+        async (tx, txCtx) => {
+          // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
+          // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
+          // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
+          // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
+          // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
+          // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
+          // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
+          const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
+          if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
+          return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
+        });
+      let withoutPasskey = false;
       if (actConfirmationEnabled() && !cctx.actConfirmation) {
-        const actorId = ctx.userId;
-        const staged = await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
-          async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
-          async (tx, txCtx) => {
-            // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
-            // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
-            // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
-            // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
-            // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
-            // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
-            // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
-            const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
-            if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
-            return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
-          });
-        // With the gate on and no completion in the context, staging always refuses. Anything else fails closed: this
-        // branch never reaches the deletion below (#7225 BLIND P2-3).
-        throw staged instanceof GraphQLError ? staged
-          : new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+        const staged = await stage();
+        if (staged instanceof GraphQLError) throw staged;
+        // #9719: with the gate on and no completion in the context, the gate answers null only for the exception, a
+        // person deleting their own account who has no live passkey. Anything else fails closed: it never reaches the
+        // deletion below (#7225 BLIND P2-3).
+        if (targetUserId !== actorId) throw failClosed();
+        withoutPasskey = true;
       }
+      const confirm = cctx.actConfirmation
+        ? async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); }
+        : withoutPasskey ? (tx: Prisma.TransactionClient) => confirmDeletionWithoutPasskey(tx, ctx.db, cctx, terms) : undefined;
       try {
         await deleteUserAccount(ctx.db, {
           targetUserId, actorUserId: ctx.userId, reason: auditReason,
-          ...(cctx.actConfirmation ? { confirm: async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); } } : {}),
+          ...(confirm ? { confirm } : {}),
         });
       } catch (error) {
         if (error instanceof SoleOrgOwnerError) throw soleOrgOwnerRefusal(error);
+        // #9719: a passkey appeared before the deletion took its locks; nothing was deleted. Ask for it: stage the
+        // confirmation (or refuse a passkey still cooling off) in a transaction of its own, as for any person with one.
+        if (error instanceof PasskeyNowRequired) {
+          const staged = await stage();
+          throw staged instanceof GraphQLError ? staged : failClosed();
+        }
         throw error;
       }
       return true;

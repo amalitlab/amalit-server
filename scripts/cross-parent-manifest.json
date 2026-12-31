@@ -22,6 +22,7 @@
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
     "ChatTurnRetrieval": "value",
+    "UnsavedChatValue": "value",
     "GraphNodesPage": "envelope",
     "GraphEdgesPage": "envelope",
     "MemoriesPage": "envelope",
