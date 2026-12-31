@@ -329,6 +329,8 @@ const STUB_KEEPS = [
   'updated_by',
   'deleted_at',
   'deleted_by',
+  // #9637: the End access number only goes up; set back, a token signed before an End access would work again.
+  'access_epoch',
 ];
 async function stubColumns(c: Client): Promise<string[]> {
   const { rows } = await c.query(

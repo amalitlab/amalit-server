@@ -193,6 +193,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.tickersPage",
   "Query.usageEvents",
   "Query.usageEventsPage",
+  "Query.userAccessEndRecords", // #9637: first default 50, cap 200; the omitted bound 100 is conservative.
   "Query.users",
   "Query.validateMemory",
   "Query.webPolls", // #4123: bounded compatibility list.

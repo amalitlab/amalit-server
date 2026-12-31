@@ -171,19 +171,27 @@ describe('#9673 F12: no MCP tool reaches a charged field from the resolver map, 
     expect(seen('let M; M = resolvers.Mutation; await M.createAppKey(_, a, ctx);')).toEqual([]);
   });
 
-  it('no MCP source reads a charged field from the resolver map, but the switched-off team-chat search, and only inside its off() call', () => {
+  it('no MCP source reads a charged field from the resolver map, but the two switched-off tools (team-chat search, resume session), and only inside their off() calls', () => {
     const files = mcpSources(SRC);
     expect(files.some((f) => f.endsWith(join('composition', 'mcp', 'server.ts')))).toBe(true);
     // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
     // registers nothing). Turning it on needs a row of its own: the inventory test fails for a tool with none. The exception is the
     // span of that one call, not the file (#9781): a read of a charged field anywhere else in `teamChatTools.ts` is a hit.
-    const teamChat = join(SRC, 'composition/mcp/teamChatTools.ts');
-    const teamChatText = readFileSync(teamChat, 'utf8');
-    const span = offCallSpan(teamChatText, 'amalit_team_chat_search');
-    expect(span, 'the off() call of amalit_team_chat_search').not.toBeNull();
-    expect(chargedNamesReached(teamChat, teamChatText.slice(span!.start, span!.end), charged)).toEqual(['channelMessageSearch', 'teamChatSearch']);
+    // #9631: `amalit_resume_session` calls `resumeSession` and is switched off the same way (#3082), so it gets the same span-only exception.
+    const switchedOff = [
+      { file: join(SRC, 'composition/mcp/teamChatTools.ts'), tool: 'amalit_team_chat_search', reaches: ['channelMessageSearch', 'teamChatSearch'] },
+      { file: join(SRC, 'composition/mcp/resumeAndCastTools.ts'), tool: 'amalit_resume_session', reaches: ['resumeSession'] },
+    ];
+    const blanked = new Map<string, string>();
+    for (const o of switchedOff) {
+      const text = readFileSync(o.file, 'utf8');
+      const span = offCallSpan(text, o.tool);
+      expect(span, `the off() call of ${o.tool}`).not.toBeNull();
+      expect(chargedNamesReached(o.file, text.slice(span!.start, span!.end), charged)).toEqual(o.reaches);
+      blanked.set(o.file, text.slice(0, span!.start) + ' '.repeat(span!.end - span!.start) + text.slice(span!.end));
+    }
     const hits = files.flatMap((f) => {
-      const text = f === teamChat ? teamChatText.slice(0, span!.start) + ' '.repeat(span!.end - span!.start) + teamChatText.slice(span!.end) : readFileSync(f, 'utf8');
+      const text = blanked.get(f) ?? readFileSync(f, 'utf8');
       return chargedNamesReached(f, text, charged).map((n) => `${relative(SRC, f).split(sep).join('/')}: ${n}`);
     });
     expect(hits).toEqual([]);

@@ -121,6 +121,23 @@ export async function sendAccountDeletionNotice(to: string): Promise<void> {
 }
 
 /**
+ * amalit-server#9637 (End access): the notice to a person whose access an administrator ended. It never carries the reason
+ * recorded in the audit. Throws when the provider refuses, so the caller can count a try.
+ */
+export function accessEndNoticeContent(): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Your ${brandName()} sign-ins and keys were ended`,
+    html: `<p>An ${brand} administrator signed you out everywhere and revoked your API keys. Your account and its content are kept.</p>` +
+      `<p>You can sign in again and create new keys. If you did not expect this, contact ${brand} support.</p>`,
+  };
+}
+
+export async function sendAccessEndNotice(to: string): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...accessEndNoticeContent() });
+}
+
+/**
  * The public contact form (#7110): to the operator's `CONTACT_EMAIL`, from `EMAIL_FROM`, with the provider's
  * acknowledgement required like every other send. Plain text, so nothing the visitor typed is rendered.
  */

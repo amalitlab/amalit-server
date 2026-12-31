@@ -376,6 +376,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_merge_consents: 'none',
   user_deletion_audits: 'none',
   user_deletion_notices: 'none',
+  user_access_end_audits: 'none',
+  user_access_end_notices: 'none',
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
   rate_limit_policy_audits: 'none',

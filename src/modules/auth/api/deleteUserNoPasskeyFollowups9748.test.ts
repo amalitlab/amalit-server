@@ -47,13 +47,20 @@ const switchesOn = () => {
 };
 
 /**
- * The door's database, with one difference: the deletion's fresh read of the live passkeys (the one `$queryRaw` on the
- * door's own client that reads passkey_credentials; the gate's reads run on a transaction) is wrapped, and right after it
- * every live passkey of `userId` is revoked (committed). So the deletion sees the passkey and gives way, and the door's
- * re-stage, which runs next, finds none. Nothing else is changed. (The passkey cannot be registered from inside that read:
- * its INSERT waits on the user row the deletion holds FOR UPDATE, which is why the fresh read is enough.)
+ * The fresh read's query (the count in `confirmDeletionWithoutPasskey`, requests.ts). The gate's own count reads
+ * `count(*) AS n,` and runs on a transaction, so it never matches. The scenario tests assert `ran()`, so a change to the
+ * fresh read's text turns them red instead of leaving the wrapper silent.
  */
-function revokedRightAfterFreshRead(userId: string): { client: typeof db; ran: () => boolean } {
+const FRESH_READ = /^\s*SELECT count\(\*\) AS n FROM passkey_credentials\s+WHERE owner_id = \?/;
+
+/**
+ * The door's database, with one difference: the deletion's fresh read of the live passkeys is wrapped, and `then` runs
+ * right after it. The wrapper knows that read by its own query (`FRESH_READ`), not by being the first read of
+ * passkey_credentials on this client, so another read placed ahead of it cannot fire `then` too early (#9788). Nothing
+ * else is changed. (The passkey cannot be registered from inside that read: its INSERT waits on the user row the deletion
+ * holds FOR UPDATE, which is why the fresh read is enough.)
+ */
+function afterFreshRead(then: () => Promise<unknown> | void): { client: typeof db; ran: () => boolean } {
   let done = false;
   const client = new Proxy(db, {
     get(target, prop) {
@@ -61,9 +68,9 @@ function revokedRightAfterFreshRead(userId: string): { client: typeof db; ran: (
         return async (strings: TemplateStringsArray, ...values: unknown[]) => {
           // A tagged template only (a Prisma.sql value passes straight through).
           const text = Array.isArray(strings) ? strings.join('?') : '';
-          if (done || !text.includes('passkey_credentials')) return target.$queryRaw(strings, ...values);
+          if (done || !FRESH_READ.test(text)) return target.$queryRaw(strings, ...values);
           done = true;
-          try { return await target.$queryRaw(strings, ...values); } finally { await revokeAll(userId); }
+          try { return await target.$queryRaw(strings, ...values); } finally { await then(); }
         };
       }
       const v = Reflect.get(target, prop, target);
@@ -72,6 +79,10 @@ function revokedRightAfterFreshRead(userId: string): { client: typeof db; ran: (
   });
   return { client, ran: () => done };
 }
+/** Every live passkey of `userId` is revoked (committed) right after the fresh read: the deletion gives way, the re-stage finds none. */
+const revokedRightAfterFreshRead = (userId: string) => afterFreshRead(() => revokeAll(userId));
+/** The passkey switches are turned off right after the fresh read: the deletion gives way, the re-stage's gate answers null. */
+const switchesOffRightAfterFreshRead = () => afterFreshRead(() => { vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false'); });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -82,32 +93,37 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+/**
+ * As in deleteUserNoPasskey9719.test.ts (3): holding the organization's anchor parks Mia's deletion of her own account
+ * after staging passed her as having no passkey and after its snapshot was taken; the passkey committed meanwhile is one
+ * only the fresh read sees. `wrapped` then acts right after that read, before the door's re-stage. Returns the refusal.
+ */
+async function parkedOwnDeletion(wrapped: { client: typeof db; ran: () => boolean }): Promise<{ e: Refusal; ran: () => boolean }> {
+  const orgId = (await db.organization.create({ data: { id: generateId(), name: 'Q9748 Org', urn: `q9748-${generateId().slice(0, 8).toLowerCase()}` } })).id;
+  await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: mia, role: 'OWNER' } });
+  let release!: () => void; const released = new Promise<void>((r) => { release = r; });
+  let held!: (pid: number) => void; const holding = new Promise<number>((r) => { held = r; });
+  const holder = db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, [{ kind: 'org', id: orgId }], 'exclusive');
+    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    held(pid);
+    await released;
+    await insertSoftPasskey(tx as unknown as typeof db, mia, softPasskey(), { rpId: RP });
+  }, { timeout: 30_000 });
+  const holderPid = await holding;
+  const deletion = refusal(orgMutations.deleteUser(undefined, {}, person(mia, { db: wrapped.client })));
+  expect(await parkedBehind(holderPid)).toBe(true);
+  expect(await requests()).toEqual([]);
+  release();
+  await holder;
+  return { e: await deletion, ran: wrapped.ran };
+}
+
 describe('#9748 L-F2 / B-F6: a passkey revoked again before the re-stage answers a retryable refusal, not INTERNAL', () => {
   beforeEach(switchesOn);
 
   it('PASSKEY_STATE_CHANGED: nothing deleted, nothing staged; the same call sent again deletes', async () => {
-    // As in deleteUserNoPasskey9719.test.ts (3): holding the organization's anchor parks the deletion after staging passed
-    // Mia as having no passkey and after its snapshot was taken; the passkey committed meanwhile is one only the fresh
-    // read sees. Then it is revoked right after that read, before the door's re-stage.
-    const orgId = (await db.organization.create({ data: { id: generateId(), name: 'Q9748 Org', urn: `q9748-${generateId().slice(0, 8).toLowerCase()}` } })).id;
-    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: mia, role: 'OWNER' } });
-    let release!: () => void; const released = new Promise<void>((r) => { release = r; });
-    let held!: (pid: number) => void; const holding = new Promise<number>((r) => { held = r; });
-    const holder = db.$transaction(async (tx) => {
-      await lockAuthorityAnchors(tx, [{ kind: 'org', id: orgId }], 'exclusive');
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-      held(pid);
-      await released;
-      await insertSoftPasskey(tx as unknown as typeof db, mia, softPasskey(), { rpId: RP });
-    }, { timeout: 30_000 });
-    const holderPid = await holding;
-    const { client, ran } = revokedRightAfterFreshRead(mia);
-    const deletion = refusal(orgMutations.deleteUser(undefined, {}, person(mia, { db: client })));
-    expect(await parkedBehind(holderPid)).toBe(true);
-    expect(await requests()).toEqual([]);
-    release();
-    await holder;
-    const e = await deletion;
+    const { e, ran } = await parkedOwnDeletion(revokedRightAfterFreshRead(mia));
     // The fresh read ran and saw the passkey (the deletion gave way), and the re-stage then found none.
     expect(ran()).toBe(true);
     expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
@@ -118,6 +134,60 @@ describe('#9748 L-F2 / B-F6: a passkey revoked again before the re-stage answers
     expect(await orgMutations.deleteUser(undefined, {}, person(mia))).toBe(true);
     expect(await isLive(mia)).toBe(false);
     expect(await requests()).toEqual([]);
+  });
+
+  it('#9788: the switches turned off before the re-stage answer PASSKEY_STATE_CHANGED too; the same call sent again deletes', async () => {
+    const { e, ran } = await parkedOwnDeletion(switchesOffRightAfterFreshRead());
+    expect(ran()).toBe(true);
+    expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
+    expect(await isLive(mia)).toBe(true);
+    expect(await requests()).toEqual([]);
+    // The passkey is still live; with the switches off it is not asked for: the same call deletes.
+    expect(await db.passkeyCredential.count({ where: { ownerId: mia, revokedAt: null } })).toBe(1);
+    expect(await orgMutations.deleteUser(undefined, {}, person(mia))).toBe(true);
+    expect(await isLive(mia)).toBe(false);
+  });
+
+  it('#9788: the switches turned off while a call naming another account is judged still answer INTERNAL_SERVER_ERROR (stated in the SDL, unchanged)', async () => {
+    // The door reads the switches on, then opens its staging transaction; they are turned off as it opens, so the gate
+    // inside answers null for any target and the door's own target check refuses the call (resolvers.mutation.org.ts).
+    let flipped = false;
+    const client = new Proxy(db, {
+      get(target, prop) {
+        if (prop === '$transaction' && !flipped) {
+          flipped = true;
+          vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client as typeof db })));
+    expect(flipped).toBe(true);
+    expect(e.extensions).toEqual({ code: 'INTERNAL_SERVER_ERROR' });
+    expect(await isLive(ben)).toBe(true);
+    expect(await requests()).toEqual([]);
+    expect(await db.userDeletionAudit.count()).toBe(0);
+    // Sent again, it is judged afresh: with the switches off, the administrator deletes the account.
+    expect(await orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'] }))).toBe(true);
+    expect(await isLive(ben)).toBe(false);
+  });
+});
+
+describe('#9788 (#9754 BLIND F5): the revoke wrapper keys on the fresh read itself, not on the first passkey read', () => {
+  it('another read of passkey_credentials on the door\'s client does not fire the revoke; the fresh read\'s query does', async () => {
+    await insertSoftPasskey(db, mia, softPasskey(), { rpId: RP });
+    const live = () => db.passkeyCredential.count({ where: { ownerId: mia, revokedAt: null } });
+    const { client, ran } = revokedRightAfterFreshRead(mia);
+    // A read placed ahead of the fresh read (the reorder a later change could make): the revoke must not fire here.
+    await client.$queryRaw`SELECT id FROM passkey_credentials WHERE owner_id = ${mia} AND revoked_at IS NULL`;
+    expect(ran()).toBe(false);
+    expect(await live()).toBe(1);
+    // The fresh read's own query (confirmDeletionWithoutPasskey, requests.ts): the revoke fires right after it.
+    await client.$queryRaw`SELECT count(*) AS n FROM passkey_credentials
+      WHERE owner_id = ${mia} AND revoked_at IS NULL AND enrollment_rp_id = ${RP}`;
+    expect(ran()).toBe(true);
+    expect(await live()).toBe(0);
   });
 });
 
@@ -174,12 +244,22 @@ describe('#9748 B-F4: the fresh read sees every passkey because registration is 
     walk(join(root, 'src'));
     walk(join(root, 'prisma'));
     // #9754 BLIND F1: a raw INSERT (any spacing or quoting, COPY too), and every Prisma method of the model that can add a
-    // row (create, createMany, createManyAndReturn, upsert), on the client, a transaction or any other receiver.
+    // row (create, createMany, createManyAndReturn, upsert), on the client, a transaction or any other receiver, with or
+    // without a type argument before the parenthesis (#9788).
     const creates = [
       /INSERT\s+INTO\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
       /COPY\s+(?:"?public"?\.)?"?passkey_credentials"?/i,
-      /\.passkeyCredential\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\s*\(/,
+      /\.passkeyCredential\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\s*(?:<[^>]*>)?\s*\(/,
     ];
+    // #9788 (#9754 BLIND delta F1): each shape must be caught, a type argument before the parenthesis included.
+    const mustCatch = [
+      'INSERT INTO passkey_credentials (id) VALUES ($1)',
+      'COPY passkey_credentials FROM STDIN',
+      'await tx.passkeyCredential.create({ data })',
+      'await db.passkeyCredential.createMany<T>({ data })',
+      'await db.passkeyCredential.upsert<Args>(args)',
+    ];
+    expect(mustCatch.filter((line) => !creates.some((re) => re.test(line)))).toEqual([]);
     const inserting = files.filter((f) => { const t = readFileSync(f, 'utf8'); return creates.some((re) => re.test(t)); }).map((f) => relative(root, f));
     expect(inserting).toEqual(['src/modules/auth/lib/passkeys/registration.ts']);
   });
