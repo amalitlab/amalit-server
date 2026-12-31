@@ -97,7 +97,9 @@ import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { assertAuthorityAnchorsLive, liveReadSnapshotContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
+import { holdsAppMembership } from '../../../lib/auth/appMembershipBeforeAnchors.js';
 import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
@@ -358,13 +360,25 @@ async function removeAppMemberWithAdmission(
     if (resolvedUserId !== ctx.userId) throw forbidRemove();
   }
 
+  const anchors = [
+    { kind: 'app' as const, id: resolvedAppId }, { kind: 'user' as const, id: resolvedUserId },
+    ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+    ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+  ];
+
+  // hadron-internal#299: a person removing themselves directly, with no instruction, from an App they do not manage and
+  // hold no membership in answers `true`, as today, with no anchor and no row lock: nothing would be removed (#2766), and
+  // nothing is written for it (no grant to spend, no instruction to claim). Today's refusals stay: the locked path's own
+  // checks (anchor liveness, the live credential, the gate below) are judged again in one read-only snapshot on the
+  // primary, without locks. A member, a manager, a worker session and an instruction keep the locked path.
+  if (!authorizedByRole && initial.kind === 'person' && !instruction && resolvedUserId === ctx.userId
+    && await selfLeaveRemovesNothing(ctx, app, resolvedAppId, anchors, instruction, forbidRemove, initial)) {
+    return true;
+  }
+
   await withAuthorizedTx(
     ctx,
-    [
-      { kind: 'app', id: resolvedAppId }, { kind: 'user', id: resolvedUserId },
-      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-    ],
+    anchors,
     async (txCtx) => {
       const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
       if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
@@ -404,6 +418,36 @@ async function removeAppMemberWithAdmission(
     } },
   );
   return true;
+}
+
+/**
+ * hadron-internal#299: whether a person's direct self-leave would remove nothing, judged as the locked path judges it but
+ * in one READ ONLY / REPEATABLE READ snapshot with no anchor and no row lock (`previewAppDeleteAuthority`'s protocol). It
+ * throws what the locked path throws for such a caller (a retired anchor, an ended credential, a refused principal, a lost
+ * admission), answers false for a manager or a member (they keep the locked path), and true for neither.
+ */
+async function selfLeaveRemovesNothing(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+  appId: string,
+  anchors: readonly AuthorityAnchor[],
+  instruction: ActInstruction | null | undefined,
+  forbidRemove: () => Error,
+  initial: StaffActAdmission,
+): Promise<boolean> {
+  return ctx.db.$transaction(async (tx) => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    await assertAuthorityAnchorsLive(tx, ctx.userId ? [...anchors, { kind: 'user', id: ctx.userId }] : anchors);
+    const snapCtx = await liveReadSnapshotContext(ctx, tx);
+    const current = await tx.app.findUniqueOrThrow({ where: { id: appId } });
+    if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
+      throw new Error('App ownership changed; retry member management');
+    }
+    if (isRefusedPrincipal(snapCtx)) throw forbidRemove();
+    await admitMemberAct(snapCtx, app, instruction, forbidRemove, initial, false, false);
+    if (await callerManagesAppMembers(snapCtx, current, appId)) return false;
+    return !(await holdsAppMembership(tx, appId, ctx.userId!));
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
 /** The App a cascade reuses for a dependency Agent in an organization (one per pair). The headroom pre-count (#5016) and the install loop read it through here, so the two cannot drift. */
