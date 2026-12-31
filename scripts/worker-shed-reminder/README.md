@@ -114,6 +114,9 @@ Any failure is silence with exit 0.
   `scripts/hostScriptsBinaryName7469.test.ts` and `src/shared/lib/renamedEnv.ts` name the script and its environment variable,
   not the log text). Other repositories and Hadron memory nodes were not searched.
 - **Which model skipped** (#9476). `skip: unknown-model` carries `family=<f>`: `claude-<1 to 12 lowercase letters>` when the
-  model matches `^claude-[a-z]{1,12}-[0-9]`, `gpt`, `kimi`, `gemini` or `glm` when the model is that name or starts with it and
-  `-`, and `other` for everything else (a missing model included). This is the one place the log carries anything derived from
+  model matches `^claude-[a-z]{1,12}-[0-9]`, `gpt`, `kimi` or `gemini` when the model is that name or starts with it and
+  `-`, `none` when there is no model (missing or not a string: a compaction boundary with no assistant line before it), and `other`
+  for everything else. A GLM model has a threshold of its own and never reaches this line. The family is that of the very model the
+  hook judged (carried on the observation), so the two cannot differ. A threshold entry matches the same way, at the family
+  boundary: `claude-fablex-1` is not a Fable. This is the one place the log carries anything derived from
   the transcript; nothing else of the model string is written.
