@@ -306,7 +306,7 @@ export async function ownerEmails(db: PrismaClient, organizationId: string): Pro
 }
 
 /** Best effort: a mail that fails is logged, never fails the recovery. With no address nothing is sent. */
-async function tell(to: string[], notice: RootNoticeContent): Promise<void> {
+export async function tell(to: string[], notice: RootNoticeContent): Promise<void> {
   for (const address of to) {
     try {
       await sendRootNotice(address, notice);
