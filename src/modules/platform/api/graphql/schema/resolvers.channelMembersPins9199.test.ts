@@ -87,7 +87,8 @@ describe('#9199 a removed row is not ended again (row 1)', () => {
     await code(M.updateChannelMember({}, { memberId: row.id, notify: 'NONE' }, ctx(reader.id)), 'NOT_FOUND');
   });
 
-  // Mutant: `gateMember` without `|| row.removedAt`, seen by the one who may write.
+  // No mutant of its own: under the `gateMember` mutant the reader test above is the one that goes red. This test pins the owner's answer and
+  // that the first removal's stamps stand.
   it('the owner, who may write, meets the same NOT_FOUND on a removed row, and the first removal stands', async () => {
     const { row, first } = await removedRow();
     await code(M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id)), 'NOT_FOUND');
