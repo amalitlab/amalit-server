@@ -104,8 +104,9 @@ export async function seedRateConfig(tx: RateTx): Promise<{ credentialsModeDiffe
     }
   }
   // #9631: a row of a class this release does not know is another release's (a newer one's, during a rolling deploy or after a rollback):
-  // it is not counted, not validated and not served. Every class this release knows must be present, once.
-  if (await tx.rateLimitPolicy.count({ where: { fieldClass: { in: [...RATE_CLASSES] } } }) !== RATE_CLASSES.length) throw new RateConfigurationError();
+  // it is not counted, not validated and not served. Every class this release knows is present, once, here: the loop above refuses a missing
+  // one when a manifest exists and creates it when none did, and the primary key on field_class forbids a second row. (#9763 removed a final
+  // count of the known rows that could no longer fire.)
   validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
   return { credentialsModeDiffers };
 }

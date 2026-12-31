@@ -15,6 +15,7 @@ beforeEach(async () => {
 });
 describe('#9631 rateLimitPolicies beside a row of an unknown class', () => {
   it('lists the six known classes and nothing else, and does not refuse', async () => {
+    // Only seeds: the first read makes the server write the six known policy rows; the assertions are on the second read, after the unknown row is added.
     await server.executeOperation({ query: '{ rateLimitPolicies { fieldClass } }' }, { contextValue: { db, userId, roles: ['ADMIN'] } as Context });
     await db.$executeRaw`
       INSERT INTO rate_limit_policies (field_class, principal_limit, key_limit, ip_limit, window_seconds, retention_seconds, enforcement_mode)
