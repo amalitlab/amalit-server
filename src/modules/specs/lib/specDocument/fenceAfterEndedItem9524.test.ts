@@ -80,11 +80,5 @@ describe('#9524 a fence indented 2-3 after a list item has ended', () => {
       });
     }
   });
-
-  it('stays linear on a long body of indented fence lines (the walk above a fence line reads a bounded number of lines)', () => {
-    const body = `- a\n${'  ~~~\n  x\n'.repeat(16000)}  ~~~`;
-    const t0 = Date.now();
-    neutraliseBodyEnd(body, () => {});
-    expect(Date.now() - t0).toBeLessThan(5000);
-  });
+  // The linearity pin counts the lines read instead of reading a clock: fenceEndedItemPins9634.test.ts (#9634).
 });

@@ -89,7 +89,13 @@ describe('#9529 how the closer is written', () => {
   });
 
   it('is not written where an earlier fence run is in the body, open or closed: the last line may close it', () => {
-    for (const body of ['```js\n- b\n</div>\n```', `~~~\nx\n~~~\n${'p\n'.repeat(12)}- b\n</div>\n~~~`]) expect(pass(body)).toBe(body);
+    // #9530: the first is #9529's own rule left alone; the second has a closed fence earlier, which #9530's walk follows to its end, so marked's open fence
+    // is the last line's and gets its closer.
+    const body = '```js\n- b\n</div>\n```';
+    expect(pass(body)).toBe(body);
+    const closed = `~~~\nx\n~~~\n${'p\n'.repeat(12)}- b\n</div>\n~~~`;
+    expect(pass(closed)).toBe(`${closed}\n~~~`);
+    expect(losers(pass(closed))).toEqual([]);
   });
 
   it.each([

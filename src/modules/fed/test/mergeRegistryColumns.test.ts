@@ -4,10 +4,9 @@
  * `fed`'s fillers.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { buildSchema } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitForRowLockWaiter } from '../../../shared/test/rowLockWaiter.js';
@@ -140,11 +139,15 @@ describe('#8923 a merge and the registry columns', () => {
   });
 
   it('the SDL describes every case in which MERGE_SOURCE_LINKED is returned', () => {
-    const sdl = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../auth/api/graphql/schema/typeDefs.ts'), 'utf8');
-    const at = sdl.indexOf('refuses MERGE_SOURCE_LINKED');
-    const text = sdl.slice(at - 400, at + 700);
-    expect(text).toMatch(/receipt/);
-    expect(text).toMatch(/registry\s+settings/);
+    // #9666: the built schema's description of the field, not a slice of the source text; the sentence that names the code is read whole.
+    const description = buildSchema(typeDefs).getMutationType()!.getFields().mergeUsers!.description!.replace(/\s+/g, ' ');
+    const sentence = description.split(/(?<=\.) /).find((s) => s.includes('MERGE_SOURCE_LINKED'));
+    expect(sentence).toBeDefined();
+    expect(sentence).toMatch(/connected to another server/);
+    expect(sentence).toMatch(/ever asked to connect/);
+    expect(sentence).toMatch(/holds no receipt for the account/);
+    expect(sentence).toMatch(/one from another server/);
+    expect(sentence).toMatch(/registry settings are gone/);
   });
 
   it('a `registry_refused_links` row alone does not refuse the merge', async () => {
