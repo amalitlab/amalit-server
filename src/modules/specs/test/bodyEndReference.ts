@@ -2441,6 +2441,9 @@ function firstUnterminatedInItemReading(text: string): number[] {
  * inside a fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
  * stays as it is. Only a `<` opener, as in the item reading.
  *
+ * #9862: a list item that opens with a quote (`- > - i`, F3) is a container too: its marker line and the lines indented to its content are read with that width taken off;
+ * and an item the walk placed a fence in is not judged past a quote line that ends it before the fence (F5, {@link itemEndedBeforeFence}).
+ *
  * NOT claimed (LOCAL P3, Anita): a quote run is the consecutive lines that start with `>`; a lazy continuation line (no marker) ends the run here
  * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
  *
@@ -2449,38 +2452,36 @@ function firstUnterminatedInItemReading(text: string): number[] {
  * {@link MAX_QUOTE_DEPTH} levels.
  */
 function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[] {
-  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}>/m.test(text)) return [];
+  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?>/m.test(text)) return [];
   const lines = text.split('\n');
-  let pos = 0;
+  const offsets: number[] = []; // where each line starts in the text
+  for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
-  for (let k = 0; k < lines.length; ) {
-    if (!QUOTE_LINE.test(lines[k]!)) { pos += lines[k]!.length + 1; k += 1; continue; }
-    const runStart = pos;
+  /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
+  const readRun = (from: number, run: ContainerRun): number[] => {
     const inner: string[] = [];
     const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
     let innerLen = 0;
-    while (k < lines.length && QUOTE_LINE.test(lines[k]!)) {
-      const line = lines[k]!;
-      const prefix = QUOTE_PREFIX.exec(line)![0];
-      starts.push([innerLen, pos + prefix.length]);
-      inner.push(line.slice(prefix.length));
-      innerLen += line.length - prefix.length + 1;
-      pos += line.length + 1;
-      k += 1;
-    }
+    run.forEach((prefix, j) => {
+      const line = lines[from + j]!;
+      starts.push([innerLen, offsets[from + j]! + prefix]);
+      inner.push(line.slice(prefix));
+      innerLen += line.length - prefix + 1;
+    });
     const body = inner.join('\n');
     const hits = [
-      ...(MAY_HAVE_ITEM_FENCE(body) ? firstUnterminatedInItemReading(body) : []),
+      // An item that opens with a quote (#9862 F3) is its own container: only the quote inside it is read, not the item's own fences (those are the walk's).
+      ...(run.itemQuote || !MAY_HAVE_ITEM_FENCE(body) ? [] : firstUnterminatedInItemReading(body).filter((hit) => !itemEndedBeforeFence(body, hit))),
       ...firstUnterminatedInQuotedItemReading(body, depth + 1),
     ];
-    if (hits.length === 0) continue;
-    if (runStart > 0) {
-      const above = text.slice(0, runStart - 1);
+    if (hits.length === 0) return [];
+    if (offsets[from]! > 0) {
+      const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
         refused += 1;
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-        if (refused < MAX_QUOTE_PROBES) continue;
+        if (refused < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
@@ -2488,9 +2489,73 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
       while (starts[e]![0] > hit) e -= 1;
       return starts[e]![1] + (hit - starts[e]![0]);
     });
+  };
+  let itemEnd = -1; // the line after the last item run read: a quote run that reaches into that item is also read from there (#9862)
+  for (let k = 0; k < lines.length; ) {
+    const run = containerRunAt(lines, k);
+    if (run === null) { k += 1; continue; }
+    if (run.itemQuote) {
+      // An item's run only lends its lines to this reading: the scan goes on from the next line, so a quote that starts inside it is still read as the run it is.
+      const hits = readRun(k, run);
+      if (hits.length > 0) return hits;
+      itemEnd = k + run.length;
+      k += 1;
+      continue;
+    }
+    if (k < itemEnd && k + run.length > itemEnd) {
+      // The quote run started inside an item's run (`- > i` and `   > x`): the readers end the item where its indent ends, and the lines after it are a quote of their own.
+      const hits = readRun(itemEnd, run.slice(itemEnd - k));
+      if (hits.length > 0) return hits;
+    }
+    const hits = readRun(k, run);
+    if (hits.length > 0) return hits;
+    k += run.length;
   }
   return [];
 }
+/**
+ * #9862 (F5) — the item reading placed the fence on a line after the item's marker line in the item, but a quote line at column 0 stands between that marker line and the
+ * fence line: the quote ends the item, so the fence is the container's own and stays open past the line the reading ended it at (`- i\n> ```\n  ```\n<!--` inside a
+ * quote: the last line is code). Only a quote line BEFORE the fence line counts: one after it ends an item that holds a fence, as the reading has it. The nearest
+ * marker line above `hit` is the item taken; a body with no such line is not judged.
+ */
+function itemEndedBeforeFence(body: string, hit: number): boolean {
+  const lines = body.slice(0, hit).split('\n');
+  let marker = -1;
+  for (let j = lines.length - 1; j >= 0; j -= 1) if (BARE_ITEM_START.test(lines[j]!)) { marker = j; break; }
+  if (marker < 0) return false;
+  for (let j = marker + 1; j < lines.length; j += 1) {
+    if (INDENTED_FENCE.test(lines[j]!)) return false;
+    if (QUOTE_LINE.test(lines[j]!)) return true;
+  }
+  return false;
+}
+const BARE_ITEM_START = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+const INDENTED_FENCE = /^[ \t]+(?:`{3}|~{3})/;
+/** #9862 (F3) — a run of one container: per line, how many characters of its marker or indent come off. `itemQuote` for a list item that opens with a quote. */
+type ContainerRun = number[] & { itemQuote?: true };
+/**
+ * The run of lines that starts at `lines[k]` and is the content of ONE container whose content is read as a document: a block quote (the consecutive lines that
+ * start with `>`), or (#9862 F3) a list item that opens with a quote (`- > - i`): the marker line and the lines after it indented to the item's content column,
+ * each with that many characters taken off. A blank line ends an item's run (reading less than the readers do is the status quo, never a loss). `null` when no run starts here.
+ */
+function containerRunAt(lines: string[], k: number): ContainerRun | null {
+  const first = lines[k]!;
+  if (QUOTE_LINE.test(first)) {
+    const run: ContainerRun = [];
+    for (let j = k; j < lines.length && QUOTE_LINE.test(lines[j]!); j += 1) run.push(QUOTE_PREFIX.exec(lines[j]!)![0].length);
+    return run;
+  }
+  const item = ITEM_QUOTE_LINE.exec(first);
+  if (item === null) return null;
+  const width = item[0].length - 1; // the content column: indent, marker and the spaces after it, up to the quote marker
+  const run: ContainerRun = [width];
+  run.itemQuote = true;
+  for (let j = k + 1; j < lines.length && lines[j]!.length > width && lines[j]!.slice(0, width).trim() === '' && lines[j]!.slice(width).trim() !== ''; j += 1) run.push(width);
+  return run;
+}
+/** #9862 (F3) — a list item whose content starts with a block quote: up to three spaces, a marker, one to four spaces, then `>`. */
+const ITEM_QUOTE_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}>/;
 /** #9816 — a line of a block quote (up to three spaces, then `>`), and its marker: one `>` with the one space after it. */
 const QUOTE_LINE = /^ {0,3}>/;
 const QUOTE_PREFIX = /^ {0,3}> ?/;
