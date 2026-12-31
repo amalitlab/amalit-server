@@ -9,6 +9,9 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
+import { countRateInMemory } from '../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 let memoryId: string;
 let userId: string;
