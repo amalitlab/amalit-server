@@ -836,14 +836,20 @@ async function createFirstLogOfApp(
   effects: Array<() => void>,
 ): Promise<{ row: LogRow; data: QuestionLogData }> {
   const { memoryId } = home;
-  // The App row FOR SHARE first, as `holdAppOwnerRow` does: a demotion or an uninstall (each FOR UPDATE on this row) cannot land between
-  // the owners read below and the commit, so no just-demoted owner is written as a decider and no uninstalled App gets a list.
-  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR SHARE`;
+  // The App row FOR UPDATE first, directly (#9723 items 4, 11: not FOR SHARE and an update later, which is a lock upgrade, and two
+  // askers holding FOR SHARE would each wait on the other's upgrade). A demotion (`ensureAppMember`, FOR SHARE on this row) or an
+  // uninstall (FOR UPDATE) waits behind it or commits first and is seen below; none lands between the owners read and the commit, so
+  // a demotion finished before this ask is never written as a decider, and no uninstalled App gets a list. Every other holder takes
+  // FOR SHARE (`holdAppOwnerRow`) or FOR UPDATE, and none of them takes a row lock this transaction holds afterwards, so there is no cycle.
+  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR UPDATE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
     select: { id: true, organizationId: true, ownerUserId: true, createdBy: true, questionDefaultDeciders: true },
   });
   if (!app) throw logMissing(home.appId);
+  // #9723 item 8: `home.memoryId` was picked before this transaction. A pick that moved since (a worklog root made in another team
+  // space, a team space added or removed) is not written to: the attempt rolls back whole and the caller asks again, re-resolving.
+  if ((await resolveAppSharedMemoryId(tx, app.id)) !== memoryId) entryDrift();
   // Someone made the log while this waited: plan again and ask in it.
   const there = await tx.node.findFirst({ where: { memoryId, loc: APP_QUESTIONS_LOC, deletedAt: null }, select: { role: true } });
   if (there?.role === QUESTION_LOG_ROLE) entryDrift();
@@ -862,7 +868,7 @@ async function createFirstLogOfApp(
   if (defaults.length === 0) {
     defaults = await firstDeciders(tx, app, (userId) => canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId));
     if (defaults.length === 0) {
-      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders and no owner was found to start with: ask a manager of this App to choose them (setAppQuestionDeciders) before a question can be asked.');
+      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders, and none could be chosen to start with: no owner of the App (for an organization\'s App, none with the owner role, and no creator who is still a member) can write its shared memory. Ask a manager of this App to choose them (setAppQuestionDeciders) before a question can be asked.');
     }
     await tx.app.update({ where: { id: app.id }, data: { questionDefaultDeciders: defaults } });
     // No actor: nobody chose this list (the asker did not), and `before` is what the App stored, even a list whose people are all gone.
@@ -1168,6 +1174,9 @@ type AskArgs = { logRef?: string | null; appRef?: string | null; input: Record<s
 
 /** #9675: where an ask by App puts its log: the loc a question log has in an App's shared memory (the portal and the CLI look here). */
 const APP_QUESTIONS_LOC = 'questions';
+
+/** #9642 with #9675: the refusal of a private ask by App (a private ask names the App's shared log). */
+const PRIVATE_ASK_BY_APP = [{ pointer: '/private', message: 'a private ask names the App\'s shared log with logRef' }];
 
 /** #9675: the App and its shared memory an ask by App goes to. */
 interface AskAppHome { appId: string; memoryId: string }
@@ -1695,7 +1704,7 @@ export const questionMutations = {
     // #9675: exactly one of the two names where the question goes.
     if ((args.logRef == null) === (args.appRef == null)) invalidQuestion([{ pointer: '', message: 'give exactly one of logRef and appRef' }]);
     // #9642 with #9675: a private ask names the App's shared log (logRef); it does not make one, so appRef is not its door.
-    if (askPrivately === true && args.appRef != null) invalidQuestion([{ pointer: '/private', message: 'a private ask names the App\'s shared log with logRef' }]);
+    if (askPrivately === true && args.appRef != null) invalidQuestion(PRIVATE_ASK_BY_APP);
     const ref = (args.logRef ?? args.appRef) as string;
     const home = args.appRef == null ? null : await resolveAskAppHome(ctx, args.appRef);
     const log = home ? null : await resolveGovernedNode(ctx, args.logRef as string, QUESTION_LOG_ROLE, logMissing);
@@ -1717,7 +1726,9 @@ export const questionMutations = {
     const actor = actorOf(ctx);
     const options = optionsOf(input, '/options') ?? [];
     if (askPrivately === true) {
-      return askPrivateQuestion(ctx, { sharedLog: log as NonNullable<typeof log>, ref, input, taskRef, authorizes, tier, options, actor });
+      // #9723 item 13: `log` is null only for an ask by App, which the check above refused; narrowing here makes a lost check a compile error.
+      if (!log) return invalidQuestion(PRIVATE_ASK_BY_APP);
+      return askPrivateQuestion(ctx, { sharedLog: log, ref, input, taskRef, authorizes, tier, options, actor });
     }
 
     const effects: Array<() => void> = [];
