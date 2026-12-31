@@ -7,7 +7,9 @@
  *  K2  the same, observed from outside: with another transaction holding a write on the table open, the run does not wait for it;
  *  K3  a trigger that differs in any one field of its definition (timing, events, level, column list, WHEN clause, function,
  *      arguments) is re-created as the guard's, and the guard refuses again what it refused before;
- *  K4  a missing trigger is created, and a disabled one is re-created enabled.
+ *  K4  a missing trigger is created, and a disabled one is re-created enabled;
+ *  K6  the production preflight (scripts/db/preflight/9842-consent-guard-keep-trigger.sql) runs read-only and predicts the branch the
+ *      DO block takes: kept_as_is 1 on the guard's own trigger, 0 on each changed one.
  * The definition is asserted with pg_get_triggerdef (read under search_path = pg_catalog, so every name prints schema-qualified).
  */
 import { readFileSync } from 'node:fs';
@@ -18,12 +20,24 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
+const PREFLIGHT = readFileSync(new URL('../../../../../scripts/db/preflight/9842-consent-guard-keep-trigger.sql', import.meta.url), 'utf8');
 const SOURCES = [
   ['the newest migration', read('migrations/20261231140000_user_merge_consent_guard_keep_trigger/migration.sql')],
   ['the shared source', read('user-merge-record-invariants.sql')],
 ] as const;
 const WANT = 'CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE ON public.user_merge_consents '
   + 'FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()';
+
+const OTHER_FN = `CREATE FUNCTION public.zz_kt_other_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`;
+const FIELDS = [
+  ['the events (INSERT only)', 'BEFORE INSERT ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['the timing (AFTER)', 'AFTER INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['the level (FOR EACH STATEMENT)', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH STATEMENT EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['a column list (UPDATE OF)', 'BEFORE INSERT OR UPDATE OF consumed_at ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['a WHEN clause', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW WHEN (NEW.consumed_at IS NULL) EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['the function', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.zz_kt_other_guard()'],
+  ['an argument', "BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard('x')"],
+] as const;
 
 let pg: Client;
 let other: Client;
@@ -114,16 +128,6 @@ describe('#9842: the guard trigger is kept when it is unchanged', () => {
 });
 
 describe('#9842: a trigger that is not the guard\'s is re-created', () => {
-  const OTHER_FN = `CREATE FUNCTION public.zz_kt_other_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`;
-  const FIELDS = [
-    ['the events (INSERT only)', 'BEFORE INSERT ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
-    ['the timing (AFTER)', 'AFTER INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
-    ['the level (FOR EACH STATEMENT)', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH STATEMENT EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
-    ['a column list (UPDATE OF)', 'BEFORE INSERT OR UPDATE OF consumed_at ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
-    ['a WHEN clause', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW WHEN (NEW.consumed_at IS NULL) EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
-    ['the function', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.zz_kt_other_guard()'],
-    ['an argument', "BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard('x')"],
-  ] as const;
   const CASES = SOURCES.flatMap(([name, sql]) => FIELDS.map(([field, def]) => [name, field, def, sql] as const));
 
   // K3. Mutant: the DO block always returns early (never re-creates): every row is red. Mutant per field: the predicate of that field
@@ -170,6 +174,48 @@ describe('#9842: a trigger that is not the guard\'s is re-created', () => {
       expect(tr?.def).toBe(WANT);
       expect(tr?.enabled).toBe('O');
       await refusedConsumedInsert();
+    });
+  });
+});
+
+describe('#9842 K6: the production preflight', () => {
+  /**
+   * The preflight's two result sets. The first test runs it as the runner does, in a READ ONLY transaction; the rows that first change
+   * the trigger cannot (READ ONLY must come before any write in the transaction), so they run the same text after their change.
+   */
+  const preflight = async (readOnly = false) => {
+    if (readOnly) await pg.query('SET TRANSACTION READ ONLY');
+    const results = await pg.query(PREFLIGHT) as unknown as { rows: Record<string, unknown>[] }[];
+    expect(results).toHaveLength(2);
+    return { first: results[0].rows[0], second: results[1].rows[0] };
+  };
+
+  // Mutant: any predicate dropped from the preflight's FILTER (its changed row then reads kept_as_is 1).
+  it('reads kept_as_is 1 on the guard\'s own trigger, with the function present and the table in public', async () => {
+    await inTx(async () => {
+      const { first, second } = await preflight(true);
+      expect(first).toMatchObject({ user_merge_consents_resolves_to: 'user_merge_consents', guard_function_present: true });
+      expect(second).toEqual({ guard_triggers: '1', kept_as_is: '1' });
+    });
+  });
+
+  it.each(FIELDS)('reads kept_as_is 0 on a trigger that differs in %s', async (_field, def) => {
+    await inTx(async () => {
+      await pg.query(OTHER_FN);
+      await pg.query('DROP TRIGGER user_merge_consents_guard ON public.user_merge_consents');
+      await pg.query(`CREATE TRIGGER user_merge_consents_guard ${def}`);
+      expect((await preflight()).second).toEqual({ guard_triggers: '1', kept_as_is: '0' });
+    });
+  });
+
+  it('reads guard_triggers 0 on a missing trigger, and kept_as_is 0 on a disabled one', async () => {
+    await inTx(async () => {
+      await pg.query('DROP TRIGGER user_merge_consents_guard ON public.user_merge_consents');
+      expect((await preflight()).second).toEqual({ guard_triggers: '0', kept_as_is: '0' });
+    });
+    await inTx(async () => {
+      await pg.query('ALTER TABLE public.user_merge_consents DISABLE TRIGGER user_merge_consents_guard');
+      expect((await preflight()).second).toEqual({ guard_triggers: '1', kept_as_is: '0' });
     });
   });
 });
