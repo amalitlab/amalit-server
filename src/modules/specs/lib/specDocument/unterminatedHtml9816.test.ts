@@ -14,7 +14,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { escapeUnterminatedHtml, neutraliseBodyEnd } from './unterminatedHtml.js';
+import { escapeUnterminatedHtml, neutraliseBodyEnd, scansOfLastCallForTests } from './unterminatedHtml.js';
 import { neutraliseBodyEnd as referencePass } from '../../test/bodyEndReference.js';
 
 const parser = new commonmark.Parser();
@@ -58,9 +58,28 @@ describe('#9816 (1) a `<!--` after a fence that a list item inside a block quote
     ['a fence of the quote itself', '> ```\n> <!--'],
     ['an item fence, the line indented into the item', '> - i\n>   ```\n>   <!--'],
     ['an item fence the next quote line does not end', '> - i\n>   ```\n>   x\n>   <!--'],
+    // BLIND F2 (Axel): the outer quote's fence holds every line of the inner quote as code, whatever its own markers say.
+    ['a quote inside the fence of the quote around it', '> ```\n> > - i\n> >   ```\n> > <!--'],
+    ['the same, a level deeper', '> > ```\n> > > - i\n> > >   ```\n> > > <!--'],
   ])('leaves a `<!--` inside a fence still open: %s', (_name, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
     expect(losers(body)).toEqual([]);
+  });
+
+  // BLIND F1 (Axel): a body of n repeated quote runs read 12.9 s at n=400 when every run's probe walked the whole text above it. The pin counts the walks the pass runs
+  // (scansOfLastCallForTests: a count, not a clock), which grew with the number of runs then and no longer does: the first accepted run answers, and the probes are capped.
+  const scans = (body: string): number => { escapeUnterminatedHtml(body); return scansOfLastCallForTests(); };
+  it('runs no more walks for 400 quote runs than for 100', () => {
+    const body = (n: number) => '> - i\n>   ```\n> <!--\n\nx\n\n'.repeat(n);
+    const small = scans(body(100));
+    expect(small).toBeGreaterThan(0);
+    expect(scans(body(400))).toBeLessThanOrEqual(small + 8);
+  });
+  it('runs no more walks for 400 quote runs than for 100 when a fence above refuses every one', () => {
+    const body = (n: number) => '```\n' + '> - i\n>   ```\n> <!--\n\n'.repeat(n);
+    const small = scans(body(100));
+    expect(small).toBeGreaterThan(0);
+    expect(scans(body(400))).toBeLessThanOrEqual(small + 8);
   });
 
   // A quote that stands inside a fence above it is code to the readers: the quote reading does not look at it, so a body that lost nothing is not changed.

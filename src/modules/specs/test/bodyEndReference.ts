@@ -2425,16 +2425,21 @@ function firstUnterminatedInItemReading(text: string): number[] {
 /**
  * #9816 (cor:spc:030:02 (b)) — {@link firstUnterminatedInItemReading} for an item inside a block quote: `> - i\n>   ```\n> <!--`. The walk places an item's
  * continuation-line fence only where no quote is anywhere on the line (#7593), so a `<!--` at the quote's column 0 after such a fence reads as code to it, while
- * every reader ends the item and its fence there and opens a comment nothing ends. Each run of quote lines is read with its quote markers taken off (the quote is
- * its own container, whose content is parsed as a document), and an opener found there is mapped back to its place in the text. A run that stands inside a
- * fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
+ * every reader ends the item and its fence there and opens a comment nothing ends. Each run of quote lines is read with ONE level of quote markers taken off (the
+ * quote is its own container, whose content is parsed as a document), by the item reading and, one level deeper, by this function again, so a quote inside a quote
+ * keeps its levels apart (a fence of the outer quote holds the inner one's lines as code). An opener found is mapped back to its place in the text. A run that stands
+ * inside a fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
  * stays as it is. Only a `<` opener, as in the item reading.
+ *
+ * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
+ * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before it gives up (each probe reads the text above its run), and the nesting is read to
+ * {@link MAX_QUOTE_DEPTH} levels.
  */
-function firstUnterminatedInQuotedItemReading(text: string): number[] {
-  if (!/^ {0,3}>/m.test(text)) return [];
+function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[] {
+  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}>/m.test(text)) return [];
   const lines = text.split('\n');
-  const found: number[] = [];
   let pos = 0;
+  let refused = 0;
   for (let k = 0; k < lines.length; ) {
     if (!QUOTE_LINE.test(lines[k]!)) { pos += lines[k]!.length + 1; k += 1; continue; }
     const runStart = pos;
@@ -2451,22 +2456,35 @@ function firstUnterminatedInQuotedItemReading(text: string): number[] {
       k += 1;
     }
     const body = inner.join('\n');
-    if (!MAY_HAVE_ITEM_FENCE(body)) continue;
-    const hits = firstUnterminatedInItemReading(body);
+    const hits = [
+      ...(MAY_HAVE_ITEM_FENCE(body) ? firstUnterminatedInItemReading(body) : []),
+      ...firstUnterminatedInQuotedItemReading(body, depth + 1),
+    ];
     if (hits.length === 0) continue;
-    const above = text.slice(0, Math.max(0, runStart - 1));
-    if (runStart > 0 && (fenceHides(above, 'commonmark') || fenceHides(above, 'marked'))) continue;
-    for (const hit of hits) {
+    if (runStart > 0) {
+      const above = text.slice(0, runStart - 1);
+      if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
+        refused += 1;
+        if (refused >= MAX_QUOTE_PROBES) return [];
+        continue;
+      }
+    }
+    return hits.map((hit) => {
       let e = starts.length - 1;
       while (starts[e]![0] > hit) e -= 1;
-      found.push(starts[e]![1] + (hit - starts[e]![0]));
-    }
+      return starts[e]![1] + (hit - starts[e]![0]);
+    });
   }
-  return found;
+  return [];
 }
-/** #9816 — a line of a block quote (up to three spaces, then `>`), and its markers: every `>` with the one space after it. */
+/** #9816 — a line of a block quote (up to three spaces, then `>`), and its marker: one `>` with the one space after it. */
 const QUOTE_LINE = /^ {0,3}>/;
-const QUOTE_PREFIX = /^(?: {0,3}> ?)+/;
+const QUOTE_PREFIX = /^ {0,3}> ?/;
+/** #9816 — how many runs the walk above may refuse, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
+const MAX_QUOTE_PROBES = 4;
+const MAX_QUOTE_DEPTH = 6;
+/** #9816 — {@link fenceHides} with the pin's meter: whether `model`'s walk finds markup written after `text` and a blank line hidden. */
+const hidesAt = (text: string, model: ReaderModel): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model) !== text.length + 2;
 
 function escapeLoop(text: string): string {
   let cur = text;
