@@ -14,7 +14,11 @@ import {
   itemLinesScannedForTests,
   SETTLED_FOR_TESTS,
 } from './unterminatedHtml.js';
-import { neutraliseBodyEnd as referencePass } from '../../test/bodyEndReference.js';
+import {
+  neutraliseBodyEnd as referencePass,
+  closeFenceAfterEndedItemForTests as referenceCloseFenceAfterEndedItem,
+  itemContinuationFencesForTests as referenceItemContinuationFences,
+} from '../../test/bodyEndReference.js';
 
 const parser = new commonmark.Parser();
 const html = new commonmark.HtmlRenderer();
@@ -148,31 +152,34 @@ describe('#9634 (4) settledOnly gives back the item-fence flag as it found it', 
   });
 });
 
-describe('#9686 (4) the closing branch of closeFenceAfterEndedItem gives back the item-fence flag as it found it', () => {
+describe.each([
+  ['the pass', closeFenceAfterEndedItemForTests, itemContinuationFencesForTests],
+  ['the copy in bodyEndReference.ts (#9834)', referenceCloseFenceAfterEndedItem, referenceItemContinuationFences],
+])('#9686 (4) the closing branch of closeFenceAfterEndedItem gives back the item-fence flag as it found it: %s', (_which, closeFenceAfterEndedItemFn, flag) => {
   // A body whose closer the branch appends (the plain line, not the quote, is what lets the item's fence hold): `- a` / `  x` / `  ~~~` / `# h` / a fence run.
   const closable = `- a\n  x\n  ~~~\n# h\n  ${F}`;
-  // Removing the `previous` restore from the closing branch (the branch ending in `itemContinuationFences = false`) turns the first row red.
+  // Removing the `previous` restore from the closing branch (the branch ending in `itemContinuationFences = false`) turns the first two rows red, in the pass and in the copy.
   it('flag set by an outer reading: still set after the closer is appended', () => {
-    itemContinuationFencesForTests.set(true);
+    flag.set(true);
     try {
-      expect(closeFenceAfterEndedItemForTests(closable, false)).toBe(`${closable}\n${F}`);
-      expect(itemContinuationFencesForTests.get()).toBe(true);
+      expect(closeFenceAfterEndedItemFn(closable, false)).toBe(`${closable}\n${F}`);
+      expect(flag.get()).toBe(true);
     } finally {
-      itemContinuationFencesForTests.set(false);
+      flag.set(false);
     }
   });
   it('flag set by an outer reading: still set when the closer is refused (the final confirmation fails)', () => {
-    itemContinuationFencesForTests.set(true);
+    flag.set(true);
     try {
-      expect(closeFenceAfterEndedItemForTests('- a\n> q\n  ~~~\n~~~\t\n  ~~~', false)).toBe('- a\n> q\n  ~~~\n~~~\t\n  ~~~');
-      expect(itemContinuationFencesForTests.get()).toBe(true);
+      expect(closeFenceAfterEndedItemFn('- a\n> q\n  ~~~\n~~~\t\n  ~~~', false)).toBe('- a\n> q\n  ~~~\n~~~\t\n  ~~~');
+      expect(flag.get()).toBe(true);
     } finally {
-      itemContinuationFencesForTests.set(false);
+      flag.set(false);
     }
   });
   it('flag clear: clear after, whether the closer is appended or not', () => {
-    itemContinuationFencesForTests.set(false);
-    expect(closeFenceAfterEndedItemForTests(closable, false)).toBe(`${closable}\n${F}`);
-    expect(itemContinuationFencesForTests.get()).toBe(false);
+    flag.set(false);
+    expect(closeFenceAfterEndedItemFn(closable, false)).toBe(`${closable}\n${F}`);
+    expect(flag.get()).toBe(false);
   });
 });

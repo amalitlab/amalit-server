@@ -2,8 +2,9 @@
 -- SECURITY DEFINER function, so a bare row pairing two live users cannot be forged by a session that only holds DML on the table.
 -- Four triggers accept a `user_merges` row as proof (credit-ledger-invariants.sql, grant-invariants.sql,
 -- content-validation-report-invariants.sql, and ai-model-price-invariants.sql when #5208 lands); this one change covers them all.
--- One source, shared verbatim with the newest migration that carries it, 20261231130000_user_merge_consent_guard_freeze (the
--- earlier ones, 20261126070000_user_merge_record_function and 20261231060000_user_merge_consent_guard, carry the text of their day;
+-- One source, shared verbatim with the newest migration that carries it, 20261231140000_user_merge_consent_guard_keep_trigger (the
+-- earlier ones, 20261126070000_user_merge_record_function, 20261231060000_user_merge_consent_guard and
+-- 20261231130000_user_merge_consent_guard_freeze, carry the text of their day;
 -- src/modules/auth/test/migrations/userMergeRecord5212.test.ts and userMergeConsentGuard5212.test.ts pin the newest), applied by
 -- post-push.sql and the test globalSetup.
 --
@@ -138,6 +139,26 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-DROP TRIGGER IF EXISTS user_merge_consents_guard ON public.user_merge_consents;
-CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE ON public.user_merge_consents
-FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard();
+-- #9842: the trigger is re-created only when it is not already the one below. It calls the guard by name, so replacing the function
+-- above is what changes the guard's behaviour; DROP TRIGGER and CREATE TRIGGER take an ACCESS EXCLUSIVE lock on user_merge_consents
+-- that is held until the migration's transaction ends, so one long open transaction on the table would queue every consent write
+-- behind the boot. Reading pg_trigger takes no lock on the table. The trigger is kept only when every field that makes up its
+-- definition is the one the CREATE below writes: the function, ROW + BEFORE + INSERT + UPDATE (tgtype 1 + 2 + 4 + 16 = 23) and nothing
+-- else, no column list, no WHEN clause, no arguments, and enabled (tgenabled 'O', so a trigger switched off by ALTER TABLE ... DISABLE
+-- TRIGGER is re-created). BEFORE also rules out a constraint trigger, an internal one and transition tables, which are AFTER only.
+-- Anything else, a missing trigger included, is dropped and created as every earlier run did. The fields are compared rather than pg_get_triggerdef's text: the DDL stands only in the two
+-- EXECUTEs, which is where the post-push inventory reads DDL inside a DO block (scripts/db/postPushInventory.mjs), and the field
+-- comparison does not depend on the caller's search_path. userMergeConsentGuardKeepTrigger9842.test.ts holds one row per field.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger t
+     WHERE t.tgrelid = 'public.user_merge_consents'::regclass AND t.tgname = 'user_merge_consents_guard'
+       AND t.tgfoid = 'public.hadron_user_merge_consent_guard()'::regprocedure
+       AND t.tgtype = 23 AND t.tgenabled = 'O' AND t.tgnargs = 0 AND pg_catalog.cardinality(t.tgattr::int2[]) = 0 AND t.tgqual IS NULL
+  ) THEN
+    RETURN;
+  END IF;
+  EXECUTE $ddl$DROP TRIGGER IF EXISTS user_merge_consents_guard ON public.user_merge_consents$ddl$;
+  EXECUTE $ddl$CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()$ddl$;
+END $$;

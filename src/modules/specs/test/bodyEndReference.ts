@@ -2432,12 +2432,81 @@ function firstUnterminatedInItemReading(text: string): number[] {
   }
 }
 
+/**
+ * #9816 (cor:spc:030:02 (b)) — {@link firstUnterminatedInItemReading} for an item inside a block quote: `> - i\n>   ```\n> <!--`. The walk places an item's
+ * continuation-line fence only where no quote is anywhere on the line (#7593), so a `<!--` at the quote's column 0 after such a fence reads as code to it, while
+ * every reader ends the item and its fence there and opens a comment nothing ends. Each run of quote lines is read with ONE level of quote markers taken off (the
+ * quote is its own container, whose content is parsed as a document), by the item reading and, one level deeper, by this function again, so a quote inside a quote
+ * keeps its levels apart (a fence of the outer quote holds the inner one's lines as code). An opener found is mapped back to its place in the text. A run that stands
+ * inside a fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
+ * stays as it is. Only a `<` opener, as in the item reading.
+ *
+ * NOT claimed (LOCAL P3, Anita): a quote run is the consecutive lines that start with `>`; a lazy continuation line (no marker) ends the run here
+ * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
+ *
+ * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
+ * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run), and the nesting is read to
+ * {@link MAX_QUOTE_DEPTH} levels.
+ */
+function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[] {
+  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}>/m.test(text)) return [];
+  const lines = text.split('\n');
+  let pos = 0;
+  let refused = 0;
+  for (let k = 0; k < lines.length; ) {
+    if (!QUOTE_LINE.test(lines[k]!)) { pos += lines[k]!.length + 1; k += 1; continue; }
+    const runStart = pos;
+    const inner: string[] = [];
+    const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
+    let innerLen = 0;
+    while (k < lines.length && QUOTE_LINE.test(lines[k]!)) {
+      const line = lines[k]!;
+      const prefix = QUOTE_PREFIX.exec(line)![0];
+      starts.push([innerLen, pos + prefix.length]);
+      inner.push(line.slice(prefix.length));
+      innerLen += line.length - prefix.length + 1;
+      pos += line.length + 1;
+      k += 1;
+    }
+    const body = inner.join('\n');
+    const hits = [
+      ...(MAY_HAVE_ITEM_FENCE(body) ? firstUnterminatedInItemReading(body) : []),
+      ...firstUnterminatedInQuotedItemReading(body, depth + 1),
+    ];
+    if (hits.length === 0) continue;
+    if (runStart > 0) {
+      const above = text.slice(0, runStart - 1);
+      if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
+        refused += 1;
+        // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
+        // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
+        if (refused < MAX_QUOTE_PROBES) continue;
+      }
+    }
+    return hits.map((hit) => {
+      let e = starts.length - 1;
+      while (starts[e]![0] > hit) e -= 1;
+      return starts[e]![1] + (hit - starts[e]![0]);
+    });
+  }
+  return [];
+}
+/** #9816 — a line of a block quote (up to three spaces, then `>`), and its marker: one `>` with the one space after it. */
+const QUOTE_LINE = /^ {0,3}>/;
+const QUOTE_PREFIX = /^ {0,3}> ?/;
+/** #9816 — how many runs the walk above may refuse, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
+const MAX_QUOTE_PROBES = 8;
+const MAX_QUOTE_DEPTH = 6;
+/** #9816 — {@link fenceHides} with the pin's meter: whether `model`'s walk finds markup written after `text` and a blank line hidden. */
+const hidesAt = (text: string, model: ReaderModel): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model) !== text.length + 2;
+
 function escapeLoop(text: string): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
     const ats = [
       firstUnterminated(cur, 0, 'commonmark'), firstUnterminated(cur, 0, 'marked'),
       ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur) : []),
+      ...firstUnterminatedInQuotedItemReading(cur),
     ].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
@@ -3331,6 +3400,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   }
 }
 
+/** #9834: test access to the copy's item-fence flag and to its `closeFenceAfterEndedItem`, as the pass has them (#9634), so the pins of the flag's restore run against both. */
+export const itemContinuationFencesForTests = {
+  get: (): boolean => itemContinuationFences,
+  set: (value: boolean): void => { itemContinuationFences = value; },
+};
+export const closeFenceAfterEndedItemForTests = (text: string, settledOnly: boolean): string => closeFenceAfterEndedItem(text, fenceHides, settledOnly);
+
 /** The run of backticks or tildes of three or more that starts at `at` in `line`, read by a loop (a regex over a long run backtracks, #205). */
 function fenceRunAt(line: string, at: number): { ch: string; len: number; rest: string } | null {
   const ch = line[at];
@@ -3919,9 +3995,19 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let itemFence: OpenFence | null = null;
   let itemClosingTag = false; // a closing type 6 tag line stands under the paragraph of the item the walk is in
   let itemFenceRun = '';
+  // #9701: the top-level paragraph the walk is in holds a line indented four or more. Marked's setext heading refuses such a paragraph, so a `===`
+  // under it is text, and a type 7 closing tag after it is one more line of the paragraph (a type 7 tag interrupts no paragraph in marked).
+  let paragraphOpen = false;
+  let paragraphIndented = false;
+  // A list marker or a fence run on an earlier line: the walk's reading of what follows may differ from marked's, so the rule above is not applied.
+  let markerOrFenceSeen = false;
+  // The rule took a tag line as paragraph text: a later `<` or list marker line is read differently by the readers and by this walk (a second pass could write again): not modelled.
+  let paragraphTagTaken = false;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const blank = line.trim() === '';
+    if (paragraphTagTaken && (line.includes('<') || ANY_MARKER.test(line))) return null;
+    if (!markerOrFenceSeen && (ANY_MARKER.test(line) || /`{3}|~{3}/.test(line))) markerOrFenceSeen = true;
     if (open !== null && itemFence !== null && !blank && /^ */.exec(line)![0].length < itemColumn) {
       const breaker = stepFence(line, null);
       const breakerRun = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -3938,7 +4024,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       blankAbove = false;
       continue;
     }
-    if (blank) { htmlBlock = false; blankAbove = true; continue; }
+    if (blank) { htmlBlock = false; blankAbove = true; paragraphOpen = false; paragraphIndented = false; continue; }
     // An HTML block runs to the next blank line, and every fence line in it is raw HTML (a type 1 to 5 block has its own end: not modelled).
     if (htmlBlock) { blankAbove = false; continue; }
     // An indented setext underline (an item's paragraph) ends it, so an HTML line after it opens a block of its own; a column-0 `===` is paragraph text, which the rows pin: not modelled, like a quote or an HTML block of types 1 to 5.
@@ -3961,6 +4047,10 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       itemColumn = 0;
     } else if (tag && blankAbove) {
       htmlBlock = true;
+    // Only a closing tag line: an opening type 7 tag (`<x>`, `<x/>`) takes the path below as before (not modelled; pinned in markedSetextContinuation9701.test.ts).
+    } else if (tag && itemColumn === 0 && paragraphIndented && !markerOrFenceSeen && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
+      // #9701: one more line of the paragraph.
+      paragraphTagTaken = true;
     } else if (tag) {
       // Under an item's paragraph marked takes a closing type 6 tag, or a tag that opens no block of types 1 to 6, as one of its lines (#9529;
       // CommonMark ends the item at the first, and the block runs on). Anywhere else a tag that follows a line is not modelled.
@@ -3977,7 +4067,17 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
+      if (itemColumn === 0) {
+        // #9701: a heading or a break ends the paragraph; any other line is a line of it.
+        // A `=` or `-` line over a paragraph with no indented line is a real setext underline: the heading ends the paragraph (a later indented line is code, a tag line a block of its own).
+        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
+        else {
+          if (paragraphOpen && indent >= 4) paragraphIndented = true;
+          paragraphOpen = true;
+        }
+      }
     }
+    if (opener.open !== null) { paragraphOpen = false; paragraphIndented = false; }
     blankAbove = false;
   }
   return open !== null && itemFence === null ? run : null;

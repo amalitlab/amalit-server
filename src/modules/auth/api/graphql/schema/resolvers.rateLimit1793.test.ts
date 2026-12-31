@@ -48,6 +48,24 @@ describe('#1793 admin policy contract', () => {
     expect((keep.data as any).setRateLimitPolicy).toMatchObject({enforcementMode:'ENFORCING',version:p.version+1});
     expect(await db.rateLimitPolicyAudit.count()).toBe(1);
   });
+  it('#9838 changes SESSION_CREDENTIALS through the mutation: version bump, one audit row, LOG_ONLY to ENFORCING', async () => {
+    expect((await gql(READ)).errors).toBeUndefined();
+    const before = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'SESSION_CREDENTIALS' } });
+    expect(before.enforcementMode).toBe('LOG_ONLY');
+    const input = { fieldClass: 'SESSION_CREDENTIALS', expectedVersion: before.version, principalLimit: 11,
+      keyLimit: 12, ipLimit: 13, enforcementMode: 'ENFORCING', changeReference: 'approved-change-9838' };
+    const r = await gql(SET, input);
+    expect(r.errors).toBeUndefined();
+    expect((r.data as any).setRateLimitPolicy).toMatchObject({ fieldClass: 'SESSION_CREDENTIALS', principalLimit: 11,
+      keyLimit: 12, ipLimit: 13, enforcementMode: 'ENFORCING', version: before.version + 1 });
+    const after = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'SESSION_CREDENTIALS' } });
+    expect(after).toMatchObject({ enforcementMode: 'ENFORCING', version: before.version + 1 });
+    const audit = await db.rateLimitPolicyAudit.findMany();
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ fieldClass: 'SESSION_CREDENTIALS', actorId: userId, changeReference: 'approved-change-9838' });
+    expect((audit[0].before as any).enforcementMode).toBe('LOG_ONLY');
+    expect((audit[0].after as any).enforcementMode).toBe('ENFORCING');
+  });
   it('records the successful policy edit with its actor, exact before/after and change reference', async () => {
     expect((await gql(READ)).errors).toBeUndefined();
     const before = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'FAN_OUT_READS' } });

@@ -9,6 +9,9 @@ import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../shared/test/he
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { countRateInMemory } from '../../modules/auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const M = resolvers.Mutation as any;
 let userId: string;
