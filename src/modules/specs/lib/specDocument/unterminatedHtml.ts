@@ -2525,7 +2525,7 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
  * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
  *
  * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
- * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before it gives up (each probe reads the text above its run), and the nesting is read to
+ * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run), and the nesting is read to
  * {@link MAX_QUOTE_DEPTH} levels.
  */
 function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter | undefined, depth = 0): number[] {
@@ -2558,8 +2558,9 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
       const above = text.slice(0, runStart - 1);
       if (hidesAt(above, 'commonmark', meter) || hidesAt(above, 'marked', meter)) {
         refused += 1;
-        if (refused >= MAX_QUOTE_PROBES) return [];
-        continue;
+        // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
+        // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
+        if (refused < MAX_QUOTE_PROBES) continue;
       }
     }
     return hits.map((hit) => {
@@ -2574,7 +2575,7 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
 const QUOTE_LINE = /^ {0,3}>/;
 const QUOTE_PREFIX = /^ {0,3}> ?/;
 /** #9816 — how many runs the walk above may refuse, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
-const MAX_QUOTE_PROBES = 4;
+const MAX_QUOTE_PROBES = 8;
 const MAX_QUOTE_DEPTH = 6;
 /** #9816 — {@link fenceHides} with the pin's meter: whether `model`'s walk finds markup written after `text` and a blank line hidden. */
 const hidesAt = (text: string, model: ReaderModel, meter?: LookupMeter): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model, meter) !== text.length + 2;

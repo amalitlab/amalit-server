@@ -75,6 +75,14 @@ describe('#9816 (1) a `<!--` after a fence that a list item inside a block quote
     expect(small).toBeGreaterThan(0);
     expect(scans(body(400))).toBeLessThanOrEqual(small + 8);
   });
+  // LOCAL delta P2 (Anita) and BLIND F4 (Axel): a code fence that holds k quoted example runs, then a real one after it. However many examples the fence holds, the real
+  // one keeps the anchor in all three readers (up to the probe cap the examples are left alone; past it the cap fails closed).
+  it.each([0, 1, 3, 4, 5, 8, 9, 12])('a real quoted item fence after a code block of %i quoted examples keeps the anchor', (k) => {
+    const body = '```\n' + '> - i\n>   ```\n> <!--\n\n'.repeat(k) + '```\n\n> - i\n>   ```\n> <!--';
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
   it('runs no more walks for 400 quote runs than for 100 when a fence above refuses every one', () => {
     const body = (n: number) => '```\n' + '> - i\n>   ```\n> <!--\n\n'.repeat(n);
     const small = scans(body(100));
