@@ -27,6 +27,8 @@ import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
 import { encryptWithSecret } from '../../test/encryptMemoryWithSecret.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
+import { serveEveryAgent } from '../../test/servedBootPrompt.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
@@ -97,15 +99,50 @@ describe('#6332 A4 deleting a chat removes its channel. values only (acceptance 
     expect(await keysLeft()).toEqual(['app', 'app-ben', 'c2']);
   });
 
-  it('deleteChat, and restoring the chat brings none back', async () => {
-    const root = await db.channel.findUniqueOrThrow({ where: { id: ch1 }, select: { chatRootNodeId: true } });
-    const rootNode = await db.node.findUniqueOrThrow({ where: { id: root.chatRootNodeId } });
-    await db.channel.update({ where: { id: ch1 }, data: { kind: 'AGENT_CHAT' } });
-    expect(await M.deleteChat({}, { chatId: rootNode.loc, memoryRef: appMem.urn }, ctx(admin))).toBe(true);
-    expect(await keysLeft()).toEqual(['app', 'app-ben', 'c2']);
+});
+
+describe('#6332 A4 deleteChat removes its channel. values only, and a restore brings none back (acceptance 14)', () => {
+  let ann = '';
+  let chatbotApp = '';
+  beforeEach(async () => {
+    ann = (await db.user.create({ data: { id: generateId(), handle: `cv-ann-${generateId()}` } })).id;
+    await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: ann, role: 'ADMIN' } });
+    const agent = await M.createAgent({}, { orgRef: org.id, name: 'Chat agent', visibility: 'ORGANIZATION' }, ctx(ann));
+    chatbotApp = (await db.app.create({ data: { id: generateId(), name: 'Chats', urn: `${org.urn}:chats`, organizationId: org.id } })).id;
+    await db.appAgent.create({ data: { appId: chatbotApp, agentId: agent.id } });
+    await db.appMember.create({ data: { appId: chatbotApp, userId: ann, role: 'member' } });
+    for (const row of [
+      { loc: 'conversations:flow', data: { stageOrder: ['step'], isSetup: false } },
+      { loc: 'conversations:flow:step', data: { promptRef: 'prompts:step' } },
+      { loc: 'prompts:step', content: 'STAGE', data: {} },
+    ]) await db.node.create({ data: { memoryId: agent.systemMemoryId, name: row.loc, nodeType: 'system', ...row } });
+    await serveEveryAgent(db);
+    await db.worker.create({ data: {
+      ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: chatbotApp, agentId: agent.id, name: null, slug: generateId(), runBy: 'PLATFORM',
+    } as never });
+  });
+
+  it('deleteChat', async () => {
+    const agentRef = (await db.appAgent.findFirstOrThrow({ where: { appId: chatbotApp } })).agentId;
+    const one = await M.startChat({}, { agentRef, conversationName: 'flow', appRef: chatbotApp, scope: 'shared' }, ctx(ann));
+    const two = await M.startChat({}, { agentRef, conversationName: 'flow', appRef: chatbotApp, scope: 'shared' }, ctx(ann));
+    const channelOf = async (chatId: string) => {
+      const root = await db.node.findFirstOrThrow({ where: { loc: chatId, nodeType: 'record' } }); // loc-scope-ok: chat ids are unique in this fixture
+      return { root: root.id, channel: (await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: root.id } })).id };
+    };
+    const a = await channelOf(one.chatId);
+    const b = await channelOf(two.chatId);
+    await value({ scope: 'CHANNEL', app: chatbotApp, channelId: a.channel, key: 'c1' });
+    await value({ scope: 'CHANNEL', app: chatbotApp, channelId: a.channel, userId: ann, key: 'c1-ann' });
+    await value({ scope: 'CHANNEL', app: chatbotApp, channelId: b.channel, key: 'c2' });
+    await value({ scope: 'APP', app: chatbotApp, key: 'app' });
+    await value({ scope: 'APP', app: chatbotApp, userId: ann, key: 'app-ann' });
+    expect(await M.deleteChat({}, { chatId: one.chatId }, ctx(ann))).toBe(true);
+    expect(await keysLeft()).toEqual(['app', 'app-ann', 'c2']);
     const { recoveryMutations } = await import('../../../core/api/graphql/schema/resolvers.recovery.js');
-    await recoveryMutations.restoreNode(null, { nodeRef: rootNode.id }, { ...ctx(admin), roles: ['ADMIN'] } as Context);
-    expect(await keysLeft()).toEqual(['app', 'app-ben', 'c2']);
+    await recoveryMutations.restoreNode(null, { nodeRef: a.root }, { ...ctx(ann), roles: ['ADMIN'] } as Context);
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.root } })).deletedAt).toBeNull();
+    expect(await keysLeft()).toEqual(['app', 'app-ann', 'c2']);
   });
 });
 
