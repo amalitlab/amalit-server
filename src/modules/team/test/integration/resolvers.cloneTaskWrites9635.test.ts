@@ -12,7 +12,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { assertRateReadiness } from '../../../auth/lib/rateLimit/index.js';
-import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_TEST_TIMEOUT_MS, untilRateWindowRemaining, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
+import { DEFAULTS } from '../../../auth/lib/rateLimit/config.js';
+import { forcedPhaseHookTimeoutMs, RATE_WINDOW_TEST_TIMEOUT_MS, untilRateWindowRemaining, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
@@ -141,10 +142,18 @@ describe('#9635 ENFORCING (not set by this change; a policy row change alone tur
  */
 describe('#9792 the clones start moments before a WRITES window boundary', () => {
   const BOUNDARY_LEAD_MS = 50; // less than one clone takes, so the second clone lands in the next window unless the guard sleeps past the boundary first
+  // #9832: the lead may land this much past the 50 ms (a timer fires a little early or late); a lead that was lost (the timer fired after the boundary) reads as a
+  // whole window left, which this bound refuses by name instead of the case passing without ever crossing the boundary.
+  const LEAD_SLACK_MS = 100;
+  // #9832: the hook waits up to one window, so its budget is derived from the window it waits in (the WRITES default; the beforeEach checks the policy still says it).
+  const WRITES_WINDOW_SECONDS = DEFAULTS.WRITES.windowSeconds;
   beforeEach(async () => {
     const { windowSeconds } = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' }, select: { windowSeconds: true } });
-    await untilRateWindowRemaining(db, windowSeconds, BOUNDARY_LEAD_MS);
-  }, FORCED_PHASE_HOOK_TIMEOUT_MS);
+    expect(windowSeconds, `the hook budget is sized for a ${WRITES_WINDOW_SECONDS} s WRITES window; the policy says ${windowSeconds} s, so size it for that`).toBe(WRITES_WINDOW_SECONDS);
+    const lead = await untilRateWindowRemaining(db, windowSeconds, BOUNDARY_LEAD_MS);
+    expect(lead, `the lead was lost: ${lead} ms left in the window, need (0, ${BOUNDARY_LEAD_MS + LEAD_SLACK_MS}]`).toBeGreaterThan(0);
+    expect(lead, `the lead was lost: ${lead} ms left in the window, need (0, ${BOUNDARY_LEAD_MS + LEAD_SLACK_MS}]`).toBeLessThanOrEqual(BOUNDARY_LEAD_MS + LEAD_SLACK_MS);
+  }, forcedPhaseHookTimeoutMs(WRITES_WINDOW_SECONDS));
 
   it('LOG_ONLY counts every clone in one bucket row', async () => {
     await withinOneRateWindow(db, 'WRITES');

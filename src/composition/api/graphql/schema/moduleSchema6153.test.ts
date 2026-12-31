@@ -63,7 +63,7 @@ describe('the manifest', () => {
     expect(auth.typeDefs).toBe(authTypeDefs);
     expect(moduleGraphqlPath(moduleManifests.auth)).toBe('/auth/v1/graphql');
     expect(modules).toContain(moduleManifests.auth);
-    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', '/core/v1/graphql']); // core's since amalit-server#6898 PR 3
+    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', '/core/v1/graphql', '/fed/v1/graphql']); // core's since amalit-server#6898 PR 3; fed's since amalit-server#8931
   });
 
   it('a module with no part of the API has no path', () => {

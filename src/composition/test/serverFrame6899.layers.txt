@@ -131,6 +131,17 @@ use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
+GET /fed/v1/graphql/schema x1
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use bindRequestId /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use enterRequestWork /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/fed\/v1\/graphql\/?(?=\/|$)/i
 POST /sessions/:id/outcome x1
 POST /reload x2
 POST /github/webhook x1
