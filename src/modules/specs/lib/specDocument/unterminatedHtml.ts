@@ -3939,9 +3939,11 @@ function itemContentColumn(line: string): number {
  * three keep the anchor as written, so the closers read no item there. With a line between (a paragraph the heading item does not hold) marked still
  * holds the fence, and the item is read as before.
  */
-function marksNoParagraph(line: string, tagLine: string): boolean {
+function marksNoParagraph(line: string, tagLine: string, above: string | null): boolean {
   const m = ITEM_MARKER.exec(line);
   if (m === null) return false;
+  // A numbered marker other than 1 cannot interrupt a paragraph: under a text line it is paragraph text, no item (QA F1 at 1c589d7f): left to the closer as before.
+  if (above !== null && above.trim() !== '' && /^\d+[.)]$/.test(m[2]!) && parseInt(m[2]!, 10) !== 1) return false;
   // A tag indented to the item's content column is a line of the item (the fence below stays held): the rule applies only left of that column.
   if (/^ */.exec(tagLine)![0].length >= itemContentColumn(line)) return false;
   const content = line.slice(m[1]!.length + m[2]!.length + m[3]!.length);
@@ -3993,7 +3995,7 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
         // An indented marker may be a nested item, whose content column is not the one marked takes the fence against: left to the other passes.
         if (col !== -1) {
           // #9758: the closing tag directly under a heading or code item: no item holds it (the M2 reading below may still apply).
-          if (k === n - 3 && marksNoParagraph(lines[k]!, lines[n - 2]!)) break;
+          if (k === n - 3 && marksNoParagraph(lines[k]!, lines[n - 2]!, k > 0 ? lines[k - 1]! : null)) break;
           return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
         }
         if (ANY_MARKER.test(lines[k]!) || THEMATIC_BREAK.test(lines[k]!) || !PLAIN_ITEM_LINE.test(lines[k]!)) break;
@@ -4189,7 +4191,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         // An indented marker may be a nested item, whose content column is not the one marked reads the fence against (#9529): not modelled.
         if (indent > 0) return null;
         // #9758: a heading or code item with the closing tag directly under it holds no paragraph: not an item here (the tag then returns null).
-        itemColumn = marksNoParagraph(line, (textLines[at + 1] ?? '').replace(/\r$/, '')) && CLOSING_TAG_LINE.test((textLines[at + 1] ?? '').replace(/\r$/, '')) ? 0 : column;
+        itemColumn = marksNoParagraph(line, (textLines[at + 1] ?? '').replace(/\r$/, ''), at > 0 ? textLines[at - 1]!.replace(/\r$/, '') : null) && CLOSING_TAG_LINE.test((textLines[at + 1] ?? '').replace(/\r$/, '')) ? 0 : column;
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;

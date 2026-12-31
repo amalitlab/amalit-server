@@ -69,6 +69,10 @@ describe('#9758 what is still read as an item', () => {
     // #9758 LOCAL P2: a tag indented to the item's content column is a line of the item, the fence below stays held (the rule applies only left of that column).
     ['a tag indented to the content column (heading item)', '- # h\n  </div>\n~~~'],
     ['a tag indented to the content column (numbered item)', '1. # h\n   </div>\n~~~'],
+    // QA F1 at 1c589d7f: after a paragraph line a marker that cannot interrupt it (2., 10)) is paragraph text, no item: marked holds the fence, the closer writes it.
+    ['a number other than 1 under a paragraph line', 'text\n2. # h\n  </p>\n~~~'],
+    ['a parenthesis number under a paragraph line', 'text\n10) # h\n  </p>\n~~~'],
+    ['four spaces after a number other than 1', 'text\n2.    b\n  </p>\n~~~'],
     ['a tag indented past the content column', '- # h\n   </div>\n~~~'],
   ])('%s: marked holds the fence, and the closer is the bare run', (_name, body) => {
     const before = losers(body);
