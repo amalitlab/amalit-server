@@ -343,7 +343,7 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
     return { workerCredential: null };
   }
-  const { id, sessionId, workerId, appId, organizationId, holderUserId, holderRegistrySuspendedAt } = check.credential;
+  const { id, sessionId, workerId, appId, organizationId, holderUserId, holderRegistrySuspendedAt, holderLocalSuspendedAt } = check.credential;
   const ctx: AuthContext = {
     userId: holderUserId,
     appId,
@@ -353,7 +353,7 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     workerCredential: Object.freeze({ id, sessionId, workerId }),
   };
   // #9623: the holder's suspension, read with the holder's row the liveness check already reads.
-  return isSuspendedHere({ registrySuspendedAt: holderRegistrySuspendedAt }) ? suspended(ctx) : ctx;
+  return isSuspendedHere({ registrySuspendedAt: holderRegistrySuspendedAt, localSuspendedAt: holderLocalSuspendedAt }) ? suspended(ctx) : ctx;
 }
 
 async function resolveAppKey(
@@ -365,15 +365,15 @@ async function resolveAppKey(
   // SHA-256 is fine here because the raw key is a 256-bit random value, so
   // dictionary/rainbow attacks against the hash are not a concern.
   const keyHash = hashAppKey(rawKey);
+  // #9738: the owner's two suspension marks come in the same query (a join), so judging them adds none.
   const appKey = await db.appKey.findUnique({
     where: { keyHash },
-    include: { app: true },
+    include: { app: { include: { ownerUser: { select: { registrySuspendedAt: true, localSuspendedAt: true } } } } },
   });
   if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return { workerCredential: null };
-  // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused. The
-  // one query this adds is made only for a person-owned App, and only where a suspension blocks.
-  const ownerSuspended = appKey.app.ownerUserId !== null && suspensionBlocks()
-    && isSuspendedHere(await db.user.findUnique({ where: { id: appKey.app.ownerUserId }, select: { registrySuspendedAt: true } }));
+  // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused.
+  // #9738: the owner's marks are read with the key (above), so this adds no query.
+  const ownerSuspended = appKey.app.ownerUserId !== null && isSuspendedHere(appKey.app.ownerUser);
   if (ownerSuspended) {
     return suspended({ workerCredential: null, appId: appKey.app.id, appKeyId: appKey.id, roles: [] });
   }
@@ -437,11 +437,11 @@ export async function getCurrentUserRoles(
 export async function getCurrentPrincipal(
   db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
-): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null; accessEpoch: number } | null> {
-  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null, accessEpoch: 0 };
+): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null; localSuspendedAt: Date | null; accessEpoch: number } | null> {
+  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null, localSuspendedAt: null, accessEpoch: 0 };
   const user = await db.user.findFirst({
     where: { id: auth.userId, deletedAt: null },
-    select: { roles: true, registrySuspendedAt: true, accessEpoch: true },
+    select: { roles: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
   });
   // `null` is deliberately distinct from an ordinary user with no platform
   // roles. Long-lived MCP transports retain the authenticated identity fields,
@@ -449,7 +449,7 @@ export async function getCurrentPrincipal(
   // every non-role-based tool after account deletion.
   if (!user) return null;
   return {
-    roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt,
+    roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt, localSuspendedAt: user.localSuspendedAt,
     accessEpoch: user.accessEpoch,
   };
 }
@@ -696,7 +696,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
     // ADMIN/OWNER authorized until the signed claim expired.
     const user = await db.user.findFirst({
       where: { id: payload.sub, deletedAt: null },
-      select: { id: true, roles: true, registrySuspendedAt: true, accessEpoch: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
     });
     if (!user) return { workerCredential: null };
     // #9637 (End access): a token signed before the account's access was ended is no credential, as a deleted account's
@@ -811,7 +811,7 @@ async function resolveImpersonationJwt(
     db.user.findFirst({ where: { id: session.targetUserId, deletedAt: null }, select: { id: true } }),
     db.user.findFirst({
       where: { id: session.adminUserId, deletedAt: null },
-      select: { id: true, roles: true, registrySuspendedAt: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true },
     }),
   ]);
   if (!target || !admin) {

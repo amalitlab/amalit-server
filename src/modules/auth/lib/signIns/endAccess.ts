@@ -43,9 +43,10 @@ export interface PersonAccessEnded {
  * demotion orders against the act). FORBIDDEN otherwise.
  */
 export async function assertLivePlatformAdmin(tx: Prisma.TransactionClient, actorUserId: string): Promise<void> {
-  const [actor] = await tx.$queryRaw<Array<{ roles: string[]; deleted_at: Date | null }>>`
-    SELECT roles::text[] AS roles, deleted_at FROM users WHERE id = ${actorUserId} FOR SHARE`;
-  if (!actor || actor.deleted_at || !actor.roles.some((r) => r === 'ADMIN' || r === 'OWNER')) throw forbiddenError();
+  const [actor] = await tx.$queryRaw<Array<{ roles: string[]; deleted_at: Date | null; local_suspended_at: Date | null }>>`
+    SELECT roles::text[] AS roles, deleted_at, local_suspended_at FROM users WHERE id = ${actorUserId} FOR SHARE`;
+  // amalit-server#9738: an administrator suspended here acts for no one, judged again under the act's locks.
+  if (!actor || actor.deleted_at || actor.local_suspended_at || !actor.roles.some((r) => r === 'ADMIN' || r === 'OWNER')) throw forbiddenError();
 }
 
 /**
@@ -112,6 +113,14 @@ export async function endPersonAccessInAuth(
 }
 
 /** The counts of one End access, as the audit row holds them. */
+/** The acts the record holds (`chk_user_access_end_audit_shape`). */
+export type AccessAct = 'end-access' | 'suspend' | 'lift';
+
+export const NO_ACCESS_END_COUNTS: Readonly<AccessEndRecordCounts> = Object.freeze({
+  apiKeys: 0, connectedClientKeys: 0, workerCredentials: 0, hostLaunchPermissions: 0, ownedAppKeys: 0,
+  signIns: 0, pendingSignIns: 0, pendingActs: 0, impersonations: 0, organizationAppKeysListed: 0,
+});
+
 export interface AccessEndRecordCounts {
   apiKeys: number; connectedClientKeys: number; workerCredentials: number; hostLaunchPermissions: number; ownedAppKeys: number;
   signIns: number; pendingSignIns: number; pendingActs: number; impersonations: number; organizationAppKeysListed: number;
@@ -124,9 +133,11 @@ export interface AccessEndRecordCounts {
 export async function recordAccessEnd(tx: Prisma.TransactionClient, args: {
   recordId: string; actorUserId: string; targetUserId: string; reason: string; accessEpoch: number; email: string | null;
   counts: AccessEndRecordCounts; now: Date;
+  /** amalit-server#9738: `suspend` and `lift` (Suspend on this server) share the record and the notice; their counts are 0. */
+  act?: AccessAct;
 }): Promise<void> {
-  const { recordId, actorUserId, targetUserId, reason, accessEpoch, email, counts, now } = args;
-  await tx.userAccessEndAudit.create({ data: { id: recordId, actorUserId, targetUserId, reason, accessEpoch, ...counts, createdAt: now } });
+  const { recordId, actorUserId, targetUserId, reason, accessEpoch, email, counts, now, act = 'end-access' } = args;
+  await tx.userAccessEndAudit.create({ data: { id: recordId, act, actorUserId, targetUserId, reason, accessEpoch, ...counts, createdAt: now } });
   await tx.userAccessEndNotice.create({
     data: { auditId: recordId, status: email ? 'PENDING' : 'UNAVAILABLE', recipientCiphertext: email ? encryptToken(email) : null },
   });

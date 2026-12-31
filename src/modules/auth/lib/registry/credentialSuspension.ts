@@ -32,11 +32,18 @@ export function suspensionBlocks(): boolean {
 
 /**
  * Is the person of this user row suspended here, so that their credential is refused? `row` is the row the caller has
- * already read (select `registrySuspendedAt` with what it reads); `null` or `undefined` is no person and is never
- * suspended.
+ * already read (select `registrySuspendedAt` and `localSuspendedAt` with what it reads); `null` or `undefined` is no person
+ * and is never suspended.
+ *
+ * Two marks, each of its own (amalit-server#9738): the registry's counts only where a suspension blocks (not on an island,
+ * not with the policy `ignore`); this server's own (`localSuspendedAt`, set by a platform administrator's Suspend on this
+ * server) counts everywhere, since it is this server's own decision. Neither lifts the other.
  */
-export function isSuspendedHere(row: { registrySuspendedAt: Date | null } | null | undefined): boolean {
-  return row?.registrySuspendedAt != null && suspensionBlocks();
+export function isSuspendedHere(
+  row: { registrySuspendedAt: Date | null; localSuspendedAt: Date | null } | null | undefined,
+): boolean {
+  if (row == null) return false;
+  return row.localSuspendedAt != null || (row.registrySuspendedAt != null && suspensionBlocks());
 }
 
 /** Answers 403 `ACCOUNT_SUSPENDED` on `res` when `error` is the refusal, and says whether it did. For Express catches. */

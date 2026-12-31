@@ -133,8 +133,29 @@ export function accessEndNoticeContent(): { subject: string; html: string } {
   };
 }
 
-export async function sendAccessEndNotice(to: string): Promise<void> {
-  await sendAcked({ from: mailSender(), to, ...accessEndNoticeContent() });
+/**
+ * amalit-server#9738: the notices of a suspension on this server and of its lift. Neither carries the reason, as End
+ * access's does not.
+ */
+export function suspensionNoticeContent(act: 'suspend' | 'lift'): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  if (act === 'suspend') {
+    return {
+      subject: `Your ${brandName()} account is suspended`,
+      html: `<p>An ${brand} administrator suspended your account. Until it is lifted you cannot sign in, and your sessions and keys are refused. Your account and its content are kept.</p>` +
+        `<p>If you did not expect this, contact ${brand} support.</p>`,
+    };
+  }
+  return {
+    subject: `Your ${brandName()} account is no longer suspended`,
+    html: `<p>An ${brand} administrator lifted the suspension of your account. You can sign in again, and your sessions and keys work as before.</p>`,
+  };
+}
+
+/** The notice of a record of `act` (End access, a suspension or a lift). */
+export async function sendAccessEndNotice(to: string, act: string = 'end-access'): Promise<void> {
+  const content = act === 'suspend' || act === 'lift' ? suspensionNoticeContent(act) : accessEndNoticeContent();
+  await sendAcked({ from: mailSender(), to, ...content });
 }
 
 /**

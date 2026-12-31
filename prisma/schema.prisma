@@ -457,6 +457,10 @@ model User {
   /// A sign-in token carries the number its account had when it was signed (claim `ae`; none counts as 0) and is refused
   /// once the account's number is higher. Read from the user row each place that accepts a sign-in token already reads.
   accessEpoch         Int       @default(0) @map("access_epoch")
+  /// amalit-server#9738 (Suspend on this server): set while a platform administrator of this server holds the account
+  /// suspended, cleared by their lift. A mark of its own: the registry's (`registrySuspendedAt`) neither sets nor lifts it,
+  /// and it holds on an island and under the policy `ignore` too. Judged with the registry's by `isSuspendedHere`.
+  localSuspendedAt    DateTime? @map("local_suspended_at")
 
   registryRefusedLinks          RegistryRefusedLink[]
   registryLinkTargets           RegistryLinkTarget[]
@@ -11069,6 +11073,9 @@ model UserDeletionAudit {
 /// Rule: proposed as hrn:node:hadronmemory.com:specs:cor:aut:020:05 (not yet confirmed). Background: amalit-server#9637.
 model UserAccessEndAudit {
   id                     String   @id @map("id")
+  /// amalit-server#9738: which act this records: `end-access` (End access), `suspend` or `lift` (Suspend on this server and
+  /// its lift). A suspension or lift ends nothing, so its counts are 0 and its access number is the account's, unchanged.
+  act                    String   @default("end-access")
   actorUserId            String   @map("actor_user_id")
   targetUserId           String   @map("target_user_id")
   reason                 String

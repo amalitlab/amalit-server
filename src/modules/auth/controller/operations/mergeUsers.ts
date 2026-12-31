@@ -637,6 +637,7 @@ async function runMergeTxn(
         email: null,
         identityId: null,
         registrySuspendedAt: null,
+        localSuspendedAt: null,
         emailCodeVerifiedAt: null,
         externalAppId: null,
         externalId: null,

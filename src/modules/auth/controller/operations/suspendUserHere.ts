@@ -1,0 +1,81 @@
+/**
+ * amalit-server#9738 (Suspend on this server; QAQZ = a, Holger 2026-12-30): a platform administrator suspends a person on
+ * this server, and lifts it. While it holds, everything the person does here is refused with 403 `ACCOUNT_SUSPENDED`: every
+ * credential #9623's check judges (`isSuspendedHere`, which reads `users.local_suspended_at` with the row each door already
+ * reads) and every new sign-in (`assertMayStartSignIn`). It also holds on an island and under the registry policy `ignore`:
+ * it is this server's own decision. A mark of its own: the registry's suspension neither sets nor lifts it, and the reverse.
+ *
+ * Nothing is ended or revoked: the same credentials work again after the lift. Passkeys and linked sign-ins stay.
+ *
+ * The act holds the person's authority anchor exclusively and the administrator's shared, as End access does, so a write
+ * that judges its caller again under the anchors (`readLiveContext`) either committed before or sees the mark.
+ *
+ * The last live administrator cannot be suspended (`LAST_PLATFORM_ADMIN`). "Live" is an account that is not deleted, holds
+ * ADMIN or OWNER and is not suspended here. The administrators' rows are locked in id order before anything else, so two
+ * administrators suspending each other at once are judged one after the other, and one of them is refused.
+ *
+ * The record (act `suspend` or `lift`) and the change commit together or not at all, with a notice to the person that
+ * carries no reason. A second suspension of a suspended person (or a lift of one who is not) changes nothing and is recorded.
+ */
+import { GraphQLError } from 'graphql';
+import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { notFoundError } from '../../../../shared/lib/refusals.js';
+import { retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
+import { lockAuthorityAnchorsMixed } from '../../lib/auth/authorityAnchors.js';
+import { assertLivePlatformAdmin, NO_ACCESS_END_COUNTS, recordAccessEnd } from '../../lib/signIns/endAccess.js';
+
+export interface UserSuspensionResult {
+  recordId: string;
+  userId: string;
+  /** When the suspension began; null after a lift. */
+  suspendedAt: Date | null;
+  /** False when the call found the account already as asked (suspended, or not suspended): nothing changed, it is recorded. */
+  changed: boolean;
+}
+
+/** The refusal of a suspension that would leave this server without a live administrator. */
+export function lastPlatformAdminError(): GraphQLError {
+  return new GraphQLError('The last administrator of this server cannot be suspended.', { extensions: { code: 'LAST_PLATFORM_ADMIN' } });
+}
+
+/**
+ * Suspends (`suspend: true`) or lifts (`suspend: false`) the person `targetUserId` on this server. The caller has judged the
+ * request (a person on a fresh sign-in, a platform administrator) and the reason (trimmed, 1 to 500). A target with no live
+ * account is USER_NOT_FOUND.
+ */
+export async function setUserSuspendedHere(
+  db: PrismaClient, args: { actorUserId: string; targetUserId: string; reason: string; suspend: boolean },
+): Promise<UserSuspensionResult> {
+  const { actorUserId, targetUserId, reason, suspend } = args;
+  const recordId = generateId();
+  return retryOnSerializationFailure(() => db.$transaction(async (tx) => {
+    await lockAuthorityAnchorsMixed(tx, [{ kind: 'user', id: actorUserId }], [{ kind: 'user', id: targetUserId }]);
+    // The administrators' rows first, in id order (the actor's among them), so concurrent suspensions queue here.
+    const admins = await tx.$queryRaw<Array<{ id: string; local_suspended_at: Date | null }>>`
+      SELECT id, local_suspended_at FROM users
+      WHERE deleted_at IS NULL AND roles::text[] && ARRAY['ADMIN', 'OWNER']::text[]
+      ORDER BY id FOR UPDATE`;
+    await assertLivePlatformAdmin(tx, actorUserId);
+    const [target] = await tx.$queryRaw<Array<{ email: string | null; access_epoch: number; local_suspended_at: Date | null }>>`
+      SELECT email, access_epoch, local_suspended_at FROM users WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE`;
+    if (!target) throw notFoundError('USER_NOT_FOUND', 'User not found');
+
+    const now = new Date();
+    const wasSuspended = target.local_suspended_at !== null;
+    const changed = suspend !== wasSuspended;
+    if (suspend && changed && admins.some((a) => a.id === targetUserId)
+      && !admins.some((a) => a.id !== targetUserId && a.local_suspended_at === null)) {
+      throw lastPlatformAdminError();
+    }
+    const suspendedAt = suspend ? (target.local_suspended_at ?? now) : null;
+    if (changed) {
+      await tx.$executeRaw`UPDATE users SET local_suspended_at = ${suspendedAt}, updated_at = ${now} WHERE id = ${targetUserId}`;
+    }
+    await recordAccessEnd(tx, {
+      recordId, act: suspend ? 'suspend' : 'lift', actorUserId, targetUserId, reason, accessEpoch: target.access_epoch,
+      email: target.email, counts: NO_ACCESS_END_COUNTS, now,
+    });
+    return { recordId, userId: targetUserId, suspendedAt, changed };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }));
+}

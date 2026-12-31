@@ -36,17 +36,20 @@ export const NOTICE_LEASE_MS = 5 * 60 * 1000;
 
 export interface NoticeSender {
   configured: () => boolean;
-  send: (to: string) => Promise<void>;
+  /** `act` is the access record's act (amalit-server#9738); the deletion notices have none. */
+  send: (to: string, act?: string) => Promise<void>;
 }
 
 const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccountDeletionNotice };
 const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
 
 /** A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637). */
-interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number }
+interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number; audit?: { act: string } }
 /** The two calls a pass makes on a notice table. Both Prisma delegates have exactly these. */
 interface NoticeTable {
-  findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
+  findMany(args: {
+    where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number; include?: { audit: { select: { act: true } } };
+  }): Promise<NoticeRow[]>;
   updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
 }
 
@@ -68,14 +71,15 @@ export async function processUserAccessEndNotices(
   sender: NoticeSender = accessEndEmailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.userAccessEndNotice as unknown as NoticeTable, sender, now);
+  return processNoticeIntents(db.userAccessEndNotice as unknown as NoticeTable, sender, now, true);
 }
 
-async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date): Promise<number> {
+async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date, withAct = false): Promise<number> {
   const pending = await table.findMany({
     where: { status: 'PENDING' },
     orderBy: { createdAt: 'asc' },
     take: 100,
+    ...(withAct ? { include: { audit: { select: { act: true } } } } : {}),
   });
   let terminal = 0;
   const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null };
@@ -110,7 +114,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     });
     if (claimed.count === 0) continue;
     try {
-      await sender.send(decryptToken(notice.recipientCiphertext));
+      await sender.send(decryptToken(notice.recipientCiphertext), notice.audit?.act);
     } catch {
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;
