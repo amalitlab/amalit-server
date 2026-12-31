@@ -9,7 +9,7 @@
  *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9612 to #9615, and the rows that wait for QAQL and QAQM). A lookup is
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9612, #9614, #9615, and the rows that wait for QAQL and QAQM). A lookup is
  *   in memory: such a call does no database work.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
@@ -61,15 +61,15 @@ const BLOCKS: readonly Block[] = [
   ['not-charged-yet', 'CREDENTIALS', 'Mutation', [
     'redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession',
   ]],
-  ['not-charged-yet', 'FAN_OUT_READS', 'MCP', [
+  ['charged', 'FAN_OUT_READS', 'MCP', [
     'agent_boot_prompt', 'agent_tasks', 'get_instructions', 'get_next_node', 'get_nodes', 'list_nodes',
     'list_recovery_edges', 'list_recovery_nodes', 'run_action', 'scope_explain', 'search', 'sync_graph', 'validate',
     'web_poll_list',
   ]],
-  ['not-charged-yet', 'FAN_OUT_READS', 'Mutation', [
+  ['charged', 'FAN_OUT_READS', 'Mutation', [
     'planNodeMove', 'syncMemory',
   ]],
-  ['not-charged-yet', 'FAN_OUT_READS', 'Query', [
+  ['charged', 'FAN_OUT_READS', 'Query', [
     'accountUsageAccounts', 'accountUsageProjection', 'accountUseByWorker', 'actionRegisterIndex',
     'agentInstructions', 'agentServedBootPrompt', 'agentTaskList', 'agentTaskListPage', 'agentTaskTree',
     'agentTaskTreePage', 'aiSpend', 'appNodes', 'appNodesPage', 'calendarEvent', 'calendarEvents', 'calendarSchedule',

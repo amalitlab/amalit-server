@@ -169,7 +169,7 @@ describe('#9613 a call that names many items counts once per item (QAQO = A)', (
 
 describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
   const search = 'query { globalSearch(query:"x") { __typename } }';
-  const access = () => `query { effectiveAccess(userRef:"${userId}", resourceRef:"missing") { __typename } }`;
+  const access = () => `query { effectiveAccess(user:"${userId}", resource:"missing") { __typename } }`;
 
   it('effectiveAccess counts in the count-only counter, not in the one effectiveAccesses refuses on', async () => {
     await post(access());
