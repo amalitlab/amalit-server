@@ -15,7 +15,8 @@
  * - A write that fails keeps its counts for the next interval; memory holds at most `maxEntries` counts, and what does not fit is
  *   dropped and reported (`rate-limit-memory-dropped`, and {@link RateMemoryCounter.droppedTotal}).
  *
- * What gets less exact: a process that crashes loses at most one interval of counts, and the shared rows lag by one interval.
+ * What gets less exact: a process that crashes loses at most one interval of counts, and the shared rows lag by one interval. The
+ * stop's final write has a time budget (#9709): what does not fit in it is dropped and reported, so the shutdown ends on time.
  */
 import { createHmac } from 'node:crypto';
 import { DEFAULTS, RateConfigurationError, type EnforcementMode, type FieldClass } from './config.js';
@@ -47,8 +48,8 @@ export interface PendingCount {
 /** The database side. `readPolicies` answers null when the store cannot be reached and throws on a configuration error. */
 export interface RateMemoryStore {
   readPolicies(): Promise<RatePolicyView | null>;
-  /** Adds one batch to the shared rows, in one transaction, or throws and writes nothing. */
-  write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null): Promise<void>;
+  /** Adds one batch to the shared rows, in one transaction, or throws and writes nothing. `timeoutMs` (the stop's budget, #9709) ends the transaction itself, so an abandoned write does not outlive the budget and hold the disconnect. */
+  write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null, options?: { timeoutMs?: number }): Promise<void>;
 }
 export interface RateMemorySettings { intervalMs: number; maxEntries: number; batchSize: number }
 
@@ -79,6 +80,9 @@ export function readRateMemorySettings(env: Record<string, string | undefined> =
 function countKey(c: Pick<PendingCount, 'bucketClass' | 'dim' | 'windowStartMs' | 'aliases'>): string {
   return `${c.bucketClass}\u0000${c.dim}\u0000${c.windowStartMs}\u0000${[...c.aliases.values()].sort().join(',')}`;
 }
+
+/** What the stop wrote and what it dropped on purpose (#9709). */
+export interface RateMemoryStopResult { written: number; dropped: number; droppedUnits: bigint }
 
 export class RateMemoryCounter {
   private view: RatePolicyView | null = null;
@@ -187,11 +191,91 @@ export class RateMemoryCounter {
     this.droppedSinceReport = 0n;
   }
 
-  /** Stops counting (every later call is counted exactly), waits for a running interval, then writes what memory holds. */
-  async stop(): Promise<void> {
+  /**
+   * Stops counting (every later call is counted exactly), waits for a running interval, then writes what memory holds.
+   *
+   * With `budgetMs` (#9709) the whole stop has that much time: batches are written while time is left, a write still running
+   * when it ends is not waited for, and the counts not written are dropped on purpose and reported (`rate-limit-memory-stop-dropped`,
+   * numbers only) so the shutdown ends on time. `dropped` also holds a batch whose write was still running (it may yet land), so it
+   * is an upper bound. Without `budgetMs` the stop writes everything, however long it takes, and throws on a failed batch.
+   *
+   * The line's fields: `counts` and `units` are what was dropped; `inFlight` is true when a write (or an interval's flush) was still
+   * running when the budget ended; `failed` is true when a batch was rejected inside the budget and those counts were lost with the
+   * process. A flush the interval had already started and that hangs on a lock before the stop gets no timeout (a statement already
+   * running cannot be given one afterwards): the stop waits for it only within the budget and the process ends at the drain's hard
+   * deadline, and the line then reads `counts: 0, inFlight: true` (#9750 item 2).
+   */
+  async stop(options: { budgetMs?: number } = {}): Promise<RateMemoryStopResult> {
     this.stopped = true;
-    await this.ticking?.catch(() => undefined);
-    try { await this.flushPending(); }
-    finally { this.reportDropped(); }
+    const budgetMs = options.budgetMs;
+    if (budgetMs === undefined) {
+      await this.ticking?.catch(() => undefined);
+      try { return { written: await this.flushPending(), dropped: 0, droppedUnits: 0n }; }
+      finally { this.reportDropped(); }
+    }
+    const deadline = Date.now() + Math.max(0, budgetMs);
+    const left = () => deadline - Date.now();
+    let inFlight = false;
+    let failed = false;
+    let result: RateMemoryStopResult = { written: 0, dropped: 0, droppedUnits: 0n };
+    try {
+      if (this.ticking && !(await within(this.ticking, left()).catch(() => true))) inFlight = true; // an interval that failed is over, not running
+      const flushed = await this.flushPendingWithin(left);
+      result = { written: flushed.written, dropped: flushed.cut.length, droppedUnits: flushed.cut.reduce((n, c) => n + c.units, 0n) };
+      inFlight ||= flushed.unfinished;
+      return result;
+    } catch (error) {
+      // A batch failed inside the budget: it and the ones after it were put back, and the process is ending, so they are lost: say so.
+      failed = true;
+      const held = [...this.pending.values()];
+      result = { written: 0, dropped: held.length, droppedUnits: held.reduce((n, c) => n + c.units, 0n) };
+      throw error;
+    } finally {
+      this.reportDropped();
+      if (result.dropped > 0 || inFlight) {
+        // Privacy-bounded: numbers and flags, never a subject, alias or class.
+        console.warn('rate-limit-memory-stop-dropped', { counts: String(result.dropped), units: result.droppedUnits.toString(), budgetMs, inFlight, failed });
+      }
+    }
   }
+
+  /** The stop's write: batches while `left()` says there is time; what is not written is returned, never put back. */
+  private async flushPendingWithin(left: () => number): Promise<{ written: number; cut: PendingCount[]; unfinished: boolean }> {
+    if (this.pending.size === 0) return { written: 0, cut: [], unfinished: false };
+    const all = [...this.pending.values()];
+    this.pending = new Map();
+    let written = 0;
+    for (let i = 0; i < all.length; i += this.settings.batchSize) {
+      const batch = all.slice(i, i + this.settings.batchSize);
+      if (left() <= 0) return { written, cut: all.slice(i), unfinished: false };
+      try {
+        const write = this.store.write(batch, this.view?.policies ?? null, { timeoutMs: Math.max(1, left()) });
+        if (!(await within(write, left()))) return { written, cut: all.slice(i), unfinished: true };
+        written += batch.length;
+      } catch (error) {
+        for (const c of all.slice(i)) this.add(c);
+        throw error;
+      }
+    }
+    return { written, cut: [], unfinished: false };
+  }
+}
+
+/**
+ * True when `p` settled within `ms`; false when the time ran out first (`p` goes on, and a later rejection of it is not unhandled).
+ * With no time left it is true for a `p` that had already settled, so `p` is the write itself: a promise derived from it
+ * (`write.then(...)`) settles a tick after the write and would read as unfinished (#9750 item 3). A settled rejection rejects here too.
+ */
+export function within<T>(p: Promise<T>, ms: number): Promise<boolean> {
+  p.catch(() => undefined);
+  // No time left: still say true for a `p` that had already settled (its handler runs before this microtask), so a finished write is not reported as running.
+  if (ms <= 0) {
+    let outcome: { error?: unknown; failed: boolean } | null = null;
+    p.then(() => { outcome = { failed: false }; }, error => { outcome = { error, failed: true }; });
+    return Promise.resolve().then(() => { if (outcome === null) return false; if ((outcome as { failed: boolean }).failed) throw (outcome as { error: unknown }).error; return true; });
+  }
+  return new Promise<boolean>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    p.then(() => { clearTimeout(timer); resolve(true); }, e => { clearTimeout(timer); reject(e); });
+  });
 }

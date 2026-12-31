@@ -665,7 +665,7 @@ describe('amalit_update_edge — the single-edge intent (#835)', () => {
   it('sets and clears a JSONLogic routing condition', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
     // `var` is an allowed operator and the path must carry a valid scope
-    // (memory./chat./agent./message.data.) — the validator rejects anything
+    // (memory./chat./agent./message.data./app./task./channel./user.) — the validator rejects anything
     // else with INVALID_EDGE_CONDITION, which the wrapper surfaces as tool
     // text rather than crashing (covered below).
     await call('amalit_update_edge', { edgeRef: target.id, condition: { var: 'message.data.stage' } });

@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { generateId } from '../shared/lib/id.js';
@@ -17,10 +17,12 @@ import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test
 import { admitRate, COUNT_ONLY_SUFFIX } from '../modules/auth/lib/rateLimit/index.js';
 import { RATE_CLASSES } from '../modules/auth/lib/rateLimit/config.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
+import { transportRateIdentity } from '../modules/auth/lib/rateLimit/identity.js';
 import { createServer } from './server.js';
+import { createMcpServerInstance } from './mcp/server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
 import { RATE_CLASS_TABLE, rateKey, type RateRow } from './rateClassTable.js';
-import { setToolRateTableForTests, withRootFieldClassCharge } from './rateClassCharge.js';
+import { withRootFieldClassCharge, type RateTable } from './rateClassCharge.js';
 
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<unknown>>;
 let server: Server | undefined;
@@ -40,7 +42,6 @@ beforeEach(async () => {
   await withinOneRateWindow(db, 'CREDENTIALS');
 });
 afterEach(async () => {
-  setToolRateTableForTests(null);
   vi.restoreAllMocks();
   await client?.close().catch(() => undefined);
   client = undefined;
@@ -102,7 +103,6 @@ describe('#9611 what is charged once, and what is not charged', () => {
   it('a field of a later issue, and the four that wait for QAQL, are not charged: the lookup does no database work', async () => {
     for (const q of ['mutation { redeemLaunchGrant(code:"x") { __typename } }', 'mutation { resumeSession(sessionRef:"x") { __typename } }']) await post(q).catch(() => undefined);
     expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'CREDENTIALS' } } })).toBe(0);
-    for (const [k, row] of RATE_CLASS_TABLE) if (row.status !== 'charged') expect(row.status, k).not.toBe('charged');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
@@ -132,13 +132,40 @@ describe('#9611 LOG_ONLY (acceptance 6)', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
-/** The policy store cannot be read: every admission transaction fails like a lost connection (the other transactions are left alone). */
-function policyStoreDown() {
+/**
+ * Every transaction that reads the rate limit store fails at that read with `error`: the limiter's manifest read, its first, throws.
+ * A transaction that never reads it is left alone. (#9673: chosen by what the transaction does, not by the source text of the function that
+ * opened it.)
+ */
+function failRateStoreWith(error: Error) {
   const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
   vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
-    if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.reject(Object.assign(new Error('connection lost'), { code: 'P1001' }));
-    return real(...args);
+    const body = args[0];
+    if (typeof body !== 'function') return real(...args);
+    return real((tx: object) => body(new Proxy(tx, {
+      get(target, prop) {
+        if (prop === 'rateLimitManifest') return { findUnique: () => Promise.reject(error) };
+        const value = Reflect.get(target, prop, target) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    })), ...args.slice(1));
   }) as never);
+}
+/** The policy store cannot be read: the read fails like a lost connection. */
+const policyStoreDown = () => failRateStoreWith(Object.assign(new Error('connection lost'), { code: 'P1001' }));
+
+/**
+ * An MCP server instance with its own table (#9673: the `rateTable` option, so production code carries no test hook), for the
+ * signed-in user with the identity the auth middleware gives a call from 203.0.113.7.
+ */
+async function connectWithTable(table: RateTable): Promise<Client> {
+  const auth = { userId, roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ userId, workerCredential: null }, '203.0.113.7') };
+  const mcpServer = createMcpServerInstance(auth as never, () => undefined, null, { rateTable: table });
+  const c = new Client({ name: 'rate9611', version: '1' });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  await mcpServer.connect(remote);
+  await c.connect(local);
+  return c;
 }
 
 describe('#9611 an unreadable limit store refuses the charged calls, even LOG_ONLY (acceptance 7), per entrance', () => {
@@ -155,15 +182,14 @@ describe('#9611 an unreadable limit store refuses the charged calls, even LOG_ON
     expect(out.errors).toBeUndefined();
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  const chargedTool = (): ReadonlyMap<string, RateRow> => new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true } as RateRow]]);
+  const chargedTool = (): RateTable => new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true } as RateRow]]);
   async function connect(): Promise<Client> {
     const c = new Client({ name: 'rate9611', version: '1' });
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
     return c;
   }
   it('MCP: a tool whose row is charged adds one per call, counted by the person and the address', async () => {
-    setToolRateTableForTests(chargedTool());
-    client = await connect();
+    client = await connectWithTable(chargedTool());
     expect((await client.callTool({ name: 'amalit_whoami', arguments: {} })).isError).not.toBe(true);
     expect((await client.callTool({ name: 'amalit_whoami', arguments: {} })).isError).not.toBe(true);
     expect(await used('principal')).toBe(2);
@@ -177,8 +203,7 @@ describe('#9611 an unreadable limit store refuses the charged calls, even LOG_ON
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('MCP: RATE_LIMITED with the store down, and the handler did not run', async () => {
-    setToolRateTableForTests(chargedTool());
-    client = await connect();
+    client = await connectWithTable(chargedTool());
     policyStoreDown();
     const out = await client.callTool({ name: 'amalit_whoami', arguments: {} });
     expect(out).toMatchObject({ isError: true, structuredContent: { error: { code: 'RATE_LIMITED', fieldClass: 'CREDENTIALS' } } });
@@ -190,17 +215,28 @@ describe('#9611 several charged fields in one request (acceptance 8)', () => {
     const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
     let open = 0;
     let most = 0;
+    let admissions = 0;
+    // An admission is a transaction that reads the limiter's manifest (as `failRateStoreWith` tells them apart, #9781); other work
+    // that opens a transaction neither raises `most` nor counts as an admission.
     vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
-      if (typeof args[0] !== 'function' || !String(args[0]).includes('admitRateInTx')) return real(...args);
-      open += 1;
-      most = Math.max(most, open);
-      return real(...args).finally(() => { open -= 1; });
+      const body = args[0];
+      if (typeof body !== 'function') return real(...args);
+      let admission = false;
+      const run = real((tx: object) => body(new Proxy(tx, {
+        get(target, prop) {
+          if (prop === 'rateLimitManifest' && !admission) { admission = true; open += 1; most = Math.max(most, open); admissions += 1; }
+          const value = Reflect.get(target, prop, target) as unknown;
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      })), ...args.slice(1));
+      return run.finally(() => { if (admission) open -= 1; });
     }) as never);
     // The root fields of a QUERY run together (a mutation's run in series), so the wrapper is called concurrently with one context.
     const table = new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: 'CREDENTIALS' }]]);
     const wrapped = withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, table).Query.probe as (...a: unknown[]) => Promise<string>;
     const ctx = { db, userId, roles: ['ADMIN'] };
     expect(await Promise.all(Array.from({ length: 12 }, () => wrapped({}, {}, ctx, {})))).toEqual(Array(12).fill('ok'));
+    expect(admissions).toBeGreaterThanOrEqual(12);
     expect(most).toBe(1);
     expect(await used('principal', 'CREDENTIALS')).toBe(12);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
@@ -220,6 +256,26 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     expect(keyRows.length).toBeGreaterThan(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
+  // #9781 (the no-identity skip of #9613): a memory class with no person, App or address to count by is not counted and the call goes
+  // on; CREDENTIALS and OUTBOUND keep the limiter's refusal of such a call. Widening the skip to either of them fails the first two.
+  it.each(['CREDENTIALS', 'OUTBOUND'] as const)('%s: a call with no person, App or address is refused, and its resolver does not run', async (fieldClass) => {
+    const ran = vi.fn(async () => 'ok');
+    const wrapped = withRootFieldClassCharge({ Query: { probe: ran } }, new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass, countOnly: true }]])).Query.probe as (...a: unknown[]) => Promise<string>;
+    await expect(wrapped({}, {}, { db }, {})).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(ran).not.toHaveBeenCalled();
+  });
+  it('FAN_OUT_READS: the same call is not counted and its resolver runs', async () => {
+    const ran = vi.fn(async () => 'ok');
+    const wrapped = withRootFieldClassCharge({ Query: { probe: ran } }, new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: 'FAN_OUT_READS', countOnly: true }]])).Query.probe as (...a: unknown[]) => Promise<string>;
+    expect(await wrapped({}, {}, { db }, {})).toBe('ok');
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  it('a charged row with no class, in a table that did not go through the builder, throws', async () => {
+    const wrapped = withRootFieldClassCharge({ Query: { probe: async () => 'ok' } }, new Map<string, RateRow>([['Query.probe', { status: 'charged', fieldClass: null }]])).Query.probe as (...a: unknown[]) => Promise<string>;
+    await expect(wrapped({}, {}, { db, userId }, {})).rejects.toThrow(/has no class/);
+  });
+
   it('a charged field called without a request context is refused, and its resolver does not run', async () => {
     const ran = vi.fn(async () => 'ok');
     await expect(probe(ran)({}, {}, undefined, {})).rejects.toThrow(/without a request context/);
@@ -231,13 +287,7 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
     expect(() => probe(null)).toThrow(/neither a function nor/);
   });
 
-  function failStoreWith(error: Error) {
-    const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
-    vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
-      if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.reject(error);
-      return real(...args);
-    }) as never);
-  }
+  const failStoreWith = failRateStoreWith;
   it.each([['pool timeout', 'P2024'], ['server closed the connection', 'P1017']])('%s refuses with RATE_LIMITED', async (_n, code) => {
     failStoreWith(Object.assign(new Error('store'), { code }));
     const ran = vi.fn(async () => 'ok');
@@ -260,9 +310,7 @@ describe('#9611 review pins: the key dimension, a charged field that cannot be c
   });
 
   it('MCP: a tool whose row is own-check is not charged by the gate (it keeps its own single check)', async () => {
-    setToolRateTableForTests(new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'own-check', fieldClass: 'CREDENTIALS' } as RateRow]]));
-    client = new Client({ name: 'rate9611', version: '1' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    client = await connectWithTable(new Map([...RATE_CLASS_TABLE, [rateKey('MCP', 'amalit_whoami'), { status: 'own-check', fieldClass: 'CREDENTIALS' } as RateRow]]));
     await client.callTool({ name: 'amalit_whoami', arguments: {} });
     expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'CREDENTIALS' } } })).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);

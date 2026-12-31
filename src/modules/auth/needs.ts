@@ -187,7 +187,8 @@ export interface AuthNeeds {
    * Removes what `fed` stores for the account (receipt with its hops, open claims, link targets, refused and pending
    * links), in the caller's transaction. `principalId` and `identityId` are the account's as they were before the
    * caller clears them. Answers what was there before the removal: the servers the account asked links to, and whether
-   * it had a stored receipt (the release reason `deletion` needs one, #8927).
+   * it had a stored receipt (the release reason `deletion` needs one, #8927): the receipt the erasure read and removed, so a
+   * report that finished while it ran counts (#9757).
    */
   erasePersonRegistryRows: (
     tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,
@@ -202,9 +203,10 @@ export interface AuthNeeds {
   /**
    * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
    * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
-   * receipt yet, or a claim of it is open).
+   * receipt yet, or a claim of it is open). `replacesClaimId` (amalit-server#8927): the open claim row this reservation replaces (a rename
+   * claimed again past the commit window); that row does not count as an open claim.
    */
-  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string }) => Promise<RootReservation | null>;
+  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string; replacesClaimId?: string }) => Promise<RootReservation | null>;
   confirmRootInTx: (
     tx: Prisma.TransactionClient,
     reservation: RootReservation | null,

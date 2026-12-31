@@ -54,13 +54,19 @@ export interface ChatbotValueTurn {
   personAlone: boolean;
 }
 
+/**
+ * A turn as it reads (A3): the same, except that a chat's start reads before its Channel exists, so `channelId` may be null
+ * there (no `channel.` value can exist yet). A turn that saves always has its Channel (`ChatbotValueTurn`).
+ */
+export type ChatbotValueReadTurn = Omit<ChatbotValueTurn, 'channelId'> & { channelId: string | null };
+
 export type ChatbotValueReader =
   /** A person, a manager or a host worker: the request's own context says which. */
   | { kind: 'caller'; ctx: Context; appId: string }
   /** The App with its key: `appId` is the key's own App (`appKeyTenant`), never one the caller names. */
   | { kind: 'appKey'; appId: string }
   /** An Agent in its turn. */
-  | { kind: 'turn'; turn: ChatbotValueTurn };
+  | { kind: 'turn'; turn: ChatbotValueReadTurn };
 
 /**
  * The rows `reader` may read, as a filter on `chatbot_values`. A refusal is {@link NO_CHATBOT_VALUES}. The caller adds
@@ -82,19 +88,19 @@ export async function chatbotValueReadFilter(reader: ChatbotValueReader): Promis
   }
 }
 
-function turnReadFilter(turn: ChatbotValueTurn): Prisma.ChatbotValueWhereInput {
+function turnReadFilter(turn: ChatbotValueReadTurn): Prisma.ChatbotValueWhereInput {
   const places: Prisma.ChatbotValueWhereInput[] = [
     // `app.x`: always the App's own, whichever memory the chat is in (item 3: read there, never saved there).
     { scope: 'APP', memoryId: null, userId: null },
-    { scope: 'CHANNEL', channelId: turn.channelId, userId: null },
   ];
+  if (turn.channelId) places.push({ scope: 'CHANNEL', channelId: turn.channelId, userId: null });
   if (turn.taskId && turn.keptMemoryId === null) places.push({ scope: 'TASK', taskId: turn.taskId, userId: null });
   if (turn.personId) {
     const personPlaces: Prisma.ChatbotValueWhereInput[] = [
       // `user.x`: kept with the chat's memory outside the App's shared memory, else the App's (never mixed, item 3).
       { scope: 'APP', memoryId: turn.keptMemoryId },
-      { scope: 'CHANNEL', channelId: turn.channelId },
     ];
+    if (turn.channelId) personPlaces.push({ scope: 'CHANNEL', channelId: turn.channelId });
     if (turn.taskId && turn.keptMemoryId === null) personPlaces.push({ scope: 'TASK', taskId: turn.taskId });
     places.push({
       userId: turn.personId,
