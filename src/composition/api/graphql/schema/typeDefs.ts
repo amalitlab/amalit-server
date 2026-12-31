@@ -10302,6 +10302,17 @@ const restTypeDefs = `#graphql
     organizationAppKeysToCheck: [OrganizationAppKeyToCheck!]!
   }
 
+  """
+  amalit-server#9839: where the notice to the person of an End access stands. PENDING: not sent yet (it is retried); SENT; FAILED:
+  given up, or settled without sending; UNAVAILABLE: the person had no address. A record with no notice row reads UNAVAILABLE.
+  """
+  enum AccessEndNoticeStatus {
+    PENDING
+    SENT
+    FAILED
+    UNAVAILABLE
+  }
+
   """amalit-server#9637: the never-changed record of one End access. Never a key or a token."""
   type UserAccessEndRecord {
     id: ID!
@@ -10314,8 +10325,8 @@ const restTypeDefs = `#graphql
     ended: AccessEndCounts!
     "How many keys of an organization's Apps the person had made, left live and listed."
     organizationAppKeysListed: Int!
-    "Whether the notice to the person was sent: PENDING, SENT, FAILED or UNAVAILABLE."
-    noticeStatus: String!
+    "Whether the notice to the person was sent (AccessEndNoticeStatus)."
+    noticeStatus: AccessEndNoticeStatus!
     createdAt: DateTime!
   }
 

@@ -70,7 +70,7 @@ export async function endPersonAccessInAuth(
     SELECT email FROM users WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE`;
   if (!target) throw notFoundError('USER_NOT_FOUND', 'User not found');
   const [{ access_epoch: accessEpoch }] = await tx.$queryRaw<Array<{ access_epoch: number }>>`
-    UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${targetUserId} RETURNING access_epoch`;
+    UPDATE users SET access_epoch = access_epoch + 1, updated_at = ${now} WHERE id = ${targetUserId} RETURNING access_epoch`;
 
   // One statement revokes and names what it revoked, so the two counts come from the same rows (a read
   // before the update could count a key another transaction revoked meanwhile, and the difference go negative).
@@ -90,7 +90,7 @@ export async function endPersonAccessInAuth(
     (await tx.pendingEmailSignIn.deleteMany({ where: { userId: targetUserId, completedAt: null } })).count,
     (await tx.freshSignIn.deleteMany({ where: { userId: targetUserId, consumedAt: null } })).count,
     target.email
-      ? (await tx.emailVerificationToken.updateMany({ where: { email: target.email, usedAt: null }, data: { usedAt: now } })).count
+      ? (await tx.emailVerificationToken.updateMany({ where: { email: target.email.trim().toLowerCase(), usedAt: null }, data: { usedAt: now } })).count
       : 0,
   ]);
   const pendingActs = sum([
@@ -111,11 +111,14 @@ export async function endPersonAccessInAuth(
   };
 }
 
-/** The counts of one End access, as the audit row holds them. */
-export interface AccessEndRecordCounts {
+/** How many of each kind one End access ended: the one set of nine counts the act's answer, the audit row and the GraphQL type share. */
+export interface AccessEndCounts {
   apiKeys: number; connectedClientKeys: number; workerCredentials: number; hostLaunchPermissions: number; ownedAppKeys: number;
-  signIns: number; pendingSignIns: number; pendingActs: number; impersonations: number; organizationAppKeysListed: number;
+  signIns: number; pendingSignIns: number; pendingActs: number; impersonations: number;
 }
+
+/** The counts of one End access, as the audit row holds them: the nine ended, and the keys of an organization's Apps left live and listed. */
+export interface AccessEndRecordCounts extends AccessEndCounts { organizationAppKeysListed: number }
 
 /**
  * The never-changed record of one End access and the notice to the person, in the act's transaction (both commit with the
