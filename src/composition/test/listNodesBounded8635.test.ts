@@ -154,6 +154,24 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
 describe('#8635 slice B: the same answer as before, literally', () => {
   beforeEach(async () => { await cleanDb(db); });
 
+  // #9782: a measurement of a listing's own reads must not include the admission's. The admission reads the caller's rows of the current
+  // rate window (one row once an earlier call made it, none in a new window), so two identical calls measured on either side of a window
+  // rollover differed by one row ("expected 29 to be 30") under CPU load. A rollover is simulated here by removing the bucket rows between
+  // the calls, which is what a new window looks like to the read.
+  it('the rows a listing reads do not change when the admission window rolls over between two identical calls (#9782)', async () => {
+    const { user, org, srv } = await reader('roll9782.example');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+    const own = await db.memory.create({ data: { urn: 'roll9782.example:kb', name: 'kb', class: 'knowledge', organizationId: org.id } });
+    await seed(own.id, ['top', 'top:a', 'top:a:b']);
+    const args = { memoryUrn: `ama:mem:${own.urn}`, parentRel: 'top', depth: 1 };
+    await measured(srv, args);
+    const before = await measured(srv, args);
+    await db.rateLimitBucket.deleteMany({});
+    const after = await measured(srv, args);
+    expect(after.text).toBe(before.text);
+    expect(after.rows).toBe(before.rows);
+  });
+
   async function plain() {
     const { user, org, srv } = await reader('same8635.example');
     await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
