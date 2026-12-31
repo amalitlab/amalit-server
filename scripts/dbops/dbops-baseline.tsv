@@ -37,6 +37,8 @@
 # (isSessionLiveNow), and ownBatchSession's second read of the session row on its unlocked pass.
 # amalit-server#8887 (#6382 C3b): the register view reads member rows, then the live rules that name them (one read for the members, one for
 # the rules, where one read of the rules was): +1 to +2 on the rows that read the register (chat read, wake poll, delivery batches, acknowledgement).
+# amalit-server#9725: a key's lastUsedAt stamp is written only past a 60 s window, so a repeat request on one key no longer runs the stamp: -1 on every row
+# that carries it (the measured ask runs seconds after its warm-up, inside the window).
 request	caller	step	ops	per_worker
 node get (small)	platform-admin	ResolveUrn	9	-
 node get (small)	platform-admin	LiveRevisions (urn)	36	-
