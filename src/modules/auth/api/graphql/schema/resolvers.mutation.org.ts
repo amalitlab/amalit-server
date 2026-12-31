@@ -1245,11 +1245,11 @@ export const orgMutations = {
     ) => {
       await admitWaitingListRate(ctx.db, ctx.limiterIdentity);
       const address = email.trim().toLowerCase();
-      // A repeated address adds no row and the answer is the same. Sequential calls only: there is no unique index, so two simultaneous
-      // first submissions of one address can still add two rows; the per-address limit bounds how often that can happen.
-      if (await ctx.db.waitingListItem.findFirst({ where: { email: address }, select: { id: true } })) return true;
-      await ctx.db.waitingListItem.create({
-        data: { email: address, requestedFeatures: requestedFeatures ?? null },
+      // A repeated address adds no row and the answer is the same, also for simultaneous calls (#9648): the unique index on
+      // `email` decides, and the insert that loses it (ON CONFLICT DO NOTHING) adds nothing.
+      await ctx.db.waitingListItem.createMany({
+        data: [{ email: address, requestedFeatures: requestedFeatures ?? null }],
+        skipDuplicates: true,
       });
       return true;
     },

@@ -24,6 +24,8 @@ function poolOfOne(): PrismaClient {
 
 const small = poolOfOne();
 afterAll(() => small.$disconnect());
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 
 beforeEach(async () => { await cleanDb(db); await joinRegistry(); });
 afterEach(() => { vi.unstubAllEnvs(); });

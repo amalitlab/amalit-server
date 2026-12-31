@@ -567,15 +567,18 @@ export function sharedFormAddresses(raw: string | undefined): ReadonlySet<string
 function isSharedAddress(identity: RateIdentity | undefined, env: Record<string, string | undefined>): boolean {
   return !!identity?.ip && sharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES).has(identity.ip);
 }
-function addressIdentity(identity: RateIdentity | undefined): RateIdentity {
-  return identity?.ip ? { ip: identity.ip, internal: false } : { principal: 'ADDRESS:UNKNOWN', internal: false };
+/** #9648: the one observation for a call with no address the server could read; fixed text, nothing of the request in it. */
+function addressIdentity(fieldClass: EnforcedClass, identity: RateIdentity | undefined): RateIdentity {
+  if (identity?.ip) return { ip: identity.ip, internal: false };
+  observe(fieldClass, 'ip', 'NO_ADDRESS');
+  return { principal: 'ADDRESS:UNKNOWN', internal: false };
 }
 /** one contact-form send. Refused beyond the address's hourly limit, then beyond the daily cap all addresses share; an unreadable store refuses. */
 export async function admitContactFormRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   // A shared address carries every visitor: only the daily cap, which does not depend on the address, applies there.
   if (!isSharedAddress(identity, env)) {
-    await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(identity), true);
+    await admitConstantWindow(db, CONTACT_FORM_CLASS, l.contact.perAddress, l.contact.windowSeconds, addressIdentity(CONTACT_FORM_CLASS, identity), true);
   }
   await admitConstantWindow(db, CONTACT_FORM_ALL_CLASS, l.contactAll.perWindow, l.contactAll.windowSeconds, { principal: 'ALL', internal: false }, true);
 }
@@ -583,15 +586,17 @@ export async function admitContactFormRate(db: PrismaClient, identity: RateIdent
 export async function admitWaitingListRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   const n = isSharedAddress(identity, env) ? l.shared.waitingList : l.waitingList;
-  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, n.perAddress, n.windowSeconds, addressIdentity(identity));
+  await admitConstantWindow(db, WAITING_LIST_FORM_CLASS, n.perAddress, n.windowSeconds, addressIdentity(WAITING_LIST_FORM_CLASS, identity));
 }
 /** one invitation-code lookup (a credential-like read). An unreadable store refuses, as CREDENTIALS. */
 export async function admitInvitationLookupRate(db: PrismaClient, identity: RateIdentity | undefined, env: Record<string, string | undefined> = process.env): Promise<void> {
   const l = publicFormLimits(env);
   const n = isSharedAddress(identity, env) ? l.shared.invitation : l.invitation;
-  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, n.perAddress, n.windowSeconds, addressIdentity(identity), true);
+  await admitConstantWindow(db, INVITATION_LOOKUP_CLASS, n.perAddress, n.windowSeconds, addressIdentity(INVITATION_LOOKUP_CLASS, identity), true);
 }
 
+/** #9648: the retry hint of a call refused because the limit store could not be read: short, as the outage is not the window. */
+export const STORE_UNREADABLE_RETRY_SECONDS = 5;
 /** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. */
 async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
   readRateKeys();
@@ -621,7 +626,8 @@ async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowC
   } catch (error) {
     if (error instanceof RateLimited || error instanceof RateConfigurationError || !storeUnavailable(error)) throw error;
     observe(fieldClass, 'store', 'ENFORCING');
-    if (failClosed) throw new RateLimited(fieldClass, windowSeconds);
+    // #9648: an unreadable store is not a full window of waiting; the caller may try again soon, the store may be back.
+    if (failClosed) throw new RateLimited(fieldClass, Math.min(windowSeconds, STORE_UNREADABLE_RETRY_SECONDS));
   }
 }
 

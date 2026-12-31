@@ -3,7 +3,7 @@
  * receipt and handle. The target here is a real registry sign-up (reserve, confirm, commit at the fake); the source is a local
  * account. What happens to a source that holds an identity of its own is S2b's (#8923, `mergeRegistryColumns.test.ts`).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -17,6 +17,8 @@ import { fillFedSlots } from '../fill.js';
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   fake = new FakeRegistry();
