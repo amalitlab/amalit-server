@@ -70,6 +70,12 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
     const kept = [
       `- a\n${F}\n  ~~~\n${F}`, // the fence is closed
       `- a\n<div>\n${F}\n  ~~~`, // a fence line in an HTML block
+      // BLIND's differential fuzz at 549528f5: bodies main keeps (an item's continuation fence, then a quote line or the next item, then a fence line);
+      // the {0,3} opener must not take them.
+      '- b\n  ~~~\n\n> q\n\t~~~',
+      '1. a\n   ~~~\n\n> q\n\t~~~',
+      '- b\n  ````\n- b\n> q\n  ~~~\n~~~~\n',
+      '- b\r\n  ~~~\r\n- b\r\n~~~\r\n1. a\r\n~~~~',
     ];
     for (const body of kept) {
       it(JSON.stringify(body), () => {
