@@ -1,5 +1,5 @@
 /**
- * amalit-server#9637 — "End access" (QAQZ = a; rule text proposed as hrn:node:hadronmemory.com:specs:cor:aut:020:04, with
+ * amalit-server#9637 — "End access" (QAQZ = a; rule text proposed as hrn:node:hadronmemory.com:specs:cor:aut:020:05, with
  * Victor's amendment: after End access, nothing made earlier can give the person's access back; only a new sign-in can).
  * `auth`'s part of the act: what lives in `auth`'s tables. The act itself, its anchors and the parts in `platform`'s
  * tables (worker session credentials, host launch permissions, App keys) are `platform/controller/operations/endUserAccess.ts`,

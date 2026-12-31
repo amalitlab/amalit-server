@@ -1,6 +1,6 @@
 /**
  * amalit-server#9637 — "End access" (QAQZ = a, Holger 2026-12-30; rule text proposed as
- * hrn:node:hadronmemory.com:specs:cor:aut:020:04, not yet confirmed): a platform administrator ends every sign-in and key a
+ * hrn:node:hadronmemory.com:specs:cor:aut:020:05, not yet confirmed): a platform administrator ends every sign-in and key a
  * person has now, for good, and keeps the account. The person can sign in again and make new keys.
  *
  * The rule (Victor's amendment, Proposed): after End access, nothing made earlier can give the person's access back; only a
