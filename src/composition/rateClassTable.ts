@@ -36,7 +36,7 @@ const BLOCKS: readonly Block[] = [
     'inviteUser', 'pushMemoryToGit', 'testAiServiceConfig', 'testExchangeConnection',
   ]],
   ['own-check', 'CREDENTIALS', 'Mutation', [
-    'beginMergeUsersConsent', 'issueSecretReadClient', 'revealSecret',
+    'beginMergeUsersConsent', 'issueAccountLink', 'issueSecretReadClient', 'revealSecret',
   ]],
   ['own-check', 'FAN_OUT_READS', 'MCP', [
     'find_nodes', 'find_objects', 'match_paths',
@@ -98,7 +98,7 @@ const BLOCKS: readonly Block[] = [
     'server_info', 'set_active_app', 'set_active_memory', 'set_active_org', 'set_active_scope', 'whoami',
   ]],
   ['not-charged-yet', 'OTHER_READS', 'Query', [
-    'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
+    'accountLinkOptions', 'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
     'agentProcessList', 'agentProcessListPage', 'agentRevisions', 'agentSchedules', 'agentSubscriptions',
     'agentSubscriptionsPage', 'agentTask', 'agentTaskExternalIdChanges', 'agentTaskLint', 'agentTaskStallSchedule',
     'agentTasks', 'agentTasksPage', 'agentTeamEvents', 'agentTeamEventsPage', 'agentTeamHost', 'agentTeamHosts',

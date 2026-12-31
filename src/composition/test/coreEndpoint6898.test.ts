@@ -295,7 +295,7 @@ describe(`GET ${MODULE_ENDPOINTS_PATH}`, () => {
   it('lists core after auth, and its address answers GraphQL', async () => {
     const listAt = `${base}${MODULE_ENDPOINTS_PATH}`;
     const res = await fetch(listAt);
-    expect(await res.text()).toBe('{"modules":{"auth":{"version":"v1","url":"/auth/v1/graphql"},"core":{"version":"v1","url":"/core/v1/graphql"}}}');
+    expect(await res.text()).toBe('{"modules":{"auth":{"version":"v1","url":"/auth/v1/graphql"},"core":{"version":"v1","url":"/core/v1/graphql"},"fed":{"version":"v1","url":"/fed/v1/graphql"}}}');
     const address = new URL('/core/v1/graphql', listAt);
     const answer = await fetch(address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '{ __typename }' }) });
     expect(await answer.text()).toBe('{"data":{"__typename":"Query"}}\n');
