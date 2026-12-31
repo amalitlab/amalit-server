@@ -86,7 +86,19 @@ describe('#9678 (4) a removed default decider who is the assignee', () => {
     expect((await dataOf(id)).answers).toHaveLength(1);
   });
 
-  it('(a) a member who was never the assignee is not admitted on this ground, and is not listed', async () => {
+  it('(a) the arm is the ASSIGNEE and no one else: a named decider who was removed and is not the assignee is refused and not listed, the assignee is not', async () => {
+    await M.setAppQuestionDeciders(null, { appRef: appId, deciders: [holger.id, rupali.id], reason: 'x' }, as(admin.id));
+    const q = await ask(simple({ assignee: reader.id }));
+    expect([...(await dataOf(q.row.id)).deciders].sort()).toEqual([holger.id, rupali.id, reader.id].sort());
+    await M.setAppQuestionDeciders(null, { appRef: appId, deciders: [holger.id], reason: 'Rupali steps down' }, as(admin.id));
+    // Rupali is still named by the question and is still an App member who writes the log, but she is not its assignee.
+    expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('QUESTION_NOT_DECIDER');
+    expect(await awaiting(rupali.id)).toEqual([]);
+    expect(await awaiting(reader.id)).toEqual([q.row.id]);
+    expect(await codeOf(answerAs(q.row.id, reader.id))).toBe('NO_ERROR');
+  });
+
+  it('(a) a member who was never named is not admitted either, and is not listed', async () => {
     const id = await askThenRemoveFromDefaults();
     expect(await codeOf(answerAs(id, reader.id))).toBe('QUESTION_NOT_DECIDER');
     expect(await awaiting(reader.id)).toEqual([]);
