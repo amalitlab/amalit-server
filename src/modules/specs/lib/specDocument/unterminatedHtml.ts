@@ -3153,8 +3153,10 @@ function closeOnce(text: string): string | null {
   const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
   // #9512 (cor:spc:030:02 (b)): where the item reading finds the anchor live in the text as written and hidden after the closer, the closer
   // opens a fence instead of closing one (the item's end already closed the item's fence: `1. i` / `   ```` / `# h` / `  ~~~` / `~~~`), so
-  // the text comes back as written. Only against a closer the pass chose, so a body it leaves as it is keeps its output.
-  if (closed !== null && closed !== text && liveInItemReading(text) && !liveInItemReading(closed)) return text;
+  // the text comes back as written. Only against a closer the pass chose, so a body it leaves as it is keeps its output. The reading ends the item
+  // at a line that cuts its fence (#9534's endOnCut): the walk's own reset leaves that line to #9534, and without it a cut item read as open would
+  // keep a body main repairs (`- i` / `  ```` / ```` ```js ```` / `  ```` / `  ~~~`).
+  if (closed !== null && closed !== text && liveInItemReading(text, true) && !liveInItemReading(closed, true)) return text;
   return closePastItemFence(text, closed) ?? closed;
 }
 

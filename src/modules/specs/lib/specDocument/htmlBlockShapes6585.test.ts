@@ -299,6 +299,9 @@ describe('#9512 no closer for a fence an item\'s end already closed', () => {
     ['guard, CRLF: `---\\r` ends the item', '- a\r\n---\r\n  ~~~', all, '- a\r\n---\r\n  ~~~\n~~~', []],
     ['guard, an item fence four columns from the line\'s start, two into the item', '- a\n    ~~~~ x\np\n  ```\n   ~~~~ x\n<div>\n    ````` x\n  ```\t\n~~~', ['commonmark', 'markdownIt'], '- a\n    ~~~~ x\np\n  ```\n   ~~~~ x\n<div>\n    ````` x\n  ```\t\n~~~\n`````\n~~~~~x\n~~~~~', []],
     ['guard, marked: a lazy end tag keeps the item\'s fence open', '    ``````\n- i\n  ```\n    indented\n</x>\n---\n```\n```', [], null, []],
+    // A line that cuts the item's fence ends the item for the drop rule too (#9534's endOnCut; QA at ae966fba, F1): main's closer stands.
+    ['guard, a cut item fence: main\'s closer is kept', '- i\n  ```\n```js\n  ```\n  ~~~', all, '- i\n  ```\n```js\n  ```\n  ~~~\n~~~', []],
+    ['guard, a cut item fence after an indented run', '- a\n    ````\n ```\n ```\n  ~~~', all, '- a\n    ````\n ```\n ```\n  ~~~\n~~~', []],
   ])('%s', (_name, body, lost, output, lostAfter) => {
     expect(losers(body)).toEqual(lost);
     const out = neutraliseBodyEnd(body);
