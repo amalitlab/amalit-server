@@ -212,6 +212,7 @@ describe('#9709 the stop write has a time budget', () => {
     expect(await within(Promise.resolve(true), 0)).toBe(true);
     expect(await within(Promise.resolve(true), -5)).toBe(true);
     expect(await within(new Promise<boolean>(() => undefined), 0)).toBe(false);
-    await expect(within(Promise.reject(new Error('x')), 0)).resolves.toBe(false); // a rejection is not 'settled true': the caller's own catch handles it
+    await expect(within(Promise.reject(new Error('x')), 0)).rejects.toThrow('x'); // a write that failed is a failure for the caller's catch, not a drop (#9750)
+    expect(await within(new Promise<void>(r => setTimeout(r, 50)).then(() => 'late'), 0)).toBe(false);
   });
 });
