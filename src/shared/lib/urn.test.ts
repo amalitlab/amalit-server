@@ -473,7 +473,7 @@ describe('parseUrn — case sensitivity (D9)', () => {
 
   it('preserves slug case in parserCanonical', () => {
     const result = parseUrn('urn:agent:Hadronmemory.com::Coding-Agent');
-    expect(result.parserCanonical).toBe('ama:agent:hadronmemory.com::Coding-Agent'); // the slug keeps its case
+    expect(result.parserCanonical).toBe('ama:agent:Hadronmemory.com::Coding-Agent'); // the root and the slug keep their case
   });
 });
 

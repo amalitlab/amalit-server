@@ -140,22 +140,22 @@ export const hasAnyScheme = (value: string): boolean => ANY_SCHEME_PREFIX.test(v
 export const NODE_URN_PREFIX = anyUrnTypePrefixPattern('node');
 
 /*
- * The organization URN root (hadron-server#8229, cor:urn:030:01). The root `hadronmemory.com` became `us.amalit.ai` by
- * pattern (Holger, 2026-12-23: no alias rows, no per-row history; parsers accept both roots). Stored URNs are rewritten
- * by `scripts/rename/move-org-root.ts`; an input URN under the former root is read under the current one by the fixed
- * rule below, for every URN kind and the bare form. Like the schemes, the roots are spelled here and nowhere else in
- * code: `src/shared/test/urnRootGuard8229.test.ts` fails on a root spelled in code elsewhere.
+ * The organization URN root (amalit-server#9653, cor:urn:030:01). There is no fixed root rule: an organization's root is
+ * renamed with aliases like any other name (Holger, 2026-12-30; amalit-server#9654), and until that rename the root is
+ * `hadronmemory.com` on every server (Holger, QASW answer B, 2026-12-31), as every server's stored data holds it. #8274
+ * had read `hadronmemory.com` as `us.amalit.ai`; no server ever moved to it, but released command-line clients
+ * (v2.1.0 to v2.3.0) send `us.amalit.ai` as an address root. So that one spelling is still read, as the root it stands
+ * for, and never written: the map below. The roots are spelled here and nowhere else in code:
+ * `src/shared/test/urnRootGuard8229.test.ts` fails on a former root spelled in code elsewhere.
  */
 
-/** The root the organization's URNs carry now. */
-export const CURRENT_ORG_ROOT = 'us.amalit.ai';
 /**
- * Each former root, and the current root it is read as. A former root maps to exactly one current root, is reserved
- * forever, and is never minted again (cor:urn:030:01). The server never writes one.
+ * Each former root, and the root it is read as. A former root maps to exactly one root, is reserved forever, and is
+ * never minted again (cor:urn:030:01). The server never writes one.
  */
 export const FORMER_ORG_ROOTS: ReadonlyMap<string, string> = new Map(
-  // Written as the organization URN it was: a root is an identifier, never a host (`scripts/check-own-hosts.mjs`).
-  ['hrn:org:hadronmemory.com'].map((urn) => [urn.slice('hrn:org:'.length), CURRENT_ORG_ROOT]),
+  // Written as the organization URNs they are: a root is an identifier, never a host (`scripts/check-own-hosts.mjs`).
+  [['hrn:org:us.amalit.ai', 'hrn:org:hadronmemory.com']].map(([former, root]) => [former.slice('hrn:org:'.length), root.slice('hrn:org:'.length)]),
 );
 
 /** Any former root, in any letter case (the parser is case-lenient on roots). */
@@ -178,19 +178,18 @@ const FORMER_ROOT_AT_START = new RegExp(`^((?:${ANY_SCHEME_PATTERN_IN_ANY_CASE}:
  */
 const FORMER_ROOT_QUALIFIER = new RegExp(`(?<=::(?:(?:${[...TYPE_MARKERS].map(inAnyCase).join('|')}):)?)(${FORMER_ROOT_PATTERN})(?=:[^:])`, 'g');
 
-/** The current root a former root (any letter case) is read as; `undefined` for any other text. */
+/** The root a former root (any letter case) is read as; `undefined` for any other text. */
 export const currentRootOf = (root: string): string | undefined => FORMER_ORG_ROOTS.get(root.toLowerCase());
 
 /** Whether `name` is a former root: reserved forever, so never minted as a principal again. */
 export const isFormerOrgRoot = (name: string): boolean => currentRootOf(name) !== undefined;
 
 /**
- * A URN or ref as a client sent it, in the current form: a former root in root position is read as the current root
- * (`hrn:node:hadronmemory.com:dev:x` → `hrn:node:us.amalit.ai:dev:x`, `hadronmemory.com:dev` → `us.amalit.ai:dev`), and so
- * is one qualifying a slug inside a `::` path (an installed Agent's `…::<app>::hadronmemory.com:<agent>`). The
+ * A URN or ref as a client sent it, in the current form: a former root in root position is read as the root it stands
+ * for (`hrn:node:us.amalit.ai:dev:x` → `hrn:node:hadronmemory.com:dev:x`, `us.amalit.ai:dev` → `hadronmemory.com:dev`), and
+ * so is one qualifying a slug inside a `::` path (an installed Agent's `…::<app>::us.amalit.ai:<agent>`). The
  * schemes need no mapping here: the library reads `ama:`, `hrn:` and `urn:` alike. Only input is mapped, never a stored
- * value read back: stored values are rewritten once, by the move script. Any other text comes back unchanged, so a
- * near-miss (a longer word that starts with the root, a subdomain of it, the root with a further label) is never mapped.
+ * value read back. Any other text comes back unchanged, so a near-miss (a longer word that starts with the root, a subdomain of it, the root with a further label) is never mapped.
  */
 export const inCurrentForm = (input: string): string =>
   input
@@ -198,8 +197,9 @@ export const inCurrentForm = (input: string): string =>
     .replace(FORMER_ROOT_QUALIFIER, (_match, root: string) => currentRootOf(root)!);
 
 /**
- * Text with every URN under a former root rewritten to the current root, and the count of rewrites: the move script's
- * matcher (hadron-server#8229). It shares the root, type and qualifier patterns with {@link inCurrentForm}, but not its
+ * Text with every URN under a former root rewritten to the root it is read as, and the count of rewrites: the matcher of
+ * the move script (hadron-server#8229), which has no move to make since #9653 and refuses to run. It shares the root,
+ * type and qualifier patterns with {@link inCurrentForm}, but not its
  * edges: the parser reads one whole input, so a root ends at `:`, `#` or the end; text has neighbours, so here a root
  * must not run on into a word or a further label, and must not follow a word, a dot or an `@`. On a whole URN the two
  * agree (`urnRoot8229.test.ts` holds that for its table); on other text only this one applies. Rewritten:
@@ -207,8 +207,8 @@ export const inCurrentForm = (input: string): string =>
  *     `…/app/u/<URN>`; its host is left alone), followed by `:`, `#` or the end of the URN;
  *   - a former root qualifying a slug inside a `::` path (`…::<app>::<root>:<agent>`);
  *   - the bare `<root>:<slug>` and `<root>::<slug>`, only when `<slug>` is in `bareSlugs` (the organization's memories).
- * Never touched: e-mail addresses at the old domain, subdomains of it, longer words
- * (`hadronmemory.community`), a host with a port, and a bare form whose slug is not listed.
+ * Never touched: e-mail addresses at a former root's domain, subdomains of it, longer words (`us.amalit.airline`), a host
+ * with a port, and a bare form whose slug is not listed.
  */
 export const rewriteFormerRootsInText = (text: string, bareSlugs: ReadonlySet<string> = new Set()): { text: string; count: number } => {
   let count = 0;
