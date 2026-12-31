@@ -40,6 +40,25 @@ const rows: Array<[string, string]> = [
   ['two levels of nesting', `- a\n  - q\n    - r\n  ~~~\n${CLOSED}`],
 ];
 
+// F1 (BLIND at 96583019): a marker that ends an open item (a sibling or a parent after a nested one) drops its column; with the drop gone the pass leaves a body
+// that loses the anchor. Each row loses the anchor as written or after the pass unless the fence is read as the right item's, and the pass's output must keep it.
+const droppedRows: Array<[string, string]> = [
+  ['a sibling marker of another type after the nested item', '* a\n1. s\n  ```'],
+  ['a sibling one column short of the outer content column', '+ a\n 1. s\n  ```'],
+  ['a nested item, then the outer list\'s next item, then a fence', '- a\n  - q\n- b\n  ~~~'],
+  ['the fence at the middle level of a three-level nest', '- a\n  - q\n    - r\n    ~~~\n# h'],
+  ['a parent marker after two nested levels', '- a\n  - q\n    - r\n1. s\n   ```'],
+];
+
+describe('#9805 an item a marker line ends no longer holds the fence', () => {
+  it.each(droppedRows)('%s: the pass leaves no reader losing the anchor, and the mirror agrees', (_n, body) => {
+    const out = pass(body);
+    expect(losers(out)).toEqual([]);
+    expect(reference.neutraliseBodyEnd(body, () => undefined)).toBe(out);
+    expect(pass(out)).toBe(out);
+  });
+});
+
 describe('#9805 a nested list item above the outer item\'s fence leaves the body as it is', () => {
   it.each(rows)('%s: the body keeps the anchor in all three readers', (_n, body) => {
     expect(losers(body)).toEqual([]);
