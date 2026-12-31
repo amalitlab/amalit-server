@@ -12,7 +12,7 @@
  */
 import type { Prisma } from '../../../generated/prisma/index.js';
 import type { ValueWordsReader } from '../../core/lib/valueWords.js';
-import { decryptNodeFields, encryptNodeFields } from '../../core/lib/nodeCrypto.js';
+import { decryptNodeFields } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { channelOfChatRoot, seatedWorkerId } from './chatChannel.js';
 import type { ChatbotValueReadTurn, ChatbotValueTurn } from './chatbotValues/access.js';
@@ -21,7 +21,7 @@ import {
   defaultWord, fieldToolProperty, parseTurnField,
   type ExtractionFieldEntry, type FieldContext, type TurnField, type UnsavedValue,
 } from './chatbotValues/fields.js';
-import { chatbotValueListKeys, readTurnValueWords, type ChatbotValueSealing } from './chatbotValues/store.js';
+import { chatbotValueListKeys, readTurnValueWords, sealChatbotValue, type ChatbotValueSealing } from './chatbotValues/store.js';
 import { chatPeople, personAlone, severalPeople, type ChatPeople } from './chatbotValues/turnPeople.js';
 import { saveTurnValues } from './chatbotValues/turnSave.js';
 
@@ -141,10 +141,12 @@ function listPlace(turn: ChatbotValueTurn, field: TurnField, people: ChatPeople)
 
 /** The node-style envelope under the memory's open key; `'locked'` when the key is not open in this process. */
 export function chatbotValueSealingFor(memoryId: string): ChatbotValueSealing | 'locked' {
-  if (!sessionKeyCache.getByMemoryId(memoryId)) return 'locked';
+  const key = sessionKeyCache.getByMemoryId(memoryId);
+  if (!key) return 'locked';
   const memory = { id: memoryId, isEncrypted: true };
   return {
-    seal: value => encryptNodeFields({ data: value }, memory).data as Prisma.InputJsonValue,
+    // The rows pass's envelope (BLIND N2 on #9777): every shape, a JSON null included, so a row marked sealed always holds one.
+    seal: value => sealChatbotValue(value, key),
     open: stored => decryptNodeFields({ data: stored }, memory).data,
   };
 }
