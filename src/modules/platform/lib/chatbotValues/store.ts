@@ -596,7 +596,9 @@ export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, ch
 /**
  * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
  * with it go, whoever they are about, and so do the values of every chat of it: the Channels the same delete tombstones
- * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. Answers a count only.
+ * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. A row kept with another memory
+ * in a chat a memory merge moved here goes too (security P3 2 on #9777): what a merge does with such rows is item 13
+ * (QAOG, held out). Answers a count only.
  */
 export async function deleteChatbotValuesOfMemory(tx: Prisma.TransactionClient, memoryId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [{ memoryId }, { channel: { memoryId } }] } });
@@ -655,16 +657,37 @@ export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.Inp
  * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were
  * held back, so `core` answers its existing `ENCRYPTION_INCOMPLETE`: never a key, a value or a row id. The count and the
  * memory id are logged here for the operator (BLIND F5), nothing else.
+ *
+ * A row of one of its chats kept with another memory goes with this memory's delete (`deleteChatbotValuesOfMemory`
+ * follows the chat), though it is left unsealed here; both are what a memory merge decides (item 13, QAOG, held out).
  */
 export async function sealChatbotValuesOfMemory(
   tx: Prisma.TransactionClient,
   { memoryId, key }: { memoryId: string; key: EncryptionKey },
 ): Promise<number> {
-  const rows = await tx.$queryRaw<Array<{ id: string; value: Prisma.JsonValue; is_encrypted: boolean; memory_id: string | null }>>`
-    SELECT v.id, v.value, v.is_encrypted, v.memory_id FROM chatbot_values v
+  const locked = await tx.$queryRaw<Array<{ id: string; value: Prisma.JsonValue; is_encrypted: boolean; memory_id: string | null; place: string; updated_at: Date }>>`
+    SELECT v.id, v.value, v.is_encrypted, v.memory_id, v.updated_at,
+      json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place
+    FROM chatbot_values v
     WHERE v.memory_id = ${memoryId}
        OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ${memoryId}))
     ORDER BY v.id FOR UPDATE OF v`;
+  // A row to adopt whose place is already kept with the memory cannot arise (only the promotion takes a memory out of the
+  // App class, and it seals in the same transaction), but adopting it would break the place index with the place in the
+  // error, on every retry. The store's own rule settles the pair instead (D-2026-12-13-001: the later write wins; a tie keeps
+  // the row already kept with the memory). Security P3 1 on #9777.
+  const keptAt = new Map(locked.filter((r) => r.memory_id !== null).map((r) => [r.place, r]));
+  const gone = new Set<string>();
+  for (const row of locked) {
+    const twin = row.memory_id === null ? keptAt.get(row.place) : undefined;
+    if (!twin) continue;
+    gone.add(row.updated_at > twin.updated_at ? twin.id : row.id);
+  }
+  if (gone.size > 0) {
+    await tx.chatbotValue.deleteMany({ where: { id: { in: [...gone] } } });
+    log.warn({ event: 'chatbot_values.seal_twins_settled', memoryId, settled: gone.size }, 'chatbot values of one place with and without the memory settled by the later write');
+  }
+  const rows = locked.filter((r) => !gone.has(r.id));
   let heldBack = 0;
   for (const row of rows) {
     if (row.is_encrypted) {

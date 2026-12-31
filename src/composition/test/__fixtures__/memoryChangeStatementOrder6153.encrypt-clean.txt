@@ -72,7 +72,7 @@ NodeRevision.findMany {"orderBy":{"id":"asc"},"select":{"id":true,"nodeId":true}
 BEGIN
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
 Memory.findUnique {"where":{"id":"<MEMORY>"}}
-$queryRaw {"sql":"SELECT v.id, v.value, v.is_encrypted, v.memory_id FROM chatbot_values v WHERE v.memory_id = ? OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ?)) ORDER BY v.id FOR UPDATE OF v","values":["<MEMORY>","<MEMORY>"]}
+$queryRaw {"sql":"SELECT v.id, v.value, v.is_encrypted, v.memory_id, v.updated_at, json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place FROM chatbot_values v WHERE v.memory_id = ? OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ?)) ORDER BY v.id FOR UPDATE OF v","values":["<MEMORY>","<MEMORY>"]}
 COMMIT
 BEGIN
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}

@@ -337,7 +337,7 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
     const kept = await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, key: 'twice' });
     const scratch = await value({ scope: 'CHANNEL', channelId: chat, key: 'twice' });
     const [older, newer] = later === 'kept' ? [scratch, kept] : [kept, scratch];
-    await db.$executeRaw`UPDATE chatbot_values SET updated_at = now() - interval '1 hour' WHERE id = ${older}`;
+    await db.$executeRaw`UPDATE chatbot_values SET updated_at = (now() AT TIME ZONE 'UTC') - interval '1 day' WHERE id = ${older}`;
     const dataKey = generateDataKey().raw.toString('base64');
     await encryptWithSecret(null, { memoryRef: mine.urn, dataKey }, ctx(admin));
     const rows = await db.chatbotValue.findMany({ where: { key: 'twice' } });
