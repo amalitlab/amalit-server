@@ -91,7 +91,15 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     expect(losers(out)).toEqual([]);
   });
 
+  it('no underline at all: every reader opens the fence, and the usual closer (not this rule) closes it (BLIND F4)', () => {
+    const body = 'p\n    x\np\n</x>\n# h\n````';
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(body + '\n````');
+    expect(losers(out)).toEqual([]);
+  });
+
   it('the reference the pass is compared with carries the same change', () => {
-    for (const [, body] of rows) expect(reference.neutraliseBodyEnd(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    for (const body of [...rows.map(r => r[1]), 'p\n===\n    x\n</x>\n# h\n````', 'p\n    x\np\n</x>\n# h\n````']) expect(reference.neutraliseBodyEnd(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
   });
 });
