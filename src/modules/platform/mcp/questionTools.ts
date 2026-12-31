@@ -27,7 +27,6 @@ import { questionFieldResolvers, questionLogsPage, questionMutations, questionQu
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -90,8 +89,9 @@ export function questionErrorText(e: unknown) {
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null } | null;
 type QActor = { userId: string | null; workerId: string | null; appId: string | null; user: ActorRef; worker: ActorRef; app: ActorRef };
 
-function refLabel(ref: ActorRef, kind: string, id: string | null): string {
-  if (kind === 'user') return `user ${(ref?.handle ? userUrn(ref.handle) : null) ?? ref?.name ?? id ?? 'unknown'}`;
+/** A person is named by the ref's own `urn` (#9791), never rebuilt from its handle (an erased or merged-away person keeps a tombstone handle and has no URN). Exported for its pins. */
+export function refLabel(ref: ActorRef, kind: string, id: string | null): string {
+  if (kind === 'user') return `user ${ref?.urn ?? ref?.name ?? id ?? 'unknown'}`;
   return `${kind} ${ref?.name ?? id ?? 'unknown'}${ref?.urn ? ` (${ref.urn})` : ''}`;
 }
 
@@ -239,7 +239,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   server.tool(
     'amalit_ask_question',
     'Ask a human a question in a question log (cor:dmo:140:09): it gets a code, a URN and a portal link. Give logRef, or appRef to ask in the '
-      + 'App\'s own log "Questions" (made with the first question; the App\'s default deciders decide it: its owner-role members, until a manager sets another list). Asking notifies nobody: '
+      + 'App\'s own log "Questions" (made with the first question; the App\'s default deciders decide it: for a person\'s App its owner, for an organization\'s App its owner-role members and, when none is left, its creator, until a manager sets another list). Asking notifies nobody: '
       + 'whoever asks delivers the link. Needs write access to the log\'s memory. If your session is bound to a worker, the question '
       + 'is asked by that worker. Read the answer later with amalit_get_question, or pull with amalit_list_questions (askedByMe, answeredSince).',
     SHAPE_HADRON_ASK_QUESTION,
@@ -384,7 +384,7 @@ const SHAPE_HADRON_LIST_QUESTION_LOGS = {
 
 const SHAPE_HADRON_ASK_QUESTION = {
   logRef: z.string().optional().describe('The question log to ask in: its URN or id (amalit_list_question_logs finds it). Give this or appRef, not both.'),
-  appRef: z.string().optional().describe('The App to ask in: its URN or id. The question goes to the log at "questions" in the App\'s shared memory; the first question makes that log; the App\'s default deciders decide it (its owner-role members, until a manager sets another list). Give this or logRef, not both.'),
+  appRef: z.string().optional().describe('The App to ask in: its URN or id. The question goes to the log at "questions" in the App\'s shared memory; the first question makes that log; the App\'s default deciders decide it (for a person\'s App its owner, for an organization\'s App its owner-role members and, when none is left, its creator, until a manager sets another list). Give this or logRef, not both.'),
   ...QUESTION_FIELDS,
   authorizes: z.boolean().optional().describe('True when the answer authorizes an act; such a question must be at the SIGNED tier.'),
   deciders: z.array(z.string()).optional().describe('User ids who may answer, among the log\'s eligible deciders. Default: the log\'s default deciders.'),

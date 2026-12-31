@@ -998,8 +998,9 @@ export const authTypeDefs = `#graphql
     PASSKEY_STATE_CHANGED, with nothing deleted or staged; it is retryable: send the same call again, and it is judged
     afresh (with the switches off, it deletes) (amalit-server#9748). An administrator with no live passkey who names another
     account is refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. If the passkey switches are turned off while a
-    call that names another account is being judged, that call still answers INTERNAL_SERVER_ERROR, with nothing deleted
-    or staged; sent again, it is judged afresh. That answer is not yet a typed code (amalit-server#9788). A worker session, an App key, a run or an
+    call that names another account is being judged, that call is refused PASSKEY_STATE_CHANGED too, with nothing deleted,
+    staged or audited; it is retryable: sent again, it is judged afresh (with the switches off, it deletes)
+    (amalit-server#9833). A worker session, an App key, a run or an
     impersonated session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated
     session is refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open
     requests of one person are refused ACT_CONFIRMATION_LIMIT.

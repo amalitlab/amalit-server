@@ -16,7 +16,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../../auth/auth/index.js';
-import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { authorityAnchorDomain, lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const ENV_KEYS = ['BASE_URL', 'FRONTEND_URL', 'GMAIL_CLIENT_ID'] as const;
@@ -55,14 +55,24 @@ beforeEach(async () => {
 const nonces = () => db.authHandoffCode.count({ where: { kind: { startsWith: 'exchange_start' } } });
 const flows = () => db.connectionFlow.count();
 
-/** Waits until some session waits for an advisory lock (the start, behind the exclusive anchor). */
+/**
+ * Waits until a session of THIS database waits for THIS person's user anchor (the start, behind the exclusive anchor). `pg_locks` is
+ * cluster-wide, so the wait is filtered on the database and on the anchor's own two-key lock (the key scheme of `lockAnchor`): a waiter of
+ * another test worker must not release the gate before the start is waiting.
+ */
 async function waitForAnchorWaiter(): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+  const domain = authorityAnchorDomain('user');
+  for (let i = 0; i < 400; i++) {
+    const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM pg_locks
+       WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND classid::bigint = (hashtext(${domain})::bigint & 4294967295)
+         AND objid::bigint = (hashtext(${adminId})::bigint & 4294967295)`;
     if (n > 0n) return;
     await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error('no start waited for the anchor');
+  throw new Error('no start waited for the person\'s anchor');
 }
 
 /**

@@ -25,6 +25,9 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { holdsAdvisoryKey, holdsPathKey, isWaitingBehind, waitingOnAdvisoryKey, waitingOnPathKey } from '../../../shared/test/lockWait.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 function latch() { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
