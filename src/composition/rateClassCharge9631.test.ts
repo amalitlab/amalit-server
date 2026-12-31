@@ -17,6 +17,9 @@ import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test
 import { admitRate, seedRateConfig, type RateTx } from '../modules/auth/lib/rateLimit/index.js';
 import { DEFAULTS, RATE_CLASSES } from '../modules/auth/lib/rateLimit/config.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { MCP_SURFACE_PRINCIPALS } from '../shared/test/mcpSurfacePrincipals.js';
+import { createMcpServerInstance } from './mcp/server.js';
 import { createServer } from './server.js';
 import { RATE_CLASS_TABLE } from './rateClassTable.js';
 
@@ -128,8 +131,25 @@ describe('#9631 an unreadable policy refuses the calls, even LOG_ONLY (acceptanc
     expect(out.errors?.[0]?.extensions).toMatchObject({ code: 'RATE_LIMITED', fieldClass: 'SESSION_CREDENTIALS' });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('no tool of the MCP list is in the class, so the GraphQL entrance is the only one', () => {
+  it('no tool of the MCP list is in the class, because the one MCP twin, amalit_resume_session, is switched off (#3082): the GraphQL entrance is the only one', async () => {
     for (const [k, row] of RATE_CLASS_TABLE) if (k.startsWith('MCP.')) expect(row.fieldClass, k).not.toBe('SESSION_CREDENTIALS');
+    // The runtime fact the line above rests on, for every kind of principal: the tool is not listed, and a call is the SDK's unknown-tool answer,
+    // so it reaches no resolver. Turning the tool on is a code change that must give it a row of its own (this test, and the 9611 source pin, fail first).
+    for (const auth of Object.values(MCP_SURFACE_PRINCIPALS)) {
+      const server = createMcpServerInstance(auth as never, () => undefined, { kind: 'multi-app' });
+      const client = new Client({ name: 'rate-class-9631', version: '1' });
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await server.connect(remote);
+      await client.connect(local);
+      try {
+        expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('amalit_resume_session');
+        const answer = await client.callTool({ name: 'amalit_resume_session', arguments: {} }).then((r) => r, (e: unknown) => e);
+        const refused = answer instanceof Error || (answer as { isError?: boolean }).isError === true;
+        expect(refused).toBe(true);
+        expect(JSON.stringify(answer instanceof Error ? answer.message : answer)).toMatch(/not found|unknown|disabled|no such/i);
+        expect(await used('SESSION_CREDENTIALS:count')).toBe(0);
+      } finally { await client.close(); await server.close(); }
+    }
   });
 });
 
