@@ -2293,7 +2293,12 @@ export const questionQueries = {
         const named = q?.deciders.find((id) => me.has(id));
         if (!q || !named) return false;
         const reads = await viewerLogReadsOf(ctx, v.row);
-        // The answer door ends with the caller's write access to the log's memory; a decider who has lost it is refused there, so the list leaves it out too.
+        // #9727: `reads` is null when the log is gone or its payload does not parse; the question then leaves the list (and `total`) without a word, as
+        // `viewerMayAnswer` answers false for it. Nothing here can name the log to the caller, and the answer door refuses such a question anyway.
+        // This is the answer door's STANDING (namedDeciderStands) and write access, composed on purpose and not `viewerMayAnswer`: that field also
+        // answers false for a worker or agent session, an App key or a run (checkActingDecider's person rule) and for a question at its answer cap, and
+        // `awaitingMe` has always listed a worker's or key's holder's questions; reusing it would empty that list for them (#9727, Xan 2026-12-31).
+        // A reader's QUESTION_FORBIDDEN at the answer door comes from the write gate earlier in the door (requireQuestionWrite), not from this check.
         return !!reads && (await namedDeciderStands(named, q, reads)) && (await reads.mayWriteAsSelf());
       }));
       views = views.filter((_, i) => standing[i]);
