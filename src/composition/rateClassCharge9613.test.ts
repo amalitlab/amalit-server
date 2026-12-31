@@ -133,7 +133,7 @@ describe('#9613 over the real entrances', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
-describe('#9613 a call that names many items counts once per item (count-only: each named item is one unit)', () => {
+describe('#9613 a call that names many items counts once per item (count-only: each named item is one unit counted)', () => {
   const node = (args: string) => `query { nodeBatch(${args}) { __typename } }`;
 
   it('nodeBatch counts the refs as sent, also ones that do not exist', async () => {
@@ -155,6 +155,7 @@ describe('#9613 a call that names many items counts once per item (count-only: e
   it('amalit_get_nodes over the cap of 200 counts once (the tool schema sets no cap, so the gate sees it)', async () => {
     await tool('amalit_get_nodes', { refs: Array.from({ length: 201 }, (_, i) => `ama:node:none:none:r${i}`) });
     expect(await used()).toBe(1);
+    expect(await used('FAN_OUT_READS')).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('nodeBatch with a memory and a location counts once', async () => {
@@ -188,10 +189,12 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     for (let i = 0; i < 4; i += 1) {
       const out = await post(search);
       expect(out.errors).toBeUndefined();
+      expect(out.data?.globalSearch).not.toBeNull();
       expect(out.data?.globalSearch).toBeDefined();
     }
     const older = await post('query { findNodes(query:"x") { __typename } }');
     expect(older.errors).toBeUndefined();
+    expect(older.data?.findNodes).not.toBeNull();
     expect(older.data?.findNodes).toBeDefined();
     expect(await used()).toBe(4);
     expect(await used('FAN_OUT_READS')).toBe(1);
@@ -208,7 +211,7 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     const codes: unknown[] = [];
     for (let i = 0; i < 3; i += 1) codes.push((await many()).errors?.[0]?.extensions?.code);
     expect(codes.slice(0, 2)).not.toContain('RATE_LIMITED');
-    expect(codes.slice(0, 2)).toEqual([undefined, undefined]);
+    expect(codes.slice(0, 2)).toEqual([undefined, undefined]); // no error at all, so no code to be wrong
     expect(codes[2]).toBe('RATE_LIMITED');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 

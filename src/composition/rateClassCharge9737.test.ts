@@ -7,15 +7,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { chargeClass, withRootFieldClassCharge } from './rateClassCharge.js';
-import type { RateRow } from './rateClassTable.js';
+import { RATE_CLASS_TABLE, type RateRow } from './rateClassTable.js';
 
 beforeEach(async () => { await cleanDb(db); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const NOBODY = {} as never; // no person, App key or address: the limiter has nothing to count by
+const OPERATION = {} as never; // the object a request's admissions queue on
+const NO_IDENTITY = { internal: false } as const; // no person, App key or address: the limiter has nothing to count by
 const table = (row: RateRow) => new Map<string, RateRow>([['Query.probe', row]]);
-const charge = (row: RateRow) => chargeClass(NOBODY, { db, limiterIdentity: { internal: false } }, 'Query', 'probe', { table: table(row) });
+const charge = (row: RateRow) => chargeClass(OPERATION, { db, limiterIdentity: NO_IDENTITY }, 'Query', 'probe', { table: table(row) });
 const bucketCount = () => db.rateLimitBucket.count();
+
+describe('#9737 every charged row of today\'s table is count-only (the premise of the skip and of the no-context path)', () => {
+  it('has no charged row that refuses, so a refusing row is a change to be reviewed', () => {
+    const refusing = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.countOnly !== true).map(([k]) => k);
+    expect(refusing).toEqual([]);
+  });
+});
 
 describe('#9737 (p2-1) the no-identity skip is for a count-only row of a busy class, nothing wider', () => {
   it('a count-only row of a busy class is skipped: not counted, no refusal', async () => {

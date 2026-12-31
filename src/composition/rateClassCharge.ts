@@ -11,7 +11,7 @@
  * A call that names many items counts once per item (#9613): `nodeBatch` and `amalit_get_nodes` count each ref as sent,
  * also ones that do not exist. A call by memory and location counts once, and so does a call refused for naming too many.
  *
- * Terms. A *busy class* (FAN_OUT_READS, WRITES, OTHER_READS) is one counted in memory and written in batches; CREDENTIALS and OUTBOUND are
+ * Terms. A *busy class* (FAN_OUT_READS, WRITES, OTHER_READS) is one counted in memory and written in batches while memory counting runs (else exactly, in the database); CREDENTIALS and OUTBOUND are
  * *closed* classes, counted exactly. A *count-only* row (`countOnly`) is counted as in LOG_ONLY and never refuses over a limit, whatever the
  * class's mode. *Memory class* is the code's name for a busy class (`isRateMemoryClass`).
  *
