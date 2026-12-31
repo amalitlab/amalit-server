@@ -11561,8 +11561,8 @@ model IncludeRetentionGeneration {
   @@map("include_retention_generation")
 }
 
-/// The request limits for one class of API calls. The platform sorts rate-limited calls into five classes
-/// (`CREDENTIALS`, `OUTBOUND`, `WRITES`, `FAN_OUT_READS`, `OTHER_READS`), and each class has one row.
+/// The request limits for one class of API calls. The platform sorts rate-limited calls into six classes
+/// (`CREDENTIALS`, `SESSION_CREDENTIALS`, `OUTBOUND`, `WRITES`, `FAN_OUT_READS`, `OTHER_READS`), and each class has one row.
 ///
 /// Relationships: none. `fieldClass` is the primary key. RateLimitBucket and RateLimitPolicyAudit name a class
 /// by the same value.
