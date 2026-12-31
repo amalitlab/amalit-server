@@ -69,7 +69,7 @@ import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/r
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { ownerRoleOfPerson } from '../../../lib/auth/appManagement.js';
+import { managesApp, ownerRoleOfPerson } from '../../../lib/auth/appManagement.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
@@ -120,6 +120,7 @@ import {
   renderQuestionLog,
 } from '../../../lib/questions/render.js';
 import { evaluateQuestion, type QuestionEvaluation, type QuestionNodeRow, type QuestionState } from '../../../lib/questions/evaluate.js';
+import { appDefaultDecidersOfMemory, appIdOfMemory, effectiveDefaultDeciders, isAppMemberOfMemory, MAX_APP_DECIDERS } from '../../../lib/questions/appDeciders.js';
 import { DEFAULT_QUESTION_PREFIX, QUESTION_PREFIX_RE, questionCode, questionLoc, parseQuestionCitation } from '../../../lib/questions/codes.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
@@ -229,6 +230,12 @@ export interface QuestionLogView {
   data: QuestionLogData;
 }
 
+/** #9576: the App's one list of default question deciders, as `setAppQuestionDeciders` and `appQuestionDeciders` return it. */
+export interface AppQuestionDecidersView {
+  appId: string;
+  deciderIds: string[];
+}
+
 // ─── Principals and gates ────────────────────────────────────────────────────
 
 /** The authenticated actor of this request, server-taken (§7 provenance). */
@@ -285,8 +292,10 @@ const NOT_A_PERSON = 'Only a person acting as themselves can act as a decider: n
 interface DeciderReads {
   /** The account `id` now is, through the merge-aware survivors. */
   survivorOf(id: string): Promise<string>;
-  /** The log's default and eligible deciders, as the accounts they now are. */
+  /** The App's default deciders (else the log's own) and the log's eligible deciders, as the accounts they now are. */
   logDeciders(): Promise<ReadonlySet<string>>;
+  /** #9576: whether `id` (already a survivor) is a live member of the log's App now: the arm of a member a question was addressed to. */
+  isAppMember(id: string): Promise<boolean>;
   /** Whether the caller can write the log's memory as themselves, with no platform-role bypass. */
   mayWriteAsSelf(): Promise<boolean>;
 }
@@ -295,7 +304,8 @@ interface DeciderReads {
 function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaultDeciders' | 'eligibleDeciders'>, memoryId: string): DeciderReads {
   return {
     survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
-    logDeciders: async () => new Set(await survivors(ctx.db, [...log.defaultDeciders, ...log.eligibleDeciders])),
+    logDeciders: async () => new Set(await survivors(ctx.db, [...effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, memoryId), log.defaultDeciders), ...log.eligibleDeciders])),
+    isAppMember: (id) => isAppMemberOfMemory(ctx.db, memoryId, id),
     // The same predicate assertDecidersEligible applies, as that user.
     mayWriteAsSelf: () => canWriteToMemory(ctx.db, { workerCredential: null, userId: ctx.userId as string, roles: [] }, memoryId),
   };
@@ -309,7 +319,7 @@ function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaul
  * the merge-aware survivors), and be able to write the log's memory NOW as themselves with no role bypass.
  * Read-only. A door passes {@link directDeciderReads} on its `txCtx`; `viewerMayAnswer` passes its page's shared reads.
  */
-async function checkActingDecider(ctx: ContextBase, question: Pick<QuestionData, 'deciders'>, reads: DeciderReads): Promise<DeciderCheck> {
+async function checkActingDecider(ctx: ContextBase, question: Pick<QuestionData, 'deciders' | 'assignee' | 'authorizes'>, reads: DeciderReads): Promise<DeciderCheck> {
   const refuse = (cause: 'not-a-person' | 'not-a-decider', message: string): DeciderCheck => ({ ok: false, code: 'QUESTION_NOT_DECIDER', cause, message });
   if (ctx.impersonation) return { ok: false, code: 'QUESTION_IMPERSONATION_REFUSED', cause: 'impersonation', message: 'Questions cannot be written under impersonation.' };
   // A person is behind the request, and no App key or headless run stands in for them. `appKeyId`, not
@@ -321,7 +331,12 @@ async function checkActingDecider(ctx: ContextBase, question: Pick<QuestionData,
   const named = question.deciders.find((id) => ids.has(id));
   if (!named) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   const now = await reads.survivorOf(named);
-  if (!(await reads.logDeciders()).has(now)) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
+  if (!(await reads.logDeciders()).has(now)) {
+    // #9576 (cor:dmo:140:05, S13): a member the question was addressed to is not on the App's list. They decide this one question while they
+    // are still a member (and, below, still able to write); an authorizing question is never addressed to one, so it never takes this arm.
+    const addressed = !question.authorizes && question.assignee != null && (await reads.survivorOf(question.assignee)) === now;
+    if (!addressed || !(await reads.isAppMember(now))) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
+  }
   if (!(await reads.mayWriteAsSelf())) return refuse('not-a-decider', NOT_A_DECIDER_NOW);
   return { ok: true };
 }
@@ -354,6 +369,7 @@ function sharedDeciderReads(inner: DeciderReads): DeciderReads {
       return found;
     },
     logDeciders: () => (deciders ??= inner.logDeciders()),
+    isAppMember: (id) => inner.isAppMember(id),
     mayWriteAsSelf: () => (mayWrite ??= inner.mayWriteAsSelf()),
   };
 }
@@ -624,6 +640,27 @@ async function resolveGovernedNode(
 }
 
 /**
+ * #9576 (cor:dmo:140:05; Holger's QAQA to QAQC): the ONE check for addressing a question to a member, run by `askQuestion`, which
+ * GraphQL, MCP, the CLI's `--assignee` and the portal all call. Refused, each with its own code and a message that names nobody:
+ * a question that grants an authorization, for a member who is not a default decider (a standing rule, Holger's QAQW a: only the
+ * default deciders decide it, or an agent could choose who authorizes its own request); a user who is not a live member of the App (so a
+ * worker, an Agent, an App key, a person outside the App and a memory with no App all land here, with no oracle between them); a
+ * member who cannot write the log's memory (QAQC: the ask is refused, and says why).
+ */
+async function requireAddressable(txCtx: ContextBase, memoryId: string, userId: string, authorizes: boolean, defaults: readonly string[]): Promise<void> {
+  if (defaults.includes(userId)) return; // a default decider is no further member: judged by the decider check that follows
+  if (authorizes) {
+    throw questionError('QUESTION_AUTHORIZING_NOT_ADDRESSABLE', 'A question that authorizes something can only be decided by the App\'s default deciders: it cannot be addressed to a further member.');
+  }
+  if (!(await isAppMemberOfMemory(txCtx.db, memoryId, userId))) {
+    throw questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
+  }
+  if (!(await canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId))) {
+    throw questionError('QUESTION_ASSIGNEE_CANNOT_WRITE', 'That member cannot write the question log\'s memory, so they cannot decide a question there: a decider is a user who can write it.');
+  }
+}
+
+/**
  * #3161 / cor:dmo:130:09: each named decider is a live user who can write the log's memory
  * now. Reuse the canonical write gate as that user, with no platform-admin role bypass,
  * on the door's `txCtx`, whose `db` is the transaction's client (never the pooled client or a request's cached read map).
@@ -641,6 +678,13 @@ async function assertDecidersEligible(txCtx: ContextBase, memoryId: string, user
       );
     }
   }
+}
+
+/** Whether two lists name the same people, whatever their order. */
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((id) => right.has(id));
 }
 
 function uniqueIds(ids: readonly string[], pointer: string): string[] {
@@ -961,7 +1005,7 @@ export const questionMutations = {
    */
   createQuestionLog: async (
     _: unknown,
-    args: { memoryRef: string; loc: string; name?: string | null; prefix?: string | null; defaultDeciders: string[]; eligibleDeciders?: string[] | null },
+    args: { memoryRef: string; loc: string; name?: string | null; prefix?: string | null; defaultDeciders?: string[] | null; eligibleDeciders?: string[] | null },
     ctx: Context,
   ): Promise<QuestionLogView> => {
     requireCallerIdentity(ctx);
@@ -972,8 +1016,9 @@ export const questionMutations = {
     if (!QUESTION_PREFIX_RE.test(prefix)) invalidQuestion([{ pointer: '/prefix', message: 'a prefix is one to three upper-case letters' }]);
     const name = (args.name ?? '').trim() || 'Questions';
     if (name.length > 300 || name.includes('\n')) invalidQuestion([{ pointer: '/name', message: 'a single line of at most 300 characters' }]);
-    const defaults = uniqueIds(args.defaultDeciders, '/defaultDeciders');
-    if (defaults.length === 0) invalidQuestion([{ pointer: '/defaultDeciders', message: 'name at least one decider' }]);
+    // #9576: left out, the log takes the App's list, so the log "Questions" of an App is one call with no deciders to name.
+    const defaults = uniqueIds(args.defaultDeciders ?? await appDefaultDecidersOfMemory(ctx.db, memoryId), '/defaultDeciders');
+    if (defaults.length === 0) invalidQuestion([{ pointer: '/defaultDeciders', message: 'name at least one decider (the App has no list of default deciders to take)' }]);
     const eligible = uniqueIds((args.eligibleDeciders ?? []).filter((u) => !defaults.includes(u)), '/eligibleDeciders');
     await requireLogManage(ctx, memoryId, args.memoryRef);
 
@@ -1011,6 +1056,10 @@ export const questionMutations = {
       if (container) throw questionContainedError('Creating a question log here', [container.loc]);
       // #1715: name who each decider is now, never a merged-away account.
       const nowDefaults = await survivors(tx, defaults);
+      const appList = await appDefaultDecidersOfMemory(tx, memoryId);
+      if (appList.length > 0 && !sameIds(nowDefaults, await survivors(tx, appList))) {
+        throw questionError('QUESTION_DECIDERS_ARE_APP_WIDE', 'The default deciders are one list for the whole App: change them with setAppQuestionDeciders, not on a log.');
+      }
       const nowEligible = (await survivors(tx, eligible)).filter((u) => !nowDefaults.includes(u));
       await assertDecidersEligible(txCtx, memoryId, [...nowDefaults, ...nowEligible]);
 
@@ -1057,6 +1106,11 @@ export const questionMutations = {
     const view = await withQuestionEntry(ctx, log.memoryId, async () => ({ keys: [await plannedLoc(ctx, log)] }), (txCtx) => requireLogManage(txCtx, log.memoryId), async (tx, txCtx, planned) => {
       const { row, data: prior } = await lockLog(tx, log.id, log.memoryId, args.logRef, args.expectedRevision);
       if (planned.keys[0] !== row.loc) entryDrift(); // the log moved after the plan: its address key was not taken
+      // #9576 (QAQA): once the App has its one list, a log has no default deciders of its own; naming the same people is no change.
+      const appList = await appDefaultDecidersOfMemory(tx, log.memoryId);
+      if (appList.length > 0 && !sameIds(await survivors(tx, defaults), await survivors(tx, appList))) {
+        throw questionError('QUESTION_DECIDERS_ARE_APP_WIDE', 'The default deciders are one list for the whole App: change them with setAppQuestionDeciders, not on a log.');
+      }
       const keepEligible = args.eligibleDeciders == null ? prior.eligibleDeciders : args.eligibleDeciders;
       const listed = uniqueIds(keepEligible.filter((u) => !defaults.includes(u)), '/eligibleDeciders');
       // #1715: a new revision names who each decider is now (a kept set may
@@ -1072,6 +1126,85 @@ export const questionMutations = {
       });
       await writeNodeCore(
         { memoryId: log.memoryId, loc: row.loc, ...logContentOf(row.name, data), reason },
+        txCtx,
+        'update',
+        { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
+          targetNodeId: row.id, guardRevSeq: row.revSeq, ownsKind: 'question', governedContext: 'node-write',
+          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) },
+        },
+      );
+      return { row: await tx.node.findUniqueOrThrow({ where: { id: row.id }, select: LOG_ROW_SELECT }), data };
+    }, { timeout: 60_000, afterLock: holdAppOwnerRow(ctx, log.memoryId) });
+    for (const effect of effects) effect();
+    return view;
+  },
+
+  /**
+   * #9576 (cor:dmo:140:01, QAQA): replace the App's ONE list of default deciders, 1 to 20 live people, as a recorded change (one
+   * `AppQuestionDeciderAudit` row naming who changed what and why). Whoever manages the App may (the same people who change a
+   * log's list), never under impersonation. Questions already asked keep their frozen deciders; the change applies to the ones
+   * asked afterwards. A refusal for a caller who may not manage the App is the same whether or not the App exists.
+   */
+  setAppQuestionDeciders: async (_: unknown, args: { appRef: string; deciders: string[]; reason: string }, ctx: Context): Promise<AppQuestionDecidersView> => {
+    requireCallerIdentity(ctx);
+    refuseImpersonation(ctx);
+    const reason = validateReason(args.reason);
+    const ids = uniqueIds(args.deciders, '/deciders');
+    if (ids.length === 0) invalidQuestion([{ pointer: '/deciders', message: 'name at least one decider' }]);
+    const forbidden = () => questionError('QUESTION_FORBIDDEN', 'Changing the App\'s default deciders needs management rights on the App.');
+    let appId: string;
+    try {
+      appId = (await resolveAppRef(ctx.db, args.appRef)).id;
+    } catch (error) {
+      if (isAppRefResolutionFailure(error)) throw forbidden();
+      throw error;
+    }
+    return ctx.db.$transaction(async (tx) => {
+      // The App row first, then the check: a demotion or an uninstall that lands while this waits is judged by what it finds.
+      await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${appId} FOR UPDATE`;
+      const app = await tx.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true, questionDefaultDeciders: true } });
+      if (!app || !(await managesApp({ ...ctx, db: tx } as Parameters<typeof managesApp>[0], app))) throw forbidden();
+      // #1715: name who each decider is now, never a merged-away account; a merge that leaves one person twice is one entry.
+      const now = [...new Set(await survivors(tx, ids))];
+      for (const userId of now) {
+        const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+        if (!user || user.deletedAt) throw questionError('QUESTION_DECIDER_NOT_ELIGIBLE', `User ${userId} cannot be a decider: not a live user.`, { userId });
+      }
+      await tx.app.update({ where: { id: app.id }, data: { questionDefaultDeciders: now } });
+      await tx.appQuestionDeciderAudit.create({
+        data: { id: generateId(), appId: app.id, actorId: ctx.userId as string, op: 'set', before: app.questionDefaultDeciders, after: now, reason },
+      });
+      return { appId: app.id, deciderIds: now };
+    }, { timeout: 30_000 });
+  },
+
+  /**
+   * #9576 (cor:dmo:140:01, QAQA: "There is no 'Questions for Holger', just 'Questions'."): rename a question log, as a revision of the
+   * log naming who did it and why. The loc, the prefix, the codes and every question stay as they are, so an old link and an old
+   * code open the same question. Whoever may change a log's deciders may rename it.
+   */
+  renameQuestionLog: async (
+    _: unknown,
+    args: { logRef: string; name: string; expectedRevision: number; reason: string },
+    ctx: Context,
+  ): Promise<QuestionLogView> => {
+    requireCallerIdentity(ctx);
+    refuseImpersonation(ctx);
+    const reason = validateReason(args.reason);
+    const name = (args.name ?? '').trim();
+    if (name.length === 0 || name.length > 300 || name.includes('\n')) invalidQuestion([{ pointer: '/name', message: 'a single line of one to 300 characters' }]);
+    const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
+    await requireLogManage(ctx, log.memoryId);
+    const effects: Array<() => void> = [];
+    const view = await withQuestionEntry(ctx, log.memoryId, async () => ({ keys: [await plannedLoc(ctx, log)] }), (txCtx) => requireLogManage(txCtx, log.memoryId), async (tx, txCtx, planned) => {
+      const { row, data: prior } = await lockLog(tx, log.id, log.memoryId, args.logRef, args.expectedRevision);
+      if (planned.keys[0] !== row.loc) entryDrift();
+      const data: QuestionLogData = questionLogDataSchema.parse({
+        ...prior,
+        lastAction: { op: 'rename', by: actorOf(ctx), at: new Date().toISOString(), reason },
+      });
+      await writeNodeCore(
+        { memoryId: log.memoryId, loc: row.loc, name, ...logContentOf(name, data), reason },
         txCtx,
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
@@ -1124,15 +1257,23 @@ export const questionMutations = {
       const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, log.memoryId, taskRef);
       // #1715: the log's sets may name merged-away accounts; compare, and
       // store, who each one is now. The log's own record is not rewritten.
-      const eligibleSet = new Set(await survivors(tx, [...logData.defaultDeciders, ...logData.eligibleDeciders]));
-      const deciders = await survivors(tx, input.deciders ? uniqueIds(input.deciders, '/deciders') : logData.defaultDeciders);
+      // #9576: the default deciders are the App's one list (the log's own only until the managers choose one).
+      const defaults = await survivors(tx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(tx, log.memoryId), logData.defaultDeciders));
+      const eligibleSet = new Set(await survivors(tx, [...defaults, ...logData.eligibleDeciders]));
+      let deciders = await survivors(tx, input.deciders ? uniqueIds(input.deciders, '/deciders') : defaults);
       const outside = deciders.filter((u) => !eligibleSet.has(u));
       if (outside.length > 0) {
         throw questionError('QUESTION_DECIDER_NOT_ELIGIBLE', `Deciders can be narrowed from the log's set, never widened: ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} not eligible in this log.`, { userIds: outside });
       }
+      const assignee = input.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, input.assignee)]))[0];
+      // #9576 (cor:dmo:140:05, S11, S12): an assignee outside the question's deciders is ADDRESSED: any person who is a member of the App
+      // and can write the log's memory becomes the assignee and one of the deciders, beside the defaults. One check, whatever the surface.
+      if (assignee != null && !deciders.includes(assignee)) {
+        await requireAddressable(txCtx, log.memoryId, assignee, authorizes, defaults);
+        deciders = [...deciders, assignee];
+      }
       await assertDecidersEligible(txCtx, log.memoryId, deciders);
 
-      const assignee = input.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, input.assignee)]))[0];
       const n = (await highWaterN(tx, logRow, logData)) + 1;
       const code = questionCode(logData.prefix, n);
       const loc = questionLoc(logRow.loc, code);
@@ -1755,10 +1896,10 @@ export const questionQueries = {
       state?: QuestionState[] | null; tier?: string | null; priority?: string[] | null; authorizes?: boolean | null;
       answered?: boolean | null; assigneeRef?: string | null; unassigned?: boolean | null;
       askedByMe?: boolean | null; askedByWorkerRef?: string | null; askedByAppRef?: string | null; answeredSince?: Date | string | null;
-      search?: string | null; sort?: QuestionSortName | null; limit?: number | null; offset?: number | null;
+      search?: string | null; sort?: QuestionSortName | null; limit?: number | null; offset?: number | null; assignedToOthers?: boolean | null;
     },
     ctx: Context,
-  ): Promise<{ items: QuestionView[]; total: number }> => {
+  ): Promise<{ items: QuestionView[]; total: number; assignedToOthers: number }> => {
     const limit = Math.min(Math.max(args.limit ?? 20, 1), 200);
     const offset = Math.max(args.offset ?? 0, 0);
     if (args.logRef && args.appRef) {
@@ -1781,7 +1922,7 @@ export const questionQueries = {
     const askedByApp = args.askedByAppRef ? await askerAppFilterId(ctx, args.askedByAppRef) : undefined;
     let where: Prisma.NodeWhereInput;
     if (args.awaitingMe) {
-      if (!ctx.userId || ctx.impersonation) return { items: [], total: 0 };
+      if (!ctx.userId || ctx.impersonation) return { items: [], total: 0, assignedToOthers: 0 };
       const accessible = await getAccessibleMemoryIds(ctx);
       // #1715: a question names the caller by any id merged into theirs.
       const me = [...(await callerIdentities(ctx))];
@@ -1792,7 +1933,7 @@ export const questionQueries = {
       };
       if (args.logRef) {
         const log = await loadLogView(ctx, args.logRef);
-        if (!log) return { items: [], total: 0 };
+        if (!log) return { items: [], total: 0, assignedToOthers: 0 };
         where = { ...where, memoryId: log.row.memoryId, loc: { startsWith: escapePrismaLikePattern(`${log.row.loc}:`) } };
       } else if (args.appRef) {
         const ids = new Set(await readableAppMemoryIds(ctx, args.appRef));
@@ -1800,11 +1941,11 @@ export const questionQueries = {
       }
     } else if (args.appRef) {
       const ids = await readableAppMemoryIds(ctx, args.appRef);
-      if (ids.length === 0) return { items: [], total: 0 };
+      if (ids.length === 0) return { items: [], total: 0, assignedToOthers: 0 };
       where = { role: QUESTION_ROLE, deletedAt: null, memoryId: { in: ids } };
     } else {
       const log = await loadLogView(ctx, args.logRef!);
-      if (!log) return { items: [], total: 0 };
+      if (!log) return { items: [], total: 0, assignedToOthers: 0 };
       where = { role: QUESTION_ROLE, deletedAt: null, memoryId: log.row.memoryId, loc: { startsWith: escapePrismaLikePattern(`${log.row.loc}:`) } };
     }
     const cap = questionListBounds.cap();
@@ -1818,9 +1959,15 @@ export const questionQueries = {
       throw questionError('QUESTION_LOG_TOO_LARGE_FOR_FILTER', `${count} questions exceed the ${cap} this list evaluates at once.`, { count, cap });
     }
     let views = await attachEffectiveAssignees(ctx.db as unknown as Tx, await evaluateRows(ctx.db as unknown as Tx, rows));
+    let assignedToOthers = 0;
     if (args.awaitingMe) {
       const me = await callerIdentities(ctx);
       views = views.filter((v) => v.evaluation.state === 'OPEN' && !!v.evaluation.question?.deciders.some((id) => me.has(id)));
+      // #9576 (cor:dmo:140:09, S10; QAQD a): what is routed to someone else leaves the list, is counted, and is listed by assignedToOthers: true.
+      // The routing is the one every list shows (the stored assignee, else the asking worker's holder), read through the caller's merges.
+      const elsewhere = (v: QuestionView): boolean => !!v.effectiveAssigneeId && !me.has(v.effectiveAssigneeId) && !(v.effectiveAssigneeFromId && me.has(v.effectiveAssigneeFromId));
+      assignedToOthers = views.filter(elsewhere).length;
+      views = views.filter((v) => (args.assignedToOthers ? elsewhere(v) : !elsewhere(v)));
     }
     const tier = toTier(args.tier);
     const priorities = args.priority?.map(toPriority);
@@ -1866,7 +2013,18 @@ export const questionQueries = {
       views = views.filter((v) => !!v.shown && isAskerWith(ctx, mine, v.shown));
     }
     const sorted = sortViews(views, args.sort ?? 'PORTAL_DEFAULT');
-    return { items: sorted.slice(offset, offset + limit), total: sorted.length };
+    return { items: sorted.slice(offset, offset + limit), total: sorted.length, assignedToOthers };
+  },
+
+  /**
+   * #9576 (cor:dmo:140:01): the App's one list of default question deciders, for a caller who can read a memory of the App; null for an
+   * unknown App, one the caller may not read, and an App whose managers have not chosen a list yet (each log then keeps its own).
+   */
+  appQuestionDeciders: async (_: unknown, args: { appRef: string }, ctx: Context): Promise<AppQuestionDecidersView | null> => {
+    if ((await readableAppMemoryIds(ctx, args.appRef)).length === 0) return null;
+    const appId = (await resolveAppRef(ctx.db, args.appRef)).id;
+    const app = await ctx.db.app.findUnique({ where: { id: appId }, select: { questionDefaultDeciders: true } });
+    return app && app.questionDefaultDeciders.length > 0 ? { appId, deciderIds: app.questionDefaultDeciders } : null;
   },
 
   /**
@@ -2246,6 +2404,11 @@ export const questionFieldResolvers = {
     /** The node itself, under the ordinary read gate (the Question was returned only after it). */
     node: (v: QuestionView, _: unknown, ctx: Context) => ctx.db.node.findUnique({ where: { id: v.row.id } }),
   },
+  AppQuestionDeciders: {
+    appId: (v: AppQuestionDecidersView) => v.appId,
+    deciderIds: (v: AppQuestionDecidersView) => v.deciderIds,
+    deciders: (v: AppQuestionDecidersView, _: unknown, ctx: Context) => users(ctx, v.deciderIds),
+  },
   QuestionLog: {
     id: (v: QuestionLogView) => v.row.id,
     urn: (v: QuestionLogView, _: unknown, ctx: Context) => resolveNodeUrnField(v.row, ctx),
@@ -2256,9 +2419,10 @@ export const questionFieldResolvers = {
     prefix: (v: QuestionLogView) => v.data.prefix,
     lastCode: (v: QuestionLogView) => v.data.lastCode,
     revSeq: (v: QuestionLogView) => v.row.revSeq,
-    defaultDeciderIds: (v: QuestionLogView) => v.data.defaultDeciders,
+    // #9576: the App's one list when it has one, else the log's own.
+    defaultDeciderIds: async (v: QuestionLogView, _: unknown, ctx: Context) => effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, v.row.memoryId), v.data.defaultDeciders),
     eligibleDeciderIds: (v: QuestionLogView) => v.data.eligibleDeciders,
-    defaultDeciders: (v: QuestionLogView, _: unknown, ctx: Context) => users(ctx, v.data.defaultDeciders),
+    defaultDeciders: async (v: QuestionLogView, _: unknown, ctx: Context) => users(ctx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, v.row.memoryId), v.data.defaultDeciders)),
     eligibleDeciders: (v: QuestionLogView, _: unknown, ctx: Context) => users(ctx, v.data.eligibleDeciders),
     identityMerges: (v: QuestionLogView, _: unknown, ctx: Context) => identityMergesOf(ctx, v.data),
     purges: (v: QuestionLogView, _: unknown, ctx: Context) => Promise.all(v.data.purges.map(async (p) => ({

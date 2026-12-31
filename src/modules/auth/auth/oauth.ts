@@ -33,6 +33,7 @@
  */
 
 import { AUTH_COOKIE_NAME } from './cookieName.js';
+import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere, respondAccountSuspended } from '../lib/registry/credentialSuspension.js';
 import { buildAuthRateAdmission } from './authRate.js';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
@@ -84,6 +85,7 @@ import {
 } from '../middleware/auth.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 
 /**
  * Validate a `BASE_URL` env-var value for OAuth-metadata use. Exported
@@ -886,8 +888,12 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
   // no sign-in check at all, so nothing above covers it. Outside the try so a database failure surfaces instead of
   // reading as "not signed in" (pinned, #5585 item 1). The id is unique, so `findUnique`; the mint re-reads this under
   // `FOR SHARE` (#5585 item 2), because a deletion can commit between this read and the issue.
-  const live = await db.user.findUnique({ where: { id: session.userId }, select: { id: true, deletedAt: true } });
-  return live && live.deletedAt === null ? session : null;
+  const live = await db.user.findUnique({ where: { id: session.userId }, select: { id: true, deletedAt: true, registrySuspendedAt: true } });
+  if (!live || live.deletedAt !== null) return null;
+  // amalit-server#9623: a suspended person is refused the consent page and its approval, never read as signed out (which
+  // would only bounce them to a sign-in that is refused too). Same row, so no query is added.
+  if (isSuspendedHere(live)) throw new AccountSuspended();
+  return session;
 }
 
 /**
@@ -1217,8 +1223,14 @@ function buildHandleAuthorizeGet(
       return;
     }
 
-    // 2. Sign-in check. Not signed in → Option-C bounce.
-    const userId = await getUserIdFromCookie(req);
+    // 2. Sign-in check. Not signed in → Option-C bounce. A suspended person (#9623) is answered 403 ACCOUNT_SUSPENDED.
+    let userId: string | null;
+    try {
+      userId = await getUserIdFromCookie(req);
+    } catch (error) {
+      if (respondAccountSuspended(res, error)) return;
+      throw error;
+    }
     if (!userId) {
       // #168 (Holger's scoped (b) ruling): an MCP connector flow that did not
       // pick a provider gets an explanatory page instead of a silent bounce.
@@ -1374,6 +1386,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   try {
     session = await getSessionFromCookie(req);
   } catch (error) {
+    if (respondAccountSuspended(res, error)) return; // amalit-server#9623
     respondOAuthServerError(res, 'Failed to read the session', error);
     return;
   }
@@ -1844,6 +1857,15 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
       return;
     }
 
+    // amalit-server#8929: the code is proven; a suspended account may not start a sign-in on a server that blocks.
+    try {
+      await assertMayStartSignIn(db, user.id);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+      return;
+    }
+
     const jwt = await signJwt({
       sub: user.id,
       roles: user.roles,
@@ -2152,9 +2174,12 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
           AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')`;
       // Lost the race (or the code expired while this waited on the anchor or the row).
       if (claimed !== 1) return { kind: 'lost' };
-      const live = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM users WHERE id = ${authCode.userId} AND deleted_at IS NULL FOR SHARE`;
+      const live = await tx.$queryRaw<Array<{ id: string; registry_suspended_at: Date | null }>>`
+        SELECT id, registry_suspended_at FROM users WHERE id = ${authCode.userId} AND deleted_at IS NULL FOR SHARE`;
       if (!live[0]) throw new Error('User not found');
+      // amalit-server#9623: a code a connected client got before its person was suspended gives no key during the
+      // suspension. Thrown, so the claim rolls back: the code is not used up, and still gives the key after the lift.
+      if (isSuspendedHere({ registrySuspendedAt: live[0].registry_suspended_at })) throw new AccountSuspended();
       // #155: the client row last, FOR UPDATE, after the anchor, the code and the user. A
       // soft-deleted (collected) client mints nothing; the transaction still commits, so the claim
       // stands and the answer is the lost-race one (no client-state oracle, Xabat's CHECKED Q2).
@@ -2186,6 +2211,10 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
   } catch (error) {
     if (error instanceof SignInNotLive) {
       outcome = { kind: 'ended' };
+    } else if (error instanceof AccountSuspended) {
+      // RFC 6749 §5.2's body, with the server's own code beside it (the CLI and the portal read `code`).
+      res.status(403).json({ error: 'invalid_grant', error_description: ACCOUNT_SUSPENDED_BODY.error, code: ACCOUNT_SUSPENDED_BODY.code });
+      return;
     } else {
       respondOAuthServerError(res, 'failed to issue access token', error);
       return;

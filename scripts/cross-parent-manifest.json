@@ -40,7 +40,7 @@
     "OrganizationAgentOrgGrantsPage": "envelope",
     "AppMembersPage": "envelope",
     "AppAppAgentsPage": "envelope",
-    "AppAgentsPage": "envelope",
+    "AppInstalledAgentsPage": "envelope",
     "AppAttachedMemoriesPage": "envelope",
     "MemorySharesPage": "envelope",
     "MemorySubscriptionsPage": "envelope",
@@ -475,7 +475,7 @@
       "maskingTest": "src/modules/platform/api/graphql/schema/resolvers.appAgentIdMask2640.test.ts::hidden primary + readable secondary: agentId, agent and installedAgentUrn are null; agents is partial; appAgents keeps both entries",
       "note": "#9342: classified as App.appAgents, whose own answer the page cuts (pageOfField in src/shared/api/graphql/pageBounds.ts calls that resolver): the same rows for the same caller."
     },
-    "AppAgentsPage.items": {
+    "AppInstalledAgentsPage.items": {
       "target": "Agent",
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agents",
@@ -1448,6 +1448,11 @@
       "target": "CommentActorRef"
     },
     "QuestionIdentityMerge.to": {
+      "class": "open",
+      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "target": "CommentActorRef"
+    },
+    "AppQuestionDeciders.deciders": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
       "target": "CommentActorRef"

@@ -11,7 +11,8 @@
  */
 import { GraphQLError } from 'graphql';
 import type { ChannelMember, ChannelNotify, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { isClient, type DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 import { getMemoryEncryptionInfo, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
@@ -39,10 +40,21 @@ function participantWhere(channelId: string, who: Participant): Prisma.ChannelMe
  * removed them. Blocking a person from a Channel is not built, so a removal is no sanction, and no caller may treat it as
  * one. A block would belong in the restoring write below, so a removal racing the return is judged in the same statement.
  *
- * The answer is always the row as it stands: the restoring write and the read of its result run in one transaction, so a
- * removal cannot land between them. A restoring write that matches nothing means another writer got to the row first, and
- * the answer is that writer's row only when it is active. A first join that meets a row another write just made takes the same path: the row is read again and restored if it was ended. A row found removed after a restore that was not ours is tried once
- * more, then refused with the retryable `CHANNEL_MEMBER_RESTORE_RACE`: a join is never answered with a removed row.
+ * A join or add answers with the row as one read found it, and not every such read is protected. What each covers:
+ * - A row the first read of an attempt finds active is the answer as read. A removal that lands after that is not seen.
+ * - A row this call creates is read back after the insert. The doors pass their transaction client, so no other writer
+ *   sees the new row before the commit. On a full client a removal could land between the two; that read is not checked.
+ * - A restored row is read back in the transaction of the restoring write (the caller's own, when `db` is a transaction
+ *   client). After a write that restored it, a removal still sees the removed row until that transaction commits, so it
+ *   ends nothing. A write that matched nothing means another writer got to the row first, and that writer's row is the
+ *   answer only when this read finds it active.
+ * - A first join or add that loses the insert to a row another write just made reads that row on the next attempt, and
+ *   restores it if it was ended.
+ *
+ * There are two attempts, then the retryable `CHANNEL_MEMBER_RESTORE_RACE`. The expected cause is a row found removed
+ * again after a restore that was not ours. The same code also answers when both attempts lose the insert and then find
+ * no row, which takes the row being deleted outright in between: that is not a restore race, so the message describes it
+ * only loosely.
  *
  * A pause survives the return (#9212, cor:dmo:090:00, Proposed: leaving and joining again doesn't end a pause made by
  * someone else): the restoring write leaves `active` and the record of who paused as they are, so a member paused and
@@ -99,7 +111,7 @@ async function restore(
     const row = await client.channelMember.findUnique({ where: { id: existing.id } });
     return row && !row.removedAt ? row : null;
   };
-  return '$transaction' in db ? (db as Prisma.DefaultPrismaClient).$transaction((tx) => run(tx)) : run(db);
+  return isClient(db) ? db.$transaction((tx) => run(tx)) : run(db);
 }
 
 /** Make the row for a first join or add. Null when another write made it first (the unique decides): the caller reads it again. */
@@ -154,9 +166,81 @@ export async function lockMembershipWriters(tx: Prisma.TransactionClient, caller
   }
 }
 
-/** End a membership, keeping the row (and its read mark). False when there was no active row to end. A person's stamp is written under the caller's `users` lock (#9473). */
+/**
+ * #9487 / #9585: the bounds of a member write's transaction. `MEMBER_TX_TIMEOUT_MS` equals the merge's per-Channel transaction bound
+ * (`BATCH_TX_OPTS`), so a write never outlives the act it waits for; `MEMBER_TX_MAX_WAIT_MS` bounds the wait for a pooled
+ * connection. `MEMBER_LOCK_TIMEOUT_MS` bounds EACH lock wait inside the transaction: a write that waits longer answers the retryable
+ * `CHANNEL_MEMBER_BUSY` (nothing written) and gives its connection back, instead of holding it to the transaction bound and surfacing
+ * as an internal error (P2028). The add, the update and the end share these.
+ */
+export const MEMBER_TX_TIMEOUT_MS = 60_000;
+export const MEMBER_TX_MAX_WAIT_MS = 15_000;
+export const MEMBER_LOCK_TIMEOUT_MS = 5_000;
+
+/** Bound every lock wait of this transaction (`SET LOCAL lock_timeout`); the first statement of a member write's transaction. */
+export async function boundMemberLockWaits(tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${MEMBER_LOCK_TIMEOUT_MS}ms`}, true)`;
+}
+
+/** Postgres's `lock_not_available`: a lock wait ran past `lock_timeout`. */
+const LOCK_TIMEOUT_SQLSTATE = '55P03';
+
+/**
+ * The query engine's rendering of a Postgres error in the message of a model query it does not map (`tx.channelMember.update`
+ * and the like raise `PrismaClientUnknownRequestError` with no code). Anchored on the engine's own struct form, so a phrase
+ * elsewhere in a message (a title, a driver note) never matches.
+ */
+const ENGINE_LOCK_TIMEOUT = /\bPostgresError \{ code: "55P03"/;
+
+/**
+ * A lock wait that ran past `lock_timeout` (SQLSTATE 55P03). #9668 item 1: the SQLSTATE first, where the client puts it; the
+ * text only as a guarded fallback. Probed against the installed client (6.19.2):
+ *
+ * - a raw statement (`$queryRaw`/`$executeRaw`) raises P2010 with the SQLSTATE in `meta.code`;
+ * - a model query raises `PrismaClientUnknownRequestError` with no code, and the SQLSTATE only in the engine's text
+ *   (`ENGINE_LOCK_TIMEOUT`), which is read on that class alone;
+ * - a driver adapter (none is configured today) carries it on `meta.driverAdapterError.cause` as `code` or `originalCode`.
+ *
+ * Reads plain properties only and never serializes the error, so a circular or BigInt value in it cannot throw here and
+ * mask the real error (the earlier `JSON.stringify` could).
+ */
+export function isLockTimeout(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const err = e as { code?: unknown; message?: unknown; meta?: { code?: unknown; driverAdapterError?: unknown } };
+  if (err.code === LOCK_TIMEOUT_SQLSTATE || err.meta?.code === LOCK_TIMEOUT_SQLSTATE) return true;
+  const cause = (err.meta?.driverAdapterError as { cause?: { code?: unknown; originalCode?: unknown } } | null | undefined)?.cause;
+  if (cause?.code === LOCK_TIMEOUT_SQLSTATE || cause?.originalCode === LOCK_TIMEOUT_SQLSTATE) return true;
+  return e instanceof prismaRuntime.PrismaClientUnknownRequestError && typeof err.message === 'string' && ENGINE_LOCK_TIMEOUT.test(err.message);
+}
+
+/**
+ * The retryable refusal of a member write that waited past `MEMBER_LOCK_TIMEOUT_MS`; nothing was written. #9668 item 2: the
+ * wording names no cause, since the holder may be another member write, and for a leave the Channel is not the cause. No
+ * client matches this text (checked on 2026-12-31 in the portal, CLI, client, iOS, Android, docs and relay mains); they key
+ * on the code.
+ */
+export function memberBusyError(): GraphQLError {
+  return new GraphQLError('Another change was holding what this call needs, so nothing was written. Try again shortly.', {
+    extensions: { code: 'CHANNEL_MEMBER_BUSY', retryable: true },
+  });
+}
+
+/** Run a member write's transaction with bounded lock waits; a lock timeout answers `CHANNEL_MEMBER_BUSY`. */
+export async function memberWriteTransaction<T>(db: PrismaClient, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  try {
+    return await db.$transaction(async (tx) => {
+      await boundMemberLockWaits(tx);
+      return fn(tx);
+    }, { timeout: MEMBER_TX_TIMEOUT_MS, maxWait: MEMBER_TX_MAX_WAIT_MS });
+  } catch (e) {
+    if (isLockTimeout(e)) throw memberBusyError();
+    throw e;
+  }
+}
+
+/** End a membership, keeping the row (and its read mark). False when there was no active row to end. A person's stamp is written under the caller's `users` lock (#9473). A long wait on a lock answers `CHANNEL_MEMBER_BUSY` (#9585). */
 export async function endChannelMember(db: PrismaClient, memberId: string, removedBy: string | null): Promise<boolean> {
-  return db.$transaction(async (tx) => {
+  return memberWriteTransaction(db, async (tx) => {
     if (removedBy) await lockMembershipWriters(tx, removedBy);
     const { count } = await tx.channelMember.updateMany({
       where: { id: memberId, removedAt: null },

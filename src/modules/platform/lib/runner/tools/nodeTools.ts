@@ -17,8 +17,7 @@ import type { AuthoredWith } from '../../../../core/lib/authoringAttestation.js'
 import { refuseNulInClaimTask } from '../../../../core/lib/taskUsed.js';
 import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
 import { RUN_INCLUDE_TAG_POLICY } from '../../../../core/lib/includes/runWriteTags.js';
-import { runAuthoring, runReadsNode } from '../runAuthoring.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { runAuthoring, runGateAuth, runReadsNode } from '../runAuthoring.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../../shared/lib/urn.js';
 import { resolveFlowMemory, loadFlowNode } from '../loadFlowNode.js';
 import { createRefusalToolError } from './refusalToolError.js';
@@ -80,16 +79,6 @@ function runStampedData(data: unknown, runId: string): Record<string, unknown> {
     throw new Error(`amalit_create_node: "data" must be a plain object (got ${Array.isArray(data) ? 'array' : typeof data}).`);
   }
   return { ...(data as Record<string, unknown>), [RUN_WRITTEN_DATA_KEY]: runId };
-}
-
-function principalAuth(ctx: RunToolContext): AuthContext {
-  return {
-    workerCredential: null,
-    clientId: ctx.principal.clientId,
-    userId: ctx.principal.userId,
-    appId: ctx.principal.appId,
-    organizationId: ctx.principal.organizationId,
-  };
 }
 
 export const amalitReadNode: RunToolDef = {
@@ -227,7 +216,7 @@ export const amalitUpdateNode: RunToolDef = {
   cost: 1,
   execute: async (ctx, args) => {
     const urn = String(args.urn ?? '');
-    const { memory, loc, node } = await loadFlowNode(ctx.db, urn, requireOwnerRefOf(ctx.run), principalAuth(ctx));
+    const { memory, loc, node } = await loadFlowNode(ctx.db, urn, requireOwnerRefOf(ctx.run), runGateAuth(ctx.principal));
     const fields = pickWriteFields(args);
     if (fields.data !== undefined) {
       // The model controls this input — validate before spreading (PR-545

@@ -17,7 +17,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
