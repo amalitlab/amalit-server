@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import type { ImpersonationContext } from '../../../../auth/lib/auth/impersonation.js';
 import { batchReadEdges, markAdmittedMemories, markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
 
