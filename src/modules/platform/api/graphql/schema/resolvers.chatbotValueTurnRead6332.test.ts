@@ -290,12 +290,15 @@ describe('#6332 A3 acceptance 2 and 5 on the turn surface', () => {
     expect([read(prompt, 'age'), read(prompt, 'nick'), read(prompt, 'weight'), read(prompt, 'topic'), read(prompt, 'plan')]).toEqual(['', '', '', '', 'gold']);
   });
 
-  it('an App-key turn reads no person\'s value (until A5) and still reads the App\'s and the chat\'s', async () => {
+  // #6332 A5 (QAOH): a key's turn is the turn of the person the key was admitted for, for its reads as for its save, so the
+  // same turn never reads as two people: it reads what her own turn reads, and the request's user changes nothing.
+  it('an App-key turn reads as the person it was admitted for: what her own turn reads, the App\'s and the chat\'s included', async () => {
     const chat = await anaSavesEverything();
-    const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: null, admittedForUserId: ana.id })([
-      { word: 'user', key: 'age' }, { word: 'user', key: 'nickname' }, { word: 'app', key: 'plan' }, { word: 'channel', key: 'topic' },
-    ]);
-    expect(view).toEqual({ app: { plan: 'gold' }, channel: { topic: 'Lisbon' } });
+    const refs = [{ word: 'user', key: 'age' }, { word: 'user', key: 'nickname' }, { word: 'app', key: 'plan' }, { word: 'channel', key: 'topic' }] as const;
+    const keys = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, turnWhoOf(ben.id, { forUserId: ana.id }))([...refs]);
+    const hers = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, turnWhoOf(ana.id, null))([...refs]);
+    expect(keys).toEqual(hers);
+    expect(Object.keys((keys as { user?: object }).user ?? {})).not.toHaveLength(0);
   });
 
   it('a chat in a personal memory: its own user. and channel. values, the App\'s app. values, never the shared memory\'s user. value', async () => {
@@ -319,12 +322,12 @@ describe('#6332 A3 acceptance 2 and 5 on the turn surface', () => {
     const sealed = await db.chatbotValue.findMany({ where: { OR: [{ memoryId: chat.memoryId }, { channelId: chat.channelId }] } });
     expect(sealed.length).toBeGreaterThan(0);
     expect(sealed.every(r => r.isEncrypted && !JSON.stringify(r.value).includes('SEALED'))).toBe(true);
-    const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null })([
+    const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id })([
       { word: 'user', key: 'age' }, { word: 'channel', key: 'topic' },
     ]);
     expect(view).toEqual({ user: { age: 44 }, channel: { topic: 'SEALED' } });
     sessionKeyCache.clear();
-    const locked = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null })([
+    const locked = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id })([
       { word: 'user', key: 'age' }, { word: 'channel', key: 'topic' },
     ]);
     expect(locked).toEqual({});
@@ -507,17 +510,17 @@ describe('#6332 A3 the seats\' findings at cc144bfc', () => {
     expect([read(ours, 'plan'), read(ours, 'age'), read(ours, 'topic'), read(ours, 'nick')]).toEqual(['gold', '30', 'Lisbon', 'Annie']);
   });
 
-  it('BLIND delta P3: a key turn has no person whatever user the request carries (turnWhoOf)', () => {
-    expect(turnWhoOf(ana.id, { forUserId: ana.id })).toEqual({ speakerId: null, admittedForUserId: ana.id });
-    expect(turnWhoOf(ana.id, null)).toEqual({ speakerId: ana.id, admittedForUserId: null });
-    expect(turnWhoOf(undefined, null)).toEqual({ speakerId: null, admittedForUserId: null });
+  it('BLIND delta P3, #6332 A5: a key turn\'s person is the one it was admitted for, whatever user the request carries; it has no writer (turnWhoOf)', () => {
+    expect(turnWhoOf(ben.id, { forUserId: ana.id })).toEqual({ speakerId: null, admittedForUserId: ana.id, personId: ana.id });
+    expect(turnWhoOf(ana.id, null)).toEqual({ speakerId: ana.id, admittedForUserId: null, personId: ana.id });
+    expect(turnWhoOf(undefined, null)).toEqual({ speakerId: null, admittedForUserId: null, personId: null });
   });
 
   it('George P3 / Riana P3: a word\'s bag has no prototype, so a template never reads an inherited member', async () => {
     const chat = await anaSavesEverything();
     const out = await compileTemplate(
       'c=[{{user.constructor}}];t=[{{app.toString}}];p=[{{channel.__proto__}}];a=[{{user.age}}]', null, chat.memoryId, db, {}, ana.id,
-      { valueWords: turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null }) },
+      { valueWords: turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id }) },
     );
     expect(out).toBe('c=[];t=[];p=[];a=[30]');
   });
@@ -530,7 +533,7 @@ describe('#6332 A3 the seats\' findings at cc144bfc', () => {
     const age = await db.chatbotValue.findFirstOrThrow({ where: { key: 'age', userId: ana.id, memoryId: chat.memoryId } });
     await db.chatbotValue.update({ where: { id: age.id }, data: { value: { __enc: 'not-a-sealed-value' } } });
     const error = vi.spyOn(log, 'error');
-    const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null })([
+    const view = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id })([
       { word: 'user', key: 'age' }, { word: 'channel', key: 'topic' },
     ]);
     expect(view).toEqual({ channel: { topic: 'SEALED' } });
@@ -586,7 +589,7 @@ describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
         data: { memoryWideKeys: ['user', 'app', 'channel'], user: { age: 'NODE-secret-age' }, app: { plan: 'NODE-secret-plan' }, channel: { topic: 'NODE-secret-topic' } },
       },
     });
-    const words = turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null });
+    const words = turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id });
     const warn = vi.spyOn(log, 'warn');
     const out = await compileTemplate('a={{user.age}};b={{industry}}', null, chat.memoryId, db, {}, ana.id, { valueWords: words });
     expect(out).toBe('a=30;b=');
@@ -623,7 +626,7 @@ describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
     it('an unreadable value reads as never saved: a rule on it is not taken, and its negation is (the accepted cost)', async () => {
       const chat = await corruptAge();
       vi.spyOn(log, 'error');
-      const words = turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null });
+      const words = turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id });
       expect(await condition({ '==': [{ var: 'user.age' }, 44] }, words)).toEqual({ ok: true, fired: false });
       // `!user.age` fires on a corrupt value as on a missing one: a chatbot cannot tell them apart, and the corrupt row is
       // logged (`chatbot_value_unopenable`) for the operators instead.
@@ -637,7 +640,7 @@ describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
       sessionKeyCache.set('chat-6332r-f3l', chat.memoryId, key, { memoryClass: 'private' });
       await turn(ana.id, chat.chatId, { 'user.age': 44 });
       sessionKeyCache.clear();
-      const words = () => turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null });
+      const words = () => turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null, personId: ana.id });
       expect(await condition({ '==': [{ var: 'user.age' }, 44] }, words())).toEqual({ ok: true, fired: false });
       sessionKeyCache.set('chat-6332r-f3l', chat.memoryId, key, { memoryClass: 'private' });
       expect(await condition({ '==': [{ var: 'user.age' }, 44] }, words())).toEqual({ ok: true, fired: true });
