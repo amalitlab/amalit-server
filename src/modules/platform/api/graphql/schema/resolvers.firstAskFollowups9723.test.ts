@@ -168,6 +168,20 @@ describe('#9723 items 4, 11 and 6: the App row is taken FOR UPDATE, and an unins
   });
 });
 
+describe('#9723 item 5: a demotion that finished before the first ask is seen', () => {
+  it('a demoted owner is not on the first list; the other owner is', async () => {
+    await db.appMember.update({ where: { appId_userId: { appId: orgApp.id, userId: ownerA.id } }, data: { role: 'member' } });
+    await askApp();
+    expect(await listOf()).toEqual([ownerB.id]);
+  });
+
+  it('if the only owners were demoted, the creator is used while still a member of the organization', async () => {
+    await db.appMember.updateMany({ where: { appId: orgApp.id, role: 'owner' }, data: { role: 'member' } });
+    await askApp();
+    expect(await listOf()).toEqual([orgAdmin.id]);
+  });
+});
+
 describe('#9723 item 8: the shared memory is rechecked under the App row', () => {
   it('a worklog made in another team space while the first ask waits moves the pick: the ask is refused and nothing is written', async () => {
     const agent2 = await db.agent.create({ data: { id: generateId(), name: 'Second Agent', urn: 'followup9723.example:second-agent', organizationId: orgId } });

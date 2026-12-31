@@ -837,10 +837,11 @@ async function createFirstLogOfApp(
 ): Promise<{ row: LogRow; data: QuestionLogData }> {
   const { memoryId } = home;
   // The App row FOR UPDATE first, directly (#9723 items 4, 11: not FOR SHARE and an update later, which is a lock upgrade, and two
-  // askers holding FOR SHARE would each wait on the other's upgrade). A demotion (`ensureAppMember`, FOR SHARE on this row) or an
-  // uninstall (FOR UPDATE) waits behind it or commits first and is seen below; none lands between the owners read and the commit, so
-  // a demotion finished before this ask is never written as a decider, and no uninstalled App gets a list. Every other holder takes
-  // FOR SHARE (`holdAppOwnerRow`) or FOR UPDATE, and none of them takes a row lock this transaction holds afterwards, so there is no cycle.
+  // askers holding FOR SHARE would each wait on the other's upgrade). An uninstall (FOR UPDATE on this row) commits before this or
+  // after it, and the read below refuses an uninstalled App. A demotion that finished before this ask is seen by the owners read; one
+  // that runs at the same moment may go either way, and no fence is claimed for it (item 5, Victor's ruling on cor:dmo:140:01: the
+  // list is the owners as the first ask finds them, and a later demotion does not edit it). Every other holder takes FOR SHARE
+  // (`holdAppOwnerRow`) or FOR UPDATE and none takes a row lock after this one that this transaction holds, so there is no cycle.
   await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR UPDATE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
