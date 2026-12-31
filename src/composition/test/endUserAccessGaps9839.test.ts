@@ -7,17 +7,16 @@
  *  3. The email sign-in links of the person's address are spent whatever their case, and no other person's link is.
  *  4. The raw `UPDATE users` that raises the access number moves `updated_at`.
  *
- * The resolver map and the executed schema, with a real portal sign-in context; no HTTP.
+ * The resolver map and the executed schema (the served one, `servedSchema.ts`), with a real portal sign-in context; no HTTP.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 
 const { db } = await import('../../shared/integrations/db/client.js');
 const { generateId } = await import('../../shared/lib/id.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
-const { typeDefs } = await import('../api/graphql/schema/typeDefs.js');
+const { startServedSchema } = await import('./servedSchema.js');
 const { portalPersonCtx } = await import('../../modules/auth/test/portalPerson.js');
 const { lockAuthorityAnchors } = await import('../../modules/auth/lib/auth/authorityAnchors.js');
 const { endUserAccess } = await import('../../modules/platform/controller/operations/endUserAccess.js');
@@ -27,12 +26,12 @@ const { APP_KEY_PREFIX, hashAppKey } = await import('../../modules/auth/middlewa
 const M = resolvers.Mutation as any;
 const codeOf = async (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
 
-const fieldResolver = (p: unknown, a: any, c: any, i: any) =>
-  typeof (resolvers as any)[i.parentType.name]?.[i.fieldName] === 'function'
-    ? (resolvers as any)[i.parentType.name][i.fieldName](p, a, c, i)
-    : defaultFieldResolver(p, a, c, i);
-const run = (source: string, contextValue: unknown) =>
-  graphql({ schema: buildSchema(typeDefs as unknown as string), source, contextValue, fieldResolver });
+// #9872: the executed schema is the one the server serves (the production schema factory under Apollo), not `buildSchema(typeDefs)` with a
+// hand-written field resolver: enum value mappings and object resolvers of the served map are in it.
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served.stop(); });
+const run = (source: string, contextValue: unknown) => served.run(source, contextValue);
 
 let admin: { id: string };
 let sue: { id: string; email: string | null };
