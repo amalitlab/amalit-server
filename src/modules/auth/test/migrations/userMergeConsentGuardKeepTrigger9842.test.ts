@@ -7,7 +7,7 @@
  *  K2  the same, observed from outside: with another transaction holding a write on the table open, the run does not wait for it;
  *  K3  a trigger that differs in any one field of its definition (timing, events, level, column list, WHEN clause, function,
  *      arguments) is re-created as the guard's, and the guard refuses again what it refused before;
- *  K4  a missing trigger is created, and a disabled one is re-created enabled;
+ *  K4  a missing trigger is created, and a disabled, a replica-only or an always-enabled one is re-created enabled (#9874);
  *  K6  the production preflight (scripts/db/preflight/9842-consent-guard-keep-trigger.sql) runs read-only and predicts the branch the
  *      DO block takes: kept_as_is 1 on the guard's own trigger, 0 on each changed one.
  * The definition is asserted with pg_get_triggerdef (read under search_path = pg_catalog, so every name prints schema-qualified).
@@ -31,6 +31,7 @@ const WANT = 'CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE O
 const OTHER_FN = `CREATE FUNCTION public.zz_kt_other_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`;
 const FIELDS = [
   ['the events (INSERT only)', 'BEFORE INSERT ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
+  ['a superset of the events (INSERT OR UPDATE OR DELETE, tgtype 27)', 'BEFORE INSERT OR UPDATE OR DELETE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
   ['the timing (AFTER)', 'AFTER INSERT OR UPDATE ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
   ['the level (FOR EACH STATEMENT)', 'BEFORE INSERT OR UPDATE ON public.user_merge_consents FOR EACH STATEMENT EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
   ['a column list (UPDATE OF)', 'BEFORE INSERT OR UPDATE OF consumed_at ON public.user_merge_consents FOR EACH ROW EXECUTE FUNCTION public.hadron_user_merge_consent_guard()'],
@@ -131,7 +132,8 @@ describe('#9842: a trigger that is not the guard\'s is re-created', () => {
   const CASES = SOURCES.flatMap(([name, sql]) => FIELDS.map(([field, def]) => [name, field, def, sql] as const));
 
   // K3. Mutant: the DO block always returns early (never re-creates): every row is red. Mutant per field: the predicate of that field
-  // removed from the DO block (tgtype for events, timing and level; tgattr, tgqual, tgfoid, tgnargs): its row is red.
+  // removed from the DO block (tgtype for events, timing and level; tgattr, tgqual, tgfoid, tgnargs): its row is red. The superset row
+  // (#9874, SECURITY F2) is red under `(t.tgtype & 23) = 23` in place of `t.tgtype = 23`: a trigger that also fires on DELETE is kept.
   it.each(CASES)('K3 %s: a trigger that differs in %s is re-created, and the guard refuses as before', async (_name, _field, def, sql) => {
     await inTx(async () => {
       await pg.query(OTHER_FN);
@@ -165,17 +167,25 @@ describe('#9842: a trigger that is not the guard\'s is re-created', () => {
     });
   });
 
-  it.each(SOURCES)('K4 %s: a disabled trigger is re-created enabled', async (_name, sql) => {
-    await inTx(async () => {
-      await pg.query('ALTER TABLE public.user_merge_consents DISABLE TRIGGER user_merge_consents_guard');
-      expect((await trigger())?.enabled).toBe('D');
-      await pg.query(sql);
-      const tr = await trigger();
-      expect(tr?.def).toBe(WANT);
-      expect(tr?.enabled).toBe('O');
-      await refusedConsumedInsert();
+  // #9874 (SECURITY F1): every state but 'O' is re-created, not only the disabled one. Mutant: `t.tgenabled = 'O'` widened to `<> 'D'`: the
+  // REPLICA and ALWAYS rows are red (a trigger enabled only for replication, or one that fires even in a replica session, would be kept).
+  const STATES = [
+    ['disabled', 'DISABLE TRIGGER', 'D'],
+    ['enabled for replication only', 'ENABLE REPLICA TRIGGER', 'R'],
+    ['enabled always', 'ENABLE ALWAYS TRIGGER', 'A'],
+  ] as const;
+  it.each(SOURCES.flatMap(([name, sql]) => STATES.map(([state, alter, code]) => [name, state, alter, code, sql] as const)))(
+    'K4 %s: a trigger that is %s is re-created enabled', async (_name, _state, alter, code, sql) => {
+      await inTx(async () => {
+        await pg.query(`ALTER TABLE public.user_merge_consents ${alter} user_merge_consents_guard`);
+        expect((await trigger())?.enabled).toBe(code);
+        await pg.query(sql);
+        const tr = await trigger();
+        expect(tr?.def).toBe(WANT);
+        expect(tr?.enabled).toBe('O');
+        await refusedConsumedInsert();
+      });
     });
-  });
 });
 
 describe('#9842 K6: the production preflight', () => {
@@ -208,14 +218,16 @@ describe('#9842 K6: the production preflight', () => {
     });
   });
 
-  it('reads guard_triggers 0 on a missing trigger, and kept_as_is 0 on a disabled one', async () => {
+  it('reads guard_triggers 0 on a missing trigger, and kept_as_is 0 on a disabled, a replica-only and an always-enabled one', async () => {
     await inTx(async () => {
       await pg.query('DROP TRIGGER user_merge_consents_guard ON public.user_merge_consents');
       expect((await preflight()).second).toEqual({ guard_triggers: '0', kept_as_is: '0' });
     });
-    await inTx(async () => {
-      await pg.query('ALTER TABLE public.user_merge_consents DISABLE TRIGGER user_merge_consents_guard');
-      expect((await preflight()).second).toEqual({ guard_triggers: '1', kept_as_is: '0' });
-    });
+    for (const alter of ['DISABLE TRIGGER', 'ENABLE REPLICA TRIGGER', 'ENABLE ALWAYS TRIGGER']) {
+      await inTx(async () => {
+        await pg.query(`ALTER TABLE public.user_merge_consents ${alter} user_merge_consents_guard`);
+        expect((await preflight()).second, alter).toEqual({ guard_triggers: '1', kept_as_is: '0' });
+      });
+    }
   });
 });
