@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
 import { reserveRootClaim } from '../../auth/lib/registry/claimedRoot.js';
 import { erasePersonRegistryRows } from '../lib/erasePersonRegistryRows.js';
 import { getRegistryClient, setRegistryClientForTests } from '../lib/registryClient.js';
@@ -52,25 +53,27 @@ async function openClaimFor(handle: string) {
 
 /**
  * Runs the erasure on a transaction that stops after its FIRST delete of a receipt or a claim row, until `release()`. `paused` settles
- * when it stopped; `done` when the transaction committed.
+ * with the transaction's backend pid when it stopped (#9666: the lock holder a racing statement waits behind); `done` when it committed.
  */
 function pausedErasure(userId: string, principalId: string) {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  let stopped!: () => void;
-  const paused = new Promise<void>((resolve) => { stopped = resolve; });
+  let stopped!: (pid: number) => void;
+  const paused = new Promise<number>((resolve) => { stopped = resolve; });
   let first = true;
+  let pid = 0;
   const pauseAfter = <T extends { deleteMany: (args: never) => Promise<unknown> }>(model: T): T => new Proxy(model, {
     get(target, key) {
       if (key !== 'deleteMany') return Reflect.get(target, key);
       return async (args: never) => {
         const result = await target.deleteMany(args);
-        if (first) { first = false; stopped(); await gate; }
+        if (first) { first = false; stopped(pid); await gate; }
         return result;
       };
     },
   });
   const done = db.$transaction(async (tx) => {
+    pid = await backendPid(tx);
     const wrapped = new Proxy(tx, {
       get(target, key) {
         if (key === 'registryReceipt') return pauseAfter(target.registryReceipt);
@@ -87,13 +90,20 @@ describe('#9595 (3) the erasure and a report that is on the wire', () => {
   it('a report that runs between the erasure\'s two deletes leaves no receipt, and its claim delete fails with P2025', async () => {
     const { who, reservation } = await openClaimFor('e9595-a');
     const erasure = pausedErasure(who.id, who.principalId);
-    await erasure.paused;
+    const erasurePid = await erasure.paused;
     // The report reads the claim (still committed), stores the receipt, and waits at its claim delete for the erasure's lock.
     const report = reportRoot(db, reservation).then(() => null, (e: unknown) => e as { code?: string });
-    await new Promise((r) => setTimeout(r, 500));
-    erasure.release();
+    // #9666: released only once the report waits behind the erasure (no fixed sleep): a report that never waits fails here, loudly.
+    // BLIND P3 on #9671: the erasure is released whether or not the wait succeeds, and both transactions end before the test does, so a
+    // failed wait cannot leave one open holding its locks into the next test's cleanDb.
+    let failure: { code?: string } | null;
+    try {
+      await waitForLockWaitersBlockedBy(db, erasurePid);
+    } finally {
+      erasure.release();
+      [, failure] = await Promise.all([erasure.done.catch(() => undefined), report]);
+    }
     await erasure.done;
-    const failure = await report;
     expect(failure?.code).toBe('P2025');
     expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);
     expect(await db.registryClaim.count({ where: { principalId: who.principalId } })).toBe(0);
@@ -104,18 +114,24 @@ describe('#9595 (3) the erasure and a report that is on the wire', () => {
     // The report's own two statements, as `reportRoot` runs them, held open by hand: the claim row is locked by its delete.
     let commit!: () => void;
     const commitGate = new Promise<void>((resolve) => { commit = resolve; });
-    let held!: () => void;
-    const heldReport = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void;
+    const heldReport = new Promise<number>((resolve) => { held = resolve; });
     const report = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
       await tx.registryReceipt.create({ data: { principalId: who.principalId, receipt: 'r', hops: [], holderServer: 'eu' } });
       await tx.registryClaim.deleteMany({ where: { reservation: reservation.token } });
-      held();
+      held(pid);
       await commitGate;
     }, { timeout: 30_000 });
-    await heldReport;
+    const reportPid = await heldReport;
     const erasure = db.$transaction((tx) => erasePersonRegistryRows(tx, who.id, who.principalId, null), { timeout: 30_000 });
-    await new Promise((r) => setTimeout(r, 500));
-    commit();
+    // #9666: the report commits only once the erasure waits behind it.
+    try {
+      await waitForLockWaitersBlockedBy(db, reportPid);
+    } finally {
+      commit();
+      await Promise.allSettled([report, erasure]);
+    }
     await report;
     await erasure;
     expect(await db.registryReceipt.count({ where: { principalId: who.principalId } })).toBe(0);

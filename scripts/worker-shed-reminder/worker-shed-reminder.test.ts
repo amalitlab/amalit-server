@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, LOOKBACK_BUDGET_MS, LOOKBACK_MAX_BYTES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, modelFamily, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
+  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, modelFamily, observe, run, scanTail, stripQuotes, thresholdFor, vetTranscript, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,6 +39,7 @@ function box(over: { configEnv?: boolean } = {}): Box {
   return { root, home, config, projects, stateDir, env, transcript: join(projects, `${SID}.jsonl`) };
 }
 
+const statRealpath = (p: string) => realpathSync(p);
 const iso = (ms: number) => new Date(ms).toISOString();
 const asst = (tokens: number, o: { model?: string; ts?: number; input?: unknown; read?: unknown; create?: unknown; text?: string } = {}) => JSON.stringify({
   type: 'assistant', timestamp: iso(o.ts ?? NOW - 5_000),
@@ -818,7 +819,7 @@ describe('Juliet, Bindi, Rook (#2231 review): stdin, pruning, write failure, tak
     const target = join(b.stateDir, 'reminder', `${SID}.json`);
     mkdirSync(join(target, 'blocker'), { recursive: true }); // a non-empty directory where the state file goes: rename fails
     expect(call(b)).toBeNull();
-    expect(logOf(b)).toContain('skip: error');
+    expect(logOf(b)).toMatch(/ skip: error event=UserPromptSubmit$/m);
   });
 
   it('a stale lock is taken over by rename; a live lock that replaced it meanwhile is put back and the body never runs', () => {
@@ -1178,6 +1179,61 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       expectNoPathBytes(b);
     });
 
+    // #9520 item 1: a missing file is "not written yet" only where Claude Code would write it.
+    it('no-transcript-yet: a missing file directly in <config>/projects (its directory is the root itself)', () => {
+      const b = box();
+      expect(reason(b, { transcript_path: join(b.config, 'projects', `${CANARY}.jsonl`) }, event)).toMatch(expected('no-transcript-yet'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:outside-root: a MISSING file whose directory is outside <config>/projects is not "not yet"', () => {
+      const b = box();
+      const elsewhere = join(b.root, `${CANARY}-dir`); mkdirSync(elsewhere);
+      expect(reason(b, { transcript_path: join(elsewhere, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: a missing file whose directory is missing too is not "not yet"', () => {
+      const b = box();
+      expect(reason(b, { transcript_path: join(b.projects, `${CANARY}-nodir`, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('a dangling symlink in a project directory is a transcript not written yet, whatever it points at', () => {
+      const b = box();
+      const link = join(b.projects, `${CANARY}.jsonl`);
+      symlinkSync(join(b.root, `${CANARY}-gone`, 'x.jsonl'), link);
+      expect(reason(b, { transcript_path: link }, event)).toMatch(expected('no-transcript-yet'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: ENOTDIR (a path that goes through a file)', () => {
+      const b = box();
+      write(b, [asst(occ(10_000))]);
+      expect(reason(b, { transcript_path: join(b.transcript, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expectNoPathBytes(b);
+    });
+
+    it.skipIf(process.getuid?.() === 0)('bad-transcript-path:realpath-file: EACCES (a directory the user cannot search)', () => {
+      const b = box();
+      const locked = join(b.projects, `${CANARY}-locked`); mkdirSync(locked);
+      chmodSync(locked, 0o000);
+      try {
+        expect(reason(b, { transcript_path: join(locked, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      } finally { chmodSync(locked, 0o700); }
+      expectNoPathBytes(b);
+    });
+
+    // #9520 item 3: decided as "documented, not changed": the root cannot be told fresh from wrong without trusting the path.
+    it('bad-transcript-path:realpath-root: a missing <config>/projects stays realpath-root when the transcript is missing too', () => {
+      const b = box();
+      b.env.CLAUDE_CONFIG_DIR = join(b.root, `${CANARY}-no-config`);
+      expect(reason(b, { transcript_path: join(b.root, `${CANARY}-no-config`, 'projects', 'p', 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-root'));
+      expectNoPathBytes(b);
+    });
+
     it('transcript-stat-failed: the stat of a resolved transcript throws, with its own reason and not skip: error', () => {
       const b = box();
       write(b, [asst(occ(200_000))]);
@@ -1192,14 +1248,200 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     const b = box();
     write(b, [asst(occ(10_000))]);
     expect(call(b)).toBeNull();
-    expect(logOf(b)).not.toContain('transcript');
+    expect(logOf(b)).not.toMatch(/no-transcript-yet|bad-transcript-path|transcript-stat-failed/);
   });
 
-  it('the other skip lines carry the event too', () => {
+  // #9520 item 4: every reachable skip reason, on both events, ends with the event.
+  describe.each(EVENTS)('every skip reason carries event=%s', (event) => {
+    const line = (b: Box, over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}) => {
+      expect(run(hook({ transcript_path: b.transcript, hook_event_name: event, ...over }), b.env, { now: NOW, ...opts })).toBeNull();
+      return lastLine(b);
+    };
+    const CASES: Array<[string, (b: Box) => string]> = [
+      ['bad-session-id', (b) => { write(b, [asst(occ(200_000))]); return line(b, { session_id: 'short' }); }],
+      ['empty-transcript', (b) => { writeFileSync(b.transcript, ''); return line(b); }],
+      ['no-usage:fresh', (b) => { write(b, [JSON.stringify({ type: 'user', message: { content: 'hi' } })]); return line(b); }],
+      ['bad-usage', (b) => { write(b, [asst(occ(200_000), { input: 'x' })]); return line(b); }],
+      ['stale', (b) => { write(b, [asst(occ(200_000), { ts: NOW + 10 * 86_400_000 })]); return line(b); }],
+      ['unknown-model family=\\S+', (b) => { write(b, [asst(occ(200_000), { model: 'mystery-1' })]); return line(b); }],
+      ['bad-boundary', (b) => { write(b, [boundary('B1', Number.NaN)]); return line(b); }],
+      ['lock-timeout', (b) => {
+        write(b, [asst(occ(200_000))]);
+        mkdirSync(join(b.stateDir, 'reminder', `${SID}.lock`), { recursive: true });
+        let clock = Date.now();
+        return line(b, {}, { nowMs: () => (clock += 700) });
+      }],
+      ['error', (b) => {
+        write(b, [asst(occ(200_000))]);
+        mkdirSync(join(b.stateDir, 'reminder', `${SID}.json`, 'blocker'), { recursive: true });
+        return line(b);
+      }],
+    ];
+    it.each(CASES)('%s', (reason, make) => {
+      expect(make(box())).toMatch(new RegExp(`^\\S+ demo-wt skip: ${reason} event=${event}$`));
+    });
+  });
+});
+
+describe('vetTranscript, called directly (#9520)', () => {
+  const uid = process.getuid?.();
+  it('answers the resolved path for a regular own file under <config>/projects, and null for every refusal', () => {
     const b = box();
-    write(b, [asst(occ(200_000))]);
-    run(hook({ transcript_path: b.transcript, hook_event_name: 'Stop', session_id: 'short' }), b.env, { now: NOW });
-    expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
+    write(b, [asst(occ(10_000))]);
+    expect(vetTranscript(b.transcript, b.env, uid)).toBe(statRealpath(b.transcript));
+    expect(vetTranscript(join(b.projects, 'missing.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript(join(b.projects, 'nodir', 'x.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript(join(b.transcript, 'x.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript('', b.env, uid)).toBeNull();
+    const outside = join(b.root, 'elsewhere.jsonl'); writeFileSync(outside, 'x\n');
+    expect(vetTranscript(outside, b.env, uid)).toBeNull();
+    expect(vetTranscript(b.transcript, b.env, (uid ?? 1000) + 1)).toBeNull();
+  });
+});
+
+describe('#9636: turn boundaries, result shapes, the lookback finish and the limits of finish detection (#9532 follow-ups)', () => {
+  const TASK_ID = '01a2c4ae430b74ef9118bbb500b3730f';
+  const FINISHED = `✓ finished task AT0.1.1 ${TASK_ID} (succeeded)`;
+  const prompt = (text = 'go on') => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
+  const use = (id: string, name: string, input: Record<string, unknown>, tokens: number) => JSON.stringify({
+    type: 'assistant', timestamp: iso(NOW - 6_000),
+    message: { model: OPUS, content: [{ type: 'tool_use', id, name, input }],
+      usage: { input_tokens: 2, cache_read_input_tokens: tokens - 2, cache_creation_input_tokens: 0, output_tokens: 5 } },
+  });
+  const result = (id: string, content: unknown, isError = false) => JSON.stringify({
+    type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+  });
+  const finishCall = (id = 'toolu_01FinishA', command = 'amalit team task finish AT0.1.1 --outcome succeeded', out: unknown = FINISHED, tokens = occ(200_000)) =>
+    [use(id, 'Bash', { command }, tokens), result(id, out)];
+  const stop = (b: Box) => call(b, { hook_event_name: 'Stop' });
+  const finishFired = (out: string | null) => out !== null && JSON.parse(out).reason.includes('You just finished a task.');
+  const hash16 = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 16);
+  const scan = (lines: string[]) => scanTail(lines.join('\n') + '\n', true);
+
+  describe('item 1: the turn boundary assumptions of scanTail', () => {
+    it('a user line that is not isMeta and carries no tool_result starts a turn, whoever wrote it: a finish before it belongs to the earlier turn', () => {
+      const synthetic = JSON.stringify({ type: 'user', message: { role: 'user', content: '<system-reminder>injected</system-reminder>' } });
+      expect(scan([prompt(), ...finishCall(), synthetic, asst(occ(200_000))]).finish).toBeNull();
+      // The same line marked isMeta starts no turn.
+      expect(scan([prompt(), ...finishCall(), JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'x' } }), asst(occ(200_000))]).finish).toBe('toolu_01FinishA');
+    });
+
+    it('a tail with no prompt line at all is one turn: its finish counts, and the last of several is the one kept', () => {
+      expect(scan([...finishCall('toolu_A'), asst(occ(200_000))]).finish).toBe('toolu_A');
+      expect(scan([...finishCall('toolu_A'), ...finishCall('toolu_B'), asst(occ(200_000))]).finish).toBe('toolu_B');
+    });
+  });
+
+  describe('item 2: the gaps the BLIND seat listed', () => {
+    it('resultText: a receipt in an array of content blocks counts, other blocks are ignored, and content of another shape proves nothing', () => {
+      const out = (content: unknown) => scan([prompt(), ...finishCall('toolu_A', undefined, content), asst(occ(200_000))]).finish;
+      expect(out([{ type: 'text', text: FINISHED }])).toBe('toolu_A');
+      expect(out([{ type: 'image', source: 'x' }, null, 7, { type: 'text', text: `noise\n${FINISHED}` }])).toBe('toolu_A');
+      expect(out([{ type: 'text', text: 'no receipt here' }])).toBeNull();
+      expect(out([{ type: 'image' }])).toBeNull();
+      expect(out(7)).toBeNull();
+      expect(out({ text: FINISHED })).toBeNull();
+    });
+
+    it('decide, directly: a finish fires the finish reminder outside the arm, and a call without a finish keeps the stored hash', () => {
+      const obs = { occupied: occ(200_000), model: OPUS, boundaryId: null };
+      const first = decide(null, obs, NOW, 'aaaaaaaaaaaaaaaa');
+      expect(first).toMatchObject({ fire: true, kind: 'finish', threshold: 150_000, reclaimable: 200_000 });
+      expect(first.next).toMatchObject({ fires: 0, atReclaimable: null, lastFinish: 'aaaaaaaaaaaaaaaa' });
+      // The same finish again: not a finish fire (the arm fires instead, once, as it always does).
+      const again = decide(first.next, obs, NOW, 'aaaaaaaaaaaaaaaa');
+      expect(again.kind).toBe('arm');
+      // A later call with no finish does not erase the hash, so the old finish can never fire again.
+      const quiet = decide(again.next, obs, NOW, null);
+      expect(quiet.next.lastFinish).toBe('aaaaaaaaaaaaaaaa');
+      expect(decide(quiet.next, obs, NOW, 'aaaaaaaaaaaaaaaa').kind).not.toBe('finish');
+      // A finish below the threshold is silent and its hash is still kept.
+      const low = decide(null, { occupied: occ(10_000), model: OPUS, boundaryId: null }, NOW, 'bbbbbbbbbbbbbbbb');
+      expect(low.fire).toBe(false);
+      expect(low.next.lastFinish).toBe('bbbbbbbbbbbbbbbb');
+    });
+
+    it('scanTail, directly: the first line is dropped when the read did not start at the beginning (it may be cut, even when it parses), and kept when it did', () => {
+      const lines = [...finishCall('toolu_A'), asst(occ(200_000))];
+      const text = lines.join('\n') + '\n';
+      expect(scanTail(text, false).finish).toBeNull();
+      expect(scanTail(text, false).assistant).not.toBeNull();
+      expect(scanTail(text, true).finish).toBe('toolu_A');
+      // A cut line that does not parse is ignored either way.
+      expect(scanTail(`${lines[0]!.slice(20)}\n${lines.slice(1).join('\n')}\n`, true).finish).toBeNull();
+    });
+
+    it('a tool-use id of more than 256 characters is ignored; one of exactly 256 is read', () => {
+      expect(scan([prompt(), ...finishCall('t'.repeat(257)), asst(occ(200_000))]).finish).toBeNull();
+      expect(scan([prompt(), ...finishCall('t'.repeat(256)), asst(occ(200_000))]).finish).toBe('t'.repeat(256));
+    });
+
+    it('an environment assignment with no path before the CLI is a call', () => {
+      expect([...cliFinishVerbs('AMALIT_APP=x amalit team task finish AT0.1.1')]).toEqual(['finish']);
+      expect([...cliFinishVerbs('A=b C=d amalit team task cancel AT0.1.1')]).toEqual(['cancel']);
+      expect([...cliFinishVerbs('cd /w && A=b amalit team task finish AT0.1.1')]).toEqual(['finish']);
+      // An assignment is not a path: `A=amalit` names no program.
+      expect(cliFinishVerbs('A=amalit team task finish AT0.1.1').size).toBe(0);
+    });
+
+    it('lastFinish persists across a Stop whose turn holds no finish, so the old finish cannot fire again', () => {
+      const b = box();
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
+      expect(finishFired(stop(b))).toBe(true);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000)), prompt('next'), asst(occ(200_000), { text: 'no finish this turn' })]);
+      stop(b);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+    });
+
+    it('a Stop that observe skips judges nothing and stores nothing: its finish is not consumed, and is lost once a new prompt starts a turn', () => {
+      const b = box();
+      const turnLines = (model: string) => [prompt(), ...finishCall(), asst(occ(200_000), { model })];
+      write(b, turnLines('mystery-model-1'));
+      expect(stop(b)).toBeNull();
+      expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
+      expect(logOf(b)).toContain('skip: unknown-model family=other event=Stop');
+      // The same turn read again by a Stop that can be judged: the finish was not consumed.
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
+      expect(finishFired(stop(b))).toBe(true);
+      // A finish whose Stop was skipped is lost for good once a prompt follows it.
+      const c = box();
+      write(c, [...turnLines('mystery-model-1'), prompt('next'), asst(occ(200_000))]);
+      expect(finishFired(stop(c))).toBe(false);
+    });
+  });
+
+  describe('item 3: a finish found only through the lookback', () => {
+    it('a finish followed by more than one window of tool results and no later usage line still fires', () => {
+      const b = box();
+      const big = (k: number) => result(`toolu_big${k}`, 'x'.repeat(100_000));
+      const lines = [prompt(), ...finishCall(), ...[0, 1, 2, 3].map(big)];
+      write(b, lines);
+      expect(statSync(b.transcript).size).toBeGreaterThan(TAIL_BYTES);
+      expect(finishFired(stop(b))).toBe(true);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+      // And once only: the stored hash keeps a second Stop over the same tail from firing it again.
+      expect(finishFired(stop(b))).toBe(false);
+    });
+  });
+
+  describe('item 4: stripQuotes on an escaped quote outside quotes (a known limit)', () => {
+    it('a backslash outside quotes does not escape: `\\"` opens a quote and drops the rest, so a real finish after it is missed (silence, never an extra reminder)', () => {
+      const command = 'echo \\"; amalit team task finish AT0.1.1';
+      expect(stripQuotes(command)).toBe('echo \\');
+      expect(cliFinishVerbs(command).size).toBe(0);
+      // Without the escape the same command is a call.
+      expect([...cliFinishVerbs('echo x; amalit team task finish AT0.1.1')]).toEqual(['finish']);
+    });
+  });
+
+  describe('item 5: a Bash finish with no receipt line is never detected', () => {
+    it('`--json` output carries no receipt line: the finish gives no finish reminder, only the ordinary Stop one', () => {
+      const b = box();
+      write(b, [prompt(), ...finishCall('toolu_J', 'amalit team task finish AT0.1.1 --outcome succeeded --json', '{"ok":true,"id":"01a2c4ae430b74ef9118bbb500b3730f"}'), asst(occ(200_000))]);
+      expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+      expect(stateOf(b).lastFinish).toBeNull();
+    });
   });
 });
 

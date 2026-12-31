@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-3456' } as Context);
 const stranger = (): Context => ({ workerCredential: null, db, roles: [], userId: 'leo-3456' } as Context);
