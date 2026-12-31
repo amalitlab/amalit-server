@@ -18,7 +18,6 @@ import {
   normalizeHandle,
   normalizeHandleOrNull,
 } from '../../../lib/userHandle.js';
-import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import {
@@ -35,10 +34,11 @@ import { softDeleteOrganizationCore } from '../../../controller/operations/softD
 import { inRegistryMode, reserveGeneratedHandle, reserveRenameClaim, reserveRootClaim, withClaimedRoot, type RootClaim } from '../../../lib/registry/claimedRoot.js';
 import { RenameRaced } from '../../../lib/registry/renameRefusals.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
+import { renameOrganizationRootInTx, rethrowOrgUrnTaken } from '../../../lib/org/renameOrganizationRoot.js';
+import { renameUserHandleInTx } from '../../../lib/user/renameUserHandle.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
   mintPrincipal,
-  releasePrincipal,
   ensureUserPrincipal,
   RootNameTakenError,
 } from '../../../lib/principal/mintPrincipal.js';
@@ -55,7 +55,6 @@ import { managesOrgOnlyByPlatformRole } from '../../../lib/auth/platformRoleAlon
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
-import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../../lib/auth/revokeOrgInvitations.js';
@@ -87,11 +86,6 @@ function soleOrgOwnerRefusal(error: SoleOrgOwnerError): GraphQLError {
  * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
  * held", so it maps to the same `RootNameTakenError` and so the same `CONFLICT`, byte for byte, whoever holds it.
  */
-const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
-function rethrowOrgUrnTaken(err: unknown, urn: string): never {
-  if (isUniqueViolationOn(err, ORG_URN_TARGETS)) throw new RootNameTakenError(urn);
-  throw err;
-}
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -214,41 +208,25 @@ export const orgMutations = {
           if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (oldHandle !== beforeHandle || (current.principal_id ?? null) !== (before?.principalId ?? null))))) {
             throw new RenameRaced();
           }
-          // #692: on a handle change, mint the NEW root's principal first
-          // (fail-safe), tombstone the OLD name, and re-point the user.
-          let principalData: { principalId?: string } = {};
+          // #692: a handle change mints the NEW root's principal first, tombstones the OLD name, re-points the user and cascades the URNs
+          // (`renameUserHandleInTx`, amalit-server#8927: the same operation the open-claims job runs).
+          let updated;
           let newPrincipalId: string | null = null;
           if (renaming) {
-            const principal = await mintPrincipal(tx, { kind: 'user', name: newHandle });
-            if (current.principal_id) await releasePrincipal(tx, current.principal_id, { reason: 'rename' });
-            principalData = { principalId: principal.id };
-            newPrincipalId = principal.id;
-          }
-          // #2868: the pool mint above only sees REGISTERED owners. A User whose
-          // `principal_id` is NULL still holds its handle through the
-          // `users_handle_lower_uniq` functional index, so that collision
-          // surfaces here as P2002 — translate it to the same RootNameTakenError
-          // (and so the same refusal text) a registered owner yields. The
-          // transaction rolls back whole: the mint and the release above leave
-          // no trace, and the unregistered owner's handle is not touched.
-          let updated;
-          try {
+            const renamed = await renameUserHandleInTx(tx, {
+              userId,
+              oldHandle,
+              oldPrincipalId: current.principal_id,
+              newHandle,
+              ...(name !== undefined ? { data: { name } } : {}),
+            });
+            updated = renamed.user;
+            newPrincipalId = renamed.newPrincipalId;
+          } else {
             updated = await tx.user.update({
               where: { id: userId },
-              data: {
-                ...(name !== undefined ? { name } : {}),
-                ...handleData,
-                ...principalData,
-              },
+              data: { ...(name !== undefined ? { name } : {}), ...handleData },
             });
-          } catch (err) {
-            if (renaming && newHandle && isUniqueViolationOn(err, HANDLE_TARGETS)) throw new RootNameTakenError(newHandle);
-            throw err;
-          }
-          // Propagate only when the handle actually changed — the rewrite is
-          // FK-scoped + idempotent, so this guard is just churn avoidance.
-          if (renaming) {
-            await runOwnerRootRenamed(tx, { owner: { kind: 'user', id: userId }, oldRoot: oldHandle, newRoot: newHandle });
           }
           return { value: updated, minted: renaming && newPrincipalId ? { kind: 'user' as const, userId, principalId: newPrincipalId } : null };
         });
@@ -632,33 +610,24 @@ export const orgMutations = {
           if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (locked?.urn !== before?.urn || (locked?.principal_id ?? null) !== (before?.principalId ?? null))))) {
             throw new RenameRaced();
           }
-          // #692: on a rename, mint the NEW root's principal first (fail-safe —
-          // a taken name rolls back before we touch the old), then tombstone the
-          // OLD name (kept reserved), then re-point the org.
-          let updateData: Prisma.OrganizationUncheckedUpdateInput = data;
+          // #692: a rename mints the NEW root's principal first, tombstones the OLD name, re-points the org and cascades
+          // (`renameOrganizationRootInTx`, amalit-server#8927: the same operation the open-claims job runs).
+          let updated;
           let newPrincipalId: string | null = null;
           if (renaming) {
-            const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-            if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id, { reason: 'rename' });
-            updateData = { ...data, principalId: principal.id };
-            newPrincipalId = principal.id;
-          }
-          const updated = await tx.organization
-            .update({
-              where: { id: resolvedId },
-              data: updateData,
+            const renamed = await renameOrganizationRootInTx(tx, {
+              organizationId: resolvedId,
+              oldUrn: oldUrn as string,
+              oldPrincipalId: locked?.principal_id ?? null,
+              newUrn: urn,
+              data,
               include: ORG_OWN_INCLUDE,
-            })
-            .catch((err: unknown) => (renaming ? rethrowOrgUrnTaken(err, urn) : Promise.reject(err)));
-          if (renaming) {
-            // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
-            // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.
-            await runOwnerRootRenamed(tx, {
-              owner: { kind: 'organization', id: resolvedId },
-              oldRoot: oldUrn as string,
-              newRoot: urn,
               actor: ctx.userId ?? ctx.clientId ?? null,
             });
+            updated = renamed.organization;
+            newPrincipalId = renamed.newPrincipalId;
+          } else {
+            updated = await tx.organization.update({ where: { id: resolvedId }, data, include: ORG_OWN_INCLUDE });
           }
           return { value: updated, minted: renaming && newPrincipalId ? { kind: 'org' as const, principalId: newPrincipalId } : null };
         });

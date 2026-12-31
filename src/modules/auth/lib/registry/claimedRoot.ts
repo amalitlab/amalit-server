@@ -24,6 +24,8 @@ export interface RootClaim {
   readonly reservation: RootReservation | null;
   /** A rename (amalit-server#8926): the principal whose name this claim replaces. Its receipt goes with the confirm as `previousReceipt`. */
   readonly renameOfPrincipalId?: string;
+  /** The open claim row this one replaces (a claim made again past the commit window, S3b). */
+  readonly replacesClaimId?: string;
 }
 
 /** What the transaction of a claim minted for `claim.name`: the principal the registry's claim names. */
@@ -39,10 +41,10 @@ const isRegistryMode = inRegistryMode;
  * Reserves `name` at the registry. Throws `RootNameTakenError` or `RootNameInvalidError` (a name the person typed: the caller
  * tells them) or `RegistryUnavailable`. On an island: no call, a claim with no reservation.
  */
-export async function reserveRootClaim(name: string, opts: { renameOfPrincipalId?: string } = {}): Promise<RootClaim> {
+export async function reserveRootClaim(name: string, opts: { renameOfPrincipalId?: string; replacesClaimId?: string } = {}): Promise<RootClaim> {
   if (!isRegistryMode()) return { name, reservation: null };
-  const reservation = await authNeeds.use('reserveRoot')(name, opts.renameOfPrincipalId ? { renameOfPrincipalId: opts.renameOfPrincipalId } : undefined);
-  return { name, reservation, ...(opts.renameOfPrincipalId ? { renameOfPrincipalId: opts.renameOfPrincipalId } : {}) };
+  const reservation = await authNeeds.use('reserveRoot')(name, opts.renameOfPrincipalId ? { renameOfPrincipalId: opts.renameOfPrincipalId, ...(opts.replacesClaimId ? { replacesClaimId: opts.replacesClaimId } : {}) } : undefined);
+  return { name, reservation, ...(opts.renameOfPrincipalId ? { renameOfPrincipalId: opts.renameOfPrincipalId } : {}), ...(opts.replacesClaimId ? { replacesClaimId: opts.replacesClaimId } : {}) };
 }
 
 /**

@@ -9,13 +9,17 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { assertRateReadiness } from '../../../auth/lib/rateLimit/index.js';
+import { DEFAULTS } from '../../../auth/lib/rateLimit/config.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { TaskWarningsContext as Context } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
 const M = resolvers.Mutation as any;
 const INFO = { path: { key: 'createAgentTasks', prev: undefined, typename: 'Mutation' } };
 let appId: string, ownerId: string, memberId: string, outsiderId: string;
-const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+// `view` is the database client the limiter reads its clock through: `db`, or the boundary-shifted view of `atRateBoundary`.
+let view: typeof db = db;
+const ctx = (userId = ownerId): Context => ({ workerCredential: null, db: view, userId, roles: ['READER'] });
 const record = (c = ctx()) => M.recordAppAction({}, { appRef: appId, code: 'app.team.design.approved' }, c);
 const single = (input: Record<string, unknown> = {}, c = ctx()) =>
   M.createAgentTask(null, { input: { appRef: appId, title: 'Single', source: 'https://example.test/s', ...input } }, c);
@@ -160,33 +164,51 @@ describe('#9605 root tasks in the WRITES class', () => {
 });
 
 describe('#9605 ENFORCING (not set by this change; a policy row change alone turns it on)', () => {
-  it('recordAppAction past the budget is refused RATE_LIMITED and writes no event', async () => {
+  // #9773: a test that spends the budget and then expects a refusal needs both calls in ONE window. 'controlled boundary'
+  // starts the sequence 1.5 s before a WRITES window boundary and pauses between the calls, so an unguarded test straddles it.
+  const phases = [['ordinary', false], ['controlled boundary', true]] as const;
+  async function startWindow(boundary: boolean) {
+    view = boundary ? (await atRateBoundary(db, DEFAULTS.WRITES.windowSeconds)).db : db;
+    await withinOneRateWindow(view, 'WRITES');
+  }
+  const pause = (boundary: boolean) => (boundary ? new Promise(r => setTimeout(r, RATE_BOUNDARY_CROSS_MS)) : undefined);
+  afterEach(() => { view = db; });
+
+  it.each(phases)('recordAppAction past the budget is refused RATE_LIMITED and writes no event (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await enforce(1);
     await record();
+    await pause(boundary);
     await expect(record()).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED', fieldClass: 'WRITES' } });
     expect(await db.agentTeamEvent.count({ where: { appId, type: 'app.team.design.approved' } })).toBe(1);
     expect(await spent()).toEqual([1]);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('createAgentTask past the budget is refused and creates no task; a sub-task is still served', async () => {
+  it.each(phases)('createAgentTask past the budget is refused and creates no task; a sub-task is still served (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     const parent = await single({ title: 'Parent', assignee: { user: ownerId } });
     await enforce(1);
+    await pause(boundary);
     await expect(single({ title: 'Second root' })).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
     expect(await db.agentTask.count({ where: { appId, title: 'Second root' } })).toBe(0);
     await expect(single({ title: 'Child', parentTaskRef: parent.id })).resolves.toMatchObject({ title: 'Child' });
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('a batch of root tasks past the budget is refused whole and creates nothing', async () => {
+  it.each(phases)('a batch of root tasks past the budget is refused whole and creates nothing (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await single();
     await enforce(1);
+    await pause(boundary);
     await expect(batch([item(), item(), item()])).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
     expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(1);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('a batch that starts inside the budget is served whole and spends its full weight; the next call is refused', async () => {
+  it.each(phases)('a batch that starts inside the budget is served whole and spends its full weight; the next call is refused (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await enforce(2);
     await expect(batch([item(), item(), item(), item()])).resolves.toHaveLength(4);
     expect(await spent()).toEqual([4]);
+    await pause(boundary);
     await expect(single()).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
