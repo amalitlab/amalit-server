@@ -3789,8 +3789,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
       if (itemColumn === 0) {
         // #9701: a heading or a break ends the paragraph; any other line is a line of it.
-        // A `=` line over a paragraph with no indented line is a real setext underline: the heading ends the paragraph (a later indented line is code, a tag line a block of its own).
-        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}=+[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
+        // A `=` or `-` line over a paragraph with no indented line is a real setext underline: the heading ends the paragraph (a later indented line is code, a tag line a block of its own).
+        if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
         else {
           if (paragraphOpen && indent >= 4) paragraphIndented = true;
           paragraphOpen = true;

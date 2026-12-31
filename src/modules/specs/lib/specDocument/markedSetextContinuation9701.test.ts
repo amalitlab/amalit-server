@@ -114,6 +114,23 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     }
   });
 
+  // BLIND delta P2-1: a `-` setext underline over a paragraph with no indented line ends it too. The closer comes from the usual pass (every reader opens the fence), not from this rule.
+  it.each([['--'], ['-']])('a `%s` setext underline: closed by the usual closer', (u) => {
+    const body = `p\n${u}\n    x\n</x>\n# h\n\`\`\`\``;
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n\`\`\`\``);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+  });
+
+  // KNOWN LIMIT (BLIND delta P3-a): a `<` in a line after the tag, fenced code included, leaves the body to the other passes, so marked still loses it.
+  it('KNOWN LIMIT: a < in the fenced code after the tag', () => {
+    const body = 'p\n    x\np\n===\n</x>\n# h\n````\n<b';
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+    expect(losers(body)).toEqual(['marked']);
+  });
+
   it('the reference the pass is compared with carries the same change', () => {
     for (const body of [...rows.map(r => r[1]), 'p\n===\n    x\n</x>\n# h\n````', 'p\n    x\np\n</x>\n# h\n````']) expect(reference.neutraliseBodyEnd(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
   });
