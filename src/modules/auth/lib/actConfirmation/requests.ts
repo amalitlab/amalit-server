@@ -195,12 +195,14 @@ export async function confirmActOrStage(
  * to name the requester, and an administrator deleting another account, are refused as before.
  *
  * amalit-server#9748 (B-F2, renamed from `noPasskeyNeeded`): what it trusts. `doorTerms.targetUserId` is written by the
- * door, not by the caller, and the gate cannot check it against the account the door goes on to delete. So the exception holds only while every caller that
- * passes ACCOUNT_DELETE puts there the id of the account it deletes. Two do, both in `deleteUser`
- * (resolvers.mutation.org.ts): the call's own staging (`stage`) and the completion's consume, each building
- * `{ door: 'deleteUser', targetUserId, reason }` from the target it resolved; the completion never reaches this branch
- * (a completion consumes first). A new caller of ACCOUNT_DELETE must keep that, and run `confirmDeletionWithoutPasskey`
- * in its deletion transaction when this answers null.
+ * door, not by the caller, and this function trusts it: the trust is stated here, not enforced. Nothing checks it against
+ * the account the door goes on to delete, so the exception holds only while every caller that passes ACCOUNT_DELETE puts
+ * there the id of the account it deletes (#9788, #9754 BLIND F4). Today one door does: `deleteUser`
+ * (resolvers.mutation.org.ts) builds `{ door: 'deleteUser', targetUserId, reason }` once, from the target it resolved, and
+ * three calls pass ACCOUNT_DELETE with it. Two can reach this function: the call's own staging (`stage`) and the
+ * deletion's judgment again (`confirmDeletionWithoutPasskey` below, which the door hands the same terms). The third, the
+ * completion's consume, never does: a completion consumes and returns before the passkey count above. A new caller of
+ * ACCOUNT_DELETE must keep that, and run `confirmDeletionWithoutPasskey` in its deletion transaction when this answers null.
  */
 function isOwnAccountDeletion(act: ConfirmedAct, requester: string, doorTerms: Prisma.InputJsonObject): boolean {
   return act === 'ACCOUNT_DELETE' && doorTerms.targetUserId === requester;
@@ -216,6 +218,10 @@ export class PasskeyNowRequired extends Error {
  * ask for that passkey there was none live any more (revoked again in between). Nothing was deleted and nothing staged;
  * the account's passkeys changed during the call, so the same call, sent again, is judged afresh. Retryable: before
  * #9748 this answered INTERNAL_SERVER_ERROR.
+ *
+ * amalit-server#9833: the same answer, meaning unchanged, when a call that names ANOTHER account finds the gate's null
+ * explained by the switches, read again by the door and now off. A null with the switches still on stays
+ * INTERNAL_SERVER_ERROR. The message speaks to the person whose passkeys changed; the code is what clients branch on.
  */
 export function passkeyStateChanged(): GraphQLError {
   return new GraphQLError('Your passkeys changed while this was being done; nothing was changed. Send the same request again.', {

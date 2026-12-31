@@ -2,8 +2,10 @@
 -- SECURITY DEFINER function, so a bare row pairing two live users cannot be forged by a session that only holds DML on the table.
 -- Four triggers accept a `user_merges` row as proof (credit-ledger-invariants.sql, grant-invariants.sql,
 -- content-validation-report-invariants.sql, and ai-model-price-invariants.sql when #5208 lands); this one change covers them all.
--- One source, shared verbatim with migration 20261126070000_user_merge_record_function (pinned by
--- src/test/migrations/userMergeRecord5212.test.ts), applied by post-push.sql and the test globalSetup.
+-- One source, shared verbatim with the newest migration that carries it, 20261231130000_user_merge_consent_guard_freeze (the
+-- earlier ones, 20261126070000_user_merge_record_function and 20261231060000_user_merge_consent_guard, carry the text of their day;
+-- src/modules/auth/test/migrations/userMergeRecord5212.test.ts and userMergeConsentGuard5212.test.ts pin the newest), applied by
+-- post-push.sql and the test globalSetup.
 --
 -- It writes the row only under the conditions the merge itself creates in the calling transaction, so it is the merge's own step
 -- and not a general insert door:
@@ -22,10 +24,14 @@
 -- transaction, for any pair of live users. Now:
 --   * a trigger on user_merge_consents refuses a row inserted with `consumed_at` set, stamps `created_at` from clock_timestamp() (an
 --     approval counts only if its login is not older than created_at, so the clock after the caller's own statements, not the
---     transaction's start) and refuses any UPDATE that changes created_at, proof_hash, source_user_id, target_user_id or requested_by;
+--     transaction's start), moves `expires_at` with that stamp (#9780: the caller's expires_at - created_at is the lifetime it asks
+--     for, counted from the stamp, so one INSERT is the whole write) and refuses any UPDATE that changes created_at, proof_hash,
+--     source_user_id, target_user_id or requested_by, or that changes consumed_at once it is set (#9780: a spent consent stays spent, against UPDATE: a role with DML can still delete a spent row and insert a fresh one, which opens nothing, since user_merges refuses a second merge of a retired source);
 --   * the function requires the consent's created_at to be earlier than this transaction's start (compared at the column's
 --     precision: TIMESTAMP(3), UTC), so the consent was created by an EARLIER committed transaction;
---   * the function locks both user rows FOR UPDATE in id order itself (mergeUsers holds them already, in the same transaction);
+--   * the function locks both user rows FOR UPDATE in id order itself (mergeUsers holds them already, in the same transaction). It
+--     takes these locks BEFORE it validates anything (#9780: note only): a refused call has still waited for both rows, and a caller
+--     that names two live users it cannot merge holds them until its transaction ends;
 --   * merged_by must be the consent's requested_by, or its target when requested_by is the source (mergeUsers records the target
 --     when the actor is the source). The source is never valid.
 -- A forger then needs two committed transactions, each visible. It still does not stop a COMPLETE merge by a compromised serve
@@ -97,17 +103,33 @@ BEGIN
 END $$;
 
 -- #5212: the guard on user_merge_consents (see the header). BEFORE INSERT: no row arrives consumed, and created_at is the clock at the
--- insert, whatever the caller wrote. BEFORE UPDATE: the five columns that name a consent never change (consumed_at, expires_at, the
--- approvals and the scope still do, as the application writes them). Schema-qualified and search_path-pinned like the function above.
+-- insert, whatever the caller wrote; expires_at moves by the same step, so the lifetime the caller wrote (expires_at - created_at) is
+-- counted from the stamp. BEFORE UPDATE: the five columns that name a consent never change, and consumed_at never changes once set
+-- (expires_at, the approvals and the scope still do, as the application writes them). Schema-qualified and search_path-pinned like the
+-- function above (its catalog entry is pinned by userMergeConsentFollowups9780.test.ts).
+-- Clock assumption (#9780, note): `::timestamp(3)` ROUNDS to the millisecond where date_trunc would cut, so a stamp can sit up to half a
+-- millisecond before or after the instant it was read. That is safe because the function's "earlier transaction" test rounds the other
+-- side the same way: a row the calling transaction wrote (written after the transaction began, so the start rounds to the same
+-- millisecond or an earlier one) is never strictly earlier than that start, whichever way the clock rounds. It assumes the server clock
+-- does not run backwards inside a transaction. Truncating one side and rounding the other would break this; change both or neither.
 CREATE OR REPLACE FUNCTION public.hadron_user_merge_consent_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE
+  stamp timestamp(3);
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.consumed_at IS NOT NULL THEN
       RAISE EXCEPTION 'a merge consent is created unconsumed: it is consumed by the merge, in a later transaction' USING ERRCODE = '23514';
     END IF;
-    NEW.created_at := (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3);
+    stamp := (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3);
+    IF NEW.expires_at IS NOT NULL AND NEW.created_at IS NOT NULL THEN
+      NEW.expires_at := NEW.expires_at + (stamp - NEW.created_at);
+    END IF;
+    NEW.created_at := stamp;
     RETURN NEW;
+  END IF;
+  IF OLD.consumed_at IS NOT NULL AND NEW.consumed_at IS DISTINCT FROM OLD.consumed_at THEN
+    RAISE EXCEPTION 'a merge consent that is spent stays spent: its consumed_at never changes' USING ERRCODE = '23514';
   END IF;
   IF NEW.created_at IS DISTINCT FROM OLD.created_at OR NEW.proof_hash IS DISTINCT FROM OLD.proof_hash
      OR NEW.source_user_id IS DISTINCT FROM OLD.source_user_id OR NEW.target_user_id IS DISTINCT FROM OLD.target_user_id

@@ -82,8 +82,8 @@ describe('#9612 the table (conditions 1 to 3)', () => {
   it('sendContactMessage is charged elsewhere, by its own limit: no class counts it here (condition 1)', () => {
     expect(RATE_CLASS_TABLE.get('Mutation.sendContactMessage')).toEqual({ status: 'elsewhere', fieldClass: null });
   });
-  it('the seven mailbox rows stay not charged yet (condition 2, #9614)', () => {
-    for (const n of MAILBOX_ROWS) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`), n).toEqual({ status: 'not-charged-yet', fieldClass: 'OUTBOUND' });
+  it('the seven mailbox rows are charged as WRITES, not OUTBOUND (condition 2, built by #9614)', () => {
+    for (const n of MAILBOX_ROWS) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`), n).toEqual({ status: 'charged', fieldClass: 'WRITES', countOnly: true });
   });
 });
 

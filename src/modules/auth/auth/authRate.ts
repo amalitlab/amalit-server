@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from 'express';
 import { errors as joseErrors } from 'jose';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { verifyAuthenticatedJwt, SignInNotLive } from './signIn.js';
+import { signInTokenEnded } from './jwt.js';
 import { admitRate, RateLimited } from '../lib/rateLimit/index.js';
 import { transportRateIdentity } from '../lib/rateLimit/identity.js';
 import { respondOAuthServerError } from '../../../shared/lib/internalFault.js';
@@ -48,10 +49,11 @@ async function authRateIdentity(req: Request, db: PrismaClient, source: Credenti
     try {
       const payload = await verifyAuthenticatedJwt(token, db);
       // These endpoints do not accept support impersonation as authentication. Do not charge its target.
-      if (!payload.imp && typeof payload.sub === 'string' && payload.sub &&
-          await db.user.findFirst({ where: { id: payload.sub, deletedAt: null }, select: { id: true } })) {
-        userId = payload.sub;
-      }
+      // #9637: nor a token whose access was ended (it is no credential), read from the same row.
+      const user = !payload.imp && typeof payload.sub === 'string' && payload.sub
+        ? await db.user.findFirst({ where: { id: payload.sub, deletedAt: null }, select: { id: true, accessEpoch: true } })
+        : null;
+      if (user && !signInTokenEnded(payload, user)) userId = user.id;
     } catch (error) {
       // Database/configuration/programming failures must not masquerade as an invalid credential.
       if (!(error instanceof joseErrors.JOSEError) && !(error instanceof SignInNotLive)) throw error;

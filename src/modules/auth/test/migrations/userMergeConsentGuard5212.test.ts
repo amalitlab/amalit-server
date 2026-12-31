@@ -43,10 +43,15 @@ const insertConsent = (c: Client, hash: string, over: { source?: string; target?
      RETURNING id`,
     [generateId(), hash, over.source ?? s, over.target ?? t, over.requestedBy ?? t, over.createdAt ?? new Date().toISOString(), over.consumedAt ?? null],
   );
-/** Committed by an earlier transaction (autocommit), a few milliseconds before the next BEGIN. */
+/** Committed by an earlier transaction (autocommit), and the database clock polled past its stamp, so the next BEGIN is a later millisecond (#9780: not a fixed wait). */
 async function earlier(hash: string, over: Parameters<typeof insertConsent>[2] = {}) {
   await insertConsent(pg, hash, over);
-  await pg.query('SELECT pg_sleep(0.01)');
+  for (let i = 0; i < 2000; i += 1) {
+    const r = await pg.query(`SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) > c.created_at) AS later FROM user_merge_consents c WHERE c.proof_hash = $1`, [hash]);
+    if (r.rows[0].later) return;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  throw new Error('the database clock did not pass the consent stamp');
 }
 const spend = (hash: string) => pg.query('UPDATE user_merge_consents SET consumed_at = now() WHERE proof_hash = $1', [hash]);
 const call = (source = s, target = t, hash: string | null = 'h1', mergedBy = t) =>
@@ -197,12 +202,14 @@ describe('#5212 A5: the function locks both users, in id order, itself', () => {
       await waiter.query('BEGIN');
       await waiter.query('UPDATE user_merge_consents SET consumed_at = now() WHERE proof_hash = $1', ['order']);
       const pending = waiter.query(`SELECT ${FN}($1, $2, $3, 'order', '{}'::jsonb)`, [source, target, target]).catch((e) => e);
-      // Wait until the waiter is blocked on the higher row.
-      for (let i = 0; i < 100; i += 1) {
+      // Wait until the waiter is blocked on the higher row; a loop that ran out says so (#9780: it used to fall through silently).
+      let waiterBlocked = false;
+      for (let i = 0; i < 100 && !waiterBlocked; i += 1) {
         const blocked = await probe.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid() AND query LIKE '%hadron_record_user_merge%'`);
-        if (blocked.rows[0].n > 0) break;
-        await new Promise((r) => setTimeout(r, 20));
+        if (blocked.rows[0].n > 0) waiterBlocked = true;
+        else await new Promise((r) => setTimeout(r, 20));
       }
+      expect(waiterBlocked).toBe(true);
       // In id order the waiter already holds the LOWER row while it waits for the higher one.
       await expect(probe.query('SELECT id FROM users WHERE id = $1 FOR KEY SHARE NOWAIT', [lo])).rejects.toMatchObject({ code: '55P03' });
       await holder.query('ROLLBACK');
@@ -247,9 +254,9 @@ describe('#5212 A6: merged_by is bound to the consent', () => {
 });
 
 describe('#5212 A7: one source', () => {
-  it('the migration carries the whole source, which post-push.sql applies', () => {
+  it('the newest migration carries the whole source, which post-push.sql applies', () => {
     const source = read('user-merge-record-invariants.sql');
-    expect(read('migrations/20261231060000_user_merge_consent_guard/migration.sql')).toContain(source);
+    expect(read('migrations/20261231130000_user_merge_consent_guard_freeze/migration.sql')).toContain(source);
     expect(source).toContain('CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE ON public.user_merge_consents');
     expect(read('post-push.sql')).toMatch(/\\ir user-merge-record-invariants\.sql/);
   });

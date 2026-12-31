@@ -126,14 +126,17 @@ describe('#9642 asking privately (acceptance 1)', () => {
     expect(await F.private(page.items[0], {}, as(rupali.id))).toBe(true);
     const askedBy = await F.askedBy(page.items[0], {}, as(rupali.id)) as { workerId: string | null; userId: string | null };
     expect(askedBy.userId).toBe(holger.id);
+    // #9739 (BLIND F10): before the answer it is OPEN for her; after it, the worker and Holger read the very state she left it in.
+    expect(page.items[0].evaluation.state).toBe('OPEN');
     expect(await codeOf(answerAs(q.row.id, rupali.id))).toBe('NO_ERROR');
-    for (const read of [(c: Context) => Q.question(null, { ref: q.row.id }, c)]) {
-      const byWorker = await asWorker(W1, read);
-      expect(byWorker?.evaluation.state).not.toBe('OPEN');
-      expect((await F.answer(byWorker, {}, as(holger.id)) as { key: string }).key).toBe('yes');
-      const byHolger = await read(as(holger.id));
-      expect(byHolger?.row.id).toBe(q.row.id);
-    }
+    const byWorker = await asWorker(W1, (c) => Q.question(null, { ref: q.row.id }, c));
+    expect(byWorker?.evaluation.state).toBe('DECIDED');
+    expect((await F.answer(byWorker, {}, as(holger.id)) as { key: string }).key).toBe('yes');
+    const byHolger = await Q.question(null, { ref: q.row.id }, as(holger.id));
+    expect(byHolger?.row.id).toBe(q.row.id);
+    expect(byHolger?.evaluation.state).toBe('DECIDED');
+    // Answered, it no longer awaits her.
+    expect((await Q.questions(null, { awaitingMe: true }, as(rupali.id))).items).toEqual([]);
   });
 
   it('a question in a shared log is not private', async () => {
@@ -485,4 +488,3 @@ describe('#9642 LOCAL F1, SECOND F1-F2, SECURITY F1: the predicate\'s other term
     expect(await mayReadPrivateQuestion(as(holger.id), q.row.id)).toBe(false);
   });
 });
-

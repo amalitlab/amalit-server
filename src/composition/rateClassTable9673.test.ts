@@ -91,48 +91,69 @@ describe('#9673 the wrapper changes only the charged fields', () => {
 
 /**
  * The charged field names an MCP source reaches through the resolver map, read from its syntax. A root map is an expression that
- * ends in `Query` or `Mutation` (`resolvers.Mutation`, `Mutation`, `(resolvers as X).Query`), or a `const` bound to one. A name is
+ * ends in `Query` or `Mutation` (`resolvers.Mutation`, `Mutation`, `(resolvers as X).Query`), a module's own map (`nodeMutations`,
+ * `edgeQueries`), or a `const` bound to one. A name is
  * reached when it is read from a root map: `M.createAppKey`, `M['createAppKey']`, or `const { createAppKey } = M`.
  * A variable, a helper or a tool description that shares a field's name (`edges`, `globalSearch`) is not a read of the map.
  *
- * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function (a parameter, a returned value) * or assigned after its declaration (`M = resolvers.Mutation`), a map held in an object (`{ m: resolvers.Mutation }.m`), and a
+ * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function (a parameter, a returned value)
+  * or assigned after its declaration (`M = resolvers.Mutation`), a map held in an object (`{ m: resolvers.Mutation }.m`), and a
  * call made through a helper module outside an `mcp/` folder, are not seen (#9781: the known limit stays; the forms it does see
  * are pinned in the self-test below). None exists today; a tool reaches a field's resolver directly in its
  * own file.
  */
-function chargedNamesReached(fileName: string, text: string, charged: ReadonlySet<string>): string[] {
+function chargedReads(fileName: string, text: string, charged: ReadonlySet<string>): Read[] {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   const aliases = new Set<string>();
   const strip = (e: ts.Expression): ts.Expression =>
     ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e) ? strip(e.expression) : e;
   const isRootMap = (e: ts.Expression): boolean => {
     const x = strip(e);
-    if (ts.isIdentifier(x)) return x.text === 'Query' || x.text === 'Mutation' || aliases.has(x.text);
+    // A module's own map (`nodeMutations`, `edgeQueries`) is the resolver map's source, so it counts as one (#9614).
+    if (ts.isIdentifier(x)) return x.text === 'Query' || x.text === 'Mutation' || /[a-z](Queries|Mutations)$/.test(x.text) || aliases.has(x.text);
     if (ts.isPropertyAccessExpression(x)) return x.name.text === 'Query' || x.name.text === 'Mutation';
     if (ts.isElementAccessExpression(x)) return ts.isStringLiteralLike(x.argumentExpression) && /^(Query|Mutation)$/.test(x.argumentExpression.text);
     return false;
   };
-  const hits = new Set<string>();
+  const reads: Read[] = [];
+  /** The registration a node sits inside: `server.tool('amalit_x', …)` or, switched off, `off('amalit_x', …)`. */
+  const registrationOf = (node: ts.Node): { tool: string; off: boolean } | null => {
+    if (!ts.isCallExpression(node)) return null;
+    const off = ts.isIdentifier(node.expression) && node.expression.text === 'off';
+    const on = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'tool';
+    const first = node.arguments[0];
+    return (off || on) && first && ts.isStringLiteralLike(first) && first.text.startsWith('amalit_') ? { tool: first.text, off } : null;
+  };
+  let inside: { tool: string; off: boolean } | null = null;
+  const hit = (name: string): void => { reads.push({ name, tool: inside?.tool ?? null, off: inside?.off ?? false }); };
   const visit = (node: ts.Node): void => {
+    const outer = inside;
+    inside = registrationOf(node) ?? inside;
     if (ts.isVariableDeclaration(node) && node.initializer && isRootMap(node.initializer)) {
       if (ts.isIdentifier(node.name)) aliases.add(node.name.text);
       else if (ts.isObjectBindingPattern(node.name)) {
         for (const el of node.name.elements) {
           const key = el.propertyName ?? el.name;
-          if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && charged.has(key.text)) hits.add(key.text);
+          if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && charged.has(key.text)) hit(key.text);
         }
       }
     }
-    if (ts.isPropertyAccessExpression(node) && charged.has(node.name.text) && isRootMap(node.expression)) hits.add(node.name.text);
+    if (ts.isPropertyAccessExpression(node) && charged.has(node.name.text) && isRootMap(node.expression)) hit(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && charged.has(node.argumentExpression.text)
-      && isRootMap(node.expression)) hits.add(node.argumentExpression.text);
+      && isRootMap(node.expression)) hit(node.argumentExpression.text);
     ts.forEachChild(node, visit);
+    inside = outer;
   };
   visit(source);
-  return [...hits].sort();
+  return reads;
 }
 
-describe('#9673 F12: no MCP tool reaches a charged field from the resolver map, in the spellings the scanner reads', () => {
+/** One read of a charged field, and the tool registration it sits inside (none: a helper). */
+interface Read { name: string; tool: string | null; off: boolean }
+const chargedNamesReached = (fileName: string, text: string, charged: ReadonlySet<string>): string[] =>
+  [...new Set(chargedReads(fileName, text, charged).map((r) => r.name))].sort();
+
+describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, is charged by its own row, in the spellings the scanner reads', () => {
   const charged = new Set([...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k.split('.')[1]!));
   function mcpSources(dir: string, out: string[] = []): string[] {
     for (const name of readdirSync(dir)) {
@@ -171,22 +192,37 @@ describe('#9673 F12: no MCP tool reaches a charged field from the resolver map, 
     expect(seen('let M; M = resolvers.Mutation; await M.createAppKey(_, a, ctx);')).toEqual([]);
   });
 
-  it('no MCP source reads a charged field from the resolver map, but the switched-off team-chat search, and only inside its off() call', () => {
+  // #9614: write tools call write resolvers, which the table charges. The raw map is never wrapped, so such a tool is charged
+  // once, by its own row, or not at all.
+  it('a tool that reads a charged field from the resolver map has a charged row of its own, or is switched off', () => {
     const files = mcpSources(SRC);
     expect(files.some((f) => f.endsWith(join('composition', 'mcp', 'server.ts')))).toBe(true);
+    const reads = files.flatMap((f) => chargedReads(f, readFileSync(f, 'utf8'), charged).map((r) => ({ ...r, file: f.slice(SRC.length) })));
+    expect(reads.length).toBeGreaterThan(20);
+    const uncharged = reads.filter((r) => r.tool !== null && !r.off && RATE_CLASS_TABLE.get(`MCP.${r.tool}`)?.status !== 'charged');
+    expect(uncharged.map((r) => `${r.tool}: ${r.name}`)).toEqual([]);
     // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
     // registers nothing). Turning it on needs a row of its own: the inventory test fails for a tool with none. The exception is the
     // span of that one call, not the file (#9781): a read of a charged field anywhere else in `teamChatTools.ts` is a hit.
-    const teamChat = join(SRC, 'composition/mcp/teamChatTools.ts');
-    const teamChatText = readFileSync(teamChat, 'utf8');
-    const span = offCallSpan(teamChatText, 'amalit_team_chat_search');
-    expect(span, 'the off() call of amalit_team_chat_search').not.toBeNull();
-    expect(chargedNamesReached(teamChat, teamChatText.slice(span!.start, span!.end), charged)).toEqual(['channelMessageSearch', 'teamChatSearch']);
-    const hits = files.flatMap((f) => {
-      const text = f === teamChat ? teamChatText.slice(0, span!.start) + ' '.repeat(span!.end - span!.start) + teamChatText.slice(span!.end) : readFileSync(f, 'utf8');
-      return chargedNamesReached(f, text, charged).map((n) => `${relative(SRC, f).split(sep).join('/')}: ${n}`);
-    });
-    expect(hits).toEqual([]);
+    // #9631: `amalit_resume_session` calls `resumeSession` and is switched off the same way (#3082), so it gets the same span-only exception.
+    const switchedOff = [
+      { file: join(SRC, 'composition/mcp/teamChatTools.ts'), tool: 'amalit_team_chat_search', reaches: ['channelMessageSearch', 'teamChatSearch'] },
+      { file: join(SRC, 'composition/mcp/resumeAndCastTools.ts'), tool: 'amalit_resume_session', reaches: ['resumeSession'] },
+    ];
+    for (const o of switchedOff) {
+      const text = readFileSync(o.file, 'utf8');
+      const span = offCallSpan(text, o.tool);
+      expect(span, `the off() call of ${o.tool}`).not.toBeNull();
+      expect(chargedNamesReached(o.file, text.slice(span!.start, span!.end), charged)).toEqual(o.reaches);
+    }
+    // Calls outside any registration are shared helpers. Each is behind charged tools (the node and app-memory writes) or
+    // behind switched-off ones (team chat). A new name here needs the same reading.
+    expect([...new Set(reads.filter((r) => r.tool === null).map((r) => `${r.file}: ${r.name}`))].sort()).toEqual([
+      'composition/mcp/teamChatTools.ts: advanceChannelReadState',
+      'composition/mcp/teamChatTools.ts: createChannelMessage',
+      'modules/core/mcp/nodeWriteTools.ts: createNode',
+      'modules/core/mcp/nodeWriteTools.ts: updateNode',
+    ]);
   });
 });
 
