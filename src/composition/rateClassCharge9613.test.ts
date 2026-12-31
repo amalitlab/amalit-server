@@ -12,6 +12,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
+import { startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
@@ -204,15 +205,46 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'FAN_OUT_READS' } } })).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('the call is served when the limit store cannot be read', async () => {
-    const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
-    vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
-      if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.reject(Object.assign(new Error('connection lost'), { code: 'P1001' }));
-      return real(...args);
+  /** Fails every read of a rate policy inside a transaction, as an unreachable store does, and counts the reads it failed. */
+  function breakPolicyReads(): { failed: number } {
+    const seen = { failed: 0 };
+    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+    const fail = () => { seen.failed += 1; return Promise.reject(Object.assign(new Error('connection lost'), { code: 'P1001' })); };
+    vi.spyOn(db, '$transaction').mockImplementation(((first: unknown, ...rest: unknown[]) => {
+      if (typeof first !== 'function') return real(first, ...rest);
+      return real((tx: object) => first(new Proxy(tx, {
+        get(target, prop) {
+          if (prop === 'rateLimitPolicy') return { findUnique: fail };
+          const value = Reflect.get(target, prop) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      })), ...rest);
     }) as never);
+    return seen;
+  }
+
+  /** Both entrances are answered, and each one met the failed policy read. */
+  async function expectServedWithFailedReads(seen: { failed: number }) {
     const out = await post(search);
     expect(out.errors).toBeUndefined();
     expect(out.data?.globalSearch).toBeDefined();
+    expect(seen.failed, 'GraphQL reached the broken read').toBe(1);
     expect((await tool('amalit_search', { query: 'x' })).isError).not.toBe(true);
+    expect(seen.failed, 'MCP reached the broken read').toBe(2);
+    expect(await used()).toBe(0);
+  }
+
+  it('the call is served when the limit store cannot be read', async () => {
+    await expectServedWithFailedReads(breakPolicyReads());
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('with memory counting on and its policy never read, the call takes the exact path and is served', async () => {
+    const memory = await startRateMemoryCounting(db, { store: { readPolicies: async () => null, write: async () => undefined } });
+    try {
+      await expectServedWithFailedReads(breakPolicyReads());
+      expect(memory.counter.size).toBe(0);
+    } finally {
+      await memory.stop();
+    }
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
