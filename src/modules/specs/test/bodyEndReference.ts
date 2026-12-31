@@ -1663,7 +1663,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #5323 — the `>` that ends the bogus comment may be that of a type 1 end tag alone at the head of a later line (`<!\n\n</textarea>`):
       // Markdown reads that line afresh, so the end tag's rule below applies to it as well.
       if (model === 'marked' && i >= rawUntil && !isLetter(text[i + 2])) {
-        const f = markedFenceBehindBogus(text, i, close, itemEndCloses);
+        const f = markedFenceBehindBogus(text, i, close);
         if (f !== -1) return f;
       }
       // marked ends such a block at the declaration's first `>` and reads the rest of the line as text (#5211); CommonMark keeps it raw.
@@ -2371,7 +2371,7 @@ const LEAVES_NO_PARAGRAPH_OPEN =
  * must be alone on its line (up to three spaces before it, blanks only after it), and the line above must leave no paragraph open (blank, a
  * setext underline or an ATX heading), where it starts a type 7 block in CommonMark.
  */
-function markedFenceBehindBogus(text: string, at: number, close: number, itemEndCloses: boolean): number {
+function markedFenceBehindBogus(text: string, at: number, close: number): number {
   // The line break is looked for inside the bogus comment only, backwards from `close` and no further than `at`: a search to the start of a text
   // with no line break made each comment cost the whole text before it (#5476, a quadratic walk on a long single line).
   let brk = close;
@@ -2392,7 +2392,8 @@ function markedFenceBehindBogus(text: string, at: number, close: number, itemEnd
   const blank = /\n[ \t\r]*\n/g;
   blank.lastIndex = ls;
   const m = blank.exec(text);
-  return markedFenceUnder(text, le, m ? m.index : text.length, itemEndCloses);
+  // #9789: behind a bogus comment an ended item's fence is still returned.
+  return markedFenceUnder(text, le, m ? m.index : text.length, false);
 }
 
 /**
@@ -3110,14 +3111,15 @@ const PARAGRAPH_ONLY_LINE = /^ {0,3}(?:`{1,2}(?!`)|[A-Za-z])[^|[<]*\r?$/;
 /**
  * #9789 — whether the text from the line at `at` is HTML for every reader up to its end, given that no blank line follows: that line, or the
  * first after plain text lines, is a tag in column 0 and in lower case that starts a block of type 6 (after text) or of type 6 or 7 (at once).
- * An indented or upper-case tag is not counted: after paragraph text marked starts no HTML there, and the next fence opens.
+ * An indented or upper-case tag is not counted: after paragraph text marked starts no HTML there, and the next fence opens. Nor is a
+ * line with a tab: marked's rule for a tag on a line of its own takes spaces only.
  */
 function htmlRunsFrom(text: string, at: number): boolean {
   for (let s = at, first = true; s < text.length; first = false) {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     const rest = line.replace(/\r$/, '').replace(/[ \t]+$/, '');
-    if (/^<\/?[a-z]/.test(rest) && (HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) &&
+    if (/^<\/?[a-z]/.test(rest) && !rest.includes('\t') && (HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) &&
       !RAW_TEXT_TAG.test(rest)) return true;
     if (e === -1 || !PARAGRAPH_ONLY_LINE.test(line)) return false;
     s = e + 1;

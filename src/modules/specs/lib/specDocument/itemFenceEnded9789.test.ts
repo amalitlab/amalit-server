@@ -66,6 +66,9 @@ describe('#9789 an item fence that ended with its item is not escaped', () => {
     ['an indented tag after text', '</textarea>\n1. i\n   ```\n  code\n  </div>\n```'],
     ['an upper-case tag after text', '</textarea>\n- i\n  ```\ncode\n<DIV>\n```'],
     ['a nested item and a comment opener after it', '<!\n\n</textarea>\n- a\n  - b\n    ```\n  ~~~~~\n<td>\n<!--'],
+    ['behind a bare `<!`, a tag with a tab, then a raw-text tag', '<!\n\n</textarea>\n- a\n  - b\n  ``` js\n<div\ta>\n<title>'],
+    ['behind a bare `<!`, a textarea after the item', '<!\n\n</textarea>\n- a\n  - b\n  ~~~~~\n<dd/>\n<textarea>\n# h'],
+    ['a tab inside the tag that ends the item', '</script>\n- a\n- b\n  ~~~\n  - c\np: x\ntext\n<span\ta>\n```'],
     ['CRLF, an iframe line ends the item', '> q\r\n\r\n</textarea>\r\n- i\r\n   ~~~x\r\n  code\r\n<iframe>\r\n\t~~~\r\n<b>x</b>\r\n> q\r\n~~~\r\n# h\r\n<x>'],
   ])('%s: the anchor is kept in every reader', (_name, body) => {
     const out = neutraliseBodyEnd(body);
