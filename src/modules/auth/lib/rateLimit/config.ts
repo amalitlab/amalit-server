@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
 
-export const RATE_CLASSES = ['CREDENTIALS', 'OUTBOUND', 'WRITES', 'FAN_OUT_READS', 'OTHER_READS'] as const;
+export const RATE_CLASSES = ['CREDENTIALS', 'SESSION_CREDENTIALS', 'OUTBOUND', 'WRITES', 'FAN_OUT_READS', 'OTHER_READS'] as const;
 export type FieldClass = typeof RATE_CLASSES[number];
+/** The classes that fail closed (#1793, Holger): an unreadable policy refuses, even in LOG_ONLY. SESSION_CREDENTIALS behaves like CREDENTIALS here (#9631). */
+export const CLOSED_CLASSES: readonly FieldClass[] = ['CREDENTIALS', 'SESSION_CREDENTIALS', 'OUTBOUND'];
+export function isClosedClass(fieldClass: FieldClass): boolean { return CLOSED_CLASSES.includes(fieldClass); }
 export type EnforcementMode = 'LOG_ONLY' | 'ENFORCING';
 export const DEFAULTS: Record<FieldClass, { windowSeconds: number; principalLimit: number; keyLimit: number; ipLimit: number }> = {
   CREDENTIALS: { windowSeconds: 900, principalLimit: 30, keyLimit: 30, ipLimit: 60 },
+  // #9631 (QAQT a): the calls that restart and resume workers; one person's fleet of about 41 makes 82 of them in one full restart. LOG_ONLY on every server.
+  SESSION_CREDENTIALS: { windowSeconds: 900, principalLimit: 200, keyLimit: 200, ipLimit: 400 },
   OUTBOUND: { windowSeconds: 3600, principalLimit: 60, keyLimit: 60, ipLimit: 120 },
   WRITES: { windowSeconds: 60, principalLimit: 600, keyLimit: 300, ipLimit: 1200 },
   FAN_OUT_READS: { windowSeconds: 60, principalLimit: 300, keyLimit: 120, ipLimit: 600 },

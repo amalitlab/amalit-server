@@ -42,7 +42,7 @@ import rateLimit from 'express-rate-limit';
 import { doubleCsrf, type DoubleCsrfUtilities } from 'csrf-csrf';
 import { decodeJwt } from 'jose';
 import { db } from '../../../shared/integrations/db/client.js';
-import { signJwt } from './jwt.js';
+import { accessEpochOf, signInTokenEnded, signJwt, type AmalitJwtPayload } from './jwt.js';
 import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './signIn.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
@@ -868,18 +868,19 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
  * has already refused an ended or absent sign-in, so a returned `signInId` was live at this read; the
  * issuing transaction rechecks it under the user authority anchor.
  */
-async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
+async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null; accessEpoch: number } | null> {
   const token = readRenamedParsedCookie(req, AUTH_COOKIE_NAME);
   if (typeof token !== 'string' || token.length === 0) return null;
-  let session: { userId: string; signInId: string | null };
+  let session: { userId: string; signInId: string | null; accessEpoch: number };
+  let payload: AmalitJwtPayload;
   try {
-    const payload = await verifyAuthenticatedJwt(token, db);
+    payload = await verifyAuthenticatedJwt(token, db);
     // Admin impersonation: an impersonation token must never authenticate the
     // OAuth consent screen (it could mint long-lived credentials as the
     // target). Treat it as anonymous.
     if (payload.imp) return null;
     if (typeof payload.sub !== 'string') return null;
-    session = { userId: payload.sub, signInId: payload.sid ?? null };
+    session = { userId: payload.sub, signInId: payload.sid ?? null, accessEpoch: accessEpochOf(payload) };
   } catch {
     return null;
   }
@@ -888,8 +889,12 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
   // no sign-in check at all, so nothing above covers it. Outside the try so a database failure surfaces instead of
   // reading as "not signed in" (pinned, #5585 item 1). The id is unique, so `findUnique`; the mint re-reads this under
   // `FOR SHARE` (#5585 item 2), because a deletion can commit between this read and the issue.
-  const live = await db.user.findUnique({ where: { id: session.userId }, select: { id: true, deletedAt: true, registrySuspendedAt: true } });
+  const live = await db.user.findUnique({
+    where: { id: session.userId }, select: { id: true, deletedAt: true, registrySuspendedAt: true, accessEpoch: true },
+  });
   if (!live || live.deletedAt !== null) return null;
+  // amalit-server#9637 (End access): a cookie signed before the access was ended is no sign-in (the same row, no query added).
+  if (signInTokenEnded(payload, live)) return null;
   // amalit-server#9623: a suspended person is refused the consent page and its approval, never read as signed out (which
   // would only bounce them to a sign-in that is refused too). Same row, so no query is added.
   if (isSuspendedHere(live)) throw new AccountSuspended();
@@ -1500,8 +1505,12 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
       // #5585 item 2 (cor:aut:020:03: pending auth codes of a deleted account are destroyed, so none may be born): the
       // account is re-read after the anchor, under FOR SHARE. The mint either sees a committed deletion (the same 401)
       // or makes the deletion wait for it.
-      const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE id = ${userId} AND deleted_at IS NULL FOR SHARE`;
+      const live = await tx.$queryRaw<Array<{ id: string; access_epoch: number }>>`
+        SELECT id, access_epoch FROM users WHERE id = ${userId} AND deleted_at IS NULL FOR SHARE`;
       if (!live[0]) throw new SignInNotLive();
+      // amalit-server#9637: the cookie's access number, judged again under the anchor. An approve
+      // whose cookie read came before an End access waits here for the act and then sees its number: no code is born.
+      if ((session?.accessEpoch ?? 0) < live[0].access_epoch) throw new SignInNotLive();
       if (session?.signInId) await lockLiveSignInRoot(tx, session.signInId, userId);
       await tx.authCode.create({
         data: {
@@ -1868,6 +1877,7 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
 
     const jwt = await signJwt({
       sub: user.id,
+      ae: user.accessEpoch,
       roles: user.roles,
       ...(user.email ? { email: user.email } : {}),
     });

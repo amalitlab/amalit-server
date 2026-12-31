@@ -1258,6 +1258,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_user_access_end_audit_shape",
+      "kind": "check-constraint",
+      "file": "user-access-end-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_user_api_key_deletion_shape",
       "kind": "check-constraint",
       "file": "user-api-key-deletion-invariants.sql",
@@ -1267,6 +1273,12 @@
       "name": "chk_user_deletion_reason",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_users_access_epoch",
+      "kind": "check-constraint",
+      "file": "user-access-end-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -2383,6 +2395,12 @@
       "name": "hadron_usage_rollup_floor",
       "kind": "function",
       "file": "usage-activity-rollup-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_user_access_end_audit_immutable",
+      "kind": "function",
+      "file": "user-access-end-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -4165,6 +4183,12 @@
       "name": "usage_events.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "user_access_end_audits.user_access_end_audits_immutable",
+      "kind": "trigger",
+      "file": "user-access-end-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

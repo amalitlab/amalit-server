@@ -10,8 +10,8 @@
  *   server; an unreadable policy store refuses a closed class (CREDENTIALS, OUTBOUND) and serves a count-only row of a busy one.
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9615 and the rows that wait for QAQL), or a WRITES call made on a
- *   timer, held until its counting cost is measured (#9614). A lookup is in memory: such a call does no database work.
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9615), or a WRITES call made on a timer, held until its counting
+ *   cost is measured (#9614). A lookup is in memory: such a call does no database work.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
  * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
@@ -64,7 +64,7 @@ const BLOCKS: readonly Block[] = [
   ['elsewhere', null, 'Query', [
     'invitation',
   ]],
-  ['not-charged-yet', 'CREDENTIALS', 'Mutation', [
+  ['charged', 'SESSION_CREDENTIALS', 'Mutation', [
     'redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession',
   ]],
   ['charged', 'FAN_OUT_READS', 'MCP', [
@@ -134,11 +134,7 @@ const BLOCKS: readonly Block[] = [
     'secretChangeRequestsPage', 'serverInfo', 'session', 'sessions', 'sessionsPage', 'signingRequest',
     'slackConnection', 'slackConnections', 'teamChatMessages', 'teamRoles', 'teamSpecSchema', 'teamStopSignals',
     'teamWorkItems', 'telegramConnection', 'telegramConnections', 'ticker', 'tickers', 'tickersPage', 'usageEvents',
-    'usageEventsPage', 'user', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
-  ]],
-  ['not-charged-yet', 'WRITES', 'Mutation', [
-    'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
-    'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
+    'usageEventsPage', 'user', 'userAccessEndRecords', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
   ]],
   ['charged', 'WRITES', 'MCP', [
     'agent_set_base', 'agent_set_index_refs', 'agent_ticker_subscription_add', 'agent_ticker_subscription_remove',
@@ -151,6 +147,10 @@ const BLOCKS: readonly Block[] = [
     'revoke_automation_team_snapshot_grant', 'run_task', 'set_asset_public_link', 'set_automation_team_snapshot_grant',
     'start_session', 'unlock_memory', 'update_edge', 'update_node', 'update_node_data', 'update_nodes', 'update_object',
     'update_review', 'update_scope', 'update_task', 'web_poll_cancel', 'withdraw_question', 'withdraw_signing_request',
+  ]],
+  ['not-charged-yet', 'WRITES', 'Mutation', [
+    'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
+    'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
   ]],
   ['charged', 'WRITES', 'Mutation', [
     'acknowledgeAlarm', 'acquireEditorLock', 'addAgentTaskBlocker', 'addAgentTickerSubscription', 'addAgentToApp',
@@ -181,8 +181,8 @@ const BLOCKS: readonly Block[] = [
     'deleteTelegramConnection', 'deleteTicker', 'deleteUser', 'deleteUserApiKey', 'deleteWorker', 'detachMemoryFromApp',
     'disposeAgentTaskFinding', 'editComment', 'emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage',
     'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'encryptMemory', 'endAgentSession', 'endAgentlessSession',
-    'endSession', 'ensureAppMember', 'exchangeMoveMessage', 'extractParentNodeToMemory', 'finishAgentTask',
-    'freezePullRequestHead', 'giveHostLaunchConsent', 'grantApp', 'grantAppKeyScope', 'grantCredits',
+    'endSession', 'endUserAccess', 'ensureAppMember', 'exchangeMoveMessage', 'extractParentNodeToMemory',
+    'finishAgentTask', 'freezePullRequestHead', 'giveHostLaunchConsent', 'grantApp', 'grantAppKeyScope', 'grantCredits',
     'handBackAgentTask', 'installAgentIntoApp', 'issueHostOperation', 'joinAgentTeamHost', 'joinApp', 'joinChannel',
     'leaveApp', 'leaveChannel', 'liftTeamStopSignal', 'linkDefectToPullRequest', 'linkGithubApp', 'linkMemoryToUser',
     'makeAgentTaskReady', 'markOwnTeamChatRead', 'mergeMemories', 'mergeNodes', 'mergeUsers', 'mintActionTickets',

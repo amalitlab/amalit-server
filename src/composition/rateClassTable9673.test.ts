@@ -201,11 +201,20 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     expect(reads.length).toBeGreaterThan(20);
     const uncharged = reads.filter((r) => r.tool !== null && !r.off && RATE_CLASS_TABLE.get(`MCP.${r.tool}`)?.status !== 'charged');
     expect(uncharged.map((r) => `${r.tool}: ${r.name}`)).toEqual([]);
-    // #9781: the switched-off team-chat search is excepted by the span of its own off() call, not by its file.
-    const teamChatText = readFileSync(join(SRC, 'composition/mcp/teamChatTools.ts'), 'utf8');
-    const span = offCallSpan(teamChatText, 'amalit_team_chat_search');
-    expect(span, 'the off() call of amalit_team_chat_search').not.toBeNull();
-    expect(chargedNamesReached('teamChatTools.ts', teamChatText.slice(span!.start, span!.end), charged)).toEqual(['channelMessageSearch', 'teamChatSearch']);
+    // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
+    // registers nothing). Turning it on needs a row of its own: the inventory test fails for a tool with none. The exception is the
+    // span of that one call, not the file (#9781): a read of a charged field anywhere else in `teamChatTools.ts` is a hit.
+    // #9631: `amalit_resume_session` calls `resumeSession` and is switched off the same way (#3082), so it gets the same span-only exception.
+    const switchedOff = [
+      { file: join(SRC, 'composition/mcp/teamChatTools.ts'), tool: 'amalit_team_chat_search', reaches: ['channelMessageSearch', 'teamChatSearch'] },
+      { file: join(SRC, 'composition/mcp/resumeAndCastTools.ts'), tool: 'amalit_resume_session', reaches: ['resumeSession'] },
+    ];
+    for (const o of switchedOff) {
+      const text = readFileSync(o.file, 'utf8');
+      const span = offCallSpan(text, o.tool);
+      expect(span, `the off() call of ${o.tool}`).not.toBeNull();
+      expect(chargedNamesReached(o.file, text.slice(span!.start, span!.end), charged)).toEqual(o.reaches);
+    }
     // Calls outside any registration are shared helpers. Each is behind charged tools (the node and app-memory writes) or
     // behind switched-off ones (team chat). A new name here needs the same reading.
     expect([...new Set(reads.filter((r) => r.tool === null).map((r) => `${r.file}: ${r.name}`))].sort()).toEqual([

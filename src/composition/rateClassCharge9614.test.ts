@@ -3,7 +3,7 @@
  * both entrances. Over the real `/graphql` and `/mcp` endpoints where the wiring is what is pinned.
  *
  * The fields and tools are the issue's list, without the calls made on a timer (they stay uncharged until the probe has run),
- * plus two writes added to the schema after the issue's inventory.
+ * plus three writes added to the schema after the issue's inventory.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
@@ -19,7 +19,7 @@ import { resolvers } from './api/graphql/schema/resolvers.js';
 import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
 import { chargeToolClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
-const MUTATIONS = `emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
+const MUTATIONS = `endUserAccess emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
 exchangeMoveMessage processChatResponse runTask sendChatMessage startChat triggerAppRun
 applyMemoryConfigTemplateToMemories approveMemoryNodes cloneMemory correctUsageCosts deleteMemory encryptMemory
 extractParentNodeToMemory mergeMemories purgeDeletedAgents renumberSpec replaceSubtree retryFailedEmbeddings
@@ -140,7 +140,7 @@ const message = 'mutation { createTeamChatMessage(appRef:"missing", body:"x") { 
 
 describe('#9614 the table (acceptance 1)', () => {
   it('every field and tool of the issue is charged as WRITES, count-only, and no other row of the class is', () => {
-    expect(ROWS).toHaveLength(418);
+    expect(ROWS).toHaveLength(419);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'WRITES', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'WRITES').map(([k]) => k);
     expect(charged.sort()).toEqual([...ROWS].sort());
