@@ -373,9 +373,11 @@ export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
     async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null, options?: { timeoutMs?: number }): Promise<void> {
       if (batch.length === 0) return;
       await db.$transaction(async tx => {
-        // #9709: a write the shutdown gave a budget is ended by the database itself shortly after it: a statement that waits (the fence, a
-        // lock, a slow table) is cancelled, which a Prisma transaction timeout does not do (it only fails the transaction after the
-        // statement returns), so the disconnect that follows the stop does not wait for it. The grace lets the caller's own timer win.
+        // #9709: a write the shutdown gave a budget has a statement timeout and a lock timeout, PER STATEMENT (not per transaction), set
+        // transaction-locally (`true`): the connection is back to its defaults at commit or rollback, and the pool never carries them
+        // into another request. A statement that waits (the fence, a lock, a slow table) is cancelled by the database, which a Prisma
+        // transaction timeout does not do (it only fails the transaction after the statement returns), so the disconnect that follows
+        // the stop does not wait for it. The grace lets the caller's own timer win.
         if (options?.timeoutMs) {
           const ms = String(Math.max(1, Math.ceil(options.timeoutMs)) + STOP_WRITE_GRACE_MS);
           await tx.$executeRaw`SELECT set_config('statement_timeout', ${ms}, true), set_config('lock_timeout', ${ms}, true)`;
