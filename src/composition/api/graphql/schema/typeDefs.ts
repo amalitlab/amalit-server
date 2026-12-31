@@ -1,5 +1,6 @@
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
+import { fedTypeDefs } from '../../../../modules/fed/api/graphql/schema/typeDefs.js';
 import { baseTypeDefs, PAGE_ARGS_TEXT } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
@@ -10302,6 +10303,17 @@ const restTypeDefs = `#graphql
     organizationAppKeysToCheck: [OrganizationAppKeyToCheck!]!
   }
 
+  """
+  amalit-server#9839: where the notice to the person of an End access stands. PENDING: not sent yet (it is retried); SENT; FAILED:
+  given up, or settled without sending; UNAVAILABLE: the person had no address. A record with no notice row reads UNAVAILABLE.
+  """
+  enum AccessEndNoticeStatus {
+    PENDING
+    SENT
+    FAILED
+    UNAVAILABLE
+  }
+
   """amalit-server#9637: the never-changed record of one End access. Never a key or a token."""
   type UserAccessEndRecord {
     id: ID!
@@ -10314,8 +10326,8 @@ const restTypeDefs = `#graphql
     ended: AccessEndCounts!
     "How many keys of an organization's Apps the person had made, left live and listed."
     organizationAppKeysListed: Int!
-    "Whether the notice to the person was sent: PENDING, SENT, FAILED or UNAVAILABLE."
-    noticeStatus: String!
+    "Whether the notice to the person was sent (AccessEndNoticeStatus)."
+    noticeStatus: AccessEndNoticeStatus!
     createdAt: DateTime!
   }
 
@@ -18237,4 +18249,4 @@ const restTypeDefs = `#graphql
  * module's part. The uncut text stands before the parts because it holds the definitions of Query and Mutation that
  * the parts extend.
  */
-export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs].join('\n');
+export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs, fedTypeDefs].join('\n');

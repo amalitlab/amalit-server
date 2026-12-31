@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
  *   counts a pending link whether or not it is flagged), so the merge refusal sees the same rows before and after it, and there is nothing
  *   for the account row's lock to order (rule 2). Pinned below: this file writes `registryPendingLink` only by `updateMany` of `flaggedAt`.
  */
-export const ALLOWED_WRITERS: readonly string[] = ['src/modules/fed/lib/applyChange.ts'];
+export const ALLOWED_WRITERS: readonly string[] = ['src/modules/fed/lib/applyChange.ts', 'src/modules/fed/lib/issueLink.ts'];
 
 const RULE = 'the rule in the header of src/modules/fed/lib/registrySourceUnlinked.ts: a writer carries the account\'s identity id and serializes with the account row';
 const WRITE_CALL = /\b(?:registryLinkTarget|registryPendingLink)\s*\??\.\s*(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert)\b/;
@@ -118,6 +118,20 @@ describe('#9595 (2) no production code writes a link target or a pending link ou
     const file = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../lib/applyChange.ts'), 'utf8');
     expect(applyChangeWriterProblems(file)).toEqual([]);
     expect(linkWriteIn(file)).toBe('registryPendingLink.updateMany');
+  });
+
+  it('#8931: issueLink writes one link target by upsert, only after it locks the account row and requires the identity id', () => {
+    const file = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../lib/issueLink.ts'), 'utf8');
+    expect(file.match(/registryLinkTarget\s*\.\s*\w+/g)).toEqual(['registryLinkTarget.upsert']);
+    expect(file).not.toMatch(/registryPendingLink/);
+    const lock = file.indexOf('FROM users WHERE id = ${input.userId} FOR UPDATE');
+    const need = file.indexOf('!user.identityId');
+    expect(lock).toBeGreaterThan(0);
+    expect(need).toBeGreaterThan(lock);
+    // #8931 (BLIND F1, LOCAL F1): every judgement is read on the transaction, after the lock, never on the outer client.
+    expect(file.indexOf('linkContext(tx,')).toBeGreaterThan(lock);
+    expect(file).not.toMatch(/linkContext\(db\b/);
+    expect(file.indexOf('registryLinkTarget.upsert')).toBeGreaterThan(need);
   });
 
   it('#9666: the applyChange pin turns red on a second call, however it is written, and on any other data', () => {

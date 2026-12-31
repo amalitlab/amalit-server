@@ -3,7 +3,7 @@
  * entrances. Over the real `/graphql` and `/mcp` endpoints where the wiring is what is pinned.
  *
  * The fields and tools are the issue's list, without the calls made on a timer (they stay uncharged until the probe has run),
- * plus two reads added to the schema after the issue's inventory.
+ * plus three reads added to the schema after the issue's inventory.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
@@ -48,7 +48,7 @@ mergeUsersPreview myChannelMembership nextNode node nodeAuthoringCheck nodeRevis
 orgBootPromptSigning organization previewAgentSchedule previewAutomation principalGrant publicOrganization question
 questionLog recoveryNode registerEntry resendSender resolveAIConfig resolveUrn scope secretChangeRequest serverInfo
 signingRequest slackConnection teamSpecSchema telegramConnection ticker user verifyNode verifyQuestion worker
-appQuestionDeciders userAccessEndRecords`.split(/\s+/);
+appQuestionDeciders userAccessEndRecords accountLinkOptions`.split(/\s+/);
 const TOOLS = `agent_processes agent_task_lint agent_ticker_subscription_list check_node_schema get_automation_team_snapshot_grant
 get_comment get_node get_object get_question get_recovery_node get_run get_signing_request list_apps
 list_automation_team_snapshot_grants list_comments list_memories list_question_logs list_questions list_scopes
