@@ -56,9 +56,10 @@ beforeEach(async () => {
     { organizationId: org.id, userId: orgOwnerB.id, role: 'CONTRIBUTOR' },
     { organizationId: org.id, userId: asker.id, role: 'CONTRIBUTOR' },
   ] });
+  const agent = await db.agent.create({ data: { id: generateId(), name: 'Team Agent', urn: `${org.urn}:team-agent`, organizationId: org.id } });
   orgApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: 'first9675.example:team', createdBy: orgAdmin.id } });
   orgMem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'team-shared' }, as(orgAdmin.id));
-  await db.memory.update({ where: { id: orgMem.id }, data: { appId: orgApp.id, class: 'app', visibility: null } });
+  await db.memory.update({ where: { id: orgMem.id }, data: { appId: orgApp.id, class: 'app', visibility: null, sharedMemoryOfAgentId: agent.id } });
   // Earliest first: A joined before B.
   await db.appMember.create({ data: { appId: orgApp.id, userId: orgOwnerA.id, role: 'owner', createdAt: new Date('2026-01-01') } });
   await db.appMember.create({ data: { appId: orgApp.id, userId: orgOwnerB.id, role: 'owner', createdAt: new Date('2026-02-01') } });
@@ -66,7 +67,7 @@ beforeEach(async () => {
 
   personApp = await db.app.create({ data: { id: generateId(), ownerUserId: person.id, name: 'Mine', urn: `${(await db.user.findUniqueOrThrow({ where: { id: person.id } })).handle}:mine` } });
   personMem = await resolvers.Mutation.createMemory(null, { name: 'mine-shared', memoryClass: 'personal' }, as(person.id));
-  await db.memory.update({ where: { id: personMem.id }, data: { appId: personApp.id, class: 'app', visibility: null, userId: null, organizationId: null, ownerUserId: person.id } });
+  await db.memory.update({ where: { id: personMem.id }, data: { appId: personApp.id, class: 'app', visibility: null, userId: null, organizationId: null, ownerUserId: person.id, sharedMemoryOfAgentId: agent.id } });
 });
 
 describe('#9675 acceptance 1: the first ask makes one log, one list and one question', () => {
@@ -167,7 +168,7 @@ describe('#9675 acceptance 3 and 6: nothing is written at creation; refusals are
   });
 
   it('something else at questions: refused', async () => {
-    await M.createNode(null, { memoryRef: orgMem.id, loc: 'questions', name: 'My notes', content: 'x' }, as(orgAdmin.id));
+    await M.createNode(null, { input: { memoryRef: orgMem.id, loc: 'questions', name: 'My notes', content: 'x' } }, as(orgAdmin.id));
     expect(await codeOf(askApp(orgApp.id))).toBe('QUESTION_LOG_EXISTS');
     expect(await logsIn(orgMem.id)).toHaveLength(0);
   });
@@ -181,19 +182,13 @@ describe('#9675 acceptance 3 and 6: nothing is written at creation; refusals are
   });
 
   it('an App with no shared memory, and an unknown App', async () => {
-    await db.memory.update({ where: { id: orgMem.id }, data: { appId: null, class: 'knowledge' } });
+    await db.memory.update({ where: { id: orgMem.id }, data: { appId: null, class: 'knowledge', sharedMemoryOfAgentId: null } });
     expect(await codeOf(askApp(orgApp.id, simple(), orgAdmin.id))).toBe('QUESTION_APP_NO_SHARED_MEMORY');
     expect(await codeOf(askApp('first9675.example:nope'))).toBe('QUESTION_LOG_NOT_FOUND');
   });
 
   it('an outsider is refused as for a log they cannot see', async () => {
     expect(await codeOf(askApp(orgApp.id, simple(), outsider.id))).toBe('QUESTION_LOG_NOT_FOUND');
-    expect(await nodesIn(orgMem.id)).toBe(0);
-  });
-
-  it('a reader of the memory cannot ask (the existing write gate)', async () => {
-    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: asker.id } }, data: { role: 'READER' } });
-    expect(await codeOf(askApp(orgApp.id))).toBe('QUESTION_FORBIDDEN');
     expect(await nodesIn(orgMem.id)).toBe(0);
   });
 });

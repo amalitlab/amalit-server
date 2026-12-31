@@ -120,6 +120,9 @@ import {
   renderQuestionLog,
 } from '../../../lib/questions/render.js';
 import { evaluateQuestion, type QuestionEvaluation, type QuestionNodeRow, type QuestionState } from '../../../lib/questions/evaluate.js';
+import { firstDeciders } from '../../../lib/questions/firstDeciders.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveAppTeamSpaceMemoryIds } from './resolvers.helpers.app.js';
 import { appDefaultDecidersOfMemory, appIdOfMemory, effectiveDefaultDeciders, isAppMemberOfMemory, MAX_APP_DECIDERS } from '../../../lib/questions/appDeciders.js';
 import { DEFAULT_QUESTION_PREFIX, QUESTION_PREFIX_RE, questionCode, questionLoc, parseQuestionCitation } from '../../../lib/questions/codes.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -499,6 +502,10 @@ interface EntryPlan {
   keys: readonly string[];
   /** askQuestion: the loc of the question the plan was made for; the locked allocation must still name it. */
   candidate?: string;
+  /** askQuestion by App (#9675): the log the plan found at `questions`. */
+  logId?: string;
+  /** askQuestion by App (#9675): the plan found no log at `questions`; the ask makes it, in its own transaction. */
+  createsLog?: true;
 }
 
 /** Thrown by an owner's body, after its rows are locked and before its first write, when the locked rows are no longer what its plan declared. */
@@ -692,6 +699,98 @@ function uniqueIds(ids: readonly string[], pointer: string): string[] {
   if (out.length !== ids.length) invalidQuestion([{ pointer, message: 'a user is listed twice' }]);
   if (out.length > MAX_DECIDERS) invalidQuestion([{ pointer, message: `at most ${MAX_DECIDERS} users` }]);
   return out;
+}
+
+/**
+ * Where a question log may live (§3.4, Q5): not a system memory, an anonymous per-user one, an encrypted one or a git-mirrored one.
+ * Read under the memory's FOR SHARE anchor, which a mirror attach and an encryption (each FOR UPDATE on this row) wait on, so
+ * neither can land between this read and the commit (§3.2, §5.4). Shared by `createQuestionLog` and the first ask by App (#9675).
+ */
+async function assertMemoryHoldsLog(tx: Tx, memoryId: string): Promise<void> {
+  const memory = await tx.memory.findUniqueOrThrow({
+    where: { id: memoryId },
+    select: { isEncrypted: true, source: true, class: true, userId: true, userMemoryOfAgentId: true },
+  });
+  // Rook's §10 P2 on #1690: an agent's definition memory is not a
+  // question home (§3.4 uses personal and App memories), and
+  // restoreRevision rewrites a system memory wholesale: it would
+  // resurrect a withdrawn question as OPEN and erase later ones.
+  if (memory.class === 'system') throw questionError('QUESTION_LOG_SYSTEM_MEMORY', 'A question log cannot live in a system memory (an agent\'s definition, which a snapshot restore rewrites).', { memoryId });
+  // Rook's P3-1: an anonymous per-user memory is encrypted wholesale on
+  // its promotion (linkMemoryToUser), a path outside the §5.4 pairing.
+  if (memory.userMemoryOfAgentId && !memory.userId) throw questionError('QUESTION_LOG_ANONYMOUS_MEMORY', 'A question log cannot live in an anonymous memory (its promotion may encrypt every node).', { memoryId });
+  if (memory.isEncrypted) throw questionError('QUESTION_LOG_ENCRYPTED', 'A question log cannot live in an encrypted memory (a question is verified by re-rendering its plaintext).', { memoryId });
+  if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
+}
+
+/**
+ * #9675 (cor:dmo:140:01, :05; QARK = a): the first ask by App, when the App has no log at `questions`: make the log "Questions"
+ * there, and the App's list of default deciders if it has none, in the transaction of the question. Under the App row FOR UPDATE
+ * (`setAppQuestionDeciders` takes the same), so two first asks, or a first ask and a manager's list, never write two lists;
+ * the address key on `questions` already made two first asks wait, and the one that waited finds the log and plans again.
+ *
+ * The asker is gated by the caller's write check (whoever can write the shared memory), not the manager gate of `createQuestionLog`:
+ * that is the point of the issue. What the asker cannot do is choose who decides: the list is read from the App's own rows.
+ */
+async function createFirstLogOfApp(
+  tx: Tx,
+  txCtx: ContextBase,
+  ctx: Context,
+  home: AskAppHome,
+  effects: Array<() => void>,
+): Promise<{ row: LogRow; data: QuestionLogData }> {
+  const { memoryId } = home;
+  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR UPDATE`;
+  const app = await tx.app.findFirst({
+    where: { id: home.appId, deletedAt: null, uninstalledAt: null },
+    select: { id: true, organizationId: true, ownerUserId: true, createdBy: true, questionDefaultDeciders: true },
+  });
+  if (!app) throw logMissing(home.appId);
+  // Someone made the log while this waited: plan again and ask in it.
+  const there = await tx.node.findFirst({ where: { memoryId, loc: APP_QUESTIONS_LOC, deletedAt: null }, select: { role: true } });
+  if (there?.role === QUESTION_LOG_ROLE) entryDrift();
+  await assertMemoryHoldsLog(tx, memoryId);
+  const occupied = await tx.node.findFirst({
+    where: { memoryId, OR: [{ loc: APP_QUESTIONS_LOC }, { loc: { startsWith: escapePrismaLikePattern(`${APP_QUESTIONS_LOC}:`) } }] },
+    select: { loc: true },
+  });
+  if (occupied) {
+    throw questionError('QUESTION_LOG_EXISTS', `"${occupied.loc}" already holds a node (or a deleted one) at or under "${APP_QUESTIONS_LOC}"; the first question needs it empty to make its log.`, { loc: occupied.loc });
+  }
+  let defaults = await survivors(tx, app.questionDefaultDeciders);
+  if (defaults.length === 0) {
+    defaults = await firstDeciders(tx, app, (userId) => canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId));
+    if (defaults.length === 0) {
+      throw questionError('QUESTION_NO_DECIDERS', 'This App has no default deciders and nobody who can decide was found to start with: a manager must choose them (setAppQuestionDeciders) before a question can be asked.');
+    }
+    await tx.app.update({ where: { id: app.id }, data: { questionDefaultDeciders: defaults } });
+    await tx.appQuestionDeciderAudit.create({
+      data: {
+        id: generateId(), appId: app.id, actorId: ctx.userId ?? null, op: 'auto', before: [], after: defaults,
+        reason: 'Set automatically with the first question asked in the App (#9675): the owner of a person\'s App, or the owner-role members of an organization\'s App.',
+      },
+    });
+  }
+  await assertDecidersEligible(txCtx, memoryId, defaults);
+  const data: QuestionLogData = questionLogDataSchema.parse({
+    codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix: DEFAULT_QUESTION_PREFIX, lastCode: 0,
+    defaultDeciders: defaults, eligibleDeciders: [], purges: [],
+    lastAction: { op: 'create', by: actorOf(ctx), at: new Date().toISOString(), reason: null },
+  });
+  const name = 'Questions';
+  const node = await writeNodeCore(
+    {
+      memoryId, loc: APP_QUESTIONS_LOC, name, role: QUESTION_LOG_ROLE, nodeType: 'info',
+      ...logContentOf(name, data),
+      description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null,
+      isLink: false, objectType: null, edges: [],
+    },
+    txCtx,
+    'create',
+    { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
+  );
+  const row = await tx.node.findUniqueOrThrow({ where: { id: (node as { id: string }).id }, select: LOG_ROW_SELECT });
+  return { row, data };
 }
 
 // ─── Log helpers ─────────────────────────────────────────────────────────────
@@ -962,7 +1061,63 @@ function toPriority(v: string | null | undefined): QuestionData['priority'] | nu
 
 // ─── Doors ───────────────────────────────────────────────────────────────────
 
-type AskArgs = { logRef: string; input: Record<string, unknown> };
+type AskArgs = { logRef?: string | null; appRef?: string | null; input: Record<string, unknown> };
+
+/** #9675: where an ask by App puts its log: the loc a question log has in an App's shared memory (the portal and the CLI look here). */
+const APP_QUESTIONS_LOC = 'questions';
+
+/** #9675: the App's shared memory an ask by App goes to, with who and what it was resolved from. */
+interface AskAppHome { appId: string; memoryId: string }
+
+/**
+ * #9675 (cor:dmo:140:01): the shared memory of the App an ask by App names. A caller who cannot read it, or who cannot even see the
+ * App, is answered as for a log that does not exist (no oracle between an unknown App and one they have no part in); one who takes
+ * part in an App with no shared memory is told so.
+ */
+async function resolveAskAppHome(ctx: Context, appRef: string): Promise<AskAppHome> {
+  let appId: string;
+  try {
+    appId = (await resolveAppRef(ctx.db, appRef)).id;
+  } catch (error) {
+    if (isAppRefResolutionFailure(error)) throw logMissing(appRef);
+    throw error;
+  }
+  const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null, uninstalledAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+  if (!app) throw logMissing(appRef);
+  const memoryIds = await resolveAppTeamSpaceMemoryIds(ctx.db, app.id);
+  for (const memoryId of memoryIds) {
+    if (await isMemoryReadableCached(ctx, memoryId)) return { appId: app.id, memoryId };
+  }
+  if (memoryIds.length === 0 && (await isAppParticipant(ctx, app))) {
+    throw questionError('QUESTION_APP_NO_SHARED_MEMORY', 'This App has no shared memory to hold its questions.');
+  }
+  throw logMissing(appRef);
+}
+
+/**
+ * #9675: which log an ask by App goes to, read without a lock for the plan. The log at `questions` when there is one; none at all
+ * (and no other log in the memory) means the ask makes it. Anything else is refused and names the logs, because a different log has
+ * other deciders and another purpose: the asker must not land a question there by accident.
+ */
+async function planAskByApp(db: Context['db'], home: AskAppHome): Promise<EntryPlan> {
+  const { memoryId } = home;
+  const there = await db.node.findUnique({ where: { loc_memoryId: { loc: APP_QUESTIONS_LOC, memoryId } }, select: { id: true, role: true, deletedAt: true } });
+  if (there && !there.deletedAt && there.role === QUESTION_LOG_ROLE) {
+    const seen = await db.node.findUnique({ where: { id: there.id }, select: LOG_ROW_SELECT });
+    if (!seen) return { keys: [], logId: there.id };
+    const seenData = parseLogData(seen);
+    const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(db, seen, seenData)) + 1));
+    return { keys: ancestorLocs(candidate), candidate, logId: there.id };
+  }
+  if (there) {
+    throw questionError('QUESTION_LOG_EXISTS', `"${APP_QUESTIONS_LOC}" in the App's shared memory holds something that is not a question log, so the first question cannot make its log there. A manager must move it or name a log.`, { loc: APP_QUESTIONS_LOC });
+  }
+  const others = await db.node.findMany({ where: { memoryId, role: QUESTION_LOG_ROLE, deletedAt: null }, select: { loc: true, name: true }, orderBy: { loc: 'asc' }, take: 20 });
+  if (others.length > 0) {
+    throw questionError('QUESTION_LOG_AMBIGUOUS', `The App has no question log at "${APP_QUESTIONS_LOC}", but it has other logs: ${others.map((l) => `"${l.name}" (${l.loc})`).join(', ')}. Name the one to ask in (logRef).`, { logs: others });
+  }
+  return { keys: [APP_QUESTIONS_LOC], candidate: questionLoc(APP_QUESTIONS_LOC, questionCode(DEFAULT_QUESTION_PREFIX, 1)), createsLog: true };
+}
 
 /** #4431: the one answer to every unusable `taskRef`, so the refusal never says whether, or where, a task exists. */
 const TASK_REF_MESSAGE = 'taskRef must be an open task assigned to the asking worker, in the App this memory belongs to';
@@ -1027,20 +1182,7 @@ export const questionMutations = {
       // Under the memory's FOR SHARE anchor, which a mirror attach and an
       // encryption (each FOR UPDATE on this row) wait on, so neither can land
       // between this read and the commit (§3.2, §5.4).
-      const memory = await tx.memory.findUniqueOrThrow({
-        where: { id: memoryId },
-        select: { isEncrypted: true, source: true, class: true, userId: true, userMemoryOfAgentId: true },
-      });
-      // Rook's §10 P2 on #1690: an agent's definition memory is not a
-      // question home (§3.4 uses personal and App memories), and
-      // restoreRevision rewrites a system memory wholesale: it would
-      // resurrect a withdrawn question as OPEN and erase later ones.
-      if (memory.class === 'system') throw questionError('QUESTION_LOG_SYSTEM_MEMORY', 'A question log cannot live in a system memory (an agent\'s definition, which a snapshot restore rewrites).', { memoryId });
-      // Rook's P3-1: an anonymous per-user memory is encrypted wholesale on
-      // its promotion (linkMemoryToUser), a path outside the §5.4 pairing.
-      if (memory.userMemoryOfAgentId && !memory.userId) throw questionError('QUESTION_LOG_ANONYMOUS_MEMORY', 'A question log cannot live in an anonymous memory (its promotion may encrypt every node).', { memoryId });
-      if (memory.isEncrypted) throw questionError('QUESTION_LOG_ENCRYPTED', 'A question log cannot live in an encrypted memory (a question is verified by re-rendering its plaintext).', { memoryId });
-      if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
+      await assertMemoryHoldsLog(tx, memoryId);
       // C and the address keys (the ancestors and the loc itself) were taken at entry, before the first row lock (#1777).
       const occupied = await tx.node.findFirst({
         where: { memoryId, OR: [{ loc: args.loc }, { loc: { startsWith: escapePrismaLikePattern(`${args.loc}:`) } }] },
@@ -1230,8 +1372,13 @@ export const questionMutations = {
     const { taskRef, ...rawInput } = (args.input ?? {}) as Record<string, unknown>;
     refuseMalformedCitations(rawInput); // #7478: before any read
     const input = parseOrRefuse(askInputSchema, lowerEnums(rawInput));
-    const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
-    await requireQuestionWrite(ctx, log.memoryId);
+    // #9675: exactly one of the two names where the question goes.
+    if ((args.logRef == null) === (args.appRef == null)) invalidQuestion([{ pointer: '/appRef', message: 'give exactly one of logRef and appRef' }]);
+    const ref = (args.logRef ?? args.appRef) as string;
+    const home = args.appRef == null ? null : await resolveAskAppHome(ctx, args.appRef);
+    const log = home ? null : await resolveGovernedNode(ctx, args.logRef as string, QUESTION_LOG_ROLE, logMissing);
+    const memoryId = (home ?? log as { memoryId: string }).memoryId;
+    await requireQuestionWrite(ctx, memoryId);
     // #5751: `grant` keeps a top-level `__proto__` through the parse (jsonObjectInput); refused after the write gate.
     assertNoReservedJsonKey({ grant: input.grant });
     const authorizes = input.authorizes ?? false;
@@ -1244,21 +1391,26 @@ export const questionMutations = {
     const options = optionsOf(input, '/options') ?? [];
 
     const effects: Array<() => void> = [];
-    const id = await withQuestionEntry(ctx, log.memoryId, async () => {
+    const id = await withQuestionEntry(ctx, memoryId, async () => {
+      if (home) return planAskByApp(ctx.db, home);
       // The candidate, read without reserving it: the next number and the address keys its create will take. The locked
       // allocation below must still name this candidate, or the whole attempt rolls back and plans again.
-      const seen = await ctx.db.node.findUnique({ where: { id: log.id }, select: LOG_ROW_SELECT });
-      if (!seen || seen.deletedAt || seen.memoryId !== log.memoryId || seen.role !== QUESTION_LOG_ROLE) return { keys: [] };
+      const seen = await ctx.db.node.findUnique({ where: { id: (log as { id: string }).id }, select: LOG_ROW_SELECT });
+      if (!seen || seen.deletedAt || seen.memoryId !== memoryId || seen.role !== QUESTION_LOG_ROLE) return { keys: [] };
       const seenData = parseLogData(seen);
       const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(ctx.db, seen, seenData)) + 1));
       return { keys: ancestorLocs(candidate), candidate };
-    }, (txCtx) => requireQuestionWrite(txCtx, log.memoryId), async (tx, txCtx, planned) => {
-      const { row: logRow, data: logData } = await lockLog(tx, log.id, log.memoryId, args.logRef);
-      const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, log.memoryId, taskRef);
+    }, (txCtx) => requireQuestionWrite(txCtx, memoryId), async (tx, txCtx, planned) => {
+      // #9675: an ask by App makes the log "Questions" here, in this transaction, when the plan found none; every refusal below
+      // (and a failed write) rolls the log, the list and its audit record back with the question.
+      const { row: logRow, data: logData } = home && planned.createsLog
+        ? await createFirstLogOfApp(tx, txCtx, ctx, home, effects)
+        : await lockLog(tx, home ? planned.logId ?? '' : (log as { id: string }).id, memoryId, ref);
+      const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, memoryId, taskRef);
       // #1715: the log's sets may name merged-away accounts; compare, and
       // store, who each one is now. The log's own record is not rewritten.
       // #9576: the default deciders are the App's one list (the log's own only until the managers choose one).
-      const defaults = await survivors(tx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(tx, log.memoryId), logData.defaultDeciders));
+      const defaults = await survivors(tx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(tx, memoryId), logData.defaultDeciders));
       const eligibleSet = new Set(await survivors(tx, [...defaults, ...logData.eligibleDeciders]));
       let deciders = await survivors(tx, input.deciders ? uniqueIds(input.deciders, '/deciders') : defaults);
       const outside = deciders.filter((u) => !eligibleSet.has(u));
@@ -1269,10 +1421,10 @@ export const questionMutations = {
       // #9576 (cor:dmo:140:05, S11, S12): an assignee outside the question's deciders is ADDRESSED: any person who is a member of the App
       // and can write the log's memory becomes the assignee and one of the deciders, beside the defaults. One check, whatever the surface.
       if (assignee != null && !deciders.includes(assignee)) {
-        await requireAddressable(txCtx, log.memoryId, assignee, authorizes, defaults);
+        await requireAddressable(txCtx, memoryId, assignee, authorizes, defaults);
         deciders = [...deciders, assignee];
       }
-      await assertDecidersEligible(txCtx, log.memoryId, deciders);
+      await assertDecidersEligible(txCtx, memoryId, deciders);
 
       const n = (await highWaterN(tx, logRow, logData)) + 1;
       const code = questionCode(logData.prefix, n);
@@ -1283,7 +1435,7 @@ export const questionMutations = {
       // changes the keys: that attempt rolls back whole and plans again.
       const lockedKeys = ancestorLocs(loc);
       if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
-      const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: log.memoryId } }, select: { id: true } });
+      const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: memoryId } }, select: { id: true } });
       if (squatter) {
         // Unreachable through the guarded paths (a log's code space is closed
         // to every other writer); loud, so an operator can move the squatter.
@@ -1306,7 +1458,7 @@ export const questionMutations = {
       });
       const node = await writeNodeCore(
         {
-          memoryId: log.memoryId, loc, role: QUESTION_ROLE, nodeType: 'info', seq: n,
+          memoryId: memoryId, loc, role: QUESTION_ROLE, nodeType: 'info', seq: n,
           ...renderedFields(data),
           description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null,
           isLink: false, objectType: null, edges: [],

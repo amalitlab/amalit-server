@@ -11266,8 +11266,14 @@ const restTypeDefs = `#graphql
     #1641 — ask a question in a log: the server issues the next code using the log prefix (QA, QB, … with default Q) and renders the
     content. Any writer of the log's memory, agents included, outside impersonation. Refusals: QUESTION_INVALID (with JSON
     pointers), QUESTION_RECOMMENDATION_MISSING, QUESTION_TIER_TOO_LOW, QUESTION_ASSIGNEE_NOT_DECIDER, QUESTION_DECIDER_NOT_ELIGIBLE.
+    #9675 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — give exactly one of logRef and appRef. With appRef the question goes to the log at "questions" in the App's
+    shared memory, and the log named Questions is made there with the first question, in the same transaction, when the App has no log: the App's list of default
+    deciders is set at the same time if it has none (a person's App: its owner; an organization's App: its owner-role members, at most 20, earliest first, else its
+    creator while a live member), whatever the asker sends. Nothing is left behind by a refusal: QUESTION_NO_DECIDERS, QUESTION_APP_NO_SHARED_MEMORY, QUESTION_LOG_AMBIGUOUS
+    (other logs and none at "questions"; lists them), QUESTION_LOG_EXISTS (something else at "questions"), QUESTION_LOG_ENCRYPTED, QUESTION_LOG_MIRRORED, and
+    QUESTION_LOG_NOT_FOUND for an App the caller cannot see.
     """
-    askQuestion(logRef: ID!, input: AskQuestionInput!): Question!
+    askQuestion(logRef: ID, appRef: ID, input: AskQuestionInput!): Question!
     """
     #1641 — amend a writable question. Memory write access is always required; before any answer, any writer; after one, a decider only. Priority is a
     decider's to change; lowering the tier is a decider's, before an answer, never when it authorizes.
