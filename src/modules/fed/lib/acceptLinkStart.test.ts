@@ -1,0 +1,317 @@
+/**
+ * amalit-server#8932 (S8a) — the start of accepting a link, on server `b`, for a link that server `a` issued. Run against the registry's
+ * fake. The checks themselves are the package's; each is driven through this server by the published vectors
+ * (`acceptLinkStartVectors.test.ts`). This file holds what is this server's: the order, the fresh directory, the registry down, the
+ * prefix query, what the registry hears, the pending row, the pool of names, the logs, the island and the cancel.
+ */
+import { createPrivateKey, generateKeyPairSync, type JsonWebKey } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeRegistry } from '@amalit/registry-client/fake';
+import { buildLink, type RegistryClient } from '@amalit/registry-client';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { redirectLogOutput } from '../../../shared/lib/log/index.js';
+import { setRegistryClientForTests } from './registryClient.js';
+import { refreshDirectory } from './directoryCopy.js';
+import { setFeedCursor, setPrefixLength } from './registryState.js';
+import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, sha256Hex } from './acceptLinkStart.js';
+
+const realFetch = globalThis.fetch;
+let fake: FakeRegistry;
+let a: { kid: string; privateJwk: JsonWebKey; client: RegistryClient };
+let lines: string[];
+let restoreLog: () => void;
+/** Every request this server sent the registry: method, path, body. */
+let sent: Array<{ method: string; path: string; body: string }>;
+/** How many pending rows existed when each request left. */
+let pendingAt: number[];
+
+beforeEach(async () => {
+  await cleanDb(db);
+  fake = new FakeRegistry();
+  a = await fake.addServer({ id: 'a', url: 'https://a.example.test' });
+  const b = await fake.addServer({ id: 'b', url: 'https://b.example.test' });
+  vi.stubEnv('REGISTRY_URL', fake.url);
+  vi.stubEnv('REGISTRY_SERVER_ID', 'b');
+  vi.stubEnv('REGISTRY_SERVER_KEYRING', JSON.stringify([{ ...b.privateJwk, kid: b.kid }]));
+  vi.stubEnv('RESEND_API_KEY', 'k');
+  vi.stubEnv('EMAIL_FROM', 'noreply@example.test');
+  vi.stubEnv('GOOGLE_CLIENT_ID', '');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', '');
+  vi.stubEnv('APPLE_TEAM_ID', '');
+  setRegistryClientForTests(null);
+  sent = [];
+  pendingAt = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    sent.push({ method: init?.method ?? 'GET', path: url.pathname, body: typeof init?.body === 'string' ? init.body : '' });
+    pendingAt.push(await db.registryPendingLink.count());
+    return fake.fetch(input, init);
+  }) as typeof fetch;
+  // The feed loop's boot pass has set the cursor.
+  await setFeedCursor(db, 0n);
+  await setPrefixLength(db, 2);
+  lines = [];
+  restoreLog = redirectLogOutput((l) => lines.push(l), 'info');
+});
+afterEach(() => {
+  restoreLog();
+  globalThis.fetch = realFetch;
+  vi.unstubAllEnvs();
+  setRegistryClientForTests(null);
+});
+
+/** A person at `a`: their name claimed at the registry, the receipt and their identity id. */
+async function personAtA(name = 'pat'): Promise<{ receipt: string; sub: string }> {
+  const { reservation } = await a.client.reserve(name);
+  const { id } = await a.client.confirm({ reservation, kind: 'user' });
+  const { receipt } = await a.client.commit(reservation);
+  return { receipt, sub: id! };
+}
+
+/** A link `a` issues for `b`, with the email proof. `key` signs it in place of `a`'s registered key. */
+async function linkFor(person: { receipt: string }, o: { audience?: string; key?: { kid: string; privateJwk: JsonWebKey } } = {}): Promise<string> {
+  const key = o.key ?? a;
+  const { token } = await buildLink({
+    issuer: 'a', kid: key.kid, privateKey: createPrivateKey({ key: key.privateJwk, format: 'jwk' }), audience: o.audience ?? 'b',
+    receipt: person.receipt, earlierHops: [], proof: { m: 'email', value: 'pat@example.test' },
+  });
+  return token;
+}
+
+const refusal = (p: Promise<unknown>) => p.then(() => 'accepted', (e: unknown) => (e instanceof AcceptLinkRefused ? e.code : `other: ${String(e)}`));
+const registryCalls = () => sent.map((r) => `${r.method} ${r.path}`);
+const events = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+
+describe('#8932 a good link', () => {
+  it('is accepted and answers the handle, the issuer and the proof kind', async () => {
+    const pat = await personAtA();
+    const started = await acceptLinkStart(db, await linkFor(pat));
+    expect(started).toMatchObject({ handle: 'pat', issuer: { id: 'a', url: 'https://a.example.test' }, proof: 'email' });
+    expect(started.ceremony).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(started.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 300_000);
+  });
+
+  it('a pending row exists with the id and the hashes, and no token', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    const started = await acceptLinkStart(db, token);
+    const rows = await db.registryPendingLink.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ identityId: pat.sub, linkHash: sha256Hex(token), ceremonyHash: sha256Hex(started.ceremony), proofMethod: 'email' });
+    expect(JSON.stringify(rows)).not.toContain(token.split('.')[2]);
+    expect(JSON.stringify(rows)).not.toContain(started.ceremony);
+  });
+});
+
+describe('#8932 the order: pending row, directory, prefix query', () => {
+  it('the pending row exists before the directory is fetched, and the prefix query comes after it', async () => {
+    const pat = await personAtA();
+    sent = []; pendingAt = [];
+    await acceptLinkStart(db, await linkFor(pat));
+    expect(registryCalls()).toEqual(['GET /v1/directory', 'POST /v1/identities/suspended']);
+    expect(pendingAt).toEqual([1, 1]);
+  });
+
+  it('a forged link (check 1) makes the server send nothing but the directory fetch', async () => {
+    const pat = await personAtA();
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const forged = await linkFor(pat, { key: { kid: a.kid, privateJwk: privateKey.export({ format: 'jwk' }) } });
+    sent = [];
+    expect(await refusal(acceptLinkStart(db, forged))).toBe('LINK_REFUSED');
+    expect(registryCalls()).toEqual(['GET /v1/directory']);
+    expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 1, issuer: 'a' });
+  });
+});
+
+describe('#8932 a fresh directory for each link', () => {
+  it('a link from a server revoked a minute ago is refused, though the background copy still shows it joined', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    await refreshDirectory(db);
+    fake.setServerState('a', 'revoked');
+    expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+  });
+
+  it('and one suspended a minute ago', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    await refreshDirectory(db);
+    fake.setServerState('a', 'suspended');
+    expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+    expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 1 });
+  });
+
+  it('with the registry down a link is refused (REGISTRY_UNAVAILABLE), whatever the background copy\'s age (10 seconds)', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    await refreshDirectory(db);
+    await db.$executeRaw`UPDATE registry_state SET directory_fetched_at = clock_timestamp() AT TIME ZONE 'UTC' - interval '10 seconds'`;
+    fake.setDown(true);
+    expect(await refusal(acceptLinkStart(db, token))).toBe('REGISTRY_UNAVAILABLE');
+    expect(await db.registryPendingLink.count()).toBe(0);
+  });
+
+  it('a failed prefix query is REGISTRY_UNAVAILABLE, and the link is used up', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    fake.failNext('/v1/identities/suspended', 'network');
+    expect(await refusal(acceptLinkStart(db, token))).toBe('REGISTRY_UNAVAILABLE');
+    expect(await db.registryPendingLink.count()).toBe(0);
+    expect(await db.registryUsedLinkId.count()).toBe(1);
+  });
+});
+
+describe('#8932 the prefix query', () => {
+  it('older suspension: a link for an id suspended long before is refused, by the prefix query', async () => {
+    const pat = await personAtA();
+    fake.blockIdentity(pat.sub, 'suspended');
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_REFUSED');
+    expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 7 });
+  });
+
+  it.each([[2, 2], [0, 0]])('B sends at most prefixLength characters: with prefix_length %i the prefix is %i characters', async (length, chars) => {
+    await setPrefixLength(db, length);
+    fake.setPrefixLength(length);
+    const pat = await personAtA();
+    await acceptLinkStart(db, await linkFor(pat));
+    const query = sent.find((r) => r.path === '/v1/identities/suspended')!;
+    expect((JSON.parse(query.body) as { prefix: string }).prefix).toBe(pat.sub.slice(0, chars));
+  });
+
+  it('an empty prefix_length is read from GET /v1/info first, only once the checks before the query passed', async () => {
+    await db.$executeRaw`UPDATE registry_state SET prefix_length = NULL`;
+    const pat = await personAtA();
+    sent = [];
+    await acceptLinkStart(db, await linkFor(pat));
+    expect(registryCalls()).toEqual(['GET /v1/directory', 'GET /v1/info', 'POST /v1/identities/suspended']);
+  });
+
+  it('no request to the registry carries the handle or the whole id', async () => {
+    const pat = await personAtA('patricia');
+    sent = [];
+    await acceptLinkStart(db, await linkFor(pat));
+    expect(sent.length).toBeGreaterThan(0);
+    for (const r of sent) {
+      expect(`${r.path} ${r.body}`).not.toContain('patricia');
+      expect(`${r.path} ${r.body}`).not.toContain(pat.sub);
+    }
+  });
+});
+
+describe('#8932 a link is accepted once; a refused one leaves only its used id', () => {
+  it('a link presented twice is refused the second time', async () => {
+    const token = await linkFor(await personAtA());
+    await acceptLinkStart(db, token);
+    expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+  });
+
+  it('a refused link leaves no pending row and keeps its used jti', async () => {
+    const pat = await personAtA();
+    fake.blockIdentity(pat.sub, 'suspended');
+    await acceptLinkStart(db, await linkFor(pat)).catch(() => undefined);
+    expect(await db.registryPendingLink.count()).toBe(0);
+    expect(await db.registryUsedLinkId.count()).toBe(1);
+  });
+
+  it('a receipt whose iss is not this server\'s REGISTRY_URL is refused at check 3 (Xan, 8266139612)', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    vi.stubEnv('REGISTRY_URL', 'https://another-registry.example.test');
+    setRegistryClientForTests(null);
+    const toFake = globalThis.fetch;
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      toFake(String(input instanceof Request ? input.url : input).replace('https://another-registry.example.test', fake.url), init)) as typeof fetch;
+    expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+    expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 3 });
+  });
+});
+
+describe('#8932 this server\'s own pool of names (step 8)', () => {
+  const principal = (data: { name: string; status?: string; releaseReason?: string | null }) => db.principal.create({
+    data: { name: data.name, kind: 'user', status: data.status ?? 'active', ...(data.status === 'released' ? { releasedAt: new Date() } : {}), releaseReason: data.releaseReason ?? null },
+  });
+
+  it('a name held here by another account is refused, and the admin\'s line is logged with the issuer and no handle', async () => {
+    const pat = await personAtA();
+    await principal({ name: 'pat' });
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_HANDLE_TAKEN_HERE');
+    const line = lines.find((l) => l.includes('fed.link.handle_taken_here'))!;
+    expect(JSON.parse(line)).toMatchObject({ event: 'fed.link.handle_taken_here', issuer: 'a' });
+    expect(line).not.toContain('"pat"');
+    expect(await db.registryPendingLink.count()).toBe(0);
+  });
+
+  it('a name released by a deletion is let through, for the person whose receipt names it', async () => {
+    const pat = await personAtA();
+    await principal({ name: 'pat', status: 'released', releaseReason: 'deletion' });
+    expect((await acceptLinkStart(db, await linkFor(pat))).handle).toBe('pat');
+  });
+
+  it('a name released by a rename is refused, with its own log reason', async () => {
+    const pat = await personAtA();
+    await principal({ name: 'pat', status: 'released', releaseReason: 'rename' });
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_HANDLE_TAKEN_HERE');
+    expect(events().some((e) => e.event === 'fed.link.handle_released_by_rename' && e.issuer === 'a')).toBe(true);
+  });
+
+  it('a released row with no reason is refused (QAIV)', async () => {
+    const pat = await personAtA();
+    await principal({ name: 'pat', status: 'released' });
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_HANDLE_TAKEN_HERE');
+    expect(events().some((e) => e.event === 'fed.link.handle_released_here')).toBe(true);
+  });
+
+  it('an account deleted with an open claim and no receipt: its name is released with no reason, and a link for that name is refused', async () => {
+    // #8936 (the deletion that writes `deletion` only with a stored receipt) is not on main yet: this is the row such a deletion leaves.
+    const pat = await personAtA();
+    await principal({ name: 'pat', status: 'released', releaseReason: null });
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_HANDLE_TAKEN_HERE');
+  });
+
+  it('a name released by a displacement is refused: #8937 hands such a name over in its own transaction, never by a link', async () => {
+    const pat = await personAtA();
+    await principal({ name: 'pat', status: 'released', releaseReason: 'displacement' });
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_HANDLE_TAKEN_HERE');
+  });
+});
+
+describe('#8932 logs, the island and the cancel', () => {
+  it('the token is in no log line', async () => {
+    const pat = await personAtA();
+    const good = await linkFor(pat);
+    await acceptLinkStart(db, good);
+    fake.blockIdentity(pat.sub, 'suspended');
+    const refused = await linkFor(pat);
+    await acceptLinkStart(db, refused).catch(() => undefined);
+    for (const token of [good, refused]) for (const part of token.split('.')) expect(lines.join('\n')).not.toContain(part);
+  });
+
+  it('on an island the start refuses and nothing is sent', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
+    setRegistryClientForTests(null);
+    sent = [];
+    expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+    expect(sent).toEqual([]);
+    expect(await db.registryPendingLink.count()).toBe(0);
+  });
+
+  it('a token that does not parse is refused before anything is stored or sent', async () => {
+    sent = [];
+    for (const junk of ['', 'a.b.c', 'x'.repeat(40_000), 42, null]) expect(await refusal(acceptLinkStart(db, junk))).toBe('LINK_REFUSED');
+    expect(sent).toEqual([]);
+    expect(await db.registryPendingLink.count()).toBe(0);
+  });
+
+  it('cancel removes the pending row only when both the link and the ceremony match', async () => {
+    const token = await linkFor(await personAtA());
+    const { ceremony } = await acceptLinkStart(db, token);
+    await cancelLinkStart(db, token, 'x'.repeat(43));
+    expect(await db.registryPendingLink.count()).toBe(1);
+    await cancelLinkStart(db, token, ceremony);
+    expect(await db.registryPendingLink.count()).toBe(0);
+    expect(await db.registryUsedLinkId.count()).toBe(1);
+  });
+});
