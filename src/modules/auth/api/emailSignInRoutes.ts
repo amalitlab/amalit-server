@@ -260,6 +260,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
         const jwt = await signJwt({
           login,
           sub: user.id,
+          ae: user.accessEpoch,
           roles: user.roles,
           ...(user.email ? { email: user.email } : {}),
         });

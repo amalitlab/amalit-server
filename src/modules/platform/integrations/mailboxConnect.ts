@@ -25,7 +25,7 @@ import {
   redeemExchangeStartNonce,
   type ExchangeStartOrigin,
 } from '../../auth/auth/authHandoff.js';
-import { verifyAuthenticatedJwt } from '../../auth/auth/index.js';
+import { signInTokenEnded, verifyAuthenticatedJwt, type AmalitJwtPayload } from '../../auth/auth/index.js';
 import { getCurrentPrincipal } from '../../auth/middleware/auth.js';
 import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere } from '../../auth/lib/registry/credentialSuspension.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../auth/lib/auth/authorizationDenied.js';
@@ -414,8 +414,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     }
     let userId: string;
     let roles: Role[] | undefined;
+    let payload: AmalitJwtPayload;
     try {
-      const payload = await verifyAuthenticatedJwt(authHeader.slice(7), db);
+      payload = await verifyAuthenticatedJwt(authHeader.slice(7), db);
       // Admin impersonation: read-only sessions cannot start a mailbox
       // connection (a state-changing OAuth flow as the target).
       if (payload.imp) {
@@ -441,7 +442,8 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       res.status(500).json({ error: 'Could not verify the account' });
       return;
     }
-    if (current === null) {
+    // amalit-server#9637 (End access): a token signed before the access was ended gets the bad-token answer (the same row).
+    if (current === null || signInTokenEnded(payload, current)) {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }

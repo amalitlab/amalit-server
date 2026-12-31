@@ -7,7 +7,7 @@ import type { AuthContext } from '../../middleware/auth.js';
 const AUTH_CONTEXT_KEYS = [
   'limiterIdentity', 'login', 'clientId', 'userId', 'appId', 'appKeyId',
   'sessionId', 'sessionBindingRefused', 'requestSession', 'roles', 'organizationId',
-  'signInId', 'apiKeyId', 'signInCredential', 'portalHumanUserId', 'oauthScopes',
+  'signInId', 'apiKeyId', 'signInCredential', 'signInAccessEpoch', 'portalHumanUserId', 'oauthScopes',
   'oauthClientId', 'impersonation', 'workerCredential', 'sessionAppId',
 ] as const satisfies readonly (keyof AuthContext)[];
 type MissingAuthContextKey = Exclude<keyof AuthContext, (typeof AUTH_CONTEXT_KEYS)[number]>;
@@ -22,6 +22,7 @@ export function projectAuthContext(auth: AuthContext): AuthContext {
     sessionId: auth.sessionId, sessionBindingRefused: auth.sessionBindingRefused,
     requestSession: auth.requestSession, roles: auth.roles, organizationId: auth.organizationId,
     signInId: auth.signInId, apiKeyId: auth.apiKeyId, signInCredential: auth.signInCredential,
+    signInAccessEpoch: auth.signInAccessEpoch,
     portalHumanUserId: auth.portalHumanUserId, oauthScopes: auth.oauthScopes,
     oauthClientId: auth.oauthClientId, impersonation: auth.impersonation,
     workerCredential: auth.workerCredential, sessionAppId: callerSessionAppId(auth),
