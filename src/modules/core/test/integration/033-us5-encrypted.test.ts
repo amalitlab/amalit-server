@@ -23,7 +23,7 @@ import {
   setEmbeddingClientForTests,
   resetEmbeddingClientForTests,
 } from '../../lib/embedding/index.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 import { FRESH_PLAINTEXT_REQUIRED, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
 import { drainEmbeddingQueue } from '../../jobs/embedNodes.js';
 import { EncryptedVectorIndexNotAcknowledgedError } from '../../../../shared/lib/entityRef/errors.js';
