@@ -142,7 +142,8 @@ const opStatus = async (opId: string) => (await db.hostOperation.findUniqueOrThr
 describe('the invariants files', () => {
   it('ship verbatim in the migration, and post-push includes the new one', () => {
     const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
-    const migration = read('migrations/20261227120000_host_launch_consent/migration.sql');
+    // #9637 widened the reasons (`access-ended`): the file now ships verbatim in that migration.
+    const migration = read('migrations/20261231090000_user_access_end/migration.sql');
     expect(migration).toContain(read('host-launch-consent-invariants.sql'));
     // #8997: the credential's invariants file ships whole in its newest migration since S6 (workerSessionCredential1880.test.ts).
     expect(read('migrations/20261228130000_worker_session_credential_reissue/migration.sql')).toContain(read('worker-session-credential-invariants.sql'));

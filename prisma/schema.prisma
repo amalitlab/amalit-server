@@ -11078,12 +11078,17 @@ model UserAccessEndAudit {
   connectedClientKeys    Int      @map("connected_client_keys")
   /// The person's worker session credentials ended here.
   workerCredentials      Int      @map("worker_credentials")
+  /// The person's host launch permissions ended here (`access-ended`).
+  hostLaunchPermissions  Int      @map("host_launch_permissions")
   /// The keys of Apps the person owns, revoked here.
   ownedAppKeys           Int      @map("owned_app_keys")
   /// The person's sign-ins with a row (`sign_ins`) ended here.
   signIns                Int      @map("sign_ins")
   /// Unused sign-in links, codes and client approvals of the person ended here.
   pendingSignIns         Int      @map("pending_sign_ins")
+  /// Half-finished acts removed here: started add-a-sign-in legs and passkey ceremonies, waiting passkey confirmations, and
+  /// unspent merge approvals naming the person.
+  pendingActs            Int      @map("pending_acts")
   /// Sessions in which the person acted as someone else (impersonation), ended here.
   impersonations         Int
   /// Keys of an organization's Apps this person made, left live and listed in the answer for someone to check.

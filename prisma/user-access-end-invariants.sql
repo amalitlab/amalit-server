@@ -4,8 +4,9 @@
 ALTER TABLE user_access_end_audits DROP CONSTRAINT IF EXISTS chk_user_access_end_audit_shape;
 ALTER TABLE user_access_end_audits ADD CONSTRAINT chk_user_access_end_audit_shape
   CHECK (reason = btrim(reason) AND char_length(reason) BETWEEN 1 AND 500
-    AND access_epoch >= 1 AND api_keys >= 0 AND connected_client_keys >= 0 AND worker_credentials >= 0 AND owned_app_keys >= 0
-    AND sign_ins >= 0 AND pending_sign_ins >= 0 AND impersonations >= 0 AND organization_app_keys_listed >= 0);
+    AND access_epoch >= 1 AND api_keys >= 0 AND connected_client_keys >= 0 AND worker_credentials >= 0
+    AND host_launch_permissions >= 0 AND owned_app_keys >= 0 AND sign_ins >= 0 AND pending_sign_ins >= 0 AND pending_acts >= 0
+    AND impersonations >= 0 AND organization_app_keys_listed >= 0);
 CREATE OR REPLACE FUNCTION hadron_user_access_end_audit_immutable() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
