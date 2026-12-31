@@ -17,6 +17,7 @@
  * - Passkeys and linked sign-ins stay (the gate's decision): using them is a new sign-in, which the rule allows.
  * Scheduled runs and webhooks are not stopped: they are an App's, not the person's sign-in.
  */
+import { isSuspendedHere } from '../registry/credentialSuspension.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { forbiddenError, notFoundError } from '../../../../shared/lib/refusals.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
@@ -43,10 +44,14 @@ export interface PersonAccessEnded {
  * demotion orders against the act). FORBIDDEN otherwise.
  */
 export async function assertLivePlatformAdmin(tx: Prisma.TransactionClient, actorUserId: string): Promise<void> {
-  const [actor] = await tx.$queryRaw<Array<{ roles: string[]; deleted_at: Date | null; local_suspended_at: Date | null }>>`
-    SELECT roles::text[] AS roles, deleted_at, local_suspended_at FROM users WHERE id = ${actorUserId} FOR SHARE`;
-  // amalit-server#9738: an administrator suspended here acts for no one, judged again under the act's locks.
-  if (!actor || actor.deleted_at || actor.local_suspended_at || !actor.roles.some((r) => r === 'ADMIN' || r === 'OWNER')) throw forbiddenError();
+  const [actor] = await tx.$queryRaw<Array<{
+    roles: string[]; deleted_at: Date | null; local_suspended_at: Date | null; registry_suspended_at: Date | null;
+  }>>`
+    SELECT roles::text[] AS roles, deleted_at, local_suspended_at, registry_suspended_at FROM users WHERE id = ${actorUserId} FOR SHARE`;
+  // amalit-server#9738: a suspended administrator (here, or by the registry where that blocks) acts for no one, judged
+  // again under the act's locks with the doors' own predicate.
+  if (!actor || actor.deleted_at || !actor.roles.some((r) => r === 'ADMIN' || r === 'OWNER')
+    || isSuspendedHere({ localSuspendedAt: actor.local_suspended_at, registrySuspendedAt: actor.registry_suspended_at })) throw forbiddenError();
 }
 
 /**

@@ -19,7 +19,7 @@ const { signJwt } = await import('../../modules/auth/auth/jwt.js');
 const { USER_API_KEY_PREFIX, hashUserApiKey, resolveCredentialContextWithStatus } = await import('../../modules/auth/middleware/auth.js');
 const { portalPersonCtx } = await import('../../modules/auth/test/portalPerson.js');
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
-const { suspensionNoticeContent } = await import('../../modules/auth/auth/email.js');
+const { accessEndNoticeContent, accessNoticeContentFor, suspensionNoticeContent } = await import('../../modules/auth/auth/email.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
 const { applyChanges } = await import('../../modules/fed/lib/applyChange.js');
 const { identityOf, joinFake, leaveFake } = await import('../../modules/fed/test/registryFixture.js');
@@ -183,8 +183,11 @@ describe('#9738: its mark is its own', () => {
     const reg = identityOf(0x97381);
     const other = await userWithIdentity(reg, 'adm9738');
     await db.user.update({ where: { id: other.id }, data: { roles: ['ADMIN'] } });
+    const otherCtx = await portalPersonCtx(db, other.id);
     await applyChanges(db, [{ seq: 1, id: reg, change: 'suspended' }]);
     expect(await codeOf(suspendHere(w.admin.id, 'x', w.admin.id))).toBe('LAST_PLATFORM_ADMIN');
+    // And that administrator acts for no one, judged again under the locks.
+    expect(await codeOf(M.suspendUserHere({}, { userRef: w.sue.id, reason: 'x' }, otherCtx))).toBe('FORBIDDEN');
   });
 
   it("the registry's lift does not lift a suspension here, and a lift here does not lift the registry's", async () => {
@@ -259,6 +262,11 @@ describe('#9738: the record and the notice', () => {
     expect(sent.map(([, act]) => act).sort()).toEqual(['lift', 'lift', 'suspend', 'suspend']);
     expect(new Set(sent.map(([to]) => to))).toEqual(new Set([w.sue.email]));
     for (const act of ['suspend', 'lift'] as const) expect(JSON.stringify(suspensionNoticeContent(act))).not.toMatch(/phishing|cleared/);
+    // The sender picks the text by the record's act; a record from before the act column is End access's.
+    expect(accessNoticeContentFor('suspend').subject).toMatch(/is suspended/);
+    expect(accessNoticeContentFor('lift').subject).toMatch(/no longer suspended/);
+    expect(accessNoticeContentFor('end-access')).toEqual(accessEndNoticeContent());
+    expect(accessNoticeContentFor(undefined)).toEqual(accessEndNoticeContent());
   });
 
   it('the record never changes', async () => {

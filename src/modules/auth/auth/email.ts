@@ -153,9 +153,12 @@ export function suspensionNoticeContent(act: 'suspend' | 'lift'): { subject: str
 }
 
 /** The notice of a record of `act` (End access, a suspension or a lift). */
+export function accessNoticeContentFor(act: string | undefined): { subject: string; html: string } {
+  return act === 'suspend' || act === 'lift' ? suspensionNoticeContent(act) : accessEndNoticeContent();
+}
+
 export async function sendAccessEndNotice(to: string, act: string = 'end-access'): Promise<void> {
-  const content = act === 'suspend' || act === 'lift' ? suspensionNoticeContent(act) : accessEndNoticeContent();
-  await sendAcked({ from: mailSender(), to, ...content });
+  await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
 }
 
 /**
