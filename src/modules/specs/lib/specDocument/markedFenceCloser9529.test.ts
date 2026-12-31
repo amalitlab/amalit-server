@@ -7,7 +7,7 @@
  * test means the readers changed, and the table of closers has to be checked again, not that the pass is wrong.
  */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
@@ -37,7 +37,7 @@ const pass = (body: string) => neutraliseBodyEnd(body, () => undefined);
 
 describe('#9529 the readers the closer is chosen for', () => {
   it('are the versions the table of closers was checked with', () => {
-    const version = (name: string): string => (JSON.parse(readFileSync(join(process.cwd(), 'node_modules', name, 'package.json'), 'utf8')) as { version: string }).version;
+    const version = (name: string): string => (JSON.parse(readFileSync(fileURLToPath(new URL(`../../../../../node_modules/${name}/package.json`, import.meta.url)), 'utf8')) as { version: string }).version;
     expect({ commonmark: version('commonmark'), markdownIt: version('markdown-it'), marked: version('marked') })
       .toEqual({ commonmark: '0.31.2', markdownIt: '14.3.3', marked: '17.0.4' });
   });
