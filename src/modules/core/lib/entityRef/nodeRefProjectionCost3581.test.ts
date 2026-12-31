@@ -17,7 +17,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef, type NodeRefProjection } from './nodeRef.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 
 const M = resolvers.Mutation as any;
 /** CI runs a small smoke so the harness cannot rot; the full measurement is `AMALIT_MEASURE_3581=1 pnpm vitest run <this file>`. */
