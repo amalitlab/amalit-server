@@ -242,3 +242,26 @@ describe('issueLink: the writer rule of #9595', () => {
     expect(await db.registryLinkTarget.count()).toBe(0);
   });
 });
+
+describe('issueLink: judged after the account lock', () => {
+  it('sees a suspension that commits while it waits for the lock', async () => {
+    const id = await person();
+    let holding!: () => void;
+    const locked = new Promise<void>((r) => { holding = r; });
+    let letGo!: () => void;
+    const gate = new Promise<void>((r) => { letGo = r; });
+    const other = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`;
+      holding();
+      await gate;
+      await tx.user.update({ where: { id }, data: { registrySuspendedAt: new Date() } });
+    });
+    await locked;
+    const issued = issueLink(db, { userId: id, targetServer: 'b', proof: 'email' }).then(() => 'issued', (e: { extensions?: { code?: string } }) => e.extensions?.code);
+    await new Promise((r) => setTimeout(r, 400));
+    letGo();
+    await other;
+    expect(await issued).toBe('ACCOUNT_SUSPENDED');
+    expect(await db.registryLinkTarget.count()).toBe(0);
+  });
+});

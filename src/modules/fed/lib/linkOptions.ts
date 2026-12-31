@@ -31,18 +31,20 @@ export interface LinkOptions {
 /** This server's Apple developer team (src/modules/auth/auth/apple.ts), or undefined: a link names it so the receiving server can hold it to its own. */
 export const appleTeam = (): string | undefined => process.env.APPLE_TEAM_ID?.trim() || undefined;
 
-const UNAVAILABLE = (reason: LinkUnavailableReason): LinkOptions => ({ available: false, reason, servers: [], proofs: [] });
+const UNAVAILABLE = (reason: LinkUnavailableReason): LinkOptions & { available: false } => ({ available: false, reason, servers: [], proofs: [] });
 
 type Reader = PrismaClient | Prisma.TransactionClient;
 
-/** What {@link linkContext} read, for `issueLink` to use without reading it twice. The rest is present when `options.available`. */
-export interface LinkContext {
-  options: LinkOptions;
-  directory?: Directory;
-  config?: RegistryConfig;
-  user?: { principalId: string; identityId: string | null; googleId: string | null; githubId: number | null; appleId: string | null; email: string | null };
-  receipt?: { receipt: string; hops: unknown };
-}
+/** What {@link linkContext} read, for `issueLink` to use without reading it twice: unavailable, or available with everything it read. */
+export type LinkContext =
+  | { options: LinkOptions & { available: false } }
+  | {
+    options: LinkOptions & { available: true };
+    directory: Directory;
+    config: RegistryConfig;
+    user: { principalId: string; identityId: string | null; googleId: string | null; githubId: number | null; appleId: string | null; email: string | null };
+    receipt: { receipt: string; hops: unknown };
+  };
 
 /**
  * The options and what they were read from. `available` is false, with its reason, for: an island (`ISLAND`, judged first and with no
@@ -74,7 +76,7 @@ export async function linkContext(db: Reader, userId: string): Promise<LinkConte
   // Only an address this server mailed a code to and saw confirmed: one that Google or Apple supplied proves nothing at this server.
   if (user.email && user.emailCodeVerifiedAt) proofs.push('email');
   const servers = directory.servers.filter((s: DirectoryServer) => s.state === 'joined' && s.id !== config.serverId).map((s) => ({ id: s.id, url: s.url }));
-  return { options: { available: true, servers, proofs }, directory, config, user: { ...user, principalId: user.principalId! }, receipt };
+  return { options: { available: true as const, servers, proofs }, directory, config, user: { ...user, principalId: user.principalId! }, receipt };
 }
 
 /** The options alone. See {@link linkContext}. */

@@ -103,6 +103,13 @@ describe('issueAccountLink', () => {
     await expect(issue(portalCtx(0))).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
   });
 
+  it('gives the slot back when the link is not issued (a stale copy, a refused target): ten refusals leave the eleventh call free', async () => {
+    await db.$executeRaw`UPDATE registry_state SET directory_fetched_at = clock_timestamp() AT TIME ZONE 'UTC' - make_interval(mins => 61)`;
+    for (let i = 0; i < 12; i++) await expect(issue(portalCtx(0))).rejects.toMatchObject({ extensions: { code: 'COPIES_STALE' } });
+    await refreshDirectory(db);
+    expect((await issue(portalCtx(0))).url).toMatch(/^https:\/\/b\.example\.test\/auth\/link#/);
+  });
+
   it('refuses a proof the account was not offered', async () => {
     await expect(M.issueAccountLink!(null, { targetServer: 'b', proof: 'GITHUB' }, portalCtx(0))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });

@@ -67,28 +67,29 @@ export async function issueLink(db: PrismaClient, input: { userId: string; targe
   // a link that cannot be built leaves no row.
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${input.userId} FOR UPDATE`;
-    const { options, directory, config, user, receipt } = await linkContext(tx, input.userId);
-    if (!options.available) {
-      if (options.reason === 'COPIES_STALE') throw new CopiesStale();
-      throw new LinkNotAvailable(options.reason as Exclude<LinkUnavailableReason, 'COPIES_STALE'>);
+    const read = await linkContext(tx, input.userId);
+    if (!read.options.available) {
+      if (read.options.reason === 'COPIES_STALE') throw new CopiesStale();
+      throw new LinkNotAvailable(read.options.reason as Exclude<LinkUnavailableReason, 'COPIES_STALE'>);
     }
-    if (!user!.identityId) throw new LinkNotAvailable('REGISTRY_CLAIM_OPEN');
+    const { options, directory, config, user, receipt } = read;
+    if (!user.identityId) throw new LinkNotAvailable('REGISTRY_CLAIM_OPEN');
     if (!options.proofs.includes(input.proof)) throw badProof();
-    const target = resolveTarget(directory!.servers, input.targetServer, config!.serverId);
+    const target = resolveTarget(directory.servers, input.targetServer, config.serverId);
     const targetUrl = target ? normalizeServerUrl(target.url) : null;
     if (!target || !targetUrl) throw new LinkTargetUnknown();
-    const key = config!.keys[0]!;
+    const key = config.keys[0]!;
     const team = input.proof === 'apple' ? appleTeam() : undefined;
     let built: { token: string; exp: number };
     try {
       built = await buildLink({
-        issuer: config!.serverId,
+        issuer: config.serverId,
         kid: key.kid,
         privateKey: createPrivateKey({ key: key.privateJwk, format: 'jwk' }),
         audience: target.id,
-        receipt: receipt!.receipt,
-        earlierHops: Array.isArray(receipt!.hops) ? (receipt!.hops as string[]) : [],
-        proof: { m: input.proof, value: proofValue(user!, input.proof), ...(team ? { team } : {}) },
+        receipt: receipt.receipt,
+        earlierHops: Array.isArray(receipt.hops) ? (receipt.hops as string[]) : [],
+        proof: { m: input.proof, value: proofValue(user, input.proof), ...(team ? { team } : {}) },
       });
     } catch (error) {
       // The client's own refusal (`LINK_INPUT_INVALID`: a receipt that is not a user's, too many hops) carries no secret and is documented
