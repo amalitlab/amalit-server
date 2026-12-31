@@ -66,6 +66,19 @@ export function templateValueWordRefs(content: string): ValueWordRef[] {
   return [...refs.values()];
 }
 
+/**
+ * The words a template names in any form: `{{user.x}}`, a section `{{#user}}`, the whole word `{{user}}`. What a word
+ * hides of the authors' data is said only for these (`compileTemplate`).
+ */
+export function templateNamedValueWords(content: string): Set<string> {
+  const words = new Set<string>();
+  for (const match of content.matchAll(TAG_NAME)) {
+    const first = match[1].split('.')[0];
+    if (isValueWord(first)) words.add(first);
+  }
+  return words;
+}
+
 /** The refs among condition variable paths, each once. */
 export function pathValueWordRefs(paths: Iterable<string>): ValueWordRef[] {
   const refs = new Map<string, ValueWordRef>();

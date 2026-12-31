@@ -11,8 +11,23 @@ import {
   multiHumanDataView,
 } from '../memoryDataView.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
-import { readValueWords, templateValueWordRefs, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
+import { readValueWords, templateNamedValueWords, templateValueWordRefs, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
 import { log } from '../../../../shared/lib/log/index.js';
+
+/**
+ * #6332 A3: the (memory, word) pairs already logged as hiding an authored field. Once per process is the intent: a finding
+ * for the authors, not an audit, so each process (and each restart) says it again, and at the bound the set starts over
+ * and says each again once, rather than grow in a long-lived process.
+ */
+const loggedShadows = new Set<string>();
+const LOGGED_SHADOWS_MAX = 10_000;
+function firstShadowOf(memoryId: string, word: string): boolean {
+  const key = `${memoryId}\u0000${word}`;
+  if (loggedShadows.has(key)) return false;
+  if (loggedShadows.size >= LOGGED_SHADOWS_MAX) loggedShadows.clear();
+  loggedShadows.add(key);
+  return true;
+}
 
 /**
  * Compile a Mustache template against node data.
@@ -42,17 +57,6 @@ import { log } from '../../../../shared/lib/log/index.js';
  * one `ResolutionBudget` — `includes.budget`, or a fresh default one, so no caller compiles
  * unbounded. Over a limit it throws `ContentResolutionLimitError`; it never returns partial text.
  */
-/** The (memory, word) pairs already logged as hiding an authored field; bounded, so a long-lived process cannot grow it. */
-const loggedShadows = new Set<string>();
-const LOGGED_SHADOWS_MAX = 10_000;
-function firstShadowOf(memoryId: string, word: string): boolean {
-  const key = `${memoryId}\u0000${word}`;
-  if (loggedShadows.has(key)) return false;
-  if (loggedShadows.size >= LOGGED_SHADOWS_MAX) loggedShadows.clear();
-  loggedShadows.add(key);
-  return true;
-}
-
 export async function compileTemplate(
   rawContent: string,
   nodeData: Record<string, unknown> | null,
@@ -135,12 +139,17 @@ export async function compileTemplate(
     // the view now) never a node of that name below. The whole spliced text is scanned, includes too.
     const valueRefs = templateValueWordRefs(content);
     if (valueRefs.length > 0 && includes.valueWords) budget.chargeLookup();
+    // As in a condition (`scope-resolver.ts`): a value that cannot be read (locked, malformed, a seal that does not open) is
+    // absent, as one never saved is; a failure of the read itself (the database) is thrown on purpose, so the prompt is
+    // not compiled as though nothing were saved.
     const words = await readValueWords(includes.valueWords, valueRefs);
+    const named = templateNamedValueWords(content);
     for (const word of VALUE_WORDS) {
       // An authored field named like a word is no longer read by `{{word.x}}` or `{{#word}}` (#6332 acceptance 11, item 16:
-      // the authors rewrite those chatbots). Said once per memory and word in a process, by word and memory, never by
-      // value, so the chatbots still holding one can be found without a line on every prompt.
-      if (Object.prototype.hasOwnProperty.call(view, word) && firstShadowOf(memoryId, word)) {
+      // the authors rewrite those chatbots). Said only for a word the template names, once per memory and word in a
+      // process, by word and memory, never by value, so the chatbots still holding one can be found without a line on
+      // every prompt.
+      if (named.has(word) && Object.prototype.hasOwnProperty.call(view, word) && firstShadowOf(memoryId, word)) {
         log.warn({ event: 'template_value_word_shadows_authored_field', word, memoryId }, 'an authored field is named like a value word; the word reads the saved values');
       }
       view[word] = words[word as keyof typeof words];

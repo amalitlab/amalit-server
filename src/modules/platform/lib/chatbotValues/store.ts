@@ -135,10 +135,19 @@ export async function readTurnValueWords(
       into[row.key] = value;
     }
   }
-  // A list reads by item key whatever order the rows came in (the query orders them too); a log's entries are already
-  // oldest first, `parseLogValue` refusing any that are not strictly ascending by `seq`.
-  for (const items of lists.values()) items.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  // A list reads by item key in code-unit order whatever order the rows came in (the query's order follows the database's
+  // collation, which can differ: `Tram` before `fado` here, after it in en_US). A log needs no sort: `parseLogValue`
+  // refuses entries that are not strictly ascending by `seq`, and such a log is read as absent above.
+  for (const items of lists.values()) items.sort((a, b) => byItemKey(a.key, b.key));
   return view;
+}
+
+/**
+ * The one order of a list's item keys, for the template's read and the keys the model is shown alike: by UTF-16 code unit
+ * (`"10"` before `"2"`, `"Tram"` before `"fado"`), never the database's collation, so both agree on every cluster.
+ */
+export function byItemKey(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** How a value kept with an encrypted memory is sealed and opened (the node-style envelope under the memory's key). */
@@ -375,7 +384,7 @@ export async function chatbotValueListKeys(
       orderBy: { itemKey: 'asc' },
       take: CHATBOT_VALUE_LIMITS.listItems,
     });
-    keys.set(list.name, rows.map(r => r.itemKey!));
+    keys.set(list.name, rows.map(r => r.itemKey!).sort(byItemKey));
   }
   return keys;
 }
