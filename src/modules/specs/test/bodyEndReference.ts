@@ -1107,6 +1107,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let inList = false;
   // #5211 — the column the content of the innermost open list item starts at, or -1: a line indented to it continues the item.
   let listCol = -1;
+  // #9805 — the content columns of the open list items, outermost first (the last is {@link listCol}): a nested marker line replaces `listCol` with its own, and a fence indented to an outer item's column belongs to that item.
+  let itemCols: number[] = [];
   let listDepth = 0;
   // The quote depth of the line before: a line that opens a deeper quote starts a container, with no paragraph open in it.
   let prevDepth = 0;
@@ -1415,10 +1417,13 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // #7593 (only while {@link itemContinuationFences} is set): a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
         // as a fence after its marker is: it ends with the item, so a bare run after the item opens a fence of its own. Without this the walk
         // read it as a top-level fence and paired the runs differently from the readers.
-        const inItem = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1)) &&
-          columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) >= listCol;
-        fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
-        fenceItemCol = inItem ? listCol : -1;
+        const fenceIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
+        // #9805: the item the fence is indented to is the innermost open one whose content column it reaches, not the last marker line's: a nested item above the fence has a deeper column.
+        const itemCol = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1))
+          ? itemCols.filter((c) => c <= fenceIndent).pop() ?? -1 : -1;
+        const inItem = itemCol > 0;
+        fenceContainers = inItem ? [{ quote: false, width: itemCol }] : here.list;
+        fenceItemCol = inItem ? itemCol : -1;
         // #9512 (item reading only): a fence opened at a column short of the item's content interrupts the item and ends it; the walk skips the
         // item check below on fence lines, so without this a later line indented to the old item read as the item's. A line that cut the item's own
         // fence is #9534's to judge (it ends the item only where itemEndsOnCut says so), so it is left to that rule.
@@ -1445,7 +1450,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const depth = here.list.filter((c) => c.quote).length;
       const lineCols = columnAfter((/^[ \t]*/.exec(inner) as RegExpExecArray)[0], from) - from;
       const listedHere = here.list.some((c) => !c.quote);
-      if (listedHere) { listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth; }
+      if (listedHere) {
+        // #9805: a marker at an indent an open item's content column does not reach is a sibling or a parent of it, and ends it; one inside is nested in it.
+        itemCols = listCol > 0 && depth === listDepth ? itemCols.filter((c) => c <= lineCols) : [];
+        listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth;
+        itemCols.push(listCol);
+      }
       // A quote that opens inside the item continues it when its marker sits at the item's content; leaving the item's own quote ends it.
       else if (depth > listDepth && listCol > 0 && quoteColumns(line, listDepth + 1).marker - quoteColumns(line, listDepth).content < listCol) listCol = -1;
       else if (depth < listDepth) listCol = -1;
@@ -3018,7 +3028,7 @@ function closeOnce(text: string): string | null {
   // A closer the walk still reads as leaving a top-level fence open (the plain walk takes an item's fence that its end closed for the open one
   // and writes its run) is no closer: the walk's own is taken in its place.
   const left = bareMarkerWalk(result);
-  return left !== null && left !== 'bail' && left !== 'closed' && !left.inItem ? closeFenceAfterBareMarker(text) ?? result : result;
+  return left !== null && left !== 'bail' && left !== 'closed' && !('inItem' in left && left.inItem) ? closeFenceAfterBareMarker(text) ?? result : result;
 }
 
 function closeOnceMain(text: string): string | null {
@@ -3328,22 +3338,45 @@ function fenceRunAt(line: string, at: number): { ch: string; len: number; rest: 
 }
 
 /**
+ * #9766 — an HTML block start no blank line ends (CommonMark types 1 to 5), read at the start of a line already stripped of its indent: the pattern of
+ * the line that ends it, and the line that is written to end it. A `<pre` start is left out: the anchor stays an element in it in the three readers.
+ */
+function htmlBlockNoBlankEnd(lead: string): { end: RegExp; close: string; bogus: boolean } | null {
+  if (lead.charCodeAt(0) !== 60) return null; // `<`
+  if (lead.startsWith('<!--')) return { end: /-->/, close: '-->', bogus: false };
+  if (lead.startsWith('<?')) return { end: /\?>/, close: '?>', bogus: true };
+  if (lead.startsWith('<![CDATA[')) return { end: /\]\]>/, close: ']]>', bogus: true };
+  if (/^<![A-Za-z]/.test(lead)) return { end: />/, close: '>', bogus: false };
+  const raw = /^<(script|style|textarea)(?=[ \t>]|$)/i.exec(lead);
+  if (raw === null) return null;
+  // The readers end the block at any of four closing tags, a browser leaves the text of its element only at its own: the walk ends it at its own.
+  const name = raw[1]!.toLowerCase();
+  return { end: new RegExp(`</${name}>`, 'i'), close: `</${name}>`, bogus: false };
+}
+
+/**
  * #9658 (cor:spc:030:02 (b)) — a body made only of blank lines, plain text lines, fence lines and bare list marker lines (a marker and nothing
  * after it: `-`, `*`, `+`, `1.`, `2)`), at least one of them a marker, read line by line as CommonMark reads them: a bare marker opens an empty
  * item with content column `marker + 1`, unless it follows a paragraph (an empty item cannot interrupt one, and a lone dash there is a setext
  * underline, which this walk refuses); a line indented less than that column ends the item, and its fence with it, unless it continues a
  * paragraph of the item; a fence line stands in the item or outside it by its indent. Answers the fence left open at the end of the body, `null`
- * for no marker, `'closed'` for none open, and `'bail'` for any other line (a quote, a heading, an HTML line, an item with text, a tab, an indented code line): that is the
+ * for no marker, `'closed'` for none open, and `{ html }` (the line that ends it) for an HTML block of CommonMark types 1 to 5 left open (#9766), and `'bail'` for any other line (an HTML line of the other types, an item with text, a tab, an indented code line): that is the
  * bound of this walk, and what it leaves is reported on the issue.
  */
-function bareMarkerWalk(text: string): { ch: string; len: number; inItem: boolean } | null | 'closed' | 'bail' {
+function bareMarkerWalk(text: string): { ch: string; len: number; inItem: boolean } | { html: string } | null | 'closed' | 'bail' {
   let item: { c: number } | null = null; // the open empty item's content column
   let fence: { ch: string; len: number; inItem: boolean; c: number } | null = null;
   let para: 'none' | 'text' | 'item' | 'quote' = 'none'; // what stands directly above: nothing, a top-level paragraph line, a line of the item's paragraph
   let sawMarker = false;
   let fresh = false; // the open item is empty so far: a blank line ends it
+  let html: { end: RegExp; close: string; bogus: boolean } | null = null; // an HTML block that no blank line ends, and the line that ends it
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
+    if (html !== null) { // every line, a blank one too, is inside it until one holds its end
+      if (html.end.test(line)) { html = null; para = 'none'; }
+      else if (html.bogus && line.includes('>')) return 'bail'; // a browser ends a `<?` or CDATA comment at the first `>`, not at its own end
+      continue;
+    }
     if (line.trim() === '') {
       if (fence === null) { para = 'none'; if (fresh) { item = null; fresh = false; } }
       continue;
@@ -3381,6 +3414,17 @@ function bareMarkerWalk(text: string): { ch: string; len: number; inItem: boolea
       para = lead.startsWith('>') ? 'quote' : 'none';
       continue;
     }
+    const block = indent <= 3 ? htmlBlockNoBlankEnd(lead) : null;
+    if (block !== null) { // it ends an item and interrupts a paragraph
+      if (item !== null && indent >= item.c) return 'bail';
+      item = null;
+      para = 'none';
+      if (!block.end.test(line)) {
+        if (block.bogus && line.includes('>')) return 'bail';
+        html = block;
+      }
+      continue;
+    }
     if (para === 'quote' && PLAIN_TEXT_LINE.test(line.trim())) continue; // a lazy line of the quote's paragraph
     if (PLAIN_TEXT_LINE.test(line.trim()) && indent <= 3 + (item === null ? 0 : item.c)) {
       if (item !== null && indent >= item.c) para = 'item';
@@ -3404,6 +3448,7 @@ function bareMarkerWalk(text: string): { ch: string; len: number; inItem: boolea
     para = 'none';
   }
   if (!sawMarker) return null;
+  if (html !== null) return { html: html.close };
   return fence === null ? 'closed' : { ch: fence.ch, len: fence.len, inItem: fence.inItem };
 }
 
@@ -3416,8 +3461,8 @@ function closeFenceAfterBareMarker(text: string): string | null {
   if (!/^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]*\r?$/m.test(text) || !/`{3}|~{3}/.test(text)) return null;
   const open = bareMarkerWalk(text);
   if (open === 'closed') return text; // nothing open: the text as it stands is settled
-  if (open === null || open === 'bail' || open.inItem) return null;
-  const t = `${text}${text.endsWith('\n') ? '' : '\n'}${open.ch.repeat(open.len)}`;
+  if (open === null || open === 'bail' || ('inItem' in open && open.inItem)) return null;
+  const t = `${text}${text.endsWith('\n') ? '' : '\n'}${'html' in open ? open.html : open.ch.repeat(open.len)}`;
   return bareMarkerWalk(t) === 'closed' ? t : null;
 }
 

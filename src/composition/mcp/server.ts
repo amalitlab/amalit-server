@@ -473,7 +473,7 @@ export function createMcpServerInstance(
         const refused = workerCredentialToolRefusal(auth, toolName, judged);
         if (refused) return refused;
         // #9611: a tool whose row of the rate class table is `charged` charges its class here, once, before the handler. LOG_ONLY: a call
-        // over the limit runs as before; a closed class (CREDENTIALS, OUTBOUND) that cannot read its policy store refuses, a count-only row of a busy class is served. Any other row is a lookup in memory.
+        // over the limit runs as before; a closed class (CREDENTIALS, OUTBOUND) that cannot read its policy store refuses, a count-only row of a busy class is served. A busy-class row that can refuse (not count-only) and cannot be counted, on an outage of the policy store or with no context, throws and the handler does not run. Any other row is a lookup in memory.
         await chargeToolClass(auth, db, toolName, { args: input, table: opts.rateTable });
         return handler(input, extra);
       });
