@@ -3,7 +3,6 @@
  * `accountLinkOptions` needs the person as themselves; `issueAccountLink` needs the portal sign-in of the last ten minutes.
  */
 import { GraphQLError } from 'graphql';
-import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import type { AuthRequest } from '../../../../auth/lib/auth/authRequest.js';
 import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalSignIn.js';
@@ -23,7 +22,7 @@ export const fedResolvers = {
   Query: {
     accountLinkOptions: async (_: unknown, __: unknown, ctx: Ctx) => {
       const userId = await requirePersonAsThemselves(ctx, signInRequired);
-      return linkOptions(ctx.db as unknown as PrismaClient, userId);
+      return linkOptions(ctx.db as never, userId);
     },
   },
   Mutation: {
@@ -33,7 +32,7 @@ export const fedResolvers = {
       if (!proof) throw new GraphQLError('That sign-in is not one this account can be linked by.', { extensions: { code: 'BAD_USER_INPUT' } });
       const release = takeLinkSlot(userId);
       try {
-        return await issueLink(ctx.db as unknown as PrismaClient, { userId, targetServer: args.targetServer, proof });
+        return await issueLink(ctx.db as never, { userId, targetServer: args.targetServer, proof });
       } catch (error) {
         release();
         throw error;
