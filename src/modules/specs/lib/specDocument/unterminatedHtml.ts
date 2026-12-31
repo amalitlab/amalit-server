@@ -3884,6 +3884,18 @@ function itemContentColumn(line: string): number {
   return m === null || THEMATIC_BREAK.test(line) ? -1 : m[1]!.length + m[2]!.length + (m[3]!.length > 4 ? 1 : m[3]!.length);
 }
 /**
+ * #9758: a marker line the readers hold NO paragraph for a closing tag to be a lazy line of: its content is a heading, or four or more spaces follow the
+ * marker (the content is code). When the closing tag stands directly under such a line (nothing between), the readers end the item at the tag and all
+ * three keep the anchor as written, so the closers read no item there. With a line between (a paragraph the heading item does not hold) marked still
+ * holds the fence, and the item is read as before.
+ */
+function marksNoParagraph(line: string): boolean {
+  const m = ITEM_MARKER.exec(line);
+  if (m === null) return false;
+  const content = line.slice(m[1]!.length + m[2]!.length + m[3]!.length);
+  return m[3]!.length > 3 || /^#{1,6}(?:[ \t]|$)/.test(content);
+}
+/**
  * #9529 (cor:spc:030:02 (b)) — marked holds a fence open that CommonMark ends with a list item, and the pass otherwise appends nothing (its walks
  * read the text as CommonMark does, where no fence is open). Two shapes, each ending in a fence opener on the body's last line:
  *  - M1: a closing tag of an HTML block of type 6 (`</div>`) under a list item. A type 6 block may interrupt a paragraph, so CommonMark and
@@ -3897,9 +3909,9 @@ function itemContentColumn(line: string): number {
  * What stays as it was (marked still loses the anchor there; each needs its own reading and its own corpus run, amalit-server#9568 and #9530): a fence
  * opener that is not the last line, a line between the closing tag and the fence (a heading, a rule, a quote, text, another tag), an earlier fence in
  * the body, an M2 under a numbered item, and a nested item. A top-level item indented one to three spaces is read as nested, so it stays as it is
- * too (marked keeps losing the anchor there; #9568 pins it). A marker line whose content is a heading or a thematic break, or with four or more spaces
- * after the marker, is read as an item all the same; the closer then rewrites a body that all three readers keep as written (#9568 pins it, with the
- * measure that a refusal of those lines alone is not safe).
+ * too (marked keeps losing the anchor there; #9568 pins it). A marker line whose content is a heading, or with four or more spaces
+ * after the marker, is no item when the closing tag stands directly under it (#9758, {@link marksNoParagraph}): the readers end the item at the tag. With a line
+ * between, or with a thematic break as the content, it is read as an item, as marked holds the fence there.
  */
 function closeMarkedHeldFenceAtEnd(text: string): string {
   const eol = /\r?\n$/.exec(text);
@@ -3927,7 +3939,11 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
       for (let k = n - 3; k >= 0; k -= 1) {
         const col = itemContentColumn(lines[k]!);
         // An indented marker may be a nested item, whose content column is not the one marked takes the fence against: left to the other passes.
-        if (col !== -1) return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
+        if (col !== -1) {
+          // #9758: the closing tag directly under a heading or code item: no item holds it (the M2 reading below may still apply).
+          if (k === n - 3 && marksNoParagraph(lines[k]!)) break;
+          return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
+        }
         if (ANY_MARKER.test(lines[k]!) || THEMATIC_BREAK.test(lines[k]!) || !PLAIN_ITEM_LINE.test(lines[k]!)) break;
       }
     }
@@ -4051,8 +4067,9 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let itemFence: OpenFence | null = null;
   let itemClosingTag = false; // a closing type 6 tag line stands under the paragraph of the item the walk is in
   let itemFenceRun = '';
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+  const textLines = text.split('\n');
+  for (let at = 0; at < textLines.length; at += 1) {
+    const line = textLines[at]!.replace(/\r$/, '');
     const blank = line.trim() === '';
     if (open !== null && itemFence !== null && !blank && /^ */.exec(line)![0].length < itemColumn) {
       const breaker = stepFence(line, null);
@@ -4105,7 +4122,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       else if (column > 0) {
         // An indented marker may be a nested item, whose content column is not the one marked reads the fence against (#9529): not modelled.
         if (indent > 0) return null;
-        itemColumn = column;
+        // #9758: a heading or code item with the closing tag directly under it holds no paragraph: not an item here (the tag then returns null).
+        itemColumn = marksNoParagraph(line) && CLOSING_TAG_LINE.test((textLines[at + 1] ?? '').replace(/\r$/, '')) ? 0 : column;
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
