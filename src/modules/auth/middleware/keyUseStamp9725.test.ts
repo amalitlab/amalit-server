@@ -52,6 +52,15 @@ const kinds: Kind[] = [
   },
 ];
 
+/** The client with `onOp` run before each operation on the model; it sees the operation's name. */
+function observed(model: Kind['model'], onOp: (operation: string) => Promise<void> | void): typeof db {
+  const hook = { async $allOperations({ operation, args, query }: { operation: string; args: unknown; query: (a: unknown) => Promise<unknown> }) {
+    await onOp(operation);
+    return query(args);
+  } };
+  return db.$extends({ query: { [model]: hook } as never }) as unknown as typeof db;
+}
+
 beforeEach(async () => { await cleanDb(db); });
 
 it('the window is a constant of at most 60 seconds', () => {
@@ -81,10 +90,7 @@ describe.each(kinds)('#9725 $name', (k) => {
     const { raw, id } = await k.make();
     await k.set(id, new Date(Date.now() - 1_000));
     let writes = 0;
-    const counting = db.$extends({ query: { [k.model]: { async $allOperations({ operation, args, query }: { operation: string; args: unknown; query: (a: unknown) => Promise<unknown> }) {
-      if (operation.startsWith('update') || operation === 'upsert') writes += 1;
-      return query(args);
-    } } } }) as unknown as typeof db;
+    const counting = observed(k.model, (op) => { if (op.startsWith('update') || op === 'upsert') writes += 1; });
     await credentialContextOf(req(raw), counting);
     await settle();
     expect(writes).toBe(0);
@@ -105,10 +111,7 @@ describe.each(kinds)('#9725 $name', (k) => {
     await k.set(id, old);
     const fresh = new Date(Date.now() - 500);
     // This request loads the stale row, then another request stamps it before this one's write runs.
-    const racing = db.$extends({ query: { [k.model]: { async $allOperations({ operation, args, query }: { operation: string; args: unknown; query: (a: unknown) => Promise<unknown> }) {
-      if (operation.startsWith('update')) await k.set(id, fresh);
-      return query(args);
-    } } } }) as unknown as typeof db;
+    const racing = observed(k.model, async (op) => { if (op.startsWith('update')) await k.set(id, fresh); });
     await credentialContextOf(req(raw), racing);
     await settle();
     expect((await k.read(id))?.getTime()).toBe(fresh.getTime());
