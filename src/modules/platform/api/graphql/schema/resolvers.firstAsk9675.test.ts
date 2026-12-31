@@ -277,6 +277,21 @@ describe('#9675 review (blind P2s): the memory choice, the list, the caps, the l
     expect(await codeOf(askApp(orgApp.id, simple(), outsider.id))).toBe('QUESTION_LOG_NOT_FOUND');
   });
 
+  it('a soft-deleted user holding the owner role is not a decider (the live filter)', async () => {
+    await db.user.update({ where: { id: orgOwnerA.id }, data: { deletedAt: new Date() } });
+    await askApp(orgApp.id);
+    expect(await listOf(orgApp.id)).toEqual([orgOwnerB.id]);
+  });
+
+  it('a creator who is still a live member decides when no owner is left, and one who left does not (both arms)', async () => {
+    await db.appMember.deleteMany({ where: { appId: orgApp.id, role: 'owner' } });
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: orgAdmin.id } }, data: { deletedAt: new Date() } });
+    expect(await codeOf(askApp(orgApp.id))).toBe('QUESTION_NO_DECIDERS');
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: orgAdmin.id } }, data: { deletedAt: null } });
+    await askApp(orgApp.id);
+    expect(await listOf(orgApp.id)).toEqual([orgAdmin.id]);
+  });
+
   it('a stored list whose people are all gone is replaced, and the audit says what was stored', async () => {
     const gone = await db.user.create({ data: { githubId: 967599, githubUsername: 'fa-gone', handle: 'fa-gone', roles: [], deletedAt: new Date() } });
     await db.app.update({ where: { id: orgApp.id }, data: { questionDefaultDeciders: [gone.id] } });
