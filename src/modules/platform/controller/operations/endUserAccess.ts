@@ -35,22 +35,11 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchorsMixed, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
-import { assertLivePlatformAdmin, endPersonAccessInAuth, recordAccessEnd } from '../../../auth/lib/signIns/endAccess.js';
+import { assertLivePlatformAdmin, endPersonAccessInAuth, recordAccessEnd, type AccessEndCounts } from '../../../auth/lib/signIns/endAccess.js';
 import { endHostLaunchConsentsOfHolder } from '../../lib/hostLaunchConsent.js';
 import type { WorkerSessionCredentialEnd } from '../../lib/workerSessionCredential.js';
 
-/** How many of each kind one End access ended. The audit row carries the same numbers. */
-export interface AccessEndCounts {
-  apiKeys: number;
-  connectedClientKeys: number;
-  workerCredentials: number;
-  hostLaunchPermissions: number;
-  ownedAppKeys: number;
-  signIns: number;
-  pendingSignIns: number;
-  pendingActs: number;
-  impersonations: number;
-}
+export type { AccessEndCounts };
 
 /** A key of an organization's App that the person made: left live, listed so that someone can check it. No secret. */
 export interface OrganizationAppKeyToCheck {
