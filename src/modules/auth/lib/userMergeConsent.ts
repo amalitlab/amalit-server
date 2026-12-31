@@ -178,13 +178,12 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
       `You already have ${MERGE_CONSENT_LIVE_CAP} merge requests waiting. Complete one or let it expire, then start another.`,
       { extensions: { code: 'MERGE_CONSENT_LIMIT_REACHED', limit: MERGE_CONSENT_LIVE_CAP } });
     if (!charged) await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
-    // #5212: the database stamps created_at itself (the trigger on user_merge_consents, from the clock at the insert), so the request's
-    // expiry is set from that stamp: the proof lives exactly MERGE_CONSENT_TTL_MS after the creation time it records.
+    // #5212: the database stamps created_at itself (the trigger on user_merge_consents, from the clock at the insert). #9780: the trigger
+    // also moves expires_at by the step it moves created_at, so the lifetime written here (expires_at - created_at, exactly
+    // MERGE_CONSENT_TTL_MS) is counted from that stamp: one write, and the proof lives MERGE_CONSENT_TTL_MS after the creation time it records.
     const created = await tx.userMergeConsent.create({ data: { proofHash: digest(proof), sourceUserId, targetUserId, requestedBy,
-      scope: SCOPE, expiresAt: new Date(now.getTime() + MERGE_CONSENT_TTL_MS) } });
-    const expiresAt = new Date(created.createdAt.getTime() + MERGE_CONSENT_TTL_MS);
-    await tx.userMergeConsent.update({ where: { id: created.id }, data: { expiresAt } });
-    return { proof, expiresAt };
+      scope: SCOPE, createdAt: now, expiresAt: new Date(now.getTime() + MERGE_CONSENT_TTL_MS) } });
+    return { proof, expiresAt: created.expiresAt };
   });
 }
 

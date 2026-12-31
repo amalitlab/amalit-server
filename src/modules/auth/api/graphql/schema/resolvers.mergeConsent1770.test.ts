@@ -99,11 +99,13 @@ describe('#1770 retention sweep (30 days after the later of expiry and consumpti
   async function seed() {
     const p = await parties();
     // #5212: a consent is created unconsumed and stamped by the database (created_at is never backdated); the sweep reads only expires_at and consumed_at.
+    // #9780: the insert trigger also moves expires_at by the step it moves created_at (a few ms), so the exact instant the sweep's boundary rows
+    // need is written by an UPDATE after the insert, which the guard allows.
     const row = async (tag: string, expiresAt: Date, consumedAt: Date | null) => {
       const created = await db.userMergeConsent.create({ data: {
         proofHash: hash(tag), sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.admin.id, expiresAt,
       } });
-      return consumedAt ? db.userMergeConsent.update({ where: { id: created.id }, data: { consumedAt } }) : created;
+      return db.userMergeConsent.update({ where: { id: created.id }, data: consumedAt ? { expiresAt, consumedAt } : { expiresAt } });
     };
     const eligible = [
       await row('expired-old', ago(W + DAY), null),
