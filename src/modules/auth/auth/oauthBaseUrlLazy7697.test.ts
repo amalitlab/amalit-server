@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
 
 const NO_URL_ENV = { NODE_ENV: 'production', JWT_SECRET: 'Fx32-' + 'q'.repeat(27) };
 
@@ -65,7 +66,10 @@ describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
     }
   }, 3 * CHILD_TIMEOUT_MS + 15_000);
 
-  it('the server still refuses to start on a malformed BASE_URL', () => {
+  it('the server still refuses to start on a malformed BASE_URL', async () => {
+    // #9733: the database starts empty, as the start of a fresh server would find it, so the refusal is the one for BASE_URL and not the
+    // registry boot check's (which stays in play: the child gets no REGISTRY_* settings).
+    await cleanDb(db);
     // A cached Cloudflare list, so the start gets past that init (it refuses before the routes without one).
     const cacheDir = mkdtempSync(join(tmpdir(), '7697-boot-'));
     const cachePath = join(cacheDir, 'cloudflare-ips.json');
