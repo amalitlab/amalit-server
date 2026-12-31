@@ -88,6 +88,34 @@ export function accountDeletionNoticeContent(): { subject: string; html: string 
   };
 }
 
+/**
+ * amalit-server#8927 (S3b): the person is told that a name could not be registered. `replaced`: the account's handle (or the organization's
+ * URN) is now `newName`, its earlier one could not be registered. `reverted`: a rename was undone, the name is back to `oldName`. Pure, so
+ * its escaping is pinned without a mail provider: both names are tenant input.
+ */
+export interface RootNoticeContent {
+  kind: 'replaced' | 'reverted';
+  /** `handle` for a person's, `organization` for an organization's URN. */
+  of: 'handle' | 'organization';
+  oldName: string;
+  newName: string;
+  /** The organization's display name, for an organization's notice. */
+  organizationName?: string;
+}
+
+export function rootNoticeEmail(n: RootNoticeContent): { subject: string; html: string } {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const what = n.of === 'handle' ? 'Your handle' : `The URN of ${esc(n.organizationName ?? 'your organization')}`;
+  const body = n.kind === 'replaced'
+    ? `${what} on ${brandNameHtml()} is now <strong>${esc(n.newName)}</strong>. Your earlier ${n.of === 'handle' ? 'handle' : 'URN'} could not be registered.`
+    : `${what} on ${brandNameHtml()} is back to <strong>${esc(n.oldName)}</strong>. Your new ${n.of === 'handle' ? 'handle' : 'URN'} could not be registered.`;
+  return { subject: `Your ${brandName()} ${n.of === 'handle' ? 'handle' : 'organization URN'} changed`, html: `<p>${body}</p>` };
+}
+
+export async function sendRootNotice(to: string, n: RootNoticeContent): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...rootNoticeEmail(n) });
+}
+
 export async function sendAccountDeletionNotice(to: string): Promise<void> {
   await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent() });
 }

@@ -35,6 +35,7 @@
     "check:workflow-triggers": "node scripts/check-workflow-triggers.mjs",
     "admin:mint-token": "tsx scripts/admin-mint-token.ts",
     "admin:registry-key": "tsx scripts/admin-registry-key.ts",
+    "admin:registry-claims": "tsx scripts/admin-registry-claims.ts",
     "admin:first-admin": "tsx scripts/admin-first-admin.ts",
     "admin:backfill-urn-v2": "tsx scripts/backfill-urn-v2.ts",
     "admin:backfill-shared-memory-agent": "tsx scripts/backfill-shared-memory-agent.ts",
