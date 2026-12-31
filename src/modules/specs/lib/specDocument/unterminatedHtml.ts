@@ -2505,7 +2505,8 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
   const previous = itemContinuationFences;
   itemContinuationFences = true;
   try {
-    return [firstUnterminated(text, 0, 'commonmark', meter), firstUnterminated(text, 0, 'marked', meter)];
+    // Only a `<` opener: a fence opener the item reading finds is no part of #9560, and escaping it changes a body that lost nothing.
+    return [firstUnterminated(text, 0, 'commonmark', meter), firstUnterminated(text, 0, 'marked', meter)].filter((at) => text[at] === '<');
   } finally {
     itemContinuationFences = previous;
   }
