@@ -36,6 +36,20 @@ export function userUrn(handle: string | null | undefined): string | null {
 }
 
 /**
+ * #9817 (#9745, #9785): a person's URN, or `null` for one who has none: an erased person (`deletedAt`) and a merged-away one (`mergedInto`) keep a
+ * tombstone handle (`deleted-<12 hex>`, `merged-<16 hex>`) that WOULD form a URN, and the URN of a person nobody can address is never emitted.
+ * The one rule every place that names a person uses; the caller selects the three fields (`handle`, `deletedAt`, `mergedInto`: the relation,
+ * its row or null). A row read without `deletedAt` or `mergedInto` cannot apply the rule, so it throws, rather than reading the missing field as
+ * "not erased" and handing a tombstone a URN.
+ */
+export function personUrn(user: { handle: string | null | undefined; deletedAt: Date | null; mergedInto: object | null }): string | null {
+  if (user.deletedAt === undefined || user.mergedInto === undefined) {
+    throw new TypeError('personUrn needs the person\'s deletedAt and mergedInto: select them with the handle');
+  }
+  return user.deletedAt || user.mergedInto ? null : userUrn(user.handle);
+}
+
+/**
  * #5671: the root a user's STORED handle may give a newly minted URN, or `null` when it may not. Stored handles are
  * read leniently (grandfathered rows), but a root has to resolve (hrn:node:hadronmemory.com:specs:cor:urn:010:01):
  * the root grammar, not ID-shaped, not a reserved word (a grandfathered dot is allowed), and the name held in the
