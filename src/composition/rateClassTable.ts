@@ -10,7 +10,7 @@
  *   server; an unreadable policy store refuses a closed class (CREDENTIALS, OUTBOUND) and serves a count-only row of a busy one.
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, #9615, and the rows that wait for QAQL). A lookup is
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, and #9615). A lookup is
  *   in memory: such a call does no database work.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
@@ -64,7 +64,7 @@ const BLOCKS: readonly Block[] = [
   ['elsewhere', null, 'Query', [
     'invitation',
   ]],
-  ['not-charged-yet', 'CREDENTIALS', 'Mutation', [
+  ['charged', 'SESSION_CREDENTIALS', 'Mutation', [
     'redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession',
   ]],
   ['charged', 'FAN_OUT_READS', 'MCP', [
@@ -134,7 +134,7 @@ const BLOCKS: readonly Block[] = [
     'secretChangeRequestsPage', 'serverInfo', 'session', 'sessions', 'sessionsPage', 'signingRequest',
     'slackConnection', 'slackConnections', 'teamChatMessages', 'teamRoles', 'teamSpecSchema', 'teamStopSignals',
     'teamWorkItems', 'telegramConnection', 'telegramConnections', 'ticker', 'tickers', 'tickersPage', 'usageEvents',
-    'usageEventsPage', 'user', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
+    'usageEventsPage', 'user', 'userAccessEndRecords', 'users', 'verifyNode', 'verifyQuestion', 'worker', 'workerWakeSettings', 'workers',
   ]],
   ['not-charged-yet', 'OUTBOUND', 'Mutation', [
     'emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft',
@@ -182,7 +182,7 @@ const BLOCKS: readonly Block[] = [
     'deleteObject', 'deleteOrganization', 'deleteRegisterEntry', 'deleteResendSender', 'deleteScope',
     'deleteSlackConnection', 'deleteTeamRole', 'deleteTelegramConnection', 'deleteTicker', 'deleteUser',
     'deleteUserApiKey', 'deleteWorker', 'detachMemoryFromApp', 'disposeAgentTaskFinding', 'editComment',
-    'encryptMemory', 'endAgentSession', 'endAgentlessSession', 'endSession', 'ensureAppMember',
+    'encryptMemory', 'endAgentSession', 'endAgentlessSession', 'endSession', 'endUserAccess', 'ensureAppMember',
     'extractParentNodeToMemory', 'finishAgentTask', 'freezePullRequestHead', 'giveHostLaunchConsent', 'grantApp',
     'grantAppKeyScope', 'grantCredits', 'handBackAgentTask', 'installAgentIntoApp', 'issueHostOperation',
     'joinAgentTeamHost', 'joinApp', 'joinChannel', 'leaveApp', 'leaveChannel', 'liftTeamStopSignal',

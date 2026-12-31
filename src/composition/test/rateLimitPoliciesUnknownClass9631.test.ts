@@ -14,16 +14,16 @@ beforeEach(async () => {
   userId = (await db.user.create({ data: { id: generateId(), githubId: 963100, githubUsername: 'rate-admin-9631', roles: ['ADMIN'] } })).id;
 });
 describe('#9631 rateLimitPolicies beside a row of an unknown class', () => {
-  it('lists the five known classes and nothing else, and does not refuse', async () => {
-    // Only seeds: the first read makes the server write the five known policy rows; the assertions are on the second read, after the unknown row is added.
+  it('lists the six known classes and nothing else, and does not refuse', async () => {
+    // Only seeds: the first read makes the server write the six known policy rows; the assertions are on the second read, after the unknown row is added.
     await server.executeOperation({ query: '{ rateLimitPolicies { fieldClass } }' }, { contextValue: { db, userId, roles: ['ADMIN'] } as Context });
     await db.$executeRaw`
       INSERT INTO rate_limit_policies (field_class, principal_limit, key_limit, ip_limit, window_seconds, retention_seconds, enforcement_mode)
-      VALUES ('SESSION_CREDENTIALS', 1, 1, 1, 3600, 86400, 'LOG_ONLY')`;
+      VALUES ('NEWER_CLASS', 1, 1, 1, 3600, 86400, 'LOG_ONLY')`;
     const r = await server.executeOperation({ query: '{ rateLimitPolicies { fieldClass } }' }, { contextValue: { db, userId, roles: ['ADMIN'] } as Context });
     if (r.body.kind !== 'single') throw new Error('single response required');
     expect(r.body.singleResult.errors).toBeUndefined();
     expect((r.body.singleResult.data as any).rateLimitPolicies.map((p: any) => p.fieldClass).sort())
-      .toEqual(['CREDENTIALS', 'FAN_OUT_READS', 'OTHER_READS', 'OUTBOUND', 'WRITES']);
+      .toEqual(['CREDENTIALS', 'FAN_OUT_READS', 'OTHER_READS', 'OUTBOUND', 'SESSION_CREDENTIALS', 'WRITES']);
   });
 });

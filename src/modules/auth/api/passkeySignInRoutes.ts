@@ -292,7 +292,7 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
       }
       const u = done.user;
       const jwt = await signJwt({
-        login: done.login, sid: done.signInId, sub: u.id,
+        login: done.login, sid: done.signInId, sub: u.id, ae: u.accessEpoch,
         roles: u.roles,
         ...(u.email ? { email: u.email } : {}),
       });

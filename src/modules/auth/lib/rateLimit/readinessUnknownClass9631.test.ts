@@ -14,8 +14,8 @@ beforeEach(async () => { vi.stubEnv('RATE_LIMIT_KEYRING', JSON.stringify(ring));
 afterEach(() => vi.unstubAllEnvs());
 afterAll(async () => { await cleanDb(db); });
 
-/** A row of a class a later release adds: valid as that release defines it (900 s window, log-only). */
-const addUnknownRow = (fieldClass = 'SESSION_CREDENTIALS') => db.$executeRaw`
+/** A row of a class a later release adds: valid as that release would define it (900 s window, log-only). */
+const addUnknownRow = (fieldClass = 'NEWER_CLASS') => db.$executeRaw`
   INSERT INTO rate_limit_policies (field_class, principal_limit, key_limit, ip_limit, window_seconds, retention_seconds, enforcement_mode)
   VALUES (${fieldClass}, 200, 200, 400, 900, 86400, 'LOG_ONLY')`;
 
@@ -31,7 +31,7 @@ describe('#9631 a table with a row of a class this release does not know', () =>
   it('seedRateConfig leaves the row as it was', async () => {
     await addUnknownRow();
     await db.$transaction(seedRateConfig);
-    expect(await db.rateLimitPolicy.count({ where: { fieldClass: 'SESSION_CREDENTIALS' } })).toBe(1);
+    expect(await db.rateLimitPolicy.count({ where: { fieldClass: 'NEWER_CLASS' } })).toBe(1);
     expect(await db.rateLimitPolicy.count()).toBe(RATE_CLASSES.length + 1);
   });
 });

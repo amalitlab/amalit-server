@@ -128,16 +128,17 @@ describe('#9611 what the rows say', () => {
   it('three rows are charged elsewhere: no class charges them', () => {
     expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
   });
-  it('the four rows that wait for QAQL and the seven that wait for QAQM are not charged yet', () => {
-    for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
+  it('the four session rows are charged to SESSION_CREDENTIALS since #9631, and the seven that wait for QAQM are not charged yet', () => {
+    for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, and no other class is charged', () => {
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     expect(byClass('CREDENTIALS')).toHaveLength(9);
     expect(byClass('OUTBOUND')).toHaveLength(15);
     expect(byClass('FAN_OUT_READS')).toHaveLength(86);
-    expect(rows('charged')).toHaveLength(9 + 15 + 86);
+    expect(byClass('SESSION_CREDENTIALS')).toHaveLength(4);
+    expect(rows('charged')).toHaveLength(9 + 15 + 86 + 4);
   });
 });
 

@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
+import { DEFAULTS, RATE_CLASSES, RateConfigurationError, isClosedClass, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
 import { normalizeRateAddress, type RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
@@ -29,7 +29,7 @@ function storeUnavailable(error: unknown): boolean {
 }
 function unknownMode(fieldClass: FieldClass): RateDecision {
   observe(fieldClass,'store','UNKNOWN');
-  if (fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND') {
+  if (isClosedClass(fieldClass)) {
     // Holger #1793: unreadable policy refuses fail-closed classes even during LOG_ONLY; never use a cached mode.
     throw new RateLimited(fieldClass, DEFAULTS[fieldClass].windowSeconds);
   }
@@ -241,7 +241,7 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
   const snapshot=await policySnapshot(tx,fieldClass);
   if (!snapshot) return unknownMode(fieldClass);
   const {p,manifest,keys}=snapshot;
-  const closed = fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND';
+  const closed = isClosedClass(fieldClass);
   if (!identity.ip && !identity.internal) {
     observe(fieldClass, 'ip', p.enforcementMode);
     if (closed && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, p.windowSeconds);

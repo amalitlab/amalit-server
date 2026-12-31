@@ -339,7 +339,10 @@ function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaul
 /**
  * Whether the decider `named` on a question still stands: among the log's default or eligible deciders now, or (#9576, cor:dmo:140:05, S13)
  * a member the question was addressed to. That member decides this one question while they are still a member (and, in the
- * caller, still able to write); an authorizing question is never addressed to one, so it never takes this arm. Shared by
+ * caller, still able to write); an authorizing question is never addressed to one, so it never takes this arm. So a REMOVED default decider who is
+ * the assignee still decides that one non-authorizing question (#9576 part A: a question addressed to a member is the member's to answer,
+ * whether or not they are a default decider), and only while they are an App member who can write the log; the pins are in
+ * resolvers.questionRemovedDefaultDecider9678.test.ts. Shared by
  * {@link checkActingDecider} and the `awaitingMe` list, so a question is listed for exactly the people the answer door admits on this ground.
  */
 async function namedDeciderStands(named: string, question: Pick<QuestionData, 'assignee' | 'authorizes'>, reads: DeciderReads): Promise<boolean> {
