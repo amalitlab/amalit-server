@@ -56,10 +56,10 @@ describe('#5887 askQuestion assignee ref', () => {
   it('every miss on a well-formed ref is the one decider refusal, byte-identical, with no user id or ref in it', async () => {
     await db.user.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
     const unknownId = await outcome(ask(generateId()));
-    expect(unknownId.code).toBe('QUESTION_ASSIGNEE_NOT_DECIDER');
+    expect(unknownId.code).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
     for (const ref of [urn('ar-nobody'), urn('ar-gone'), urn('ar-stranger'), stranger.id, gone.id, ` ${gone.id} `, ` ${urn('ar-nobody')} `]) {
       const got = await outcome(ask(ref));
-      expect(got.code).toBe('QUESTION_ASSIGNEE_NOT_DECIDER');
+      expect(got.code).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
       expect(got.message).toBe(unknownId.message);
       expect(got.extensions).toBe(unknownId.extensions);
       expect(got.extensions).not.toMatch(/userId|ar-|hrn:user/);

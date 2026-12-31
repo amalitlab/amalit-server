@@ -191,6 +191,7 @@ const ownResolvers = {
   GrantUse: grantFieldResolvers.GrantUse,
   Question: questionFieldResolvers.Question,
   QuestionLog: questionFieldResolvers.QuestionLog,
+  AppQuestionDeciders: questionFieldResolvers.AppQuestionDeciders,
   Query: {
     chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...auth.Query,

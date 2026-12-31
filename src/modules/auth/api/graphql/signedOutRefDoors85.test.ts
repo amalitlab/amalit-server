@@ -117,6 +117,7 @@ const PINNED_DOORS = [
   'setAppModelGroup',
   'setAppPiiAccessList',
   'setAppProperties',
+  'setAppQuestionDeciders',
   'setAppRoleList',
   'setAppSecurityReviewers',
   'setAppSweepMode',

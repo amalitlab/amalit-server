@@ -50,7 +50,7 @@ beforeEach(async () => {
 });
 
 
-const empty = JSON.stringify({ items: [], total: 0 });
+const empty = JSON.stringify({ items: [], total: 0, assignedToOthers: 0 });
 const list = (args: Record<string, unknown>, userId = admin) => Q.questions(null, { logRef: logId, ...args }, as(userId));
 
 describe('1: an ambiguous legacy App URN on askedByAppRef answers as a ref that names nothing', () => {

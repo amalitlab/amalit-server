@@ -5,11 +5,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ close: vi.fn(), stop: vi.fn(), disconnect: vi.fn(), events: [] as string[] }));
+const state = vi.hoisted(() => ({ close: vi.fn(), stop: vi.fn(), rate: vi.fn(), disconnect: vi.fn(), events: [] as string[] }));
 vi.mock('./instrument.js', () => ({}));
 vi.mock('../modules/platform/lib/automation/config.js', () => ({}));
 vi.mock('./server.js', () => ({ createServer: async () => ({
-  listen: () => ({ close: state.close, closeIdleConnections: () => undefined }), locals: { stopEmbeddingWorker: state.stop },
+  listen: () => ({ close: state.close, closeIdleConnections: () => undefined }), locals: { stopEmbeddingWorker: state.stop, stopRateMemory: state.rate },
 }) }));
 vi.mock('./controller/controller.js', () => ({ controller: { startup: vi.fn() } }));
 vi.mock('../shared/integrations/db/client.js', () => ({ db: { $disconnect: state.disconnect } }));
@@ -20,9 +20,10 @@ let logged: string[];
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const stepLines = () => logged.filter(l => l.startsWith('shutdown.step_failed'));
 
-async function stopWith(opts: { close?: (cb: (e?: Error) => void) => void; stop?: () => Promise<unknown> }) {
+async function stopWith(opts: { close?: (cb: (e?: Error) => void) => void; stop?: () => Promise<unknown>; rate?: () => Promise<unknown> }) {
   state.close.mockImplementation(opts.close ?? ((cb: (e?: Error) => void) => cb()));
   state.stop.mockImplementation(opts.stop ?? (async () => OK));
+  state.rate.mockImplementation(opts.rate ?? (async () => 'ok'));
   await import('./index.js');
   signals.get('SIGTERM')!();
   await flush();
@@ -70,6 +71,24 @@ describe('#3845 shutdown.step_failed', { timeout: 30_000 }, () => {
   it('embedding publisher grace timeout: exit 1 and a line naming it', async () => {
     await stopWith({ stop: async () => ({ ...OK, publisher: 'grace_timeout' }) });
     expect(stepLines()).toEqual(['shutdown.step_failed step=embedding_publisher outcome=grace_timeout']);
+    expect(state.events).toEqual(['exit:1']);
+  });
+
+  it('#9622 the rate memory write runs after the listener has closed; its failure is exit 1 and a line naming it', async () => {
+    const order: string[] = [];
+    await stopWith({
+      close: cb => { order.push('listener_closed'); cb(); },
+      rate: async () => { order.push('rate_memory_flush'); return 'rejected:P1001'; },
+    });
+    expect(order).toEqual(['listener_closed', 'rate_memory_flush']);
+    expect(stepLines()).toEqual(['shutdown.step_failed step=rate_memory_flush outcome=rejected:P1001']);
+    expect(state.events).toEqual(['exit:1']);
+  });
+
+  it('#9622 a rejected rate memory hook: exit 1, the error name only', async () => {
+    await stopWith({ rate: async () => { throw new TypeError('secret https://z.example'); } });
+    expect(stepLines()).toEqual(['shutdown.step_failed step=rate_memory_flush outcome=rejected:TypeError']);
+    expect(logged.join('\n')).not.toContain('secret');
     expect(state.events).toEqual(['exit:1']);
   });
 

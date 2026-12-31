@@ -38,7 +38,7 @@ type Input = Record<string, unknown>;
 // src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   question: Resolver<{ ref?: string | null; code?: string | null; logRef?: string | null }, QuestionView | null>;
-  questions: Resolver<Input, { items: QuestionView[]; total: number }>;
+  questions: Resolver<Input, { items: QuestionView[]; total: number; assignedToOthers: number }>;
 }>()(questionQueries);
 const M = resolverView<{
   askQuestion: Resolver<{ logRef: string; input: Input }, QuestionView>;
@@ -178,7 +178,7 @@ const ASK_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'author
   'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef'] as const;
 const AMEND_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'assignee', 'neededBy', 'defaultAction',
   'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation'] as const;
-const LIST_FIELDS = ['appRef', 'logRef', 'awaitingMe', 'askedByMe', 'answered', 'state', 'priority', 'assigneeId', 'unassigned',
+const LIST_FIELDS = ['appRef', 'logRef', 'awaitingMe', 'assignedToOthers', 'askedByMe', 'answered', 'state', 'priority', 'assigneeId', 'unassigned',
   'answeredSince', 'sort', 'limit', 'offset'] as const;
 
 /**
@@ -278,7 +278,10 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
       }
       const lines = await Promise.all(page.items.map((v) => questionLine(v, ctx)));
       const note = cutLineOf({ rows: page.items, total: page.total, limit: asked.limit, offset: asked.offset, first: asked.offset + 1, last: asked.offset + page.items.length, pastEnd: false });
-      return [`${page.items.length} of ${page.total}`, ...lines, ...(note ? [note] : [])].join('\n');
+      const others = args.awaitingMe && !args.assignedToOthers && page.assignedToOthers > 0
+        ? [`${page.assignedToOthers} more open question${page.assignedToOthers === 1 ? ' is' : 's are'} assigned to others (you can still answer them): list them with awaitingMe and assignedToOthers: true.`]
+        : [];
+      return [`${page.items.length} of ${page.total}`, ...lines, ...(note ? [note] : []), ...others].join('\n');
     }),
   );
 
@@ -347,7 +350,7 @@ const QUESTION_FIELDS = {
   whyNow: z.string().optional().describe('Why this needs an answer now.'),
   priority: PRIORITY.optional().describe('How urgent it is. Default NORMAL.'),
   tier: TIER.optional().describe('How settled an answer must be: ANSWERED, APPROVED or SIGNED.'),
-  assignee: z.string().optional().describe('Optional; a user id or an hrn:user: URN among the question\'s deciders; leave empty and the question goes to your holder.'),
+  assignee: z.string().optional().describe('Optional; a user id or an hrn:user: URN. Any person who is a member of the App and can write the log\'s memory may be named: they become the assignee and one of the deciders, beside the App\'s default deciders (refused, and no question made: [question_assignee_not_member], [question_assignee_cannot_write], and [question_authorizing_not_addressable] for authorizes: true and a member who is not a default decider). Leave empty and the question goes to your holder.'),
   neededBy: z.string().optional().describe('When an answer is needed, as an ISO date-time.'),
   defaultAction: z.string().optional().describe('What happens if no one answers in time.'),
   blocks: refs('What this question blocks'),
@@ -394,7 +397,8 @@ const SHAPE_HADRON_GET_QUESTION = {
 const SHAPE_HADRON_LIST_QUESTIONS = {
   appRef: z.string().optional().describe('Every question log of this App: its URN or id.'),
   logRef: z.string().optional().describe('One question log: its URN or id.'),
-  awaitingMe: z.boolean().optional().describe('Only the open questions you decide.'),
+  awaitingMe: z.boolean().optional().describe('Only the open questions you decide that are not assigned to someone else; the answer says how many are.'),
+  assignedToOthers: z.boolean().optional().describe('With awaitingMe: the open questions you decide that are assigned to someone else, instead.'),
   askedByMe: z.boolean().optional().describe('Only questions you (or your worker) asked.'),
   answered: z.boolean().optional().describe('Only answered (true) or unanswered (false) questions.'),
   state: z.array(STATE).optional().describe('Only questions in these states.'),
