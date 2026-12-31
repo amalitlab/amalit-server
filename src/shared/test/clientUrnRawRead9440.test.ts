@@ -67,6 +67,23 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
         resolver("const col = args.urn.startsWith('l') ? 'legacyUrn' : 'urn'; return db.memory.findFirst({ where: { [col]: args.urn } });"), 'fail-closed'],
       ['a spread of a client value (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
         resolver('return db.memory.findFirst({ where: { ...args } });'), 'fail-closed'],
+      // #9440 SECURITY F1 / BLIND P2-2: a where the guard cannot read, fed by a client value, fails closed.
+      ['where: args.where (a property of the client value, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('return db.memory.findFirst({ where: args.where });'), 'fail-closed'],
+      ['an AND over a const array of a client filter', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const parts = [{ urn: args.urn }]; return db.memory.findMany({ where: { AND: parts } });'), 'where'],
+      ['an OR fed by an unreadable client value (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('return db.memory.findMany({ where: { OR: args.any } });'), 'fail-closed'],
+      ['a conditional with an undefined branch', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.urn ? { urn: args.urn } : undefined; return db.memory.findFirst({ where: w });'), 'where'],
+      // SECURITY F2: string methods that keep the text.
+      ['join over client values', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver("return db.memory.findFirst({ where: { urn: [args.urn, 'x'].join(':') } });"), 'where'],
+      ['toLocaleLowerCase', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('return db.memory.findFirst({ where: { urn: args.urn.toLocaleLowerCase() } });'), 'where'],
+      // BLIND P2-3: a wrapped resolver is a source.
+      ['a wrapped resolver (withAuth)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { memory: withAuth(async (_p: unknown, args: { urn: string }, ctx: unknown) => db.memory.findFirst({ where: { urn: args.urn } })) };', 'where'],
     ] as const)('%s turns the guard red', (_name, file, source, kind) => {
       const hits = rawClientUrnReads(file, source);
       expect(hits.length).toBeGreaterThan(0);
