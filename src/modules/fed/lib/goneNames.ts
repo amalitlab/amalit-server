@@ -22,8 +22,8 @@ function heldHere({ holderServer, hops }: HeldReceipt): boolean {
 /**
  * The receipt's own name; the principal's when it cannot be read, so that a bad receipt never stops a deletion. In lower case
  * (#9757): `principals.name` is stored lower case (`chk_principals_name_lower`, #4400), and so are the seeded rows, which come from
- * it; a receipt that spells the name another way still names the same root, and keeps one row. No code reads these rows yet
- * (#9757: only tests and the test cleanup), so no reader compared the raw value.
+ * it; a receipt that spells the name another way still names the same root, and keeps one row. When this was added (#9757) no
+ * code read these rows but the tests, so no reader compared the raw value; one that does compares in lower case.
  */
 function nameOf({ receipt, principal }: HeldReceipt): string {
   try {

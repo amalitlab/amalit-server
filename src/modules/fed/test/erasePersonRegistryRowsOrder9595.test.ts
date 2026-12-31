@@ -10,7 +10,7 @@
  *
  * amalit-server#9757 (from #9597's deferred findings) adds two pauses: (1) after the gone-name receipt read, which must come after the
  * claim delete, or a report committing between them has its receipt deleted with no name recorded; (2) just before the claim delete,
- * where a report may finish after main's `hadReceipt` count: `hadReceipt` answers from the receipt the erasure read and removed, not from that count.
+ * where a report may finish after the `hadReceipt` count the code took before #9757: `hadReceipt` answers from the receipt the erasure read and removed, not from that count.
  */
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -181,8 +181,8 @@ describe('#9757 the gone name and `hadReceipt` against a report on the wire', ()
 
   it('(2) a report that finishes just before the claim delete: `hadReceipt` is true, the name is kept', async () => {
     const { who, reservation } = await openClaimFor('e9757-b');
-    // Stopped just before the claim delete is sent. Main had counted the receipt by then (0); no row lock is held yet, so the whole
-    // report commits in this gap.
+    // Stopped just before the claim delete is sent. The code before #9757 had counted the receipt by then (0); no row lock is held
+    // yet, so the whole report commits in this gap.
     const erasure = pausedErasure(who.id, who.principalId, [{ model: 'registryClaim', method: 'deleteMany', before: true }]);
     await erasure.paused;
     try {
