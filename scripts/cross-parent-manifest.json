@@ -1,6 +1,8 @@
 {
   "nonEntityTypes": {
     "MergeFieldOutcome": "value",
+    "LinkServer": "value",
+    "LinkServersPage": "envelope",
     "RenameServer": "value",
     "MergeEntitlementOutcome": "value",
     "MergePreviewBlocker": "value",
