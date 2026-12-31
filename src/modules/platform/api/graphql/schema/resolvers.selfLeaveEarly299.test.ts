@@ -16,6 +16,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any;
 
@@ -239,4 +241,36 @@ describe('hadron-internal#300: leaveApp, not a member', () => {
       expect(await db.appMember.findUnique({ where: { appId_userId: { appId: app.id, userId: reader } } })).not.toBeNull();
     });
   });
+});
+
+describe('a worker session or an instruction keeps the locked path (waits for the anchor), not a member', () => {
+  let session: { id: string };
+  beforeEach(async () => {
+    const agent = await M.createAgent({}, { orgRef: org.id, name: 'Current', personaRole: 'server-engineer' }, as(admin));
+    await db.node.create({ data: { memoryId: agent.systemMemoryId, loc: 'roles', name: 'Roles', nodeType: 'info' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    await serveAgentBootPrompt(db, agent.id, '{{worker.name}} {{worker.role}}');
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Caller', slug: 'caller', heldByUserId: reader } });
+    session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: reader, tool: 'vitest' } });
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
+    await ensureTestAction('app.members');
+    await insertGrantUnguarded({ appId: app.id, userId: reader } as never, {
+      user_id: null, agent_id: agent.id, action: 'app.members', action_values: {}, max_uses: null,
+      activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: admin, issuer_user_id: admin,
+    } as never);
+  });
+  const bound = () => as(reader, { sessionId: session.id } as Partial<Context>);
+
+  it('removeAppMember on oneself from a worker session with a grant', async () => {
+    expect(await whileHeld('anchor', app.id, () => M.removeAppMember(null, { appRef: app.id, userRef: reader }, bound()))).toBe('waited');
+  }, 20_000);
+
+  it('leaveApp from a worker session with a grant', async () => {
+    expect(await whileHeld('anchor', app.id, () => M.leaveApp({}, { appRef: app.id }, bound()))).toBe('waited');
+  }, 20_000);
+
+  it('removeAppMember on oneself by a person who passes an instruction', async () => {
+    const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-299' };
+    expect(await whileHeld('anchor', app.id, () => M.removeAppMember(null, { appRef: app.id, userRef: reader, instruction }, as(reader)))).toBe('waited');
+  }, 20_000);
 });

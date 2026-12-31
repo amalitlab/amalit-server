@@ -370,8 +370,9 @@ async function removeAppMemberWithAdmission(
   // hold no membership in answers `true`, as today, with no anchor and no row lock: nothing would be removed (#2766), and
   // nothing is written for it (no grant to spend, no instruction to claim). Today's refusals stay: the locked path's own
   // checks (anchor liveness, the live credential, the gate below) are judged again in one read-only snapshot on the
-  // primary, without locks. A member, a manager, a worker session and an instruction keep the locked path.
-  if (!authorizedByRole && initial.kind === 'person' && !instruction && resolvedUserId === ctx.userId
+  // primary, without locks; whether the caller manages the App is decided there too. A member, a manager, a worker session
+  // and an instruction keep the locked path.
+  if (initial.kind === 'person' && !instruction && resolvedUserId === ctx.userId
     && await selfLeaveRemovesNothing(ctx, app, resolvedAppId, anchors, instruction, forbidRemove, initial)) {
     return true;
   }
