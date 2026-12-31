@@ -147,6 +147,17 @@ describe('#9839 item 4 (3): the email sign-in links of the person\'s address', (
     expect(await spent(other.id), 'another person\'s unused link stays live').toBe(false);
   });
 
+  it('are matched by equality: _ and % in an address are not wildcards', async () => {
+    const under = await mkUser(`un-${generateId().slice(-6).toLowerCase()}`, { email: 'a_b@example.test' });
+    const neighbour = await link('axb@example.test');
+    const percent = await link('a%@example.test');
+    const own = await link('a_b@example.test');
+    await endAccess(under.id);
+    expect(await spent(own.id)).toBe(true);
+    expect(await spent(neighbour.id), 'a_ is not a wildcard').toBe(false);
+    expect(await spent(percent.id), '% is not a wildcard').toBe(false);
+  });
+
   it('are spent when the stored address carries padding (the writer lower-cases and does not trim)', async () => {
     const padded = await mkUser(`pad-${generateId().slice(-6).toLowerCase()}`, { email: ' Pad.Me@Example.test ' });
     const l = await link(' pad.me@example.test ');

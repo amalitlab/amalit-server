@@ -90,7 +90,7 @@ export async function endPersonAccessInAuth(
     (await tx.pendingEmailSignIn.deleteMany({ where: { userId: targetUserId, completedAt: null } })).count,
     (await tx.freshSignIn.deleteMany({ where: { userId: targetUserId, consumedAt: null } })).count,
     target.email
-      ? (await tx.emailVerificationToken.updateMany({ where: { email: { equals: target.email, mode: 'insensitive' }, usedAt: null }, data: { usedAt: now } })).count
+      ? (await tx.emailVerificationToken.updateMany({ where: { OR: [{ email: target.email }, { email: target.email.toLowerCase() }], usedAt: null }, data: { usedAt: now } })).count
       : 0,
   ]);
   const pendingActs = sum([
