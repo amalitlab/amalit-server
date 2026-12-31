@@ -254,4 +254,19 @@ describe('#9614 count-only (acceptances 5 and 6)', () => {
     expect(seen.failed, 'the charge reached the broken read').toBe(1);
     expect(await used()).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  /** How a running server counts these rows (#9622): in memory while the class is log-only, written to the rows later. */
+  it('with memory counting on, a write is counted in memory and written to the count-only counter', async () => {
+    const memory = await startRateMemoryCounting(db);
+    try {
+      await post(updateNode);
+      await tool('amalit_delete_node', { urn: 'hrn:node:none:none:a' });
+      expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'WRITES' } } }), 'no row before the write of memory').toBe(0);
+      await memory.flushNow();
+      expect(await used()).toBe(2);
+      expect(await used('WRITES')).toBe(0);
+    } finally {
+      await memory.stop();
+    }
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
