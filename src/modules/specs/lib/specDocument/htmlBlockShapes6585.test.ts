@@ -166,7 +166,8 @@ describe('#7453 topFenceOpenPastItems', () => {
     ['an ordered marker other than 1 continues a paragraph: no answer', 'p\n2. b\n   ```\ncode\n```', null],
     ['an ordered marker other than 1 after a blank line starts an item', 'p\n\n2. b\n   ```\ncode\n```', '```'],
     ['a nested item: no answer', '- i\n  - j\n```\nx', null],
-    ['a quote: no answer', '> q\n```\nx', null],
+    ['a quote of plain text above the fence: the run it opens (#9534)', '> q\n```\nx', '```'],
+    ['a quote with markup in it: no answer', '> <x>\n```\nx', null],
     ['markup before the fence: no answer', '<x>\n```\nx', null],
     ['the run is the opener\'s own', '- i\n\t```\ncode\n~~~~\nx', '~~~~'],
     // marked keeps the item open past `text`, so it does not read the last run as CommonMark does.
@@ -207,8 +208,8 @@ describe('#9514 a fence opened in a list item, ended with the item', () => {
     // Not certain: a fence run right under an item's paragraph line is read on in the item by marked (#9523's shape), so main's closer stands.
     ['a column-0 fence right under an item, marked keeps the anchor raw: main\'s output stands', '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~', ['commonmark', 'markdownIt'], '- b\n~~~\n```\n- i\n  ```\n  ~~~`\n   ~~~\n ```\n~~~\n```~\n```', []],
     ['the same under an info-string fence: main\'s output stands', '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b', ['commonmark', 'markdownIt'], '- a\n~~~js\n1. a\n    indented\n   ~~~\n  ```\n```~\n- b\n```~\n```', []],
-    // KNOWN LIMIT: a type 7 line in the item is no plain line, so topFenceOpenPastItems gives no answer; the residue is its own issue.
-    ['KNOWN LIMIT: a type 7 line between the marker and the fence', '- a\n</x>\n  ~~~\n````', all, '- a\n</x>\n  ~~~\n````\n~~~~', all],
+    // #9534: a type 7 line reads on in the item's paragraph, so the run that closes the last fence replaces main's `~~~~`.
+    ['a type 7 line between the marker and the fence (#9534)', '- a\n</x>\n  ~~~\n````', all, '- a\n</x>\n  ~~~\n````\n````', []],
   ])('%s', (_name, body, lost, output, lostAfter) => {
     expect(losers(body)).toEqual(lost);
     const out = neutraliseBodyEnd(body);
@@ -228,5 +229,55 @@ describe('#9514 a fence opened in a list item, ended with the item', () => {
   ])('topFenceOpenPastItems, onlyCertain: %s', (_name, text, run, certainRun) => {
     expect(topFenceOpenPastItems(text)).toBe(run);
     expect(topFenceOpenPastItems(text, true)).toBe(certainRun);
+  });
+});
+
+// #9515 (cor:spc:030:02 (b)): an unterminated `<!--` on a list item's lazy line, then a fence. The first pass escapes the opener to `&lt;!--`,
+// which every reader reads as text that continues the item's paragraph; the fence after it then ends the item and opens a top-level fence that
+// nothing closes. topFenceOpenPastItems gave no answer for a line that starts with `&`, so the pass left that fence open. A line that starts with
+// the `&lt;` the first pass writes for an escaped start is now a plain line to it. Each row: the body, the readers that lose the anchor on the
+// raw body, the output (null: unchanged), and the readers that lose it after the pass. The pass only escapes and appends: it never cuts.
+describe('#9515 an escaped start on an item\'s lazy line, then a fence', () => {
+  it.each<[string, string, string[], string | null, string[]]>([
+    // [name, body, lost on the raw body, output, lost after]
+    ['the issue\'s row', '- a\n<!--\n~~~js\n  ```', all, '- a\n&lt;!--\n~~~js\n  ```\n~~~', []],
+    ['a four-backtick fence', '- a\n<!--\n````\n  ```', all, '- a\n&lt;!--\n````\n  ```\n````', []],
+    ['an ordered item', '1. i\n<!--\n````\n  ~~~', all, '1. i\n&lt;!--\n````\n  ~~~\n````', []],
+    ['the opener above the item, the fence right under it', '<!--\n1. i\n~~~js\n  ```', all, '&lt;!--\n1. i\n~~~js\n  ```\n~~~', []],
+    ['text after the opener', '- a\n<!-- a note\n~~~js\n  ```', all, '- a\n&lt;!-- a note\n~~~js\n  ```\n~~~', []],
+    ['CRLF line ends', '- a\r\n<!--\r\n~~~js\r\n  ```', all, '- a\r\n&lt;!--\r\n~~~js\r\n  ```\n~~~', []],
+    // The same for every start the first pass escapes on such a line.
+    ['a processing instruction', '- a\n<?php\n~~~js\n  ```', all, '- a\n&lt;?php\n~~~js\n  ```\n~~~', []],
+    ['a declaration', '- a\n<!DOCTYPE html\n~~~js\n  ```', all, '- a\n&lt;!DOCTYPE html\n~~~js\n  ```\n~~~', []],
+    ['an end tag with no `>`', '- a\n</x\n~~~js\n  ```', all, '- a\n&lt;/x\n~~~js\n  ```\n~~~', []],
+    ['a start tag with no `>`', '- a\n<x\n~~~js\n  ```', all, '- a\n&lt;x\n~~~js\n  ```\n~~~', []],
+    // Where the body's own last run closes the fence the walk names, the pass leaves the body after the escape: main appended a closer pair
+    // there, which no reader needed (the anchor is kept either way).
+    ['a body whose last run closes the fence: nothing appended', '<!--\n1. i\n   ```\n ```\t\n  ```\n1. a\n ```\t\n```', all, '&lt;!--\n1. i\n   ```\n ```\t\n  ```\n1. a\n ```\t\n```', []],
+    // KNOWN LIMIT: the rest of the line is not plain (`*`), so the walk still gives no answer (#7593's deliberate character list).
+    ['KNOWN LIMIT: emphasis after the opener', '- a\n<!-- *b*\n~~~js\n  ```', all, '- a\n&lt;!-- *b*\n~~~js\n  ```', all],
+  ])('%s', (_name, body, lost, output, lostAfter) => {
+    expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(output ?? body);
+    expect(out.startsWith(body.replace(/<(?=[!?/A-Za-z])/g, '&lt;'))).toBe(true);
+    expect(losers(out)).toEqual(lostAfter);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+
+  // The walk's own answer: a line that starts with an escaped start is a paragraph line; anything else after `&` still gives no answer.
+  it.each<[string, string, string | null]>([
+    ['an escaped comment opener on a lazy line', '- a\n&lt;!--\n~~~\nx', '~~~'],
+    ['an escaped processing instruction', '- a\n&lt;?php\n~~~\nx', '~~~'],
+    ['an escaped end tag', '- a\n&lt;/x\n~~~\nx', '~~~'],
+    ['an escaped start as the item\'s own text', '- &lt;!--\n~~~\nx', '~~~'],
+    ['an escaped opener above a fence, no item', '&lt;!--\n```\nx', '```'],
+    ['another character reference: no answer', '- a\n&amp;\n~~~\nx', null],
+    ['markup after the escaped start: no answer', '- a\n&lt;!--<x\n~~~\nx', null],
+    ['emphasis after the escaped start: no answer', '- a\n&lt;!-- *b*\n~~~\nx', null],
+  ])('topFenceOpenPastItems: %s', (_name, text, run) => {
+    expect(topFenceOpenPastItems(text)).toBe(run);
+    expect(losers(text)).toContain('commonmark');
+    if (run !== null) expect(losers(`${text}\n${run}`)).toEqual([]);
   });
 });

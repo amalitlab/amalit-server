@@ -160,7 +160,9 @@ export async function writeInstallGrantRequests(
       for (const n of nodes) if (n.memoryId === c.systemMemoryId && !nearest.has(n.loc)) nearest.set(n.loc, { ...n, requester: c.id });
     }
     // amalit-server#9392: `registeredDefinition` is one query per call, and this loop asks once per request node, so a name
-    // many requests share is asked once for the install (one transaction: the row cannot change under it).
+    // many requests share is asked once for the install. Under READ COMMITTED a stored row can change between two statements of this
+    // transaction, so the cache does not claim the row is frozen: the answer only decides whether to skip or continue within this one
+    // install, and grant creation asks again for each grant it writes.
     const registered = new Map<string, boolean>();
     for (const n of nearest.values()) {
       const skip = (reason: SkippedReason) => report.skipped.push({ appId: args.appId, requestNodeId: n.id, reason });

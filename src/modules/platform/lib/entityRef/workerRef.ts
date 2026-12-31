@@ -14,8 +14,8 @@
  * leaves names unconstrained and PR #979 allows two names to slugify to one
  * token, so a name-keyed URN would not resolve to exactly one worker.
  *
- * RETIRED workers resolve. Retirement never frees a name or a slug
- * (cor:agt:020:02), and history — PR trailers, chat archives — must keep
+ * RETIRED workers resolve. Retirement keeps the slug and the URN (a retired
+ * worker's name is free again since #8884; cor:agt:020:02), and history — PR trailers, chat archives — must keep
  * resolving; callers that care about liveness check `retiredAt` themselves, as
  * the session-binding path does.
  *

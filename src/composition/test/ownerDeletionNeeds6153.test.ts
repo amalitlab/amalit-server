@@ -168,7 +168,9 @@ describe('with nothing filling the slots (a composition without the modules abov
     expect(() => assertRequiredNeedsFilled()).toThrow(NeedsUnfilledError);
   });
 
-  // amalit-server#8921: not in SLOTS above, whose cases wrap fillers that leave something to run after the commit.
+  // amalit-server#8921: this slot is required too, but it is not one of SLOTS above. Each case there wraps a filler that leaves work
+  // for after the commit, and this filler leaves none: it only deletes rows inside the transaction. So the start check is the one
+  // place a missing filler shows before an erasure runs.
   it('does not start without the registry rows filler either', () => {
     restore = authNeeds.clearForTests();
     expect(unfilledRequiredNeeds()).toContain('auth.erasePersonRegistryRows');

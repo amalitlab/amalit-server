@@ -412,6 +412,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_apps_question_default_deciders",
+      "kind": "check-constraint",
+      "file": "question-app-deciders-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_apps_team_dark_window",
       "kind": "check-constraint",
       "file": "team-dark-invariants.sql",
@@ -2467,6 +2473,12 @@
       "name": "maintain_agent_task_dispositions",
       "kind": "function",
       "file": "agent-task-dispositions-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "move_question_default_deciders_to_apps",
+      "kind": "function",
+      "file": "question-app-deciders-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {

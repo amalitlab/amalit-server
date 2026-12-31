@@ -72,18 +72,39 @@ describe('#8859 D2: the keyed link refuses while an unsplit holding exists', () 
     expect(await stored()).toMatchObject({ isEncrypted: true, userId });
   }, 60_000);
 
-  it('a holding that is deleted, another user\'s, or not App-scoped does not refuse', async () => {
-    const other = await db.user.create({ data: { id: generateId(), handle: 'other8859' } });
+  // One `it` per filter of `findUnsplitAppMemberHolding`, so removing any one filter turns its own test red.
+  it('a deleted unmarked holding does not refuse', async () => {
     await legacyHolding({ deletedAt: new Date() });
+    await promote();
+    expect(await stored()).toMatchObject({ isEncrypted: true, class: 'private', userId });
+  }, 60_000);
+
+  it("another user's unmarked holding does not refuse", async () => {
+    const other = await db.user.create({ data: { id: generateId(), handle: 'other8859' } });
     await legacyHolding({ userId: other.id });
+    await promote();
+    expect(await stored()).toMatchObject({ isEncrypted: true, class: 'private', userId });
+  }, 60_000);
+
+  it('an unmarked holding that is not App-scoped does not refuse', async () => {
     await legacyHolding({ appId: null });
     await promote();
-    expect(await stored()).toMatchObject({ isEncrypted: true, userId });
+    expect(await stored()).toMatchObject({ isEncrypted: true, class: 'private', userId });
   }, 60_000);
+
+  // Not pinned, on purpose: the `class in [personal, private]` and `userMemoryOfAgentId not null` clauses of
+  // `findUnsplitAppMemberHolding`. No row can tell them from their absence: `chk_personal_visibility_user` makes
+  // `class in (personal, private)` equivalent to `user_id IS NOT NULL` (already filtered), and `chk_memory_personal_agent_id`
+  // requires `user_memory_of_agent_id` on a personal/private row with an app_id (already filtered). The database refuses the
+  // control row, so a mutant that drops either clause is equivalent, not a gap.
 
   it('control: the plaintext link is not refused (the keyless path is unchanged)', async () => {
     await legacyHolding();
+    const before = await stored();
     await link();
-    expect(await stored()).toMatchObject({ isEncrypted: false, userId: null });
+    const after = await stored();
+    expect(after).toMatchObject({ isEncrypted: false, userId: null, class: 'app', anonymousExpiresAt: null });
+    expect(after.urn).not.toBe(before.urn); // promoted: re-minted URN, anonymous expiry cleared
+    expect(await db.urnAlias.count({ where: { entityType: 'MEMORY', entityId: memoryId } })).toBe(1);
   }, 60_000);
 });

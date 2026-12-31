@@ -6,6 +6,15 @@
  *
  * No backticks inside the text (the file is one template literal).
  */
+/**
+ * The one sentence every `<field>Page` description uses for its size arguments (#9569). It is a literal in this file because the SDL
+ * export's import closure is fixed (`scripts/sdl-export-files.txt`): a module's typeDefs may import it, nothing else. What it says is what
+ * `pageArgs` in `shared/api/graphql/pageBounds.ts` does, and `typeDefs.pageDescriptions9569.test.ts` holds the two together.
+ * No backticks and no dollar sign inside (it is interpolated into template literals).
+ */
+export const PAGE_ARGS_TEXT =
+  'limit defaults to 20 (also when null); 0 counts only, and so does a negative limit; over 200 is served as 200. offset defaults to 0 (also when null); a negative offset is 0.';
+
 export const baseTypeDefs = `#graphql
   scalar JSON
 
