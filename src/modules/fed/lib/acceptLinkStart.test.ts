@@ -13,7 +13,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { setRegistryClientForTests } from './registryClient.js';
 import { refreshDirectory } from './directoryCopy.js';
-import { setFeedCursor, setPrefixLength } from './registryState.js';
+import { readRegistryState, setFeedCursor, setPrefixLength } from './registryState.js';
 import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, sha256Hex } from './acceptLinkStart.js';
 
 const realFetch = globalThis.fetch;
@@ -188,9 +188,28 @@ describe('#8932 the prefix query', () => {
     expect(registryCalls()).toEqual(['GET /v1/directory', 'GET /v1/info', 'POST /v1/identities/suspended']);
   });
 
-  it('a prefix_length longer than the registry\'s now refuses as REGISTRY_UNAVAILABLE, and the link is used up', async () => {
+  it('a prefix_length longer than the registry\'s now is read again from GET /v1/info, stored, and the query asked once more (FIT note 2)', async () => {
     fake.setPrefixLength(1);
     const pat = await personAtA();
+    sent = [];
+    await acceptLinkStart(db, await linkFor(pat));
+    expect(registryCalls()).toEqual(['GET /v1/directory', 'POST /v1/identities/suspended', 'GET /v1/info', 'POST /v1/identities/suspended']);
+    const queries = sent.filter((r) => r.path === '/v1/identities/suspended').map((r) => (JSON.parse(r.body) as { prefix: string }).prefix);
+    expect(queries).toEqual([pat.sub.slice(0, 2), pat.sub.slice(0, 1)]);
+    expect((await readRegistryState(db))?.prefixLength).toBe(1);
+  });
+
+  it('if the length read again is still too long, the link is REGISTRY_UNAVAILABLE, and is used up', async () => {
+    fake.setPrefixLength(1);
+    const pat = await personAtA();
+    const toFake = globalThis.fetch;
+    // An info answer that still says 2, as a registry part way through lowering its length might.
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await toFake(input, init);
+      if (!String(input instanceof Request ? input.url : input).endsWith('/v1/info')) return response;
+      const info = (await response.json()) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ...info, prefixLength: 2 }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
     expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('REGISTRY_UNAVAILABLE');
     expect(await db.registryPendingLink.count()).toBe(0);
     expect(await db.registryUsedLinkId.count()).toBe(1);
@@ -213,6 +232,8 @@ describe('#8932 a link is accepted once; a refused one leaves only its used id',
     const token = await linkFor(await personAtA());
     await acceptLinkStart(db, token);
     expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+    // Refused before the checks: no check number, but a line for the admin, with the issuer (FIT note 3).
+    expect(events().find((e) => e.event === 'fed.link.refused_early')).toMatchObject({ reason: 'seen', issuer: 'a' });
   });
 
   it('a refused link leaves no pending row and keeps its used jti', async () => {
@@ -311,6 +332,7 @@ describe('#8932 logs, the island and the cancel', () => {
     sent = [];
     for (const junk of ['', 'a.b.c', 'x'.repeat(40_000), 42, null]) expect(await refusal(acceptLinkStart(db, junk))).toBe('LINK_REFUSED');
     expect(sent).toEqual([]);
+    expect(events().filter((e) => e.event === 'fed.link.refused_early').map((e) => e.reason)).toEqual(Array(5).fill('shape'));
     expect(await db.registryPendingLink.count()).toBe(0);
   });
 

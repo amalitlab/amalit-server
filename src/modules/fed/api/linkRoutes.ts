@@ -48,8 +48,8 @@ const ISLAND_PAGE = ceremonyShell({
 
 /**
  * The page's script. The fragment leaves the address before anything else runs and before any request; the token then lives only in
- * this tab's `sessionStorage`, and is removed when the ceremony ends or is cancelled. A refusal of any kind uses the link up (its id
- * is recorded as used, or was already), so the page asks for a new link and forgets this one.
+ * this tab's `sessionStorage`, and is removed when the ceremony ends or is cancelled. On any refusal the page forgets the link and
+ * asks for a new one. Not every refusal uses the id up: it is recorded as used only once check 2 has run.
  */
 export const LINK_PAGE_SCRIPT = `(()=>{
 const KEY='amalit.link',CEREMONY='amalit.link.ceremony';

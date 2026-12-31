@@ -195,6 +195,13 @@ and asks the person to confirm. It creates no account and tells the registry not
   name and never a whole id. A link that fails checks 1 to 6 sends only the directory fetch.
 - **What is kept**: the pending row holds the SHA-256 of the token and of the browser's ceremony secret, never either one; it ends at the
   link's `exp` or 300 seconds after the start, whichever is first, and the sweep removes it. A refused or abandoned link leaves only its
-  used id (`registry_used_link_ids`) until `exp`. Every refusal uses the link up: the person asks for a new one.
+  used id (`registry_used_link_ids`) until `exp`, if it got as far as check 2. The id is recorded as used only by check 2, so a link
+  refused at its shape, by a failed directory fetch, at check 1, or in check 2 before the id is recorded (its audience and times), is
+  not used up. The page forgets the link on any refusal and asks for a new one either way.
+- **A stale `prefix_length`.** When the registry answers `PREFIX_TOO_LONG` (this server's stored length is longer than the registry's
+  now), the start reads `GET /v1/info` again, stores the length and asks once more; only if that fails too is the link
+  `REGISTRY_UNAVAILABLE`.
+- **Refused before the checks.** A token whose shape does not parse, or whose id is already pending or used, logs
+  `fed.link.refused_early` with `reason` (`shape` or `seen`; for `seen`, the issuer's id), and no check number.
 - **The receipt's issuer** must equal `REGISTRY_URL` exactly (check 3). A deployment whose `REGISTRY_URL` differs from the registry's own
   `REGISTRY_PUBLIC_URL` refuses every link at check 3, and the `fed.link.refused` line says so.

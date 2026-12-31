@@ -165,7 +165,12 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
 
   // 2. The shape, untrusted.
   const shape = readLinkShape(linkToken);
-  if (!shape) throw new AcceptLinkRefused('LINK_REFUSED');
+  if (!shape) {
+    // Before any check, so no check number; the admin still learns that a link was refused (Victor's FIT note 3). Nothing of the
+    // token is written: an unparsable one has no trustworthy field.
+    log.info({ event: 'fed.link.refused_early', reason: 'shape' });
+    throw new AcceptLinkRefused('LINK_REFUSED');
+  }
   const token = linkToken as string;
 
   // 3. The feed cursor. Set at boot by the feed loop's first pass; this calls the feed only when that pass has not run yet.
@@ -189,7 +194,10 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
       ON CONFLICT (jti) DO NOTHING`;
     return inserted === 1;
   });
-  if (!stored) throw new AcceptLinkRefused('LINK_REFUSED');
+  if (!stored) {
+    log.info({ event: 'fed.link.refused_early', reason: 'seen', issuer: SERVER_ID.test(shape.iss) ? shape.iss : null });
+    throw new AcceptLinkRefused('LINK_REFUSED');
+  }
 
   let verified: VerifiedLink;
   let directory: Directory;
@@ -220,8 +228,16 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
           try {
             return (await callRegistry((c) => c.suspended(id.slice(0, length)))).ids;
           } catch (error) {
-            // This server's `prefix_length` is longer than the registry's now (the copy is behind): the query cannot be asked, so the
-            // link cannot be checked. Fail closed, as for a registry that is down; the prefix job reads the length again.
+            if (!(error instanceof RegistryClientError && error.code === 'PREFIX_TOO_LONG')) throw error;
+          }
+          // This server's `prefix_length` is longer than the registry's now (the stored one is behind; the job reads it once a day).
+          // Read it again, store it, and ask once more with it (Victor's FIT note 2). If that fails too, the link cannot be checked
+          // for suspensions, so it is refused as for a registry that is down.
+          const info = await callRegistry((c) => c.info());
+          await setPrefixLength(db, info.prefixLength);
+          try {
+            return (await callRegistry((c) => c.suspended(id.slice(0, info.prefixLength)))).ids;
+          } catch (error) {
             if (error instanceof RegistryClientError && error.code === 'PREFIX_TOO_LONG') throw new RegistryUnavailable();
             throw error;
           }
