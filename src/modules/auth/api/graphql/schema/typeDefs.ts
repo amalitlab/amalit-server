@@ -955,7 +955,7 @@ export const authTypeDefs = `#graphql
     GDPR erasure posture). A caller with no user (an App key) is refused
     UNAUTHENTICATED.
 
-    Who may call it (hadron-internal#29, hrn:node:hadronmemory.com:specs:cor:aut:020:03): on the self path and the
+    Who may call it (hrn:node:hadronmemory.com:specs:cor:aut:020:03): on the self path and the
     admin-names-another path alike, only a person on a fresh portal sign-in: the portal's sign-in JWT on /graphql, whose
     sign-in (an identity provider or an email link) is no more than ten minutes old by the server clock
     (hrn:node:hadronmemory.com:specs:cor:aut:040:09's window). Every other caller is refused FRESH_SIGN_IN_REQUIRED and
