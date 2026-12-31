@@ -10,8 +10,8 @@
  *   - `deleteMemory` removes the rows kept with the memory and the rows of its chats, and nothing of another memory;
  *   - `deleteApp` removes every row of the App and nothing of another App;
  *   - an account deletion removes the rows of the person's Apps, the rows kept with a memory erased with the account
- *     (whoever they are about) and the rows of its chats, with the table's foreign keys made `NO ACTION` for the test,
- *     so a cascade cannot do it: the erasure fails if a row is left for its hard deletes;
+ *     (whoever they are about) and the rows of its chats, with the table's foreign keys made `NO ACTION` for the test
+ *     (read from the schema and put back exactly), so a cascade cannot do it: the erasure fails if a row is left for its hard deletes;
  *   - `encryptMemory` seals every row kept with the memory; a row marked sealed whose envelope does not open under the
  *     key makes it answer ENCRYPTION_INCOMPLETE, with no key, value or row id in the error.
  * Guard pin (green on main, a mutant turns it red): `cloneMemory` copies no row.
@@ -182,15 +182,30 @@ describe('#6332 A4 deleting a memory or an App (acceptance 14)', () => {
 });
 
 describe('#6332 A4 deleting an account, with no cascade to do it (acceptance 14)', () => {
-  const FKS = ['app_id', 'channel_id', 'memory_id', 'user_id'];
-  const target: Record<string, string> = { app_id: 'apps', channel_id: 'channels', memory_id: 'memories', user_id: 'users' };
-  const remake = (action: string) => db.$transaction(FKS.flatMap((col) => [
-    db.$executeRawUnsafe(`ALTER TABLE chatbot_values DROP CONSTRAINT chatbot_values_${col}_fkey`),
-    db.$executeRawUnsafe(`ALTER TABLE chatbot_values ADD CONSTRAINT chatbot_values_${col}_fkey FOREIGN KEY (${col}) REFERENCES ${target[col]}(id) ON DELETE ${action} ON UPDATE CASCADE`),
+  // BLIND F2 on #9777: the foreign keys are read from the schema and put back exactly as they were (pg_get_constraintdef),
+  // never retyped, so the test cannot change them for a later file. The database is this run's own clone
+  // (vitest.config.ts, the per-worker DATABASE_URL), so no other worker runs while they are NO ACTION.
+  let original: Array<{ name: string; def: string }> = [];
+  const put = (defs: Array<{ name: string; def: string }>) => db.$transaction(defs.flatMap(({ name, def }) => [
+    db.$executeRawUnsafe(`ALTER TABLE chatbot_values DROP CONSTRAINT ${name}`),
+    db.$executeRawUnsafe(`ALTER TABLE chatbot_values ADD CONSTRAINT ${name} ${def}`),
   ]));
   // The rows other tests left go first: with NO ACTION the next cleanDb's App delete would be refused by them.
-  beforeAll(async () => { await db.chatbotValue.deleteMany(); await remake('NO ACTION'); });
-  afterAll(() => remake('CASCADE'));
+  beforeAll(async () => {
+    original = await db.$queryRaw<Array<{ name: string; def: string }>>`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
+      WHERE conrelid = 'chatbot_values'::regclass AND contype = 'f' ORDER BY conname`;
+    expect(original.map((c) => c.name)).toEqual(['chatbot_values_app_id_fkey', 'chatbot_values_channel_id_fkey', 'chatbot_values_memory_id_fkey', 'chatbot_values_user_id_fkey']);
+    await db.chatbotValue.deleteMany();
+    await put(original.map(({ name, def }) => ({ name, def: def.replace(/ ON DELETE (CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION)/, '') })));
+  });
+  afterAll(async () => {
+    await put(original);
+    const now = await db.$queryRaw<Array<{ name: string; def: string }>>`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
+      WHERE conrelid = 'chatbot_values'::regclass AND contype = 'f' ORDER BY conname`;
+    expect(now).toEqual(original);
+  });
 
   it('removes the rows of their Apps, of a memory erased with them and of its chats, whoever they are about', async () => {
     const ana = (await db.user.create({ data: { id: generateId(), handle: `cv-ana-${generateId()}` } })).id;
@@ -263,7 +278,7 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
       data: { id: generateId(), urn: `${org.urn}:bens-own`, name: 'bens', class: 'private', userId: ben, ownerUserId: ben },
       select: { id: true, urn: true },
     });
-    await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: ben, role: 'MEMBER' } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: ben, role: 'READER' } });
     await value({ scope: 'CHANNEL', channelId: chat, memoryId: theirs.id, key: 'straddle' });
     await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin));
     const left = await db.chatbotValue.findFirstOrThrow({ where: { key: 'straddle' } });
