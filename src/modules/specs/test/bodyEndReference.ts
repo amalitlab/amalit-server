@@ -3183,7 +3183,12 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
-    if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)))) return false;
+    if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!) && !SPACED_BREAK_LINE.test(lines[j - 1]!))) return false;
+  }
+  // #9523: a fence at column 0 or 1 is no item's (an item's content starts at column 2 or later): it stands outside when a list item stands above it.
+  if (/^ {0,1}\S/.test(lines[k]!)) {
+    for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) if (LIST_MARKER_LINE.test(lines[j]!)) return true;
+    return false;
   }
   let endIndent = Infinity; // the least indent of a line above that ends an item: it ends the item only where it stands left of its content
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) {
@@ -3261,7 +3266,7 @@ const SETTLED = '\u0000settled';
  */
 function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: ReaderModel) => boolean, settledOnly = false): string {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
-  let first = lines.findIndex((l, k) => /^ {2,3}(?:`{3,}|~{3,})/.test(l) && fenceStandsOutsideItem(lines, k));
+  let first = lines.findIndex((l, k) => /^ {0,3}(?:`{3,}|~{3,})/.test(l) && fenceStandsOutsideItem(lines, k));
   if (first === -1) return text;
   // What stands above the opener may be one thing: a fence line the item held on a continuation line (indented to its content column), opened and
   // never closed. Any other fence line above it (a closed fence, a fence outside the item, several) makes the pairing of the runs below a question
