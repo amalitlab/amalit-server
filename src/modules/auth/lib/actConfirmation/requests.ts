@@ -22,7 +22,7 @@
  *
  * amalit-server#9719 (Holger, 2026-12-31; hrn:node:hadronmemory.com:specs:cor:aut:020:03, the exception named in
  * hrn:node:hadronmemory.com:specs:cor:aut:040): the one exception to the no-passkey refusal is a person deleting their OWN
- * account ({@link noPasskeyNeeded}). For them the gate answers null, as when it is off, and the deletion judges it again in
+ * account ({@link isOwnAccountDeletion}). For them the gate answers null, as when it is off, and the deletion judges it again in
  * its own transaction ({@link confirmDeletionWithoutPasskey}). Every other act, and deleting another account, keeps it.
  */
 import { randomBytes } from 'node:crypto';
@@ -77,7 +77,7 @@ export function confirmationUnavailable(reason: ConfirmationUnavailableReason): 
 }
 /**
  * QLG = C: a person with no registered passkey is refused and must register one first. Nothing is staged. Not for a
- * person deleting their own account (#9719, {@link noPasskeyNeeded}).
+ * person deleting their own account (#9719, {@link isOwnAccountDeletion}).
  */
 export function passkeyRegistrationRequired(): GraphQLError {
   return new GraphQLError('Register a passkey first: this act needs your passkey confirmation.', {
@@ -167,7 +167,7 @@ export async function confirmActOrStage(
     FROM passkey_credentials
     WHERE owner_id = ${requester} AND revoked_at IS NULL AND enrollment_rp_id = ${passkeyRpId()}`;
   if (Number(n) === 0) {
-    if (noPasskeyNeeded(act, requester, doorTerms)) return null;
+    if (isOwnAccountDeletion(act, requester, doorTerms)) return null;
     throw passkeyRegistrationRequired();
   }
   if (Number(usable) === 0 && ends) throw passkeyCoolingOff(ends);
@@ -193,14 +193,36 @@ export async function confirmActOrStage(
  * a passkey"; hrn:node:hadronmemory.com:specs:cor:aut:020:03): the whole exception to the no-passkey refusal. Only
  * ACCOUNT_DELETE, and only when the door's terms name the requester as the account deleted. Another act whose terms happen
  * to name the requester, and an administrator deleting another account, are refused as before.
+ *
+ * amalit-server#9748 (B-F2, renamed from `noPasskeyNeeded`): what it trusts. `doorTerms.targetUserId` is written by the
+ * door, not by the caller, and this function trusts it: the trust is stated here, not enforced. Nothing checks it against
+ * the account the door goes on to delete, so the exception holds only while every caller that passes ACCOUNT_DELETE puts
+ * there the id of the account it deletes (#9788, #9754 BLIND F4). Today one door does: `deleteUser`
+ * (resolvers.mutation.org.ts) builds `{ door: 'deleteUser', targetUserId, reason }` once, from the target it resolved, and
+ * three calls pass ACCOUNT_DELETE with it. Two can reach this function: the call's own staging (`stage`) and the
+ * deletion's judgment again (`confirmDeletionWithoutPasskey` below, which the door hands the same terms). The third, the
+ * completion's consume, never does: a completion consumes and returns before the passkey count above. A new caller of
+ * ACCOUNT_DELETE must keep that, and run `confirmDeletionWithoutPasskey` in its deletion transaction when this answers null.
  */
-function noPasskeyNeeded(act: ConfirmedAct, requester: string, doorTerms: Prisma.InputJsonObject): boolean {
+function isOwnAccountDeletion(act: ConfirmedAct, requester: string, doorTerms: Prisma.InputJsonObject): boolean {
   return act === 'ACCOUNT_DELETE' && doorTerms.targetUserId === requester;
 }
 
 /** #9719: a live passkey for this server found inside the deletion transaction; the door asks for it instead (staged). */
 export class PasskeyNowRequired extends Error {
   constructor() { super('A passkey for this account exists now; the deletion needs its confirmation.'); }
+}
+
+/**
+ * amalit-server#9748 (B-F6): the deletion gave way to a passkey it found (PasskeyNowRequired), and when the door went to
+ * ask for that passkey there was none live any more (revoked again in between). Nothing was deleted and nothing staged;
+ * the account's passkeys changed during the call, so the same call, sent again, is judged afresh. Retryable: before
+ * #9748 this answered INTERNAL_SERVER_ERROR.
+ */
+export function passkeyStateChanged(): GraphQLError {
+  return new GraphQLError('Your passkeys changed while this was being done; nothing was changed. Send the same request again.', {
+    extensions: { code: 'PASSKEY_STATE_CHANGED' },
+  });
 }
 
 /**
@@ -213,6 +235,12 @@ export class PasskeyNowRequired extends Error {
  *    waits for its anchors, so a passkey whose registration committed while it waited is not in that snapshot. Registration
  *    takes the same user anchor exclusively (`finishRegistration`), so once the deletion holds it the fresh read sees every
  *    passkey there will be until the deletion commits (the precedent: `assertUserGrantSnapshotFresh`, deleteUser.ts).
+ *    amalit-server#9748 (B-F4), documented rather than re-pinned here: this rests on two facts, each held by a test.
+ *    `finishRegistration` (passkeys/registration.ts) takes the user anchor exclusively before its INSERT, pinned by
+ *    registration1631.test.ts, "finish waits on the user authority anchor, and refuses once a passkey committed meanwhile":
+ *    with that lock dropped, the finish no longer waits and that test is red. And it is the only write that creates a
+ *    passkey_credentials row outside the tests (a raw INSERT or COPY, or a Prisma create, createMany, createManyAndReturn
+ *    or upsert), pinned by deleteUserNoPasskeyFollowups9748.test.ts.
  *
  * The door catches PasskeyNowRequired and stages the confirmation in a transaction of its own, so the person is asked for
  * the passkey they now have; nothing was deleted.

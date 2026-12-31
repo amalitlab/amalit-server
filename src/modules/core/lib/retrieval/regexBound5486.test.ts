@@ -7,7 +7,7 @@ import { beforeEach, afterEach, afterAll, describe, expect, it, vi } from 'vites
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { assertRegexPatternAllowed, hasRegexBackreference, hasRegexInlineComment, selectsNonAreSyntax, REGEX_PATTERN_MAX_CHARS } from './regexGuard.js';
 import { REGEX_SEARCH_PER_WINDOW, REGEX_SEARCH_WINDOW_SECONDS, withRegexSearchSlot } from '../../../auth/lib/rateLimit/index.js';
 import { postgresRetrievalProvider } from './postgres.js';

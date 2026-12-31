@@ -39,17 +39,17 @@ export async function holderInfo(db: Pick<PrismaClient, 'registryState'>, server
  * open. Read from this server's own tables, BEFORE any registry call: refuses `RenameNotOnHolder` when the stored receipt names another
  * holder, `RenameClaimOpen` when there is no stored receipt yet or a claim of the name is open.
  */
-async function assertRenameAllowed(principalId: string): Promise<void> {
+async function assertRenameAllowed(principalId: string, replacesClaimId?: string): Promise<void> {
   const { db } = await import('../../../shared/integrations/db/client.js');
   const receipt = await readReceipt(db, principalId);
   const own = activeRegistryConfig()?.serverId;
   if (receipt && receipt.holderServer !== own) throw new RenameNotOnHolder(await holderInfo(db, receipt.holderServer));
-  const open = receipt ? await db.registryClaim.findFirst({ where: { OR: [{ principalId }, { previousPrincipalId: principalId }] }, select: { id: true } }) : null;
+  const open = receipt ? await db.registryClaim.findFirst({ where: { OR: [{ principalId }, { previousPrincipalId: principalId }], ...(replacesClaimId ? { id: { not: replacesClaimId } } : {}) }, select: { id: true } }) : null;
   if (!receipt || open) throw new RenameClaimOpen();
 }
 
-export async function reserveRoot(name: string, opts?: { renameOfPrincipalId?: string }): Promise<RootReservation> {
-  if (opts?.renameOfPrincipalId) await assertRenameAllowed(opts.renameOfPrincipalId);
+export async function reserveRoot(name: string, opts?: { renameOfPrincipalId?: string; replacesClaimId?: string }): Promise<RootReservation> {
+  if (opts?.renameOfPrincipalId) await assertRenameAllowed(opts.renameOfPrincipalId, opts.replacesClaimId);
   // amalit-server#8929: the cursor is set from the feed's `last` before this server's first claim (after the own-table rename check, which
   // asks the registry nothing). Loaded here, not at the top: `fill.ts` runs before the database client is wanted (`composition/hooks.ts` is every script's first import).
   const { db: stateDb } = await import('../../../shared/integrations/db/client.js');
@@ -140,24 +140,40 @@ export async function confirmRootInTx(
  */
 export async function reportRoot(db: PrismaClient, reservation: RootReservation | null): Promise<void> {
   if (!reservation) return;
+  await reportClaimRow(db, reservation);
+}
+
+/**
+ * One report of one open claim: `commit`, then the receipt is stored and the claim row deleted. 'gone' when the row is not there (a report
+ * that finished meanwhile, or S2b removed it with the account): nothing is stored. The commit call itself needs the row's principal, so it
+ * is read first; the write re-reads the row under `FOR UPDATE`, so an account deleted between the read and the write gets no receipt and
+ * no id (amalit-server#8927, cor:aut:020:03). Errors of the registry pass through unchanged (`RESERVATION_NOT_FOUND` is the late path).
+ */
+export async function reportClaimRow(db: PrismaClient, reservation: RootReservation): Promise<'reported' | 'gone'> {
   const holderServer = activeRegistryConfig()?.serverId;
   if (!holderServer) throw new Error('the registry settings are gone: the receipt cannot name its holder');
   const open = await db.registryClaim.findUnique({ where: { reservation: reservation.token }, select: { principalId: true } });
-  if (!open) return;
+  if (!open) return 'gone';
   // A claim row made by a sign-up always names its principal; without one the receipt has nowhere to go.
-  const principalId = open.principalId;
-  if (!principalId) throw new Error('the open claim names no principal');
+  if (!open.principalId) throw new Error('the open claim names no principal');
   const { receipt } = await callRegistry((c) => c.commit(reservation.token));
-  await db.$transaction(async (tx) => {
-    // Read again: another report may have finished while the commit was on the wire.
+  return db.$transaction(async (tx) => {
+    // Lock the row, and read it again: another report may have finished, or the account been deleted, while the commit was on the wire.
+    await tx.$queryRaw`SELECT id FROM registry_claims WHERE reservation = ${reservation.token} FOR UPDATE`;
     const claim = await tx.registryClaim.findUnique({ where: { reservation: reservation.token } });
-    if (!claim) return;
+    if (!claim || !claim.principalId) return 'gone' as const;
     // A rename: the new receipt goes under the NEW principal and the old principal's receipt row goes, in this one transaction. Until
     // this commits the old receipt and `previousPrincipalId` stay, which is what S3b needs to repair a rename reported late.
-    await storeReceipt(tx, { principalId, receipt, hops: [], holderServer });
+    await storeReceipt(tx, { principalId: claim.principalId, receipt, hops: [], holderServer });
     if (claim.previousPrincipalId) await deleteReceipt(tx, claim.previousPrincipalId);
     await tx.registryClaim.delete({ where: { id: claim.id } });
+    return 'reported' as const;
   });
+}
+
+/** Is a claim of this principal's name still open (a sign-up or rename not yet reported)? For S7: no link while one is. */
+export async function hasOpenClaim(db: Pick<PrismaClient, 'registryClaim'>, principalId: string): Promise<boolean> {
+  return (await db.registryClaim.count({ where: { OR: [{ principalId }, { previousPrincipalId: principalId }] } })) > 0;
 }
 
 /** Gives the reservation back. Errors are swallowed and logged at debug level without the token. */

@@ -14,11 +14,17 @@ export type ApprovalMethods = { source?: LoginMethod; target?: LoginMethod };
 export async function approvedMergeProof(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy = targetUserId, methods: ApprovalMethods = {}): Promise<string> {
   const proof = randomBytes(32).toString('hex');
   const at = new Date();
-  await db.userMergeConsent.create({ data: {
+  // #5212: the database stamps created_at (the clock at the insert), so the login times are written AFTER the insert, from that stamp: an approval
+  // counts only if its login is not older than created_at. The merge must then start in a later millisecond than created_at, because
+  // hadron_record_user_merge needs a consent created by an earlier transaction (compared at TIMESTAMP(3)): the short wait is that gap.
+  const row = await db.userMergeConsent.create({ data: {
     proofHash: createHash('sha256').update(proof).digest('hex'), sourceUserId, targetUserId,
     requestedBy, createdAt: at, expiresAt: new Date(at.getTime() + 900_000),
-    sourceLoginAt: at, sourceLoginMethod: methods.source ?? 'email', targetLoginAt: at, targetLoginMethod: methods.target ?? 'email',
   } });
+  await db.userMergeConsent.update({ where: { id: row.id }, data: {
+    sourceLoginAt: row.createdAt, sourceLoginMethod: methods.source ?? 'email', targetLoginAt: row.createdAt, targetLoginMethod: methods.target ?? 'email',
+  } });
+  await new Promise((resolve) => setTimeout(resolve, 3));
   return proof;
 }
 

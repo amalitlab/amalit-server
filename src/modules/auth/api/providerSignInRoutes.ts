@@ -264,6 +264,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         githubUsername: user.githubUsername ?? undefined,
         roles: user.roles,
         githubId: ghUser.id,
@@ -448,6 +449,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         roles: user.roles,
         ...(user.email ? { email: user.email } : {}),
       });
@@ -622,6 +624,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         roles: user.roles,
         ...(user.email ? { email: user.email } : {}),
       });

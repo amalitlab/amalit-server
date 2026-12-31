@@ -232,7 +232,7 @@ export function buildChecks(f: Fixture, owner: Client): Check[] {
     },
     {
       // #5212: the serve role holds no write on user_merges, so this function is the only way it records a merge. The consent is
-      // committed first and consumed in the merge's own transaction, as consumeUserMergeConsent does. The hard delete proves the
+      // committed first (never inserted consumed: the guard trigger refuses that) and consumed in the merge's own transaction, as consumeUserMergeConsent does. The hard delete proves the
       // foreign key still cascades with no DELETE grant. The merge is rolled back.
       name: 'account merge record through hadron_record_user_merge, and its cascade on a hard delete',
       run: async (s) => {
@@ -244,6 +244,9 @@ export function buildChecks(f: Fixture, owner: Client): Check[] {
         );
         const recorded = async () =>
           (await s.query(`SELECT count(*)::int AS n FROM user_merges WHERE source_user_id = $1 AND target_user_id = $2`, [f.userId, f.mergeTargetId])).rows[0].n as number;
+        // #5212: the function needs a consent created by an EARLIER transaction (created_at is stamped by the database, at the column's
+        // millisecond precision): a short wait puts the merge's start in a later millisecond.
+        await s.query('SELECT pg_sleep(0.01)');
         await s.query('BEGIN');
         try {
           const spent = await s.query(`UPDATE user_merge_consents SET consumed_at = now() WHERE id = $1`, [f.consentId]);

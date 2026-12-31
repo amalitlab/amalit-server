@@ -125,3 +125,15 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
 The acts that need a name from the registry fail closed with `REGISTRY_UNAVAILABLE`; everything else works. When the
 cause is this server's own state, key, clock or claim limit, the server writes one error line, `fed.registry.refused`
 with the registry's code, at most once a minute.
+
+## Open claims and a stuck claim
+
+A sign-up or rename that was not reported to the registry leaves a row in `registry_claims`. The job `reportOpenClaims` (at boot
+and every minute, one host at a time) reports it; past the registry's 15-minute window it claims the name again (a rename with its
+previous receipt, so the identity id stays), or gives the account a new generated name when the name is taken, and tells the
+person by mail. `pnpm admin:registry-claims` lists open and stuck claims (id, kind, age, attempts, stuck; no name, no token).
+
+A claim is **stuck** when it was given up after 20 failed attempts, or when a rename was reported late, its new name is taken and its
+old name is retired at the registry: the rename landed and only its answer was lost, so this server holds the name without a
+receipt. The server writes `fed.claim.stuck` with the claim's id and kind. The registry has no call for this: pass the claim's
+name (read it from `registry_claims.name` for that id) to the registry's operator, who re-issues the receipt by hand.

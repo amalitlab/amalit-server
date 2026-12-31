@@ -1035,10 +1035,11 @@ export const coreTypeDefs = `#graphql
     isRunnable: Boolean
     """
     JSONLogic gating expression. Null = always fires. Validated against
-    the v1 operator subset and the FOUR variable scopes — memory.*, chat.*,
-    agent.*, message.data.* (VALID_SCOPE_PREFIXES; anything else is
-    UNKNOWN_SCOPE). The time builtins now() and today() are a SEPARATE
-    constant, not a fifth scope: they are whole references rather than
+    the v1 operator subset and the EIGHT variable scopes — memory.*, chat.*,
+    agent.*, message.data.*, and (#6332) the chatbot's saved values app.*,
+    task.*, channel.*, user.*, which read only in a chat's turn and are
+    empty elsewhere (VALID_SCOPE_PREFIXES; anything else is UNKNOWN_SCOPE). The time builtins now() and today() are a SEPARATE
+    constant, not a ninth scope: they are whole references rather than
     prefixes, and the evaluator pre-resolves them from the request clock.
     Until #1246 this said "five variable scopes" and listed the builtins as
     one of them — a count and a category error in one sentence.
@@ -1352,7 +1353,7 @@ export const coreTypeDefs = `#graphql
     name: String
     "Users only."
     handle: String
-    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person (#9745): the user URN built from the handle this ref returns; null for a handle that cannot form one and for an erased person."
+    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person: the user URN built from the handle this ref returns, whether or not the caller may see the name; null for a handle that cannot form one, for an erased person and for an account emptied by a merge."
     urn: String
   }
 

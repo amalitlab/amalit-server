@@ -651,7 +651,7 @@ export const authTypeDefs = `#graphql
   }
 
   "Server-owned request cost class (#1793); not a client branching contract."
-  enum RateLimitFieldClass { CREDENTIALS OUTBOUND WRITES FAN_OUT_READS OTHER_READS }
+  enum RateLimitFieldClass { CREDENTIALS SESSION_CREDENTIALS OUTBOUND WRITES FAN_OUT_READS OTHER_READS }
 
   "Per-class deployment rollout. LOG_ONLY counts without limiter refusal."
   enum RateLimitEnforcementMode { LOG_ONLY ENFORCING }
@@ -993,11 +993,16 @@ export const authTypeDefs = `#graphql
     first passkey's cooling-off window is refused PASSKEY_COOLING_OFF (extensions.windowEndsAt) and nothing is staged.
     A person with no live passkey (none registered, or every one revoked) who deletes their OWN account is deleted in the
     call, on the fresh sign-in alone, with nothing staged (amalit-server#9719, hrn:node:hadronmemory.com:specs:cor:aut:020:03);
-    if a passkey is registered before the deletion takes effect, they are asked for it as above. An administrator with no
-    live passkey who names another account is refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
-    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
-    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
-    are refused ACT_CONFIRMATION_LIMIT.
+    if a passkey is registered before the deletion takes effect, they are asked for it as above. If, before they can be
+    asked for it, that passkey is revoked again or the passkey switches are turned off, the call is refused
+    PASSKEY_STATE_CHANGED, with nothing deleted or staged; it is retryable: send the same call again, and it is judged
+    afresh (with the switches off, it deletes) (amalit-server#9748). An administrator with no live passkey who names another
+    account is refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. If the passkey switches are turned off while a
+    call that names another account is being judged, that call still answers INTERNAL_SERVER_ERROR, with nothing deleted
+    or staged; sent again, it is judged afresh. That answer is not yet a typed code (amalit-server#9788). A worker session, an App key, a run or an
+    impersonated session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated
+    session is refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open
+    requests of one person are refused ACT_CONFIRMATION_LIMIT.
     The sole-owner block is judged again when the page completes.
     """
     deleteUser(userRef: ID, reason: String): Boolean!

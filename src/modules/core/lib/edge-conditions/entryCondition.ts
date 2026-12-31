@@ -3,6 +3,10 @@
  * depth-2 `conversations:<name>` node. It is the completion-rule condition form restricted to what exists
  * before a chat does: `memory.*` and `agent.*` variables and the `now()` / `today()` builtins. A `chat.*` or
  * `message.data.*` variable has no value at start and is refused when saved and again when evaluated.
+ *
+ * #6332 A3: so has a `channel.*` one (the chat's own saved values: a chat that does not exist yet has none). `app.*` and
+ * `user.*` read the App's values and the starter's own, as the turn that starts the chat may; `task.*` reads empty until
+ * a chat can be started in a task (#6854).
  */
 import { validateEdgeCondition } from './validator.js';
 import type { EvaluationError } from './errors.js';
@@ -27,7 +31,7 @@ export function entryConditionOf(loc: string, data: unknown): unknown {
 const PATH_OPS = new Set(['var', 'missing', 'missing_some']);
 /** Marker for a computed variable path: refused, since its value is unknown until evaluation. */
 const COMPUTED_PATH = '<computed path>';
-const UNAVAILABLE_PREFIXES = ['chat.', 'message.data.'];
+const UNAVAILABLE_PREFIXES = ['chat.', 'message.data.', 'channel.'];
 
 function unavailablePath(node: unknown, depth = 0): string | null {
   if (depth > 64 || node === null || typeof node !== 'object') return null;
@@ -76,7 +80,7 @@ export function validateEntryCondition(condition: unknown): { ok: true } | { ok:
       ok: false,
       error: {
         code: 'SCOPE_NOT_AVAILABLE_AT_START',
-        message: `'${field}' has no value when a chat starts; an entry condition may read only memory.* and agent.* variables`,
+        message: `'${field}' has no value when a chat starts; an entry condition may read only memory.*, agent.*, app.*, task.* and user.* variables`,
         detail: { field },
       },
     };

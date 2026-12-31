@@ -14,7 +14,7 @@ import { RootNameInvalidError } from '../../auth/lib/principal/mintPrincipal.js'
 import { RegistryClientError } from '@amalit/registry-client';
 import { getRegistryClient, setRegistryClientForTests } from './registryClient.js';
 import { fillFedSlots } from '../fill.js';
-import { reportRoot } from './rootClaims.js';
+import { hasOpenClaim, reportRoot } from './rootClaims.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -285,4 +285,24 @@ describe('a new account claims its name', () => {
     expect(await db.user.findUnique({ where: { email: 'late8924@example.test' } })).toBeNull();
     expect(await claims()).toEqual([]);
   }, 15_000);
+});
+
+describe('hasOpenClaim (amalit-server#8927)', () => {
+  it('is true until the receipt is stored', async () => {
+    fake.failNext('/v1/names/commit', 'network');
+    const user = await provisionEmailUser(db, 'open8927@example.test');
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(await hasOpenClaim(db, row.principalId!)).toBe(true);
+    const [claim] = await claims();
+    await reportRoot(db, { name: claim!.name, token: claim!.reservation });
+    expect(await hasOpenClaim(db, row.principalId!)).toBe(false);
+  });
+
+  it('is true for the old principal of a rename while its claim is open', async () => {
+    const user = await provisionEmailUser(db, 'prev8927@example.test');
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    await db.registryClaim.create({ data: { reservation: 'rsv_prev8927', name: 'x8927', kind: 'user', principalId: 'p-new', previousPrincipalId: row.principalId } });
+    expect(await hasOpenClaim(db, row.principalId!)).toBe(true);
+    expect(await hasOpenClaim(db, 'someone-else')).toBe(false);
+  });
 });
