@@ -142,7 +142,7 @@ describe('#9780 B6: the search_path of the guard and of the record function', ()
   // that is rolled back, and the catalog is read straight after, with no sweep in between.
   // Mutant: `SET search_path = public, pg_temp` dropped from either CREATE in the migration or in the shared source (the live-database
   // reads in the last test stay green under it, which is why they are not the pin).
-  const MIGRATION = read('migrations/20261231130000_user_merge_consent_guard_freeze/migration.sql');
+  const MIGRATION = read('migrations/20261231140000_user_merge_consent_guard_keep_trigger/migration.sql');
   const SOURCE = read('user-merge-record-invariants.sql');
   const FNS = [['hadron_user_merge_consent_guard()', false], ['hadron_record_user_merge(text, text, text, text, jsonb)', true]] as const;
   const configOf = async (fn: string) => (await pg.query(`SELECT proconfig, prosecdef FROM pg_proc WHERE oid = to_regprocedure('public.${fn}')`)).rows[0];

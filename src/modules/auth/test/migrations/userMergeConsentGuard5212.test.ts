@@ -256,7 +256,7 @@ describe('#5212 A6: merged_by is bound to the consent', () => {
 describe('#5212 A7: one source', () => {
   it('the newest migration carries the whole source, which post-push.sql applies', () => {
     const source = read('user-merge-record-invariants.sql');
-    expect(read('migrations/20261231130000_user_merge_consent_guard_freeze/migration.sql')).toContain(source);
+    expect(read('migrations/20261231140000_user_merge_consent_guard_keep_trigger/migration.sql')).toContain(source);
     expect(source).toContain('CREATE TRIGGER user_merge_consents_guard BEFORE INSERT OR UPDATE ON public.user_merge_consents');
     expect(read('post-push.sql')).toMatch(/\\ir user-merge-record-invariants\.sql/);
   });
