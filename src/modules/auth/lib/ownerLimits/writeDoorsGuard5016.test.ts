@@ -181,6 +181,7 @@ const WRITE_NODE_CORE: Record<string, { limits: string[]; size?: string[]; becau
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.withdrawQuestion`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.purgeUnansweredQuestion`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.setQuestionLogDeciders`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
+  [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.renameQuestionLog`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#answerAct`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
 };
 
