@@ -41,6 +41,15 @@ const HELD: Array<[string, string]> = [
   ['a four-backtick fence, then a backtick run at the outer column', '- b\n  - d\n    ````\nx\n  ```'],
 ];
 
+/**
+ * Lost as written, saved by the pass: a cut that reaches the outer item's column in the reading WITHOUT `endOnCut`. Without that rule the reading keeps the
+ * inner item open, finds the anchor live as written, and the pass leaves the body lost.
+ */
+const CLOSED_AFTER_CUT: Array<[string, string, string]> = [
+  ['a four-backtick fence in an ordered item, cut by a tilde run inside the outer item', '1. b\n   1. d\n      ````\n    ~~~\n   ~~~\n ~~~', '\n~~~'],
+  ['a paragraph line, then a fence in the inner item, cut by a paragraph line in the outer item', '- b\n  - d\n    x\n    ```\n  x\n   ```\n````', '\n````'],
+];
+
 describe('#9721 a nested item\'s fence ends with the item, at every level', () => {
   describe.each(KEPT)('%s', (_name, body) => {
     it.each(READERS)('%s keeps the anchor as written', (reader) => {
@@ -84,6 +93,14 @@ describe('#9721 a nested item\'s fence ends with the item, at every level', () =
     expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
     expect(pass(body)).toBe(body);
     expect(mirror(body)).toBe(body);
+  });
+
+  it.each(CLOSED_AFTER_CUT)('lost as written, %s: the pass closes it and every reader keeps the anchor', (_name, body, closer) => {
+    expect(losers(body)).toEqual(READERS);
+    expect(pass(body)).toBe(`${body}${closer}`);
+    expect(mirror(body)).toBe(`${body}${closer}`);
+    expect(losers(pass(body))).toEqual([]);
+    expect(pass(pass(body))).toBe(pass(body));
   });
 
   it('a second pass changes nothing', () => {
