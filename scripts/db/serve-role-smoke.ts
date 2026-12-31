@@ -232,8 +232,8 @@ export function buildChecks(f: Fixture, owner: Client): Check[] {
     },
     {
       // #5212: the serve role holds no write on user_merges, so this function is the only way it records a merge. The consent is
-      // committed first (never inserted consumed: the guard trigger refuses that) and consumed in the merge's own transaction, as consumeUserMergeConsent does. The hard delete proves the
-      // foreign key still cascades with no DELETE grant. The merge is rolled back.
+      // committed first (never inserted consumed: the guard trigger refuses that) and consumed in the merge's own transaction, as
+      // consumeUserMergeConsent does. The hard delete proves the foreign key still cascades with no DELETE grant. The merge is rolled back.
       name: 'account merge record through hadron_record_user_merge, and its cascade on a hard delete',
       run: async (s) => {
         await s.query(

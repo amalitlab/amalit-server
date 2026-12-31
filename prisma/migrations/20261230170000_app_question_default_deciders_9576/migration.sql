@@ -3,6 +3,8 @@
 -- 1. apps.question_default_deciders: empty = not chosen yet (a log then keeps its own list).
 -- 2. app_question_decider_audits: one row per change of that list.
 -- 3. move_question_default_deciders_to_apps(): an App whose question logs ALL hold the same default deciders gets that
+--    (#9790: logs in App-class memories only; edited in place before any deployed database applied this migration, and
+--    replaced again by 20261231120000 for the ones that had; one source, prisma/question-app-deciders-invariants.sql)
 --    list; an App whose logs differ is left alone (nothing is guessed, its managers are asked to choose). It never
 --    touches a question (its deciders were frozen when it was asked), takes a transaction-scoped advisory lock so two
 --    runs at once serialise, only fills an App whose list is still empty (a second run changes nothing and writes no
@@ -47,9 +49,15 @@ BEGIN
              (SELECT array_agg(d ORDER BY d) FROM jsonb_array_elements_text(n.data -> 'defaultDeciders') AS d) AS deciders
         FROM nodes n
         JOIN memories m ON m.id = n.memory_id
+        -- #9790 (SECURITY F1): the App's own tenant only (core/lib/auth/appIdTenant.ts, isAppTenantRow): a memory that names the App
+        -- but sits under another organization (or under one where the App is user-owned) is not the App's.
+        JOIN apps t ON t.id = m.app_id AND t.organization_id IS NOT DISTINCT FROM m.organization_id
        WHERE n.data ->> 'kind' IN ('question.log', 'decision.log')
          AND n.deleted_at IS NULL
          AND m.app_id IS NOT NULL
+         -- #9790: App-class memories only. A personal, private or knowledge memory can carry an app_id, and its log is one
+         -- person's or one group's list, never the App's.
+         AND m.class = 'app'
     ), per_app AS (
       SELECT app_id, min(deciders) AS deciders, count(DISTINCT deciders) AS kinds
         FROM logs
