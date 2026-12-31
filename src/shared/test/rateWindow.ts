@@ -21,10 +21,13 @@ const VITEST_DEFAULT_TIMEOUT_MS = 5_000;
  */
 export const RATE_WINDOW_TEST_TIMEOUT_MS = RATE_WINDOW_MAX_SLEEP_MS + VITEST_DEFAULT_TIMEOUT_MS;
 /**
- * #3480. Hook budget for `untilRateWindowRemaining` on a 1 min window: it can wait almost a
- * whole window (60 s) plus a clock read, so 2 windows leaves ample scheduling slack.
+ * #3480, #9832. Hook budget for `untilRateWindowRemaining` on a `windowSeconds` window: it can wait almost a whole window
+ * plus a clock read, so 2 windows plus 10 s leaves ample scheduling slack. Derived from the window it waits in, so a
+ * longer window gets the budget it needs and a shorter one is not given more than it needs.
  */
-export const FORCED_PHASE_HOOK_TIMEOUT_MS = 2 * 60_000 + 10_000;
+export const forcedPhaseHookTimeoutMs = (windowSeconds: number): number => 2 * windowSeconds * 1000 + 10_000;
+/** The budget for the 1 min windows (WRITES, FAN_OUT_READS) the forced-phase hooks wait in: {@link forcedPhaseHookTimeoutMs}(60). */
+export const FORCED_PHASE_HOOK_TIMEOUT_MS = forcedPhaseHookTimeoutMs(60);
 /** #3480 forced-phase pins: time left in the window when the pinned site starts (inside the helper's sleep zone). */
 export const FORCED_REMAINING_MS = RATE_WINDOW_MARGIN_MS - 10;
 
