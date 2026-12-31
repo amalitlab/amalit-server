@@ -10303,7 +10303,6 @@ const restTypeDefs = `#graphql
     organizationAppKeysToCheck: [OrganizationAppKeyToCheck!]!
   }
 
-  """amalit-server#9637: the never-changed record of one End access. Never a key or a token."""
   """amalit-server#9738: the answer of suspendUserHere and liftUserSuspensionHere."""
   type UserSuspensionResult {
     "The id of the record written (userAccessEndRecords)."
@@ -10315,6 +10314,7 @@ const restTypeDefs = `#graphql
     changed: Boolean!
   }
 
+  """amalit-server#9637: the never-changed record of one End access (since #9738, also of a suspension or a lift). Never a key or a token."""
   type UserAccessEndRecord {
     id: ID!
     "amalit-server#9738: the act: end-access, suspend or lift. A suspension or a lift ends nothing: its counts are 0."

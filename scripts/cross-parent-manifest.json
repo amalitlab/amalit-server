@@ -3,6 +3,7 @@
     "AccessEndCounts": "value",
     "OrganizationAppKeyToCheck": "value",
     "UserAccessEndResult": "envelope",
+    "UserSuspensionResult": "envelope",
     "UserAccessEndRecord": "value",
     "MergeFieldOutcome": "value",
     "RenameServer": "value",
