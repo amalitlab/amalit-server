@@ -36,6 +36,7 @@ async function holding(n: number, store: RateMemoryStore): Promise<RateMemoryCou
 const unitsOf = (batches: PendingCount[][]) => batches.flat().reduce((s, c) => s + c.units, 0n);
 const stopAfter = async (counter: RateMemoryCounter, budgetMs: number | undefined, advanceMs: number) => {
   const p = counter.stop(budgetMs === undefined ? undefined : { budgetMs });
+  p.catch(() => undefined); // a stop that fails while the clock advances is handled by the caller after it, not unhandled meanwhile
   await vi.advanceTimersByTimeAsync(advanceMs);
   return p;
 };
