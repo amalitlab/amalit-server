@@ -5,7 +5,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { approvedMergeProof } from '../../test/mergeConsent.js';
 import { mergeUsers } from './mergeUsers.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../composition/memoryOnly/resolvers.js';
 
 let source: { id: string };
 let target: { id: string };

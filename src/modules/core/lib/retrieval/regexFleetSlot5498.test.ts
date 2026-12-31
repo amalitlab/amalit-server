@@ -12,7 +12,7 @@ import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { withRegexSearchSlot } from '../../../auth/lib/rateLimit/index.js';
 import type { RateIdentity } from '../../../auth/lib/rateLimit/identity.js';
 import { postgresRetrievalProvider } from './postgres.js';
