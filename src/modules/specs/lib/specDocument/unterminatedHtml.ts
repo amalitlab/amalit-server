@@ -3443,11 +3443,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   const t = `${text}${text.endsWith('\n') ? '' : '\n'}${open.ch.repeat(open.len)}`;
   // The walk places an item's continuation-line fence at the top level unless told otherwise ({@link itemContinuationFences}, #7593): the item
   // that ended above the fence may have held a fence of its own on a continuation line, so the closer is judged with those placed in the item.
+  // The flag's previous value comes back, as in the `settledOnly` branch above (#9686): no caller sets it here today, and a nested reading would not clear the outer one's.
+  const previousFlag = itemContinuationFences;
   itemContinuationFences = true;
   try {
     return !hidden(t, 'commonmark') && !hidden(t, 'marked') ? t : text;
   } finally {
-    itemContinuationFences = false;
+    itemContinuationFences = previousFlag;
   }
 }
 
