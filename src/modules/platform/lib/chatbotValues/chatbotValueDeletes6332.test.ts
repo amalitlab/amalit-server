@@ -328,18 +328,21 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
     expect(isAuthenticatedDataEnvelope(row.value, parseDataKey(dataKey))).toBe(true);
   });
 
-  // BLIND N1: the same place both with no memory and kept with the memory cannot arise (only the promotion takes a memory out
-  // of the App class, and it seals in the same transaction; a transfer refuses an App-class memory), but if it did, the
-  // unique place index refuses loudly and the pass changes nothing: no row is sealed, merged or lost.
-  it('a forged pair, the same place with no memory and kept with the memory: the pass refuses and changes nothing', async () => {
-    const { sealChatbotValuesOfMemory } = await import('./store.js');
-    await value({ scope: 'CHANNEL', channelId: chat, key: 'twice' });
-    await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, key: 'twice' });
-    const before = await db.chatbotValue.findMany({ orderBy: { id: 'asc' } });
-    const key = parseDataKey(generateDataKey().raw.toString('base64'));
-    const err: any = await db.$transaction((tx) => sealChatbotValuesOfMemory(tx, { memoryId: mine.id, key })).then(() => null, (e) => e);
-    expect(String(err?.message ?? err)).toMatch(/uq_chatbot_values_place|23505|Unique constraint/);
-    expect(await db.chatbotValue.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+  // BLIND N1 / security P3 1 on #9777 (73a23ffc): the same place both with no memory and kept with the memory cannot arise
+  // (only the promotion takes a memory out of the App class, and it seals in the same transaction; a transfer refuses an
+  // App-class memory). If it did, adopting the row would hit the place index and the raw error would name the row's
+  // place, and every retry would fail the same way. The store's own rule settles it instead (D-2026-12-13-001: the later
+  // write wins), through the real door, whichever of the two is the later one.
+  it.each(['kept', 'scratch'])('a forged pair of one place with and without the memory: the later write (%s) is kept and sealed, the other goes', async (later) => {
+    const kept = await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, key: 'twice' });
+    const scratch = await value({ scope: 'CHANNEL', channelId: chat, key: 'twice' });
+    const [older, newer] = later === 'kept' ? [scratch, kept] : [kept, scratch];
+    await db.$executeRaw`UPDATE chatbot_values SET updated_at = now() - interval '1 hour' WHERE id = ${older}`;
+    const dataKey = generateDataKey().raw.toString('base64');
+    await encryptWithSecret(null, { memoryRef: mine.urn, dataKey }, ctx(admin));
+    const rows = await db.chatbotValue.findMany({ where: { key: 'twice' } });
+    expect(rows.map((r) => [r.id, r.memoryId, r.isEncrypted])).toEqual([[newer, mine.id, true]]);
+    expect(isAuthenticatedDataEnvelope(rows[0].value, parseDataKey(dataKey))).toBe(true);
   });
 
   // BLIND N2 on #9777: the turn's write door seals as the rows pass does, so a JSON null written after the flip is an
@@ -360,6 +363,9 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
   });
 
   it('a row marked sealed that does not open under the key: ENCRYPTION_INCOMPLETE, with no key, value or row id', async () => {
+    const { log } = await import('../../../../shared/lib/log/index.js');
+    const { vi } = await import('vitest');
+    const warned = vi.spyOn(log, 'warn');
     const bad = await db.chatbotValue.create({ data: {
       appId: app, scope: 'APP', memoryId: mine.id, userId: admin, shared: false, key: 'forged', value: { __enc: 'not-a-ciphertext' }, isEncrypted: true, writtenByKind: 'AGENT',
     } });
@@ -367,5 +373,9 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
     expect(err?.extensions?.code).toBe('ENCRYPTION_INCOMPLETE');
     const said = JSON.stringify({ message: err.message, extensions: err.extensions });
     for (const secret of [bad.id, 'forged', 'not-a-ciphertext', 'user-x']) expect(said).not.toContain(secret);
+    // Security P3 3 on #9777: the operator's line names the memory and the count, and nothing else.
+    const line = warned.mock.calls.find(([fields]) => (fields as { event?: string })?.event === 'chatbot_values.seal_held_back');
+    expect(line?.[0]).toEqual({ event: 'chatbot_values.seal_held_back', memoryId: mine.id, heldBack: 1 });
+    warned.mockRestore();
   });
 });
