@@ -349,7 +349,7 @@ describe('the credential a request carries', () => {
         const writes = { userApiKey: 0, appKey: 0 };
         const withStamp = (model: keyof typeof writes) => ({
           findUnique: () => Promise.reject(reject()),
-          update: () => {
+          updateMany: () => {
             writes[model] += 1;
             return Promise.resolve();
           },
@@ -654,7 +654,7 @@ describe('the credential a request carries', () => {
               oauthScopes: [],
               user: { id: 'user-4504', deletedAt: null, roles: ['READER'], githubUsername: 'yuri', email: null },
             }),
-            update: () => {
+            updateMany: () => {
               stampCalls += 1;
               return Promise.reject(p('P2024', 'Timed out fetching a new connection from the pool.'));
             },
@@ -681,7 +681,7 @@ describe('the credential a request carries', () => {
               revokedAt: null,
               app: { id: 'app-4561', deletedAt: null, organizationId: 'org-4561' },
             }),
-            update: () => {
+            updateMany: () => {
               stampCalls += 1;
               return Promise.reject(p('P2024', 'Timed out fetching a new connection from the pool.'));
             },

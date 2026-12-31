@@ -71,7 +71,8 @@ const seedFlow = async (memoryId: string) => {
     // `region` is declared memory-wide; `industry` is about the person.
     { loc: 'config', data: { agentExtractionSpec: [{ field: 'memory.region' }] } },
     { loc: 'conversations', data: {} },
-    { loc: 'conversations:flow', data: { stageOrder: ['step'], isSetup: false, extractionSpec: [{ field: 'industry' }] } },
+    // #6332 A2: a turn saves by the field's words; `user.industry` is about the person, `channel.region` is the chat's.
+    { loc: 'conversations:flow', data: { stageOrder: ['step'], isSetup: false, extractionSpec: [{ field: 'user.industry' }, { field: 'channel.region' }] } },
     { loc: 'conversations:flow:step', data: { promptRef: 'prompts:step' } },
     { loc: 'prompts', data: {} },
     { loc: 'prompts:step', content: 'KEY TURN STAGE', data: {} },
@@ -240,13 +241,12 @@ describe('#7051 what a turn may carry and write', () => {
     expect(await writes()).toEqual(before);
   });
 
-  it('extraction saves the memory-wide field and no value about the person', async () => {
-    await respond(key, sharedChat, { message: 'ok', data: { industry: 'farming', region: 'north' }, onTrack: true });
-    const home = sharedHome;
-    const data = (await db.node.findFirstOrThrow({ where: { memoryId: home, loc: 'data' } })).data as Record<string, any>;
-    expect(data.region).toBe('north');
-    expect(JSON.stringify(data)).not.toContain('farming');
-    expect(data.users?.[ann]).toBeUndefined();
+  it('#6332 A2: a key turn saves the chat\'s value and nothing about the person, and writes no node', async () => {
+    const answered = await respond(key, sharedChat, { message: 'ok', data: { 'user.industry': 'farming', 'channel.region': 'north' }, onTrack: true }) as { unsavedValues: unknown };
+    expect(answered.unsavedValues).toEqual([{ field: 'user.industry', reason: 'KEY_TURN_PERSONAL' }]);
+    const saved = await db.chatbotValue.findMany({ select: { key: true, userId: true, value: true } });
+    expect(saved).toEqual([{ key: 'region', userId: null, value: 'north' }]);
+    expect(await db.node.count({ where: { memoryId: sharedHome, loc: 'data' } })).toBe(0);
   });
 
   it('the key still cannot create a node in the shared memory, nor rename, summarize or delete the chat', async () => {
@@ -352,11 +352,12 @@ describe('#7051 pins the blind review asked for', () => {
     const sent = await send(key, hers);
     expect(sent.systemMessage).toContain('KEY TURN STAGE industry=;');
     expect(JSON.stringify(sent)).not.toContain('PRIVATE-FARMING-7051');
-    await respond(key, hers, { message: 'ok', data: { industry: 'x', region: 'north' }, onTrack: true });
+    const answered = await respond(key, hers, { message: 'ok', data: { 'user.industry': 'x', 'channel.region': 'north' }, onTrack: true }) as { unsavedValues: unknown };
+    // #6332 A2: the chat's value was saved, so the turn did save; the person's was not, and the node is as it was.
+    expect(answered.unsavedValues).toEqual([{ field: 'user.industry', reason: 'KEY_TURN_PERSONAL' }]);
+    expect(await db.chatbotValue.findMany({ select: { key: true, userId: true } })).toEqual([{ key: 'region', userId: null }]);
     const after = (await db.node.findFirstOrThrow({ where: { memoryId: sharedHome, loc: 'data' } })).data as any;
-    expect(after.region).toBe('north'); // the memory-wide field landed, so extraction did run
-    expect(after.industry).toBeUndefined();
-    expect(after.users).toEqual({ [ann]: { industry: 'PRIVATE-FARMING-7051' } });
+    expect(after).toEqual({ users: { [ann]: { industry: 'PRIVATE-FARMING-7051' } } });
   });
 
   it.each([['sendChatMessage', send], ['processChatResponse', respond]] as const)('%s: a chat whose person changes between the admission and the write is refused, and nothing is written', async (_name, turn) => {
@@ -455,7 +456,7 @@ describe('#7426 pins the #7206 seats deferred', () => {
     expect((await send(asUser(ann), hers)).systemMessage).toContain('industry=;');
     const sent = await send(key, sharedChat);
     expect(sent.systemMessage).toContain('KEY TURN STAGE industry=;');
-    const answered = await respond(key, sharedChat, { message: 'ok', data: { industry: 'x', region: 'north' }, onTrack: true });
+    const answered = await respond(key, sharedChat, { message: 'ok', data: { 'user.industry': 'x', 'channel.region': 'north' }, onTrack: true });
     expect(JSON.stringify([sent, answered])).not.toContain('PERSONAL-MEMORY-7426');
     expect(JSON.stringify(await db.node.findMany({ where: { memoryId: sharedHome } }))).not.toContain('PERSONAL-MEMORY-7426');
   });

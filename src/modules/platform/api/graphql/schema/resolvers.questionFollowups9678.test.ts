@@ -181,3 +181,61 @@ describe('#9678 (5) the oracle', () => {
     expect(await codeOf(M.createQuestionLog(null, { memoryRef: memory.id, loc: 'more' }, as(admin.id)))).toBe('QUESTION_INVALID');
   });
 });
+
+// #9727 (items 6 of the #9710 follow-ups): the test-strength rows the BLIND seat asked for. Each describes behaviour #9710 already has;
+// each is proved by the mutant named in its comment.
+describe('#9727 (6) awaitingMe through a merged identity', () => {
+  it('a question addressed to an account that was merged into the caller is listed for the caller, and the caller can answer it', async () => {
+    const q = await ask(simple({ assignee: rupali.id }));
+    // Rupali's account is merged into a new one, and only the new one is still a member of the App.
+    const survivor = await db.user.create({ data: { githubId: 957690, githubUsername: 'm-survivor', handle: 'm-survivor', roles: [] } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: survivor.id, role: 'CONTRIBUTOR' } });
+    await db.appMember.create({ data: { appId, userId: survivor.id, role: 'member' } });
+    await db.appMember.delete({ where: { appId_userId: { appId, userId: rupali.id } } });
+    await db.userMerge.create({ data: { sourceUserId: rupali.id, targetUserId: survivor.id } });
+    // The caller is named only through the merged-in id (the question stores `rupali`); survivorOf(named) is the survivor, who is a member.
+    // Mutants: `survivorOf(question.assignee)` read as the stored assignee (the survivor is not the stored id) and `survivorOf(named)` read as
+    // `named` (the merged-in account is no longer a member) each drop the question; a `find` that ignores merged identities names no decider.
+    expect((await Q.questions(null, { awaitingMe: true }, as(survivor.id))).items.map((v: any) => v.row.id)).toEqual([q.row.id]);
+    expect((await answerAs(q.row.id, survivor.id)).row.id).toBe(q.row.id);
+  });
+});
+
+describe('#9727 (6) the assignedToOthers side of awaitingMe', () => {
+  it('a question routed to someone else is counted and left out of the plain list, and is listed only with assignedToOthers: true', async () => {
+    const q = await ask(simple({ assignee: rupali.id }));
+    await db.appMember.delete({ where: { appId_userId: { appId, userId: rupali.id } } });
+    const plain = await Q.questions(null, { awaitingMe: true }, as(holger.id));
+    expect(plain.items).toEqual([]);
+    expect(plain.assignedToOthers).toBe(1);
+    const others = await Q.questions(null, { awaitingMe: true, assignedToOthers: true }, as(holger.id));
+    expect(others.items.map((v: any) => v.row.id)).toEqual([q.row.id]);
+    // Rupali, who left, is told nothing is waiting, in either list.
+    expect((await Q.questions(null, { awaitingMe: true, assignedToOthers: true }, as(rupali.id))).items).toEqual([]);
+  });
+});
+
+describe('#9727 (6) which role counts as managing the App', () => {
+  const hostLog = async () => {
+    const agent = await db.agent.create({ data: { organizationId: orgId, name: 'Personal host 9727', urn: 'team9727.example:host' } });
+    await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const personal = await db.memory.create({ data: { id: generateId(), name: 'holger-personal-9727', urn: 'team9727.example:holger-personal', class: 'personal', userId: holger.id, appId, userMemoryOfAgentId: agent.id, organizationId: orgId } });
+    return (await M.createQuestionLog(null, { memoryRef: personal.id, loc: 'questions', defaultDeciders: [holger.id] }, as(holger.id))).row.id as string;
+  };
+  it('an App member with the role admin does not manage it: he gets the same refusal for a member who cannot write as for a non-member', async () => {
+    await db.appMember.update({ where: { appId_userId: { appId, userId: holger.id } }, data: { role: 'admin' } });
+    const log = await hostLog();
+    const cannotWrite = await errorOf(M.askQuestion(null, { logRef: log, input: simple({ assignee: rupali.id }) }, as(holger.id)));
+    const notMember = await errorOf(M.askQuestion(null, { logRef: log, input: simple({ assignee: stranger.id }) }, as(holger.id)));
+    expect(cannotWrite.extensions.code).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
+    expect(cannotWrite.message).toBe(notMember.message);
+  });
+});
+
+describe('#9727 (6) setAppQuestionDeciders for a run', () => {
+  it('is refused for a run acting for a manager, and changes nothing', async () => {
+    const run = M.setAppQuestionDeciders(null, { appRef: appId, deciders: [rupali.id], reason: 'x' }, as(admin.id, { clientId: 'run:9727' }));
+    expect(await codeOf(run)).toBe('QUESTION_FORBIDDEN');
+    expect(await db.appQuestionDeciderAudit.count({ where: { appId } })).toBe(0);
+  });
+});
