@@ -6,7 +6,7 @@
  *
  * `status`:
  * - `charged`: this table's entrance charges it, one admission per call (per alias in GraphQL), counted by person or App, key and
- *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
+ *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses a closed class (CREDENTIALS, OUTBOUND) and serves a count-only row of a busy one.
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
  * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, #9615, and the rows that wait for QAQL). A lookup is

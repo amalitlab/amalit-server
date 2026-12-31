@@ -473,7 +473,7 @@ export function createMcpServerInstance(
         const refused = workerCredentialToolRefusal(auth, toolName, judged);
         if (refused) return refused;
         // #9611: a tool whose row of the rate class table is `charged` charges its class here, once, before the handler. LOG_ONLY: a call
-        // over the limit runs as before; a class that cannot read its policy store refuses. Any other row is a lookup in memory.
+        // over the limit runs as before; a closed class (CREDENTIALS, OUTBOUND) that cannot read its policy store refuses, a busy one is served. Any other row is a lookup in memory.
         await chargeToolClass(auth, db, toolName, input);
         return handler(input, extra);
       });

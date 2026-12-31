@@ -3,7 +3,7 @@
  * and nothing that is gone. A new field or tool that is not in the table, and a row for one that no longer exists, each fail here.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { parse, Kind } from 'graphql';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
@@ -111,16 +111,17 @@ describe('#9611 a tool is charged by its own row, never through a field it calls
   }
   it('no tool calls the resolver of a field the table charges', () => {
     const charged = [...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k.split('.')[1]!);
-    const files = toolSources(join(process.cwd(), 'src'));
+    const root = process.cwd();
+    const files = toolSources(join(root, 'src'));
     expect(files.length).toBeGreaterThan(20);
     const hits: string[] = [];
     for (const f of files) {
       const text = readFileSync(f, 'utf8');
-      for (const n of charged) if (new RegExp(`resolvers\\.(Mutation|Query)\\.${n}\\b`).test(text)) hits.push(`${f}: ${n}`);
+      for (const n of charged) if (new RegExp(`resolvers\\.(Mutation|Query)\\.${n}\\b`).test(text)) hits.push(`${relative(root, f).split(sep).join('/')}: ${n}`);
     }
     // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
     // registers nothing). Turning it on needs a row of its own: the inventory test above fails for a tool with none.
-    expect(hits.map((h) => h.slice(h.indexOf('src/')))).toEqual([
+    expect(hits).toEqual([
       'src/composition/mcp/teamChatTools.ts: channelMessageSearch',
       'src/composition/mcp/teamChatTools.ts: teamChatSearch',
     ]);
