@@ -397,6 +397,29 @@ export async function resolveAppTeamSpaceMemoryIds(
 }
 
 /**
+ * The loc of the App's worklog root, as the team module names it (`WORKLOG_LOC`). `platform` cannot import `team`, so the value is
+ * repeated here and `src/modules/team/test/worklogLocShared9675.test.ts` fails if the two ever differ.
+ */
+export const SHARED_MEMORY_WORKLOG_LOC = 'worklog';
+
+/**
+ * #965, #9675: THE App's shared memory id, the one pick `App.sharedMemory` and an ask by App both use, so they never differ: the
+ * team-space memory holding the App's `worklog` root (oldest first), else the oldest team space; null when the App has none.
+ * Identity only, never authorization: gate the memory it names.
+ */
+export async function resolveAppSharedMemoryId(db: DbClient, appId: string, worklogLoc: string = SHARED_MEMORY_WORKLOG_LOC): Promise<string | null> {
+  const teamSpaceIds = await resolveAppTeamSpaceMemoryIds(db, appId);
+  if (teamSpaceIds.length === 0) return null;
+  const worklogRoot = await db.node.findFirst({
+    // loc-scope-ok: deliberately spans the App's OWN team-space memories; the tenant scope is the resolved id set.
+    where: { loc: worklogLoc, deletedAt: null, memoryId: { in: teamSpaceIds } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { memoryId: true },
+  });
+  return worklogRoot?.memoryId ?? teamSpaceIds[0] ?? null;
+}
+
+/**
  * #2861 (cor:dmo:050:17) — the App's FREE-STANDING app memories: the
  * `createAppMemory` rows (cor:acl:010:01), app-class and App-scoped but neither
  * the team space nor linked by any live Agent item. Identity only, like

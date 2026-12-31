@@ -17,7 +17,7 @@ import { generateDataKey, isCiphertext, parseDataKey } from '../../../../shared/
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../lib/embedding/index.js';
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { embeddingDispatcher } from '../../jobs/embedNodes.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 
 const DIM = 768;
 const CHUNK = { chunkTokens: 16, chunkOverlap: 4 };
