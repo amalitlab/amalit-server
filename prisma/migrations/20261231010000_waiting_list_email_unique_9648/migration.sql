@@ -2,9 +2,16 @@
 -- a read then an insert, so two simultaneous first submissions of one address could both insert. The unique index decides now.
 --
 -- A MIGRATION THAT DELETES ROWS: rows already holding the same address twice (what the race could leave) are reduced to the
--- earliest one (created_at, then id); a repeated address adds no row, so the later copy carries nothing the answer ever used.
--- Only exact copies of one `email` value are touched. Needs its read-only production count first:
---   SELECT count(*) - count(DISTINCT email) FROM waiting_list;
+-- earliest one (created_at, then id). Only exact copies of one `email` value are touched. A repeated address adds no row and
+-- answers the same, so the later copy carries nothing the answer ever used; its `requested_features` text is lost with it (the
+-- earliest row keeps its own, even when it is NULL). The delete is not reversible: take the usual snapshot before the deploy
+-- and run the read-only production count first:
+--   SELECT count(*) AS rows, count(*) - count(DISTINCT email) AS rows_to_delete FROM waiting_list;
+
+-- Hold the table against writes (reads go on) from the delete to the index build: an instance still running the old code during
+-- a rolling deploy could otherwise commit a repeat between the two, and the index build would fail the migration and the boot.
+LOCK TABLE "waiting_list" IN SHARE ROW EXCLUSIVE MODE;
+
 DELETE FROM "waiting_list" w
 USING "waiting_list" d
 WHERE w."email" = d."email"
