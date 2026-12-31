@@ -13404,7 +13404,7 @@ const restTypeDefs = `#graphql
     made. That is a live hazard in this codebase, so a safety precondition does
     not lean on it.
     A person who force-releases a name and does not own its working memory is refused it by startSession
-    (WORKER_RELEASED_BY_CALLER, hadron-internal#290) until another person has held it.
+    (WORKER_RELEASED_BY_CALLER) until another person has held it.
     """
     releaseWorker(
       workerRef: ID!
@@ -14098,7 +14098,7 @@ const restTypeDefs = `#graphql
     confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
 
-    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hadron-internal#127): where passkey confirmation is
+    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): where passkey confirmation is
     off, a worker session or a run is refused FORBIDDEN and nothing is minted; where it is on, the refusal above answers them.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -14110,8 +14110,8 @@ const restTypeDefs = `#graphql
     Returns the named UserApiKey with its revokedAt. Idempotent for
     already-revoked keys. NOT_FOUND for both unknown and foreign keys;
     UNAUTHENTICATED for AppKey-resolved callers. Only the key's own user, as
-    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12,
-    hadron-internal#127): FORBIDDEN from a worker session or a run, judged before
+    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12):
+    FORBIDDEN from a worker session or a run, judged before
     the key is looked up, so nothing is revoked.
     """
     revokeUserApiKey(id: ID!): UserApiKey!
