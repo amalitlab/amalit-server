@@ -30,7 +30,6 @@ import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcp
 import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { commentFieldResolvers, commentMutations, commentQueries, type CommentView } from '../api/graphql/schema/resolvers.comments.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
@@ -92,9 +91,14 @@ export function commentErrorText(e: unknown) {
   throw e;
 }
 
-function actorLabel(ref: ActorRef | null, kind: 'worker' | 'user' | 'agent' | 'app'): string {
+/**
+ * A person is named by the ref's own `urn` (#9791), never rebuilt from its handle: `loadCommentActor` withholds the URN of an erased or merged-away person
+ * while still returning their tombstone handle, so a URN composed from the handle would print one the GraphQL ref does not. Without a URN: the name, then the id.
+ * Exported for its pins.
+ */
+export function actorLabel(ref: ActorRef | null, kind: 'worker' | 'user' | 'agent' | 'app'): string {
   if (!ref) return `a former ${kind}`;
-  if (kind === 'user') return `user ${(ref.handle ? userUrn(ref.handle) : null) ?? ref.name ?? ref.id}`;
+  if (kind === 'user') return `user ${ref.urn ?? ref.name ?? ref.id}`;
   return `${kind} ${ref.name ?? ref.id}${ref.urn ? ` (${ref.urn})` : ''}`;
 }
 
@@ -146,8 +150,9 @@ export async function renderComment(c: CommentView, ctx: Context, indent = ''): 
 }
 
 /** resolvedBy is a bare actor ref with no kind; name it by what it carries. */
-function authorLabelOfRef(ref: ActorRef): string {
-  if (ref.handle) return `user ${userUrn(ref.handle) ?? ref.handle}`;
+export function authorLabelOfRef(ref: ActorRef): string {
+  // Only a person's ref carries a handle; it tells the kind and is never printed (#9791): the ref's `urn`, else the name, else the id.
+  if (ref.handle) return `user ${ref.urn ?? ref.name ?? ref.id}`;
   return `${ref.name ?? ref.id}${ref.urn ? ` (${ref.urn})` : ''}`;
 }
 
