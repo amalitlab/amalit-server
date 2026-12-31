@@ -2130,7 +2130,10 @@ const restTypeDefs = `#graphql
     evidence: QuestionEvidence!
     "The node's current revision: the expectedRevision of the next change."
     revSeq: Int!
+    "The node behind the question, under its memory's read gate: null for the asker of a private question (#9642), who reads the question only."
     node: Node
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): asked privately of one member of the App, in their personal memory there. Only the member and the asker read it."
+    private: Boolean!
   }
 
   type QuestionPage {
@@ -2257,6 +2260,8 @@ const restTypeDefs = `#graphql
     noRecommendation: QuestionNoRecommendationInput
     "#4431 — the agent task this question blocks, by id or handle (a bare handle is in the App of the log\'s memory). Only a worker may name one, and only its own open task (pending or started) in the App the log\'s memory belongs to; anything else is QUESTION_INVALID at /taskRef, with one message whatever the reason. An answer then records question.answered on the task and wakes its current assignee; a take-back records question.answer-retracted and wakes nobody (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     taskRef: ID
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05; Holger's QAQV a): ask the one member named as assignee privately. logRef is the App's shared log, and whoever may ask there may ask privately. The question goes into the log at questions in the member's personal memory in the App (made when missing); the member is its only decider; the asker (the worker that asked, in any of its sessions, and the person it works for; or the person who asked) reads that one question and its answer through the question operations, and nothing else in the memory. Refused, with nothing made: QUESTION_PRIVATE_ASKER_REFUSED (an App key, a run or an Agent session), QUESTION_FORBIDDEN (the asker, or the person its worker works for, is not a member of the App, or cannot ask in the shared log), QUESTION_INVALID (no assignee, or deciders named), QUESTION_ASSIGNEE_NOT_MEMBER, QUESTION_AUTHORIZING_NOT_ADDRESSABLE, QUESTION_LOG_ENCRYPTED (the member's personal memory is encrypted) and QUESTION_PRIVATE_UNAVAILABLE."
+    private: Boolean
   }
 
   "#4426 — a change to the question. An omitted field is unchanged; for background, whyNow, assignee, neededBy and defaultAction an explicit null clears it. Answers never change here."

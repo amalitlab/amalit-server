@@ -46,6 +46,10 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
+import { isPrivateQuestionPlace, mayReadPrivateQuestion } from '../../../lib/questions/privateQuestionAsker.js';
 import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
@@ -639,6 +643,58 @@ async function resolveGovernedNode(
   return node;
 }
 
+/** #9642: a question the caller reaches: through the memory's read gate, or (`asker`) as the asker of a private question. */
+interface QuestionTarget { id: string; memoryId: string; loc: string; asker: boolean }
+
+/** #9642: the node a ref names with no read gate, for the private-question arm alone, which judges it at once; any miss is null. */
+async function nodeIdNamedBy(ctx: Context, ref: string): Promise<string | null> {
+  try {
+    return (await resolveNodeRef(ctx.db, ref)).id;
+  } catch (error) {
+    if (error instanceof NodeNotFoundError || refNamesNothing(error, { ambiguousNamesNothing: true })) return null;
+    throw error;
+  }
+}
+
+/**
+ * #9642 (Xabat's conditions 1, 3): resolve a question for a question operation. A caller who may read its memory reaches it as
+ * before; otherwise the ONE predicate {@link mayReadPrivateQuestion} decides whether they are the asker of this private question.
+ * Anyone else gets the same QUESTION_NOT_FOUND as for a question that does not exist.
+ */
+async function resolveQuestionForCaller(ctx: Context, ref: string): Promise<QuestionTarget> {
+  try {
+    return { ...(await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing)), asker: false };
+  } catch (error) {
+    if (!(error instanceof GraphQLError && error.extensions.code === 'QUESTION_NOT_FOUND')) throw error;
+  }
+  const id = await nodeIdNamedBy(ctx, ref);
+  if (id == null || !(await mayReadPrivateQuestion(ctx, id))) throw questionMissing(ref);
+  const node = await ctx.db.node.findUnique({ where: { id }, select: { id: true, memoryId: true, loc: true } });
+  if (!node) throw questionMissing(ref);
+  return { ...node, asker: true };
+}
+
+/** #9642: the asker's gate, as a refusal: a caller who is no longer the asker gets the answer of a missing question. */
+async function requirePrivateAsker(ctx: ContextBase, nodeId: string, ref: string): Promise<void> {
+  if (!(await mayReadPrivateQuestion(ctx, nodeId))) throw questionMissing(ref);
+}
+
+/** The write gate of a door on `target`: the memory's writers, or (asker arm) the private question's asker. */
+function questionTargetGate(target: QuestionTarget, ref: string): (c: ContextBase) => Promise<void> {
+  return target.asker ? (c) => requirePrivateAsker(c, target.id, ref) : (c) => requireQuestionWrite(c, target.memoryId);
+}
+
+/** The `writeNodeCore` options that let the asker of a private question write it: the door's own gate stands in for the memory's. */
+function askerWriteOptions(target: QuestionTarget, ref: string) {
+  return target.asker ? { doorWriteGate: { kind: 'question' as const, authorize: (c: ContextBase) => requirePrivateAsker(c, target.id, ref) } } : {};
+}
+
+/** #9642: whether the memory is where private questions live (a member's personal memory in an App). */
+async function isPrivateQuestionMemory(db: Pick<Tx, 'memory'>, memoryId: string): Promise<boolean> {
+  const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { class: true, appMemberHolding: true, appId: true } });
+  return !!memory && isPrivateQuestionPlace(memory);
+}
+
 /**
  * #9576 (cor:dmo:140:05; Holger's QAQA to QAQC): the ONE check for addressing a question to a member, run by `askQuestion`, which
  * GraphQL, MCP, the CLI's `--assignee` and the portal all call. Refused, each with its own code and a message that names nobody:
@@ -997,6 +1053,193 @@ async function linkedTaskId(txCtx: ContextBase, tx: Tx, memoryId: string, taskRe
   return taskId;
 }
 
+// ─── Private questions (#9642) ───────────────────────────────────────────────
+
+/** Where a member's private questions live in their personal memory in the App (Holger's QAQA: "under \"questions\""). */
+export const PRIVATE_QUESTION_LOG_LOC = 'questions';
+
+const privateUnavailable = () => questionError('QUESTION_PRIVATE_UNAVAILABLE', 'This member\'s personal memory in the App cannot hold a private question now; ask in the App\'s shared log, or ask them to set it up.');
+const privateEncrypted = () => questionError('QUESTION_LOG_ENCRYPTED', 'This member\'s personal memory in the App is encrypted, and a question never lives in an encrypted memory (it is verified by re-rendering its plaintext): ask in the App\'s shared log.');
+
+/**
+ * #9642 (Xabat's condition 6, the issue's proposed details): an App key, a run and an Agent session cannot ask privately: none is a
+ * team member's worker. Refused before anything is read or made, with no memory, log or question.
+ */
+function refusePrivateAskerShape(ctx: ContextBase): void {
+  const actor = currentActor();
+  if (!ctx.userId || ctx.appKeyId || isRunPrincipal(ctx) || currentActorAmbiguity() != null || (actor.agentId != null && actor.workerId == null)) {
+    throw questionError('QUESTION_PRIVATE_ASKER_REFUSED', 'Only a member of the App, or a worker acting for one, can ask a member privately: not an App key, a run or an Agent session.');
+  }
+}
+
+/**
+ * #9642: the asker of a private question is a member of the App (the person, or the person a worker works for), as the asker's
+ * read predicate requires on every read: someone who may write the shared log without being a member (an organization writer)
+ * could ask, and then never read, the question. Refused as the write gate refuses, before anything is made.
+ */
+async function requireAskerIsMember(c: ContextBase, sharedMemoryId: string): Promise<void> {
+  if (!c.userId || !(await isAppMemberOfMemory(c.db, sharedMemoryId, c.userId))) {
+    throw questionError('QUESTION_FORBIDDEN', 'Asking a member privately needs membership of the App.');
+  }
+}
+
+/**
+ * #9642: the right to write this private ask into the member's personal memory, judged on every run of the door's gate: the caller
+ * may still ask in the App's shared log (the same write gate a shared ask takes), the member is still a member of the App, and the
+ * memory is still their live, unencrypted personal memory in that App.
+ */
+async function requirePrivateAskRight(c: ContextBase, args: { sharedMemoryId: string; holdingId: string; memberId: string; appId: string }): Promise<void> {
+  await requireQuestionWrite(c, args.sharedMemoryId);
+  await requireAskerIsMember(c, args.sharedMemoryId);
+  if (!(await isAppMemberOfMemory(c.db, args.sharedMemoryId, args.memberId))) {
+    throw questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
+  }
+  const holding = await c.db.memory.findUnique({ where: { id: args.holdingId }, select: { userId: true, appId: true, class: true, appMemberHolding: true, deletedAt: true, isEncrypted: true } });
+  if (!holding || holding.deletedAt || holding.userId !== args.memberId || holding.appId !== args.appId || !isPrivateQuestionPlace(holding)) throw privateUnavailable();
+  if (holding.isEncrypted) throw privateEncrypted();
+}
+
+/**
+ * #9642 (part B of #9576; QAQA, QAQV a, QAQW a): ask ONE member of the App privately. The question goes into the log at
+ * {@link PRIVATE_QUESTION_LOG_LOC} in the member's personal memory in the App; the memory and the log are made when missing (one of
+ * each, whatever the number of first asks at once: the holding's own locks, then the log's address key). The member is the only
+ * decider and the assignee. Who may ask: whoever may ask in the App's shared log, `sharedLog`, already checked by the caller.
+ */
+async function askPrivateQuestion(
+  ctx: Context,
+  a: {
+    sharedLog: { id: string; memoryId: string }; ref: string; input: ReturnType<typeof parseOrRefuse<typeof askInputSchema>>; taskRef: unknown;
+    authorizes: boolean; tier: QuestionData['tier']; options: QuestionData['options']; actor: QuestionActor;
+  },
+): Promise<QuestionView> {
+  const { input } = a;
+  if (input.deciders != null) invalidQuestion([{ pointer: '/deciders', message: 'a private question is decided by the one member it asks; name them as assignee' }]);
+  if (input.assignee == null) invalidQuestion([{ pointer: '/assignee', message: 'a private question names the one member it asks' }]);
+  const notMember = () => questionError('QUESTION_ASSIGNEE_NOT_MEMBER', 'A question can be addressed only to a person who is a member of the App.');
+  // Who may ask privately: whoever may ask in the shared log, judged before anything about the member is looked at.
+  await requireQuestionWrite(ctx, a.sharedLog.memoryId);
+  await requireAskerIsMember(ctx, a.sharedLog.memoryId);
+  const sharedMemory = await ctx.db.memory.findUnique({ where: { id: a.sharedLog.memoryId }, select: { appId: true } });
+  const appId = sharedMemory?.appId;
+  if (!appId) throw notMember();
+  const memberId = (await survivors(ctx.db, [await assigneeWriteId(ctx.db, input.assignee as string)]))[0];
+  if (!(await isAppMemberOfMemory(ctx.db, a.sharedLog.memoryId, memberId))) throw notMember();
+  // QAQW a: only a default decider decides an authorizing question (the App's list, else the shared log's own).
+  const sharedLogRow = await ctx.db.node.findUniqueOrThrow({ where: { id: a.sharedLog.id }, select: LOG_ROW_SELECT });
+  const defaults = await survivors(ctx.db, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, a.sharedLog.memoryId), parseLogData(sharedLogRow).defaultDeciders));
+  if (a.authorizes && !defaults.includes(memberId)) {
+    throw questionError('QUESTION_AUTHORIZING_NOT_ADDRESSABLE', 'A question that authorizes something can only be decided by the App\'s default deciders: it cannot be addressed to a further member.');
+  }
+
+  // The member's personal memory in the App, found or made. An encrypted one is refused, and says why; nothing in it is read.
+  const holdingId = await ctx.db.$transaction(async (tx) => {
+    const txCtx = withoutRequestCaches(ctx, tx);
+    await requireQuestionWrite(txCtx, a.sharedLog.memoryId);
+    if (!(await isAppMemberOfMemory(tx, a.sharedLog.memoryId, memberId))) throw notMember();
+    let holding = await tx.memory.findFirst({ where: { appId, userId: memberId, appMemberHolding: true, deletedAt: null }, select: { id: true, isEncrypted: true, class: true } });
+    if (!holding) {
+      const app = await tx.app.findUnique({ where: { id: appId }, select: { mainAgentId: true } });
+      if (!app?.mainAgentId) throw privateUnavailable();
+      try {
+        holding = await findOrCreateAppMemberHolding(tx, { appId, userId: memberId, agentId: app.mainAgentId });
+      } catch (error) {
+        // A holding awaiting its operator split, or a refused provisioning: nothing about it is said to the asker.
+        if (error instanceof GraphQLError) throw privateUnavailable();
+        throw error;
+      }
+    }
+    if (holding.isEncrypted) throw privateEncrypted();
+    if (holding.class !== 'personal') throw privateUnavailable();
+    return holding.id;
+  }, { timeout: 30_000 });
+
+  const right = { sharedMemoryId: a.sharedLog.memoryId, holdingId, memberId, appId };
+  const doorWriteGate = { kind: 'question' as const, authorize: (c: ContextBase) => requirePrivateAskRight(c, right) };
+  const effects: Array<() => void> = [];
+  const id = await withQuestionEntry(ctx, holdingId, async () => {
+    const seen = await ctx.db.node.findUnique({ where: { loc_memoryId: { loc: PRIVATE_QUESTION_LOG_LOC, memoryId: holdingId } }, select: LOG_ROW_SELECT });
+    if (!seen || seen.deletedAt || seen.role !== QUESTION_LOG_ROLE) {
+      return { keys: [PRIVATE_QUESTION_LOG_LOC], candidate: questionLoc(PRIVATE_QUESTION_LOG_LOC, questionCode(DEFAULT_QUESTION_PREFIX, 1)) };
+    }
+    const seenData = parseLogData(seen);
+    const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(ctx.db, seen, seenData)) + 1));
+    return { keys: ancestorLocs(candidate), candidate };
+  }, (txCtx) => requirePrivateAskRight(txCtx, right), async (tx, txCtx, planned) => {
+    // Under the memory's FOR SHARE anchor, which an encryption or a mirror attach waits on (§3.2, §5.4).
+    const memory = await tx.memory.findUniqueOrThrow({ where: { id: holdingId }, select: { isEncrypted: true, source: true } });
+    if (memory.isEncrypted) throw privateEncrypted();
+    if (memory.source) throw privateUnavailable();
+    const at = await tx.node.findUnique({ where: { loc_memoryId: { loc: PRIVATE_QUESTION_LOG_LOC, memoryId: holdingId } }, select: LOG_ROW_SELECT });
+    let logRow: LogRow;
+    let logData: QuestionLogData;
+    if (at && !at.deletedAt && at.role === QUESTION_LOG_ROLE) {
+      ({ row: logRow, data: logData } = await lockLog(tx, at.id, holdingId, a.ref));
+    } else {
+      // The place holds something else, or a deleted node, or something under it: refused, saying nothing of what is there.
+      if (at) throw privateUnavailable();
+      const under = await tx.node.findFirst({ where: { memoryId: holdingId, loc: { startsWith: escapePrismaLikePattern(`${PRIVATE_QUESTION_LOG_LOC}:`) } }, select: { id: true } });
+      if (under) throw privateUnavailable();
+      logData = questionLogDataSchema.parse({
+        codec: QUESTION_LOG_CODEC, kind: 'question.log', prefix: DEFAULT_QUESTION_PREFIX, lastCode: 0,
+        defaultDeciders: [memberId], eligibleDeciders: [], purges: [],
+        lastAction: { op: 'create', by: a.actor, at: new Date().toISOString(), reason: null },
+      });
+      const created = await writeNodeCore(
+        {
+          memoryId: holdingId, loc: PRIVATE_QUESTION_LOG_LOC, name: 'Questions', role: QUESTION_LOG_ROLE, nodeType: 'info',
+          ...logContentOf('Questions', logData),
+          description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null, isLink: false, objectType: null, edges: [],
+        },
+        txCtx,
+        'create',
+        { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', doorWriteGate, transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
+      );
+      logRow = await tx.node.findUniqueOrThrow({ where: { id: (created as { id: string }).id }, select: LOG_ROW_SELECT });
+    }
+    const taskId = a.taskRef == null ? null : await linkedTaskId(txCtx, tx, a.sharedLog.memoryId, a.taskRef);
+    await assertDecidersEligible(txCtx, holdingId, [memberId]);
+    const n = (await highWaterN(tx, logRow, logData)) + 1;
+    const code = questionCode(logData.prefix, n);
+    const loc = questionLoc(logRow.loc, code);
+    const lockedKeys = ancestorLocs(loc);
+    if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
+    if (await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: holdingId } }, select: { id: true } })) throw privateUnavailable();
+    const data = await finalize(tx, {
+      codec: QUESTION_CODEC, renderer: CURRENT_QUESTION_RENDERER, kind: 'question',
+      logId: logRow.id, code, n,
+      title: input.title, background: input.background ?? null, whyNow: input.whyNow ?? null,
+      priority: input.priority ?? 'normal', tier: a.tier, authorizes: a.authorizes,
+      grant: (input.grant ?? null) as QuestionData['grant'],
+      deciders: [memberId], assignee: memberId, askedBy: a.actor, askedAt: new Date().toISOString(),
+      neededBy: input.neededBy ?? null, defaultAction: input.defaultAction ?? null, taskId,
+      blocks: input.blocks ?? [], sources: input.sources ?? [],
+      specsTouched: input.specsTouched ?? [], specsMustChange: input.specsMustChange ?? [],
+      options: a.options,
+      recommendation: input.recommendation ? { key: input.recommendation.key, by: a.actor, reason: input.recommendation.reason } : null,
+      noRecommendation: input.noRecommendation ?? null,
+      answers: [], status: 'open', withdrawn: null,
+    });
+    const node = await writeNodeCore(
+      {
+        memoryId: holdingId, loc, role: QUESTION_ROLE, nodeType: 'info', seq: n,
+        ...renderedFields(data),
+        description: null, contentType: null, alias: null, tags: [], llmModel: null, aiAgent: null, isLink: false, objectType: null, edges: [],
+      },
+      txCtx,
+      'create',
+      { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', doorWriteGate, transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
+    );
+    const counted: QuestionLogData = { ...logData, lastCode: n };
+    await tx.node.update({
+      where: { id: logRow.id },
+      data: { data: counted as unknown as Prisma.InputJsonValue, content: renderQuestionLog(logRow.name, counted), revisionContentHash: revisionStateHashRefreshMarker() },
+    });
+    return (node as { id: string }).id;
+  }, { timeout: 60_000 });
+  for (const effect of effects) effect();
+  return loadQuestionView(ctx, id);
+}
+
 export const questionMutations = {
   /**
    * §3.3, §7 — create a question log: memory MANAGE or an App owner (`requireLogManage`); refused in an encrypted
@@ -1227,7 +1470,10 @@ export const questionMutations = {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
     // #4431: `taskRef` is an input of the door, not of the stored payload (which holds the resolved `taskId`).
-    const { taskRef, ...rawInput } = (args.input ?? {}) as Record<string, unknown>;
+    // #9642: `private` is one too: it decides WHERE the question is written, and the place says it afterwards.
+    const { taskRef, private: askPrivately, ...rawInput } = (args.input ?? {}) as Record<string, unknown>;
+    if (askPrivately != null && typeof askPrivately !== 'boolean') invalidQuestion([{ pointer: '/private', message: 'must be a boolean' }]);
+    if (askPrivately === true) refusePrivateAskerShape(ctx); // condition 6: an App key, a run or an Agent session, before anything is read or made
     refuseMalformedCitations(rawInput); // #7478: before any read
     const input = parseOrRefuse(askInputSchema, lowerEnums(rawInput));
     const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
@@ -1242,6 +1488,9 @@ export const questionMutations = {
     if (!authorizes && input.grant != null) invalidQuestion([{ pointer: '/grant', message: 'a grant needs authorizes: true' }]);
     const actor = actorOf(ctx);
     const options = optionsOf(input, '/options') ?? [];
+    if (askPrivately === true) {
+      return askPrivateQuestion(ctx, { sharedLog: log, ref: args.logRef, input, taskRef, authorizes, tier, options, actor });
+    }
 
     const effects: Array<() => void> = [];
     const id = await withQuestionEntry(ctx, log.memoryId, async () => {
@@ -1352,11 +1601,12 @@ export const questionMutations = {
     const reason = validateReason(args.reason);
     refuseMalformedCitations(args.input); // #7478: before any read
     const patch = parseOrRefuse(amendInputSchema, lowerEnums(args.input));
-    const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
-    await requireQuestionWrite(ctx, target.memoryId);
+    const target = await resolveQuestionForCaller(ctx, args.ref);
+    const gate = questionTargetGate(target, args.ref);
+    await gate(ctx);
     const actor = actorOf(ctx);
     const effects: Array<() => void> = [];
-    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), gate, async (tx, txCtx, planned) => {
       await requirePlannedQuestionLoc(tx, target, planned);
       const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
@@ -1376,6 +1626,10 @@ export const questionMutations = {
       if (patch.whyNow !== undefined) next.whyNow = patch.whyNow ?? null;
       if (patch.neededBy !== undefined) next.neededBy = patch.neededBy ?? null;
       if (patch.defaultAction !== undefined) next.defaultAction = patch.defaultAction ?? null;
+      if (patch.assignee !== undefined && (await isPrivateQuestionMemory(tx, target.memoryId))) {
+        // #9642: a private question stays with the one member it asks, its only decider.
+        invalidQuestion([{ pointer: '/assignee', message: 'a private question stays with the member it was asked of' }]);
+      }
       if (patch.assignee !== undefined) {
         next.assignee = patch.assignee == null ? null : (await survivors(tx, [await assigneeWriteId(tx, patch.assignee)]))[0];
       }
@@ -1426,7 +1680,7 @@ export const questionMutations = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
           targetNodeId: row.id, guardRevSeq: row.revSeq, ownsKind: 'question', governedContext: 'node-write',
-          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) },
+          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) }, ...askerWriteOptions(target, args.ref),
         },
       );
     }, { timeout: 60_000 });
@@ -1447,10 +1701,11 @@ export const questionMutations = {
     requireCallerIdentity(ctx);
     refuseImpersonation(ctx);
     const reason = validateReason(args.reason);
-    const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
-    await requireQuestionWrite(ctx, target.memoryId);
+    const target = await resolveQuestionForCaller(ctx, args.ref);
+    const gate = questionTargetGate(target, args.ref);
+    await gate(ctx);
     const effects: Array<() => void> = [];
-    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), gate, async (tx, txCtx, planned) => {
       await requirePlannedQuestionLoc(tx, target, planned);
       const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
@@ -1476,7 +1731,7 @@ export const questionMutations = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' },
           targetNodeId: row.id, guardRevSeq: row.revSeq, ownsKind: 'question', governedContext: 'node-write',
-          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) },
+          transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) }, ...askerWriteOptions(target, args.ref),
         },
       );
     }, { timeout: 60_000 });
@@ -1657,6 +1912,19 @@ async function loadLogView(ctx: Context, ref: string): Promise<QuestionLogView |
   }
   const row = await ctx.db.node.findUniqueOrThrow({ where: { id: log.id }, select: LOG_ROW_SELECT });
   return { row, data: parseLogData(row) };
+}
+
+/**
+ * #9642: a log the caller cannot read, for a code lookup, only when it is a log of private questions; the question the code names
+ * is then judged by the asker predicate before anything is returned. Null for anything else.
+ */
+async function privateLogOfAsker(ctx: Context, ref: string): Promise<QuestionLogView | null> {
+  const id = await nodeIdNamedBy(ctx, ref);
+  if (id == null) return null;
+  const row = await ctx.db.node.findUnique({ where: { id }, select: LOG_ROW_SELECT });
+  if (!row || row.deletedAt || row.role !== QUESTION_LOG_ROLE || !(await isPrivateQuestionMemory(ctx.db, row.memoryId))) return null;
+  const parsed = questionLogDataSchema.safeParse(row.data);
+  return parsed.success ? { row, data: parsed.data } : null;
 }
 
 const STATE_ORDER: Record<QuestionState, number> = {
@@ -1862,14 +2130,14 @@ export const questionQueries = {
     let id: string;
     if (args.ref != null) {
       try {
-        ({ id } = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing));
+        ({ id } = await resolveQuestionForCaller(ctx, args.ref));
       } catch (error) {
         if (error instanceof GraphQLError && error.extensions.code === 'QUESTION_NOT_FOUND') return null;
         throw error;
       }
     } else {
       if (args.logRef == null) throw new GraphQLError('A code needs logRef.', { extensions: { code: 'BAD_USER_INPUT' } });
-      const log = await loadLogView(ctx, args.logRef);
+      const log = await loadLogView(ctx, args.logRef) ?? await privateLogOfAsker(ctx, args.logRef);
       if (!log) return null;
       const cited = parseQuestionCitation(args.code!, log.data.prefix);
       if (!cited) return null;
@@ -1878,6 +2146,8 @@ export const questionQueries = {
         select: { id: true, role: true, deletedAt: true },
       });
       if (!row || row.deletedAt || row.role !== QUESTION_ROLE) return null;
+      // #9642: a log the caller reached only as an asker opens only the question they asked.
+      if (!(await isMemoryReadableCached(ctx, log.row.memoryId)) && !(await mayReadPrivateQuestion(ctx, row.id))) return null;
       id = row.id;
     }
     return loadQuestionView(ctx, id);
@@ -2067,7 +2337,7 @@ export const questionQueries = {
 
   /** §8.1 — the integrity and evidence check, through the one evaluation. */
   verifyQuestion: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
-    const { id } = await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing);
+    const { id } = await resolveQuestionForCaller(ctx, ref);
     const view = await loadQuestionView(ctx, id);
     const block = view.evaluation.question;
     const cachedCodec = (view.row.data as { codec?: unknown } | null)?.codec;
@@ -2155,7 +2425,9 @@ async function answerAct(
   expectedRevision: number,
   decide: (current: QuestionData, by: string) => { entry: AnswerEntry; label: string } | null,
 ): Promise<QuestionView> {
-  const target = await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing);
+  const target = await resolveQuestionForCaller(ctx, ref);
+  // #9642: the asker of a private question reads it and, before an answer, amends or withdraws it; the member alone answers it.
+  if (target.asker) throw questionError('QUESTION_NOT_DECIDER', NOT_A_DECIDER_NOW);
   await requireQuestionWrite(ctx, target.memoryId);
   const effects: Array<() => void> = [];
   await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
@@ -2402,7 +2674,11 @@ export const questionFieldResolvers = {
     },
     revSeq: (v: QuestionView) => v.row.revSeq,
     /** The node itself, under the ordinary read gate (the Question was returned only after it). */
-    node: (v: QuestionView, _: unknown, ctx: Context) => ctx.db.node.findUnique({ where: { id: v.row.id } }),
+    node: async (v: QuestionView, _: unknown, ctx: Context) =>
+      // #9642: the asker of a private question reads the question, never the node behind it (the memory's read gate decides that).
+      (await isMemoryReadableCached(ctx, v.row.memoryId)) ? ctx.db.node.findUnique({ where: { id: v.row.id } }) : null,
+    /** #9642: asked privately of one member, in their personal memory in the App. */
+    private: (v: QuestionView, _: unknown, ctx: Context) => isPrivateQuestionMemory(ctx.db, v.row.memoryId),
   },
   AppQuestionDeciders: {
     appId: (v: AppQuestionDecidersView) => v.appId,
