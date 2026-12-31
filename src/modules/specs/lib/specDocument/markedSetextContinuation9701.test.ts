@@ -99,6 +99,21 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     expect(losers(out)).toEqual([]);
   });
 
+  // QA at 5674c283 (Clark): bodies the rule must leave to the other passes. A line with a `<` or a list marker after the tag is not modelled.
+  it.each([
+    ['F1: a raw-text closing tag after the fence (a second pass wrote again)', 'p\n    c\n===\n</x>\n```\n\n</pre>'],
+    ['F1: </textarea>', 'p\n    c\n===\n</x>\n```\n\n</textarea>'],
+    ['F2: a bare dash between the tag and the fence', 'para\n    code\n===\n</x>\n-\n```x\nhidden'],
+    ['F2: a dash and a space', 'para\n    code\n===\n</x>\n- \n```x\nhidden'],
+    ['F2: a tilde fence', 'para\n    code\n===\n</x>\n-\n~~~x\nhidden'],
+  ])('%s', (_name, body) => {
+    for (const b of [body, crlf(body)]) {
+      const out = neutraliseBodyEnd(b, quiet);
+      expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+      if (losers(b).length === 0) expect(out).toBe(b);
+    }
+  });
+
   it('the reference the pass is compared with carries the same change', () => {
     for (const body of [...rows.map(r => r[1]), 'p\n===\n    x\n</x>\n# h\n````', 'p\n    x\np\n</x>\n# h\n````']) expect(reference.neutraliseBodyEnd(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
   });

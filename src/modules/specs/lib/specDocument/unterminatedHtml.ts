@@ -3897,9 +3897,12 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let paragraphIndented = false;
   // A list marker or a fence run on an earlier line: the walk's reading of what follows may differ from marked's, so the rule above is not applied.
   let markerOrFenceSeen = false;
+  // The rule took a tag line as paragraph text: a later `<` or list marker line is read differently by the readers and by this walk (a second pass could write again): not modelled.
+  let paragraphTagTaken = false;
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const blank = line.trim() === '';
+    if (paragraphTagTaken && (line.includes('<') || ANY_MARKER.test(line))) return null;
     if (!markerOrFenceSeen && (ANY_MARKER.test(line) || /`{3}|~{3}/.test(line))) markerOrFenceSeen = true;
     if (open !== null && itemFence !== null && !blank && /^ */.exec(line)![0].length < itemColumn) {
       const breaker = stepFence(line, null);
@@ -3943,6 +3946,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
     // Only a closing tag line: an opening type 7 tag (`<x>`, `<x/>`) takes the path below as before (not modelled; pinned in markedSetextContinuation9701.test.ts).
     } else if (tag && itemColumn === 0 && paragraphIndented && !markerOrFenceSeen && CLOSING_TAG_LINE.test(line) && !CLOSING_TYPE6_LINE.test(line)) {
       // #9701: one more line of the paragraph.
+      paragraphTagTaken = true;
     } else if (tag) {
       // Under an item's paragraph marked takes a closing type 6 tag, or a tag that opens no block of types 1 to 6, as one of its lines (#9529;
       // CommonMark ends the item at the first, and the block runs on). Anywhere else a tag that follows a line is not modelled.
