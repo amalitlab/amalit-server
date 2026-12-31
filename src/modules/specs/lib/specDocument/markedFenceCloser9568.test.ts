@@ -150,16 +150,7 @@ describe('#9568 F3: a trailing CR', () => {
     expect(pass(body).startsWith(body)).toBe(true);
     expect(losers(pass(body))).toEqual([]);
   });
-
-  // #9568 KNOWN LIMIT, not fixed here (the gate is tests and comments): a CRLF body that ends in a lone CR takes the body's own
-  // line ending, `\r\n`, after that CR, which is an empty line between the opener and the closer; commonmark and markdown-it then lose the anchor marked
-  // used to lose. The fix is to complete the CR with `\n` alone. Pinned as it is, so a change shows here; it is amalit-server#9759.
-  it('KNOWN LIMIT: a CRLF body that ends in a lone CR gets the closer after an empty line', () => {
-    const body = '- b\r\n</div>\r\n~~~\r';
-    expect(losers(body)).toEqual(['marked']);
-    expect(pass(body)).toBe(`${body}\r\n~~~`);
-    expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt']);
-  });
+  // The CRLF body that ends in a lone CR (the known limit of #9568) is fixed by #9759: its row is in markedFenceCloser9759.test.ts.
 });
 
 describe('#9568 small items of the other seats', () => {
