@@ -8,6 +8,7 @@
  *   9212 'a Worker paused by a person cannot end the pause itself', 8890 'the seated Worker cannot leave').
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { MemoryClass, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,11 +17,15 @@ import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { endChannelMember } from '../../../lib/channelMembers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
-const Q = resolvers.Query as any;
-const M = resolvers.Mutation as any;
-const ChannelF = resolvers.Channel as any;
-
 type Row = { id: string };
+type Page = { items: Row[]; endCursor: string | null; hasNextPage: boolean };
+// What these tests read of a resolver's answer: a row's id, or a page. A resolver that is renamed or removed fails to compile here
+// instead of calling `undefined` at run time (an `any` would let it through).
+type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: Context) => Promise<Row & Page>;
+const Q = resolvers.Query as unknown as Record<'myChannels', Resolver>;
+const M = resolvers.Mutation as unknown as Record<'joinChannel' | 'addChannelMember' | 'removeChannelMember' | 'updateChannelMember', Resolver>;
+const ChannelF = resolvers.Channel as unknown as { members: (channel: unknown, args: { first?: number | null; after?: string | null }, ctx: Context) => Promise<Page> };
+
 let org: { id: string; urn: string };
 let owner: Row, reader: Row, writer: Row;
 let app: Row, agent: Row;
@@ -48,8 +53,8 @@ beforeEach(async () => {
   app = await db.app.create({ data: { organizationId: org.id, name: 'pin-app', urn: `${org.urn}:pin-app` } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'admin' } });
-  const memory = (name: string, cls: string, extra: Record<string, unknown> = {}) =>
-    db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:${name}`, name, class: cls as never, ...extra } });
+  const memory = (name: string, cls: MemoryClass, extra: Record<string, unknown> = {}) =>
+    db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:${name}`, name, class: cls, ...extra } });
   personal = await memory('notes', 'personal', { userId: owner.id, visibility: null });
   orgMem = await memory('handbook', 'knowledge', { visibility: 'ORGANIZATION' });
   await db.memoryShare.create({ data: { memoryId: personal.id, granteeId: reader.id, grantorId: owner.id, role: 'reader' } });
@@ -60,20 +65,39 @@ beforeEach(async () => {
 });
 
 describe('#9199 a removed row is not ended again (row 1)', () => {
-  // Mutants: `gateMember` without `|| row.removedAt` (resolvers.channelMembers.ts); `endChannelMember` without `removedAt: null` in its where (lib/channelMembers.ts).
-  it('every door answers a removed row as no match (gateMember), and the row\'s stamps stay the first removal\'s (endChannelMember)', async () => {
+  // The writer's row, removed once by the owner; `first` is what that first removal left.
+  const removedRow = async () => {
     const row = await join(writer);
     await M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id));
     const first = await rowOf(row.id);
     expect(first).toMatchObject({ removedBy: owner.id });
     expect(first.removedAt).not.toBeNull();
-    // gateMember's `removedAt` check: a reader who may not write would be FORBIDDEN on another's live row, so NOT_FOUND on this one is
-    // the removed-row check answering before the write gate.
+    return { row, first };
+  };
+
+  // Mutant: `gateMember` without `|| row.removedAt` (resolvers.channelMembers.ts).
+  it('a reader who may not write is answered NOT_FOUND on a removed row, and FORBIDDEN on a live row of another member (the control)', async () => {
+    const { row } = await removedRow();
+    const live = await join(owner);
+    // The control: the same reader, the same two doors, on a row that is live. This reader may not write, so it is FORBIDDEN here,
+    // which is what makes the NOT_FOUND below the removed-row check answering before the write gate and not a reader who cannot write.
+    await code(M.removeChannelMember({}, { memberId: live.id }, ctx(reader.id)), 'FORBIDDEN');
+    await code(M.updateChannelMember({}, { memberId: live.id, notify: 'NONE' }, ctx(reader.id)), 'FORBIDDEN');
     await code(M.removeChannelMember({}, { memberId: row.id }, ctx(reader.id)), 'NOT_FOUND');
     await code(M.updateChannelMember({}, { memberId: row.id, notify: 'NONE' }, ctx(reader.id)), 'NOT_FOUND');
-    // The owner, who may write, meets the same answer, and the first removal stands.
+  });
+
+  // No mutant of its own: under the `gateMember` mutant the reader test above is the one that goes red. This test pins the owner's answer and
+  // that the first removal's stamps stand.
+  it('the owner, who may write, meets the same NOT_FOUND on a removed row, and the first removal stands', async () => {
+    const { row, first } = await removedRow();
     await code(M.removeChannelMember({}, { memberId: row.id }, ctx(owner.id)), 'NOT_FOUND');
-    // endChannelMember's `removedAt: null` filter, asked directly: a second end changes nothing and says so.
+    expect(await rowOf(row.id)).toMatchObject({ removedBy: owner.id, removedAt: first.removedAt });
+  });
+
+  // Mutant: `endChannelMember` without `removedAt: null` in its where (lib/channelMembers.ts).
+  it('a second end of a removed row changes nothing and says so (endChannelMember)', async () => {
+    const { row, first } = await removedRow();
     const removedByWriter = writer.id; // endChannelMember(db, memberId, removedBy): a second remover whose stamp must not land
     expect(await endChannelMember(db, row.id, removedByWriter)).toBe(false);
     const after = await rowOf(row.id);
@@ -109,7 +133,7 @@ describe('#9199 a new row carries the Channel\'s incarnation, and a restored rea
 describe('#9199 myChannels (row 4)', () => {
   // Mutants: no `memory: { appId }` filter; a bad `appRef` rethrown instead of answering the empty page.
   it('appRef narrows to the Channels of that App\'s memories, and a ref that names no App answers an empty page', async () => {
-    const host = await db.memory.create({ data: { organizationId: org.id, appId: app.id, urn: `${org.urn}:appmem`, name: 'appmem', class: 'app' as never } });
+    const host = await db.memory.create({ data: { organizationId: org.id, appId: app.id, urn: `${org.urn}:appmem`, name: 'appmem', class: 'app' } });
     const ac = (await ensureChannelWithRoot(db, { memoryId: host.id, loc: 'chats:desk', name: 'desk', createdBy: owner.id })).channel;
     const mine = [await join(owner, pc), await join(owner, ac)];
     expect(ids((await Q.myChannels({}, {}, ctx(owner.id))).items)).toEqual(ids(mine));
@@ -213,30 +237,25 @@ describe('#9199 Channel.members pages by cursor (row 6)', () => {
 });
 
 describe('#9199 addChannelMember separates a database fault from a ref that names nobody (row 7)', () => {
+  // Counted per test: reset before each one, so a second test here or a retry reads its own count.
+  let fired: number;
+  beforeEach(() => { fired = 0; });
+  type UserFindFirst = PrismaClient['user']['findFirst'];
+  const bound = (target: object, prop: string | symbol): unknown => {
+    const v: unknown = Reflect.get(target, prop);
+    return typeof v === 'function' ? v.bind(target) : v;
+  };
   /** A client whose `user.findFirst` of the id-only select for `target` fails as a driver would, and nothing else does. */
-  let fired = 0;
   const failingUserLookup = (target: string): typeof db => {
-    const wrap = (client: any): any => new Proxy(client, {
-      get(t, prop) {
-        if (prop === 'user') {
-          return new Proxy(t.user, {
-            get(u, m) {
-              if (m === 'findFirst') {
-                return (args: { where?: { id?: string }; select?: Record<string, boolean> }) =>
-                  args?.where?.id === target && args.select && Object.keys(args.select).join() === 'id'
-                    ? (fired += 1, Promise.reject(new Error('connection reset by the database')))
-                    : u.findFirst(args);
-              }
-              const v = u[m];
-              return typeof v === 'function' ? v.bind(u) : v;
-            },
-          });
-        }
-        const v = t[prop];
-        return typeof v === 'function' ? v.bind(t) : v;
-      },
+    const findFirst = (u: PrismaClient['user']) => (args?: Parameters<UserFindFirst>[0]) =>
+      (args?.where as { id?: string } | undefined)?.id === target && args?.select && Object.keys(args.select).join() === 'id'
+        ? (fired += 1, Promise.reject(new Error('connection reset by the database')))
+        : u.findFirst(args);
+    return new Proxy(db, {
+      get: (t, prop) => prop === 'user'
+        ? new Proxy(t.user, { get: (u, m) => (m === 'findFirst' ? findFirst(u) : bound(u, m)) })
+        : bound(t, prop),
     });
-    return wrap(db);
   };
 
   // Mutant: the `catch` in `addChannelMember` without `throw e` for a fault (every error becomes USER_NOT_FOUND).
