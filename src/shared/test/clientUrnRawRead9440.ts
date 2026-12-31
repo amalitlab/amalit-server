@@ -11,11 +11,14 @@
  *
  * The rule, how to add a door and the review checklist line: `docs/engineering/client-urn-reads.md`.
  *
- * CLEAN (the guard does not follow a value past these): the result of a parser (`parseUrnInput`, `splitNodeUrn`,
- * `splitWholeNodeUrn`), a stored value (a row's own `urn`), a server-minted value, and any call result that is not a
- * string pass-through. There is NO allowlist, and there is never an entry for a resolver: a resolver that reads raw is
- * fixed, not listed.
- *
+ * CLEAN: the result of a parser (`parseUrnInput`, `splitNodeUrn`, `splitWholeNodeUrn`) or of a wrapper of one (`PARSER_WRAPPERS`: its own
+ * body is read, and a `return` of a client-derived value is a hit), a stored value (a row's own `urn`, the result of a database call),
+ * a server-minted value, and a call that has no client value in its receiver or arguments. A call that HAS one is TAINTED unless its
+ * callee is a parser, a wrapper, or a database call or a test that answers a fact (`CLEAN_RESULT`), so `anyHelper(args.urn)` is not
+ * clean and removing a name from `PARSERS` turns the guard red (Riana's ruling on #9775, F2). There is no allowlist of resolvers or
+ * doors; the only entries are `COMPOSED`: a new URN or a prefix the server composes from a stored root and a client's slug, each with its
+ * reason. A resolver that reads raw is fixed, not listed.
+
  * FAILS CLOSED: a `where` object with a computed key or a spread, fed from a client value, is refused with a message
  * asking for a plain `urn`/`legacyUrn` key, because the guard cannot read which column it names.
  *
@@ -29,19 +32,16 @@
  *   `trim`, `String(...)`, `inCurrentForm`, `stripUrnPrefix`, and an array callback (`map`, `filter`, ...).
  *
  * BLIND SPOTS (what this guard does not see; a reviewer must):
- *   - ANY CALL RESULT IS CLEAN except the string-preserving calls listed above (`String`, `inCurrentForm`, `stripUrnPrefix`, the string
- *     methods, `join`, an array callback): `anyHelper(args.urn)` is not followed. Following every call was tried on the real tree and
- *     flagged 35 files (a helper, a `scoped(...)` filter, a stored-value composer), almost all stored values; the real catch is the door
- *     the parsers' callers pass through, so the doors are listed (`DOOR_HELPERS`) rather than every call followed. Removing a name from
- *     `PARSERS` therefore does not turn the guard red by itself: the parser rows of the test pin the parsers by name;
- *   - an unreadable `where` is refused only where it is a PROPERTY of a client value (`where: args.where`) or an `AND`/`OR`/`NOT` fed by
- *     one; a `where` held in a parameter, a `let`, or returned by a call (`where: scoped({ id })`) is not (the tree has such wheres that
- *     are built from fixed keys: `resolvers.query.agent.ts`, the NodeWhere of `nodeFindTools.ts`, whose own grammar validates its keys);
- *   - a resolver that is a named `function` or `const`, referenced from a resolver map, and a handler passed to `.tool(` by name, are not
- *     sources (a wrapped inline resolver, `withAuth(async (p, args, ctx) => ...)`, is); a function imported under an alias, and a local
- *     with a parser's name, are matched by name only; the index of an element access is not checked; only `.ts` files are read;
  *   - a helper that is not a door helper and receives a client's URN as a plain parameter (e.g. `helper(args.urn)` with
  *     `where: { urn: param }` inside it): the guard follows a value inside one function and into the listed doors only;
+ *   - the FAIL-CLOSED channels (an unreadable spread, an `AND`/`OR`/`NOT`, an unreadable `where`) fire only on the client's OWN object
+ *     (`args.where`, `...args`, a name destructured from it), not on a local or a helper's result built from one: the tree has many
+ *     filters built from fixed keys. So `where: w` with `w` assigned from a call, a `let` reassigned later, and a relation or operator
+ *     filter fed by a client object are not refused. A `let` is read by its initializer; a `w.urn = <client value>` is read;
+ *   - a resolver that is a named `function` or `const`, referenced from a resolver map, and a handler passed to `.tool(` by name, are not
+ *     sources (an inline wrapped resolver, `withAuth(async (p, args) => ...)`, is: the second parameter is `args`, `input` or `params`
+ *     and the callee is not an array method); a function imported under an alias and a local with a parser's name are matched by name
+ *     only; the index of an element access is not checked; only `.ts` files are read;
  *   - a URN column under another name (a column not called `urn`/`legacyUrn`), and a lookup keyed on a PART of a URN
  *     after a parser split it (a handle, a slug);
  *   - a `where` built from a computed key whose value is not a client value, and raw SQL (`$queryRaw`);
@@ -63,11 +63,47 @@ const PARSERS = new Set(['parseUrnInput', 'splitNodeUrn', 'splitWholeNodeUrn']);
 /** The `where` keys that hold other filters: a value under one that the guard cannot read, fed by a client value, is refused. */
 const LOGICAL_KEYS = new Set(['AND', 'OR', 'NOT']);
 /** `args.where`, `args.filter.where`, `args.where as X`: a property of a client value, unwrapped of parens and casts. */
-const isMemberOfClientValue = (e: ts.Expression): boolean => {
+const isPropertyOf = (e: ts.Expression): boolean => {
   let x: ts.Expression = e;
   while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isNonNullExpression(x) || ts.isSatisfiesExpression(x)) x = x.expression;
   return ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x);
 };
+/**
+ * Calls whose result is a stored value or a plain fact, not a copy of a client's text, even with a client value among the arguments: a
+ * database access (its row is stored) and a test that answers a boolean or a number. Every OTHER call with a tainted argument or receiver
+ * returns a tainted result unless the callee is a parser (SECURITY F2, Riana's ruling on #9775): `anyHelper(args.urn)` is not clean.
+ */
+const CLEAN_RESULT = new Set([
+  'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'findMany', 'create', 'createMany', 'update', 'updateMany', 'upsert',
+  'delete', 'deleteMany', 'count', 'aggregate', 'groupBy', '$queryRaw', '$executeRaw', '$transaction',
+  'includes', 'startsWith', 'endsWith', 'indexOf', 'lastIndexOf', 'test', 'has', 'localeCompare', 'isArray', 'Boolean', 'Number',
+  'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'some', 'every', 'findIndex',
+]);
+/**
+ * A function that wraps a parser: its result is clean only because its body returns a parser's output. Calls of it are clean, and its
+ * own body is read with the parameters as client values: a `return` of anything client-derived is a hit (`wrapper`), so a mutant that
+ * strips by hand inside the wrapper turns the guard red.
+ */
+const PARSER_WRAPPERS: ReadonlyArray<{ file: RegExp; name: string }> = [
+  { file: /(^|\/)auth\/auth\/user-app-resolution\.ts$/, name: 'appUrnFromInput' },
+];
+/**
+ * The ONLY entries the guard has (Riana's ruling on #9775, F2): a local that is a NEW URN or a prefix the server composes from a stored
+ * root and a client's slug or location. Each is a lookup of a name the caller proposes (is it taken?), or a prefix under a stored memory,
+ * not a read of a client's URN. Named by file and variable, one reason each; never a resolver, never a door.
+ */
+const COMPOSED: ReadonlyArray<{ file: RegExp; names: ReadonlySet<string>; reason: string }> = [
+  {
+    file: /(^|\/)core\/api\/graphql\/schema\/resolvers\.mutation\.memory\.ts$/,
+    names: new Set(['suppliedUrn', 'newUrn']),
+    reason: '`<stored org or user root>:<slug>`, the name a create or rename proposes; looked up only to refuse a taken name',
+  },
+  {
+    file: /(^|\/)specs\/api\/graphql\/schema\/resolvers\.specCorpus\.ts$/,
+    names: new Set(['aliasPrefix']),
+    reason: 'a node-URN prefix under a STORED memory URN (or one of its aliases), from the client\'s parent loc; a LIKE over `urn_aliases` of one entity type',
+  },
+];
 /** The `where` keys that hold a URN. */
 const URN_KEYS = new Set(['urn', 'legacyUrn']);
 /** Functions that return their argument's text, mapped or trimmed: the taint flows through. */
@@ -75,12 +111,8 @@ const PASS_THROUGH = new Set(['String', 'inCurrentForm', 'stripUrnPrefix', 'hint
 /** String methods that return a piece or a copy of the receiver: the taint flows through. */
 const STRING_METHODS = new Set([
   'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'normalize', 'slice', 'substring', 'substr', 'replace',
-  'replaceAll', 'split', 'at', 'concat', 'padStart', 'padEnd', 'toString', 'valueOf',
+  'replaceAll', 'split', 'at', 'concat', 'padStart', 'padEnd', 'toString', 'valueOf', 'toLocaleLowerCase', 'toLocaleUpperCase', 'join',
 ]);
-/** More string methods that keep the receiver's text (#9440 SECURITY F2). */
-STRING_METHODS.add('toLocaleLowerCase');
-STRING_METHODS.add('toLocaleUpperCase');
-STRING_METHODS.add('join');
 /** Array methods whose result holds the receiver's elements as they are. */
 const ARRAY_KEEPS = new Set(['filter', 'slice', 'concat', 'flat', 'reverse', 'sort', 'toSorted', 'toReversed', 'at', 'find', 'findLast']);
 /** Array methods that call back with the receiver's element (the callback's first parameter is the element). */
@@ -92,7 +124,7 @@ const DOOR_HELPERS: ReadonlyArray<{ file: RegExp; names: ReadonlySet<string> | '
   { file: /(^|\/)lib\/entityRef\/[^/]+\.ts$/, names: '*', params: /^(ref|input)$/ },
 ];
 
-export type RawRead = { file: string; line: number; kind: 'where' | 'reader' | 'fail-closed'; text: string };
+export type RawRead = { file: string; line: number; kind: 'where' | 'reader' | 'fail-closed' | 'wrapper'; text: string };
 
 type FnLike = ts.FunctionLikeDeclaration;
 
@@ -167,7 +199,8 @@ function clientParams(fn: FnLike, file: string): Set<ts.Identifier> {
   if (/(^|\/)api\/graphql\//.test(file) && fn.parameters.length >= 2) {
     if (ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(fn)) add(1);
     // A wrapped resolver (`withAuth(async (p, args, ctx) => ...)`): the function is an argument of a call.
-    else if (ts.isCallExpression(parent) && parent.arguments.includes(fn as ts.Expression) && fn.parameters.length >= 3) add(1);
+    else if (ts.isCallExpression(parent) && parent.arguments.includes(fn as ts.Expression) && !ARRAY_CALLBACKS.has(calleeName(parent) ?? '')
+      && /^(args|input|params)$/.test(ts.isIdentifier(fn.parameters[1]!.name) ? fn.parameters[1]!.name.text : '') ) add(1);
   }
   // MCP tool: the handler is the last argument of `<x>.tool(...)` or `<x>.registerTool(...)`.
   if (ts.isCallExpression(parent) && parent.arguments[parent.arguments.length - 1] === fn) {
@@ -178,6 +211,7 @@ function clientParams(fn: FnLike, file: string): Set<ts.Identifier> {
   const fname = ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) ? fn.name?.getText() : undefined;
   const varName = ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) ? parent.name.text : undefined;
   const name = fname ?? varName;
+  if (name !== undefined && PARSER_WRAPPERS.some((w) => w.name === name && w.file.test(file))) fn.parameters.forEach((_, i) => add(i));
   for (const door of DOOR_HELPERS) {
     if (door.file.test(file) && (door.names === '*' ? name !== undefined : name !== undefined && door.names.has(name))) {
       fn.parameters.forEach((_, i) => add(i, door.params));
@@ -200,9 +234,27 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
     const body = fn.body;
     if (!body || tainted.size === 0) return;
 
+    // The fail-closed channels (a spread, an `AND`, an unreadable `where`) ask whether a value is the client's OWN object (`args.where`,
+    // `...args`, a name destructured from it), not whether a helper's result or a local built from one took a client value in: those
+    // build filters from fixed keys (`...ownerWhere(owner)`, `AND: [where, boundary]`).
+    const sources = new Set(tainted);
+    const isOwnTainted = (e: ts.Node | undefined): boolean => {
+      let x = e;
+      while (x && (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isNonNullExpression(x) || ts.isSatisfiesExpression(x) || ts.isAwaitExpression(x))) x = x.expression;
+      if (!x) return false;
+      if (ts.isIdentifier(x)) { const d = declOf(x); return d !== undefined && sources.has(d); }
+      if (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) return isOwnTainted(x.expression);
+      if (ts.isArrayLiteralExpression(x)) return x.elements.some(isOwnTainted);
+      if (ts.isSpreadElement(x)) return isOwnTainted(x.expression);
+      return false;
+    };
     const isTainted = (e: ts.Node | undefined): boolean => {
       if (!e) return false;
-      if (ts.isIdentifier(e)) { const d = declOf(e); return d !== undefined && tainted.has(d); }
+      if (ts.isIdentifier(e)) {
+        const d = declOf(e);
+        if (d && COMPOSED.some((c) => c.file.test(file) && c.names.has(d.text))) return false;
+        return d !== undefined && tainted.has(d);
+      }
       if (ts.isParenthesizedExpression(e) || ts.isAwaitExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)
         || ts.isTypeAssertionExpression(e) || ts.isSatisfiesExpression(e)) return isTainted(e.expression);
       if (ts.isPropertyAccessExpression(e)) return isTainted(e.expression);
@@ -251,7 +303,10 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
             return true;
           }
         }
-        return false;
+        // Any other call: tainted when a client value goes in (argument or receiver), unless the callee is a parser, a wrapper of one, or
+        // answers with a stored value or a plain fact.
+        if (name && (PARSERS.has(name) || CLEAN_RESULT.has(name) || PARSER_WRAPPERS.some((w) => w.name === name))) return false;
+        return e.arguments.some(isTainted) || recvTainted;
       }
       return false;
     };
@@ -296,6 +351,30 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
     };
     for (let i = 0; i < 8 && flow(); i++);
 
+    // `const w = {}; w.urn = args.urn; ... where: w`: the declarations of locals that get a URN key from a client value afterwards.
+    const urnAssigned = new Set<ts.Identifier>();
+    const findAssigned = (n: ts.Node): void => {
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && isTainted(n.right)) {
+        const l = n.left;
+        const key = ts.isPropertyAccessExpression(l) ? l.name.text : ts.isElementAccessExpression(l) && ts.isStringLiteralLike(l.argumentExpression) ? l.argumentExpression.text : undefined;
+        const root = ts.isPropertyAccessExpression(l) || ts.isElementAccessExpression(l) ? l.expression : undefined;
+        if (key && URN_KEYS.has(key) && root && ts.isIdentifier(root)) { const d = declOf(root); if (d) urnAssigned.add(d); }
+      }
+      ts.forEachChild(n, findAssigned);
+    };
+    findAssigned(body);
+
+    // A parser wrapper's own body: a `return` of a client-derived value means the wrapper no longer parses.
+    const fname = ts.isFunctionDeclaration(fn) && fn.name ? fn.name.text : undefined;
+    if (fname && PARSER_WRAPPERS.some((w) => w.name === fname && w.file.test(file))) {
+      const scan = (n: ts.Node): void => {
+        if (isFn(n) && n !== fn) return;
+        if (ts.isReturnStatement(n) && n.expression && isTainted(n.expression)) at(n, 'wrapper', `${fname} returns a client-derived value without a parser: ${n.expression.getText()}`);
+        ts.forEachChild(n, scan);
+      };
+      scan(body);
+    }
+
     /**
      * The object literals `e` may be: itself, both branches of a `?:`, or the initializer of the local `const` it names.
      * `undefined` when `e` is opaque (a call, a parameter, a property): the guard cannot read its keys.
@@ -318,8 +397,8 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
       if (ts.isIdentifier(e)) {
         const d = declOf(e);
         const decl = d?.parent;
-        if (decl && ts.isVariableDeclaration(decl) && decl.name === d && decl.initializer && ts.isVariableDeclarationList(decl.parent)
-          && (decl.parent.flags & ts.NodeFlags.Const) !== 0) return objectsOf(decl.initializer, depth + 1);
+        // A `let` is read by its initializer only (a later reassignment is not followed: a named blind spot).
+        if (decl && ts.isVariableDeclaration(decl) && decl.name === d && decl.initializer) return objectsOf(decl.initializer, depth + 1);
       }
       return undefined;
     };
@@ -333,7 +412,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (ts.isSpreadAssignment(p)) {
           const objs = objectsOf(p.expression);
           if (objs) objs.forEach(checkWhere);
-          else if (isTainted(p.expression)) at(p, 'fail-closed', `where spreads a client value: ${p.getText()}; use plain urn/legacyUrn keys`);
+          else if (isOwnTainted(p.expression)) at(p, 'fail-closed', `where spreads a client value: ${p.getText()}; use plain urn/legacyUrn keys`);
           continue;
         }
         if (ts.isShorthandPropertyAssignment(p)) {
@@ -343,7 +422,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (!ts.isPropertyAssignment(p)) continue;
         const key = p.name;
         if (ts.isComputedPropertyName(key)) {
-          if (!(ts.isStringLiteral(key.expression) && !URN_KEYS.has(key.expression.text)) && isTainted(p.initializer)) {
+          if (!(ts.isStringLiteral(key.expression) && !URN_KEYS.has(key.expression.text)) && isOwnTainted(p.initializer)) {
             at(p, 'fail-closed', `where has a computed key fed by a client value: ${p.getText()}; use a plain urn/legacyUrn key`);
           }
           continue;
@@ -363,7 +442,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
           }
           const objs = objectsOf(x);
           if (objs) objs.forEach(checkWhere);
-          else if (LOGICAL_KEYS.has(keyText ?? '') && isTainted(x)) at(p, 'fail-closed', `where has a filter the guard cannot read, fed by a client value: ${p.getText()}; use plain urn/legacyUrn keys`);
+          else if (LOGICAL_KEYS.has(keyText ?? '') && isOwnTainted(x)) at(p, 'fail-closed', `where has a filter the guard cannot read, fed by a client value: ${p.getText()}; use plain urn/legacyUrn keys`);
         };
         nest(p.initializer);
       }
@@ -375,9 +454,13 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (name && READERS.has(name) && n.arguments.some(isTainted)) at(n, 'reader', `${name}(${n.arguments.map((a) => a.getText()).join(', ')}) reads a client value raw`);
       }
       const whereOf = (value: ts.Expression, at_: ts.Node): void => {
+        if (ts.isIdentifier(value)) {
+          const d = declOf(value);
+          if (d && urnAssigned.has(d)) at(at_, 'where', `where ${value.text} gets a urn key from a client value after it is built`);
+        }
         const objs = objectsOf(value);
         if (objs) objs.forEach(checkWhere);
-        else if (isMemberOfClientValue(value) && isTainted(value)) at(at_, 'fail-closed', `where is fed by a client value the guard cannot read: ${at_.getText()}; build it with plain urn/legacyUrn keys`);
+        else if (isPropertyOf(value) && isOwnTainted(value)) at(at_, 'fail-closed', `where is fed by a client value the guard cannot read: ${at_.getText()}; build it with plain urn/legacyUrn keys`);
       };
       if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === 'where') whereOf(n.initializer, n);
       if (ts.isShorthandPropertyAssignment(n) && n.name.text === 'where') whereOf(n.name, n);
@@ -401,3 +484,17 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
   });
 }
 
+
+
+/** How many client-fed parameters (sources) `source` has, for a floor on the real tree (a test pins that the guard sees sources). */
+export function clientSourceCount(file: string, source: string): number {
+  if (!/(urn|Urn|\.tool\(|registerTool)/.test(source)) return 0;
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  let n = 0;
+  const visit = (node: ts.Node): void => {
+    if (isFn(node) && node.body) n += clientParams(node, file).size > 0 ? 1 : 0;
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return n;
+}

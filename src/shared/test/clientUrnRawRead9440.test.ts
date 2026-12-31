@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { rawClientUrnReads, type RawRead } from './clientUrnRawRead9440.js';
+import { clientSourceCount, rawClientUrnReads, type RawRead } from './clientUrnRawRead9440.js';
 
 const SRC = join(__dirname, '..', '..');
 
@@ -82,6 +82,19 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
       ['toLocaleLowerCase', 'modules/core/api/graphql/schema/resolvers.x.ts',
         resolver('return db.memory.findFirst({ where: { urn: args.urn.toLocaleLowerCase() } });'), 'where'],
       // BLIND P2-3: a wrapped resolver is a source.
+      // Riana's ruling on F2: a call with a client value as argument or receiver is tainted unless the callee is a parser.
+      ['a helper that takes the client value', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('return db.memory.findFirst({ where: { urn: anyHelper(args.urn) } });'), 'where'],
+      ['a helper on a receiver that is the client value', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('return db.memory.findFirst({ where: { urn: args.urn.anyMethod() } });'), 'where'],
+      ['a name composed with a client value', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver("return db.memory.findFirst({ where: { urn: `${org.urn}:${slugFrom(args.urn)}` } });"), 'where'],
+      ['a where that gets its urn key afterwards', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w: Record<string, unknown> = {}; w.urn = args.urn; return db.memory.findFirst({ where: w });'), 'where'],
+      ['a let where', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('let w = { urn: args.urn }; return db.memory.findFirst({ where: w });'), 'where'],
+      ['a wrapped resolver with two parameters', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { memory: withAuth(async (_p: unknown, args: { urn: string }) => db.memory.findFirst({ where: { urn: args.urn } })) };', 'where'],
       ['a wrapped resolver (withAuth)', 'modules/core/api/graphql/schema/resolvers.x.ts',
         'const Query = { memory: withAuth(async (_p: unknown, args: { urn: string }, ctx: unknown) => db.memory.findFirst({ where: { urn: args.urn } })) };', 'where'],
     ] as const)('%s turns the guard red', (_name, file, source, kind) => {
@@ -106,7 +119,12 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
       ['a mapped array', 'const Query = { m: async (_p: unknown, args: { urns: string[] }) => db.memory.findMany({ where: { urn: { in: args.urns.map((u) => parseUrnInput(u).value) } } }) };'],
       ['a stored value', resolver('const row = await db.app.findFirst({ where: { id: args.urn } }); return db.memory.findFirst({ where: { urn: row!.urn } });')],
       ['a reader on a stored value', resolver('const row = await db.app.findFirst({ where: { id: args.urn } }); return normalizeUrnForLookup(row!.urn);')],
-      ['a server-minted value', resolver("return db.memory.findFirst({ where: { urn: `${org.urn}:${slugFrom(args.urn)}` } });")],
+      ['a stored value composed with a stored value', resolver("return db.memory.findFirst({ where: { urn: `${org.urn}:${row.slug}` } });")],
+      // N3 (BLIND): a fail-closed channel does not fire on a filter built from fixed keys by a helper, or on a local built from the client's.
+      ['a spread of a helper that builds a filter from fixed keys', resolver('return db.memory.findFirst({ where: { ...ownerWhere(args.owner), deletedAt: null } });')],
+      ['an AND of a local and a boundary', resolver('const where = { deletedAt: null }; return db.memory.findMany({ where: { AND: [where, boundary(args.window)] } });')],
+      ['a where returned by a helper', resolver('return db.memory.findMany({ where: scoped({ id: args.id }) });')],
+      ['a database row is stored, whatever went in', resolver('const row = await db.memory.findFirst({ where: { id: args.id } }); return db.memory.findFirst({ where: { urn: row!.urn } });')],
       ['a client value in a non-urn key', resolver('return db.memory.findFirst({ where: { id: args.urn, name: args.urn } });')],
       ['a computed key whose value is stored', resolver('const col = args.urn; return db.memory.findFirst({ where: { [col]: row.id } });')],
       ['a spread of a stored object', resolver('return db.memory.findFirst({ where: { ...base, id: args.urn } });')],
@@ -122,6 +140,22 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
 
   describe('red on the real tree: the two doors, put back to a raw read', () => {
     const read = (f: string) => readFileSync(join(SRC, f), 'utf8');
+    it('a parser removed from the wrapper is caught: appUrnFromInput stripping by hand, or calling a helper, turns the guard red (BLIND P2-1, SECURITY F2)', () => {
+      const f = 'modules/auth/auth/user-app-resolution.ts';
+      const src = read(f);
+      for (const swap of ['stripUrnPrefix(trimmed)', 'anyHelper(trimmed)', 'trimmed.slice(8)']) {
+        const mutant = src.replace('parsed = parseUrnInput(trimmed);', `parsed = { type: 'app', value: ${swap} } as typeof parsed;`);
+        expect(mutant, swap).not.toBe(src);
+        expect(rawClientUrnReads(f, mutant).map((h) => h.kind), swap).toContain('wrapper');
+      }
+    });
+
+    it('the real tree has sources: the guard reads at least as many resolvers and tools as it did when it was written (BLIND P2-3)', () => {
+      const count = (re: RegExp) => files.filter((f) => re.test(f)).reduce((n, f) => n + clientSourceCount(f, readFileSync(join(SRC, f), 'utf8')), 0);
+      expect(count(/api\/graphql\/schema\/resolvers\./)).toBeGreaterThan(800);
+      expect(count(/\/mcp\//)).toBeGreaterThan(70);
+    });
+
     it('resolveAppIdentifier reading its input without a parser is caught', () => {
       const f = 'modules/auth/auth/user-app-resolution.ts';
       const src = read(f);

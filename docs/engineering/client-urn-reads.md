@@ -21,7 +21,7 @@ authorization surface, not style.
 `src/shared/test/clientUrnRawRead9440.test.ts` (the analysis is in `clientUrnRawRead9440.ts` beside it) reads the source
 and fails on a client value read raw: a `where` key `urn`/`legacyUrn`, or a call of one of the three readers. It follows a
 client value inside one function (the second parameter of a GraphQL resolver, the first of an MCP tool handler, the ref of
-a door helper) and stops at a parser. **It fails closed** on a `where` with a computed key or an unreadable spread fed by
+a door helper) and stops at a parser: a call with a client value in its receiver or arguments stays client-derived unless the callee is a parser, a wrapper of one (its body is read) or a database call. **It fails closed** on a `where` with a computed key or an unreadable spread fed by
 a client value: write a plain `urn`/`legacyUrn` key.
 
 - **There is no allowlist, and never an entry for a resolver.** A resolver that reads raw is fixed, not listed.
