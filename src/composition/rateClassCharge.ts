@@ -74,10 +74,11 @@ function charging(where: 'Query' | 'Mutation', name: string, resolve: FieldResol
     // The request's own context is shared by the aliases of one operation: it is the object their admissions queue on.
     if (!ctx || typeof ctx !== 'object') {
       // No internal caller reaches here: the wrapped map is mounted only in the GraphQL endpoint, which always passes its context (#9737).
-      // A count-only row never refuses, so its call goes on uncounted and the miss is logged; a row that refuses cannot be left
-      // uncounted, so it throws, loudly (a closed class fails closed).
+      // A count-only row of a busy class never refuses, so its call goes on uncounted and the miss is logged; any other row, a
+      // closed class (CREDENTIALS, OUTBOUND) count-only or not, cannot be left uncounted, so it throws, loudly (a closed class fails closed).
       const message = `rate class charge: ${where}.${name} was called without a request context`;
-      if (table.get(rateKey(where, name))?.countOnly !== true) throw new Error(message);
+      const row = table.get(rateKey(where, name));
+      if (row?.countOnly !== true || !row.fieldClass || !isRateMemoryClass(row.fieldClass)) throw new Error(message);
       console.error(message);
       return resolve.apply(this, args);
     }

@@ -51,9 +51,15 @@ describe('#9737 (p2-2) a charged field called without a request context', () => 
     expect(await bucketCount()).toBe(0);
   });
 
-  it('a row that refuses still throws, and its resolver does not run', async () => {
-    const ran = vi.fn(async () => 'ok');
-    await expect(wrap({ status: 'charged', fieldClass: 'CREDENTIALS' }, ran)({}, {}, undefined, {})).rejects.toThrow(/without a request context/);
-    expect(ran).not.toHaveBeenCalled();
+  it('a row that refuses, and a closed class even count-only, still throws, and its resolver does not run', async () => {
+    const rows: RateRow[] = [
+      { status: 'charged', fieldClass: 'CREDENTIALS' }, { status: 'charged', fieldClass: 'FAN_OUT_READS' },
+      { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true }, { status: 'charged', fieldClass: 'OUTBOUND', countOnly: true },
+    ];
+    for (const row of rows) {
+      const ran = vi.fn(async () => 'ok');
+      await expect(wrap(row, ran)({}, {}, undefined, {}), JSON.stringify(row)).rejects.toThrow(/without a request context/);
+      expect(ran).not.toHaveBeenCalled();
+    }
   });
 });
