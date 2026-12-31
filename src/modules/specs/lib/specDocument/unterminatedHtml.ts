@@ -3387,15 +3387,18 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
  */
 function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boolean {
   let j = k - 1;
-  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) {
-    if (ITEM_ENDING_LINE.test(lines[j]!) || SOLID_BREAK_LINE.test(lines[j]!) || SPACED_BREAK_LINE.test(lines[j]!) || HTML_BLOCK_START_LINE.test(lines[j]!)) return false;
-    j -= 1;
-  }
+  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) j -= 1;
   if (j < 0) return false;
   const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!)!;
   const markerEnd = marker[1]!.length + marker[2]!.length;
   const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
   const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+  // #9800: a quote, heading or tag line indented to the item's content column is a line of the item, not a line that ends it (the fence below it is still the item's);
+  // only such a line left of that column is item-ending. The other breaks end the item at any indent, as before.
+  for (let m = j + 1; m < k; m += 1) {
+    const l = lines[m]!;
+    if ((ITEM_ENDING_LINE.test(l) && columnAfter(/^[ \t]*/.exec(l)![0]) < content) || SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l) || HTML_BLOCK_START_LINE.test(l)) return false;
+  }
   // The opener's own marker line is this one: no marker line stands between the fence and the opener.
   for (let m = k + 1; m < to; m += 1) if (LIST_MARKER_LINE.test(lines[m]!)) return false;
   return (marker[1]!.length === 0 || !markerEnclosedAbove(lines, j)) && columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) >= content && k < to;
