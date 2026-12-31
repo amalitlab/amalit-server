@@ -44,6 +44,8 @@ describe('#9602 an empty list item that has ended or never began, then a fence i
     ['an empty `+` marker after a paragraph never began', `p\n+\n  ${F}`],
     ['an empty `1.` item ended by a paragraph, a fence indented three', `1.\np\n   ${F}`],
     ['an empty `2)` marker after a paragraph never began', `p\n2)\n   ~~~`],
+    ['an indented empty item holds a tilde fence that stays open, and a run indented three columns ends the item (the one fence above the opener is the item\'s: `fenceHeldByItemBelowMarker`, #9601)', '  -\n    ~~~\n   ~~~'],
+    ['the same under an indented item with text, a quote line between', `   - a\n     ${F}\n> q\n   ~~~`],
     ['an indented empty item held a fence that its end closed, then an item and a fence two columns in (the CRLF twin was closed only by the marker misread, #9601)', `  -\n    ${F}\ntext\n  - a\n  ${F}\n\n- a`],
   ];
   for (const [name, body] of rows) {
