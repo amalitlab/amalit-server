@@ -115,14 +115,14 @@ describe('#9596 an empty item marker above a `=` line (LF only)', () => {
 
 describe('#9596 an empty item with trailing spaces, then a paragraph and its underline (its CRLF form was a known limit until #9601, #9626)', () => {
   // LF: `*  ` is an empty item, `q` and `=` are its paragraph and underline, `</x>` opens an HTML block, so the fence under it is text and the `<!--` after it needs its escape.
-  // CRLF: the walk's empty-marker test keeps the line's CR, so `*  \r` is no empty item to it and the pass writes nothing; all three readers then lose the anchor. Before #9596 the `=`
-  // was read as an underline for both forms, which made the CRLF body escape the `<!--` by accident. #9626 owns the marker test; whoever fixes it flips the CRLF half below.
+  // CRLF: until #9601 the walk's empty-marker test kept the line's CR, so `*  \r` was no empty item to it and the pass wrote nothing for the CRLF body (all three readers then lost the anchor).
+  // Before #9596 the `=` was read as an underline for both forms, which made the CRLF body escape the `<!--` by accident. #9601 fixed the marker test, and the CRLF body now gets what its LF twin gets.
   const body = '*  \nq\n=\n</x>\n  ~~~\n<!--';
   it('LF: the comment start is escaped and every reader keeps the anchor', () => {
     expect(pass(body)).toBe('*  \nq\n=\n</x>\n  ~~~\n&lt;!--');
     expect(losers(pass(body))).toEqual([]);
   });
-  // #9601 fixed the marker test (the line is read without its CR), so the CRLF body gets what its LF twin gets: the flip this comment asked for.
+  // #9601 fixed the marker test (the line is read without its CR), so the CRLF body gets what its LF twin gets.
   it('CRLF: the comment start is escaped as in LF and every reader keeps the anchor (#9601, #9626)', () => {
     expect(pass(crlf(body))).toBe(crlf('*  \nq\n=\n</x>\n  ~~~\n') + '&lt;!--');
     expect(losers(pass(crlf(body)))).toEqual([]);
