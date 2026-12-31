@@ -99,7 +99,8 @@ const BLOCKS: readonly Block[] = [
   ]],
   // #9615: called on a timer by the host commands. Held until the cost of counting them is measured.
   ['not-charged-yet', 'OTHER_READS', 'Query', [
-    'agentTasksPage', 'deliveryBatches', 'dueWakes', 'hostDesiredState', 'hostRegistrations', 'hostSetup', 'myApp',
+    'agentTasksPage', 'deliveryBatches', 'dueWakes', 'hostDesiredState', 'hostOperations', 'hostRegistrations', 'hostSetup',
+    'myApp',
     'session', 'teamChatMessages',
   ]],
   ['charged', 'OTHER_READS', 'Query', [
@@ -121,7 +122,7 @@ const BLOCKS: readonly Block[] = [
     'dashboardWidgets', 'dashboardWidgetsPage', 'edge', 'effectiveActionPolicy', 'effectiveModelGroups',
     'effectiveModelGroupsPage', 'exchangeConnections', 'exchangeConnectionsPage', 'externalTasksReport', 'grant',
     'grantActions', 'grantSigningRequest', 'grantSigningSelection', 'grants', 'heldWorkers', 'homeAssistantInstance',
-    'homeAssistantInstanceOps', 'homeAssistantInstances', 'hostOperations', 'hostRegistrationsPage', 'hostSweepRuns',
+    'homeAssistantInstanceOps', 'homeAssistantInstances', 'hostRegistrationsPage', 'hostSweepRuns',
     'hostSweepRunsPage', 'hostWorkerView', 'impersonationSession', 'impersonationSessions', 'installMemory',
     'latestAppRun', 'marketplaceAgents', 'marketplaceMemories', 'marketplaceOrganizations', 'mcpServer', 'mcpServers',
     'me', 'memories', 'memory', 'memoryAssets', 'memoryConfig', 'memoryConfigTemplate', 'memoryConfigTemplates',

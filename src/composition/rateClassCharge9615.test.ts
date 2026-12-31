@@ -29,7 +29,7 @@ chatAiConfigChoices chatAiConfigChoicesPage chatHistory chatHistoryPage chatServ
 commentThreads connectionGrants creditLedgerEntries dashboardWidgetPresets dashboardWidgetPresetsPage
 dashboardWidgets dashboardWidgetsPage effectiveModelGroups effectiveModelGroupsPage exchangeConnections
 exchangeConnectionsPage grantActions grants heldWorkers homeAssistantInstanceOps homeAssistantInstances
-hostOperations hostRegistrationsPage hostSweepRuns hostSweepRunsPage impersonationSessions marketplaceAgents
+hostRegistrationsPage hostSweepRuns hostSweepRunsPage impersonationSessions marketplaceAgents
 marketplaceMemories marketplaceOrganizations mcpServers memories memoryAssets memoryConfigTemplates memoryMembers
 myAgentSubscriptions myAgentSubscriptionsPage myChannels myChats myChatsPage myGrants myHostLaunchConsents
 myHostLaunchConsentsPage myPasskeys myPasskeysPage mySignIns myUserApiKeys myUserApiKeysPage nodeEdgeRemovals
@@ -53,7 +53,7 @@ const TOOLS = `agent_processes agent_task_lint agent_ticker_subscription_list ch
 get_comment get_node get_object get_question get_recovery_node get_run get_signing_request list_apps
 list_automation_team_snapshot_grants list_comments list_memories list_question_logs list_questions list_scopes
 preview_automation server_info set_active_app set_active_memory set_active_org set_active_scope whoami`.split(/\s+/).map((n) => `amalit_${n}`);
-const TIMER_CALLED = `dueWakes deliveryBatches hostDesiredState hostRegistrations hostSetup agentTasksPage teamChatMessages session myApp`.split(/\s+/);
+const TIMER_CALLED = `hostOperations dueWakes deliveryBatches hostDesiredState hostRegistrations hostSetup agentTasksPage teamChatMessages session myApp`.split(/\s+/);
 const ROWS = [...QUERIES.map((n) => rateKey('Query', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
 
 const COUNTED = 'OTHER_READS:count';
@@ -122,6 +122,10 @@ describe('#9615 the table (acceptances 1 and 2)', () => {
     for (const n of QUERIES) {
       expect(raw.Query[n], n).toBeDefined();
       expect(wrapped.Query[n], n).not.toBe(raw.Query[n]);
+    }
+    for (const n of TIMER_CALLED) {
+      expect(raw.Query[n], n).toBeDefined();
+      expect(wrapped.Query[n], n).toBe(raw.Query[n]);
     }
   });
 
