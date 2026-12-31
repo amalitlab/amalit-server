@@ -147,10 +147,14 @@ export function startUserDeletionNoticeLoop(
   const run = async () => {
     try {
       await runJobPass(USER_DELETION_NOTICE_JOB, () => processUserDeletionNotices(db));
-      // #9637: End access's notices ride the same loop.
-      await runJobPass(USER_ACCESS_END_NOTICE_JOB, () => processUserAccessEndNotices(db));
     } catch (err) {
       console.error('[user-deletion-notice] pass failed:', err);
+    }
+    // #9637: End access's notices ride the same loop, in a try of their own, so a failed deletion pass does not skip them.
+    try {
+      await runJobPass(USER_ACCESS_END_NOTICE_JOB, () => processUserAccessEndNotices(db));
+    } catch (err) {
+      console.error('[user-access-end-notice] pass failed:', err);
     }
   };
   return setTimeout(() => {

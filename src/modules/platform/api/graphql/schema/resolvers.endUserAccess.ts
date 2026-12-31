@@ -51,7 +51,11 @@ export const endUserAccessQueries = {
       || ctx.impersonation || ctx.workerCredential || isRunPrincipal(ctx)) throw forbidden();
     const take = Math.min(Math.max(args.first ?? 50, 0), MAX_RECORDS);
     const skip = Math.max(args.skip ?? 0, 0);
-    const targetUserId = args.userRef != null ? (await resolveUserRef(ctx.db, args.userRef)).id : undefined;
+    // A deleted account no longer resolves by its ref; its records stay, so its id still finds them (platform
+    // administrators only, so the fallback answers no one who may not ask).
+    const targetUserId = args.userRef != null
+      ? await resolveUserRef(ctx.db, args.userRef).then((u) => u.id, () => args.userRef!.trim())
+      : undefined;
     const rows = await ctx.db.userAccessEndAudit.findMany({
       where: targetUserId ? { targetUserId } : {},
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

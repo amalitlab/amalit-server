@@ -214,6 +214,41 @@ describe('#9637 (1): each credential of the person is refused from the next requ
   });
 });
 
+// ── the routes that read the sign-in token or cookie themselves (BLIND P2-3) ────────────────────────────────────
+
+describe('#9637 (1): the routes that read the sign-in themselves refuse a token from before', () => {
+  // Tokens with no sign-in row (`sid`), so only the number refuses them: the sign-in row's own end would hide the check.
+  it('the consent page reads a cookie from before as signed out, and one signed after as signed in', async () => {
+    await db.oAuthClient.create({ data: { clientId: 'client-9637c', clientName: 'C', redirectUris: ['https://c.example/cb'] } });
+    const q = new URLSearchParams({
+      response_type: 'code', client_id: 'client-9637c', redirect_uri: 'https://c.example/cb', code_challenge: 'a'.repeat(43),
+      code_challenge_method: 'S256', resource: `${base}/mcp`, state: 's', scope: 'mcp',
+    });
+    const page = (token: string) => fetch(`${base}/oauth/authorize?${q}`, { headers: { cookie: `amalit_token=${token}` }, redirect: 'manual' });
+    // The consent form (its grant proof) is only for a signed-in person; a signed-out browser gets the sign-in page.
+    const consentForm = async (token: string) => /name="grant_proof"/.test(await (await page(token)).text());
+    const before = await tokenOf(w.sue.id);
+    expect(await consentForm(before)).toBe(true);
+    await endAccess(w.sue.id);
+    expect(await consentForm(before)).toBe(false);
+    expect(await consentForm(await tokenOf(w.sue.id))).toBe(true);
+  });
+
+  it('POST /auth/<mailbox>/start answers a token from before as it answers an invalid one', async () => {
+    const start = (token: string) => fetch(`${base}/auth/gmail/start`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ orgId: w.orgId }),
+    });
+    const before = await tokenOf(w.sue.id);
+    expect((await start(before)).status).not.toBe(401);
+    await endAccess(w.sue.id);
+    const ended = await start(before);
+    const invalid = await start('not.a.token');
+    expect(ended.status).toBe(401);
+    expect(await ended.text()).toBe(await invalid.text());
+    expect((await start(await tokenOf(w.sue.id))).status).not.toBe(401);
+  });
+});
+
 // ── (2) links, codes and approvals from before ─────────────────────────────────────────────────────────────────
 
 describe('#9637 (2): a sign-in link, code or client approval from before gives no access', () => {
@@ -391,6 +426,9 @@ describe('#9637 (6): the record and the notice', () => {
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, clientId: 'run:x' }))).toBe('FORBIDDEN');
     expect(await codeOf(Q.userAccessEndRecords({}, {}, { ...admin, appId: 'a' }))).toBe('FORBIDDEN');
     expect(await Q.userAccessEndRecords({}, {}, admin)).toHaveLength(1);
+    // A deleted account's records are still found by its id.
+    await db.user.update({ where: { id: w.sue.id }, data: { deletedAt: new Date() } });
+    expect(await Q.userAccessEndRecords({}, { userRef: w.sue.id }, admin)).toHaveLength(1);
   });
 });
 
@@ -448,17 +486,45 @@ describe('#9637: every sign site carries `ae`', () => {
     }
     return out;
   }
-  it('each signJwt call outside tests names `ae` or is an impersonation (`imp`)', () => {
+  it('each signJwt call outside tests stamps `ae` from the account row, or is an impersonation (`imp`)', () => {
     const calls: string[] = [];
     for (const f of sources(SRC)) {
       const text = readFileSync(f, 'utf8');
       for (let i = text.indexOf('signJwt('); i !== -1; i = text.indexOf('signJwt(', i + 1)) {
         if (text.slice(Math.max(0, i - 25), i).includes('function')) continue;
         const call = text.slice(i, text.indexOf(');', i));
-        calls.push(`${f.slice(SRC.length)}: ${/\bae:|\bimp\b/.test(call) ? 'ok' : 'MISSING'}`);
+        // LOCAL P3 (d): the value is the account's own number (`<row>.accessEpoch`), not a constant such as 0.
+        calls.push(`${f.slice(SRC.length)}: ${/\bae:\s*\w+\.accessEpoch\b|\bimp\b/.test(call) ? 'ok' : 'MISSING'}`);
       }
     }
     expect(calls.length).toBeGreaterThanOrEqual(8);
     expect(calls.filter((c) => c.endsWith('MISSING'))).toEqual([]);
+  });
+
+  // BLIND P2-1: the verify side. Each file that verifies a person's sign-in token also asks `signInTokenEnded`, so a
+  // new reader of the token cannot skip the number. A new verifier must be added here, with its check.
+  it('each reader of a sign-in token checks the number; raw jwtVerify is only for other tokens', () => {
+    const verifiers: Record<string, boolean> = {};
+    const raw: string[] = [];
+    for (const f of sources(SRC)) {
+      const rel = f.slice(SRC.length);
+      const text = readFileSync(f, 'utf8');
+      if (/\bverifyAuthenticatedJwt\(|\bverifyJwt\(/.test(text.replace(/(async )?function verify(Authenticated)?Jwt\(/g, ''))) {
+        verifiers[rel] = text.includes('signInTokenEnded(');
+      }
+      if (/\bjwtVerify\(/.test(text)) raw.push(rel);
+    }
+    expect(verifiers).toEqual({
+      // verifyAuthenticatedJwt itself (verifyJwt plus the sign-in row): its callers below check the number.
+      'modules/auth/auth/signIn.ts': false,
+      'modules/auth/middleware/auth.ts': true, // resolveJwt: /graphql, /mcp, every route behind the credential step
+      'modules/auth/api/sessionRoutes.ts': true, // GET /auth/me
+      'modules/auth/auth/oauth.ts': true, // the consent page's cookie
+      'modules/auth/auth/authRate.ts': true, // rate attribution
+      'modules/platform/integrations/mailboxConnect.ts': true, // POST /auth/<provider>/start
+    });
+    // jwt.ts verifies our own tokens for verifyJwt; Apple's and Google's ID tokens and the webhook's own token are not
+    // a person's sign-in.
+    expect(raw.sort()).toEqual(['modules/auth/auth/apple.ts', 'modules/auth/auth/google.ts', 'modules/auth/auth/jwt.ts', 'modules/platform/api/webhooks.ts']);
   });
 });

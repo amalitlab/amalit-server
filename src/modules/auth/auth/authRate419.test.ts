@@ -96,6 +96,20 @@ describe('#419 auth-route admission', () => {
     } finally { app.set('trust proxy', ['203.0.113.0/24']); }
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
+  // amalit-server#9637: a token signed before End access is no credential here either, so it charges only the address.
+  it('a sign-in token whose access was ended does not charge its person', async () => {
+    const person = await db.user.create({ data: { handle: 'auth-rate-ended-9637', roles: ['READER'], accessEpoch: 1 } });
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 1, ipLimit: 100 } });
+    const ended = await signJwt({ sub: person.id, ae: 0, roles: [] });
+    expect((await request('GET', '/auth/me', { Authorization: `Bearer ${ended}` })).status).toBe(401);
+    const rows = await db.rateLimitBucket.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ dimension: 'ip', used: 1n });
+    // The same person on a token with the current number is charged.
+    expect((await request('GET', '/auth/me', { Authorization: `Bearer ${await signJwt({ sub: person.id, ae: 1, roles: [] })}` })).status).toBe(200);
+    expect(await db.rateLimitBucket.count({ where: { dimension: 'principal' } })).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
   it('an impersonation JWT does not charge the target principal', async () => {
     const target = await db.user.create({ data: { handle: 'auth-rate-imp-target-419', roles: ['READER'] } });
     await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 1, ipLimit: 100 } });

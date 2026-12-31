@@ -60,9 +60,12 @@ export async function endPersonAccessInAuth(
   const [{ access_epoch: accessEpoch }] = await tx.$queryRaw<Array<{ access_epoch: number }>>`
     UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${targetUserId} RETURNING access_epoch`;
 
-  const live = await tx.userApiKey.findMany({ where: { userId: targetUserId, revokedAt: null }, select: { issuedVia: true } });
-  const connected = live.filter((k) => k.issuedVia?.startsWith('oauth:')).length;
-  const { count: keys } = await tx.userApiKey.updateMany({ where: { userId: targetUserId, revokedAt: null }, data: { revokedAt: now } });
+  // One statement revokes and names what it revoked, so the two counts come from the same rows (BLIND P3: a read
+  // before the update could count a key another transaction revoked meanwhile, and the difference go negative).
+  const revoked = await tx.$queryRaw<Array<{ issued_via: string | null }>>`
+    UPDATE user_api_keys SET revoked_at = ${now} WHERE user_id = ${targetUserId} AND revoked_at IS NULL RETURNING issued_via`;
+  const connected = revoked.filter((k) => k.issued_via?.startsWith('oauth:')).length;
+  const keys = revoked.length;
 
   const { count: signIns } = await tx.signIn.updateMany({
     where: { userId: targetUserId, endedAt: null }, data: { endedAt: now, endReason: ACCESS_ENDED_SIGN_IN_REASON },

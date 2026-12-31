@@ -71,7 +71,10 @@ CREATE TRIGGER user_access_end_audits_immutable
   FOR EACH ROW EXECUTE FUNCTION hadron_user_access_end_audit_immutable();
 -- The access number only goes up: a sign-in token is judged against it, so lowering it would revive ended tokens.
 ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_access_epoch;
-ALTER TABLE users ADD CONSTRAINT chk_users_access_epoch CHECK (access_epoch >= 0);
+-- NOT VALID, then VALIDATE: the ADD takes its ACCESS EXCLUSIVE lock without scanning users; the scan runs under VALIDATE's
+-- SHARE UPDATE EXCLUSIVE lock, which lets reads and writes of users go on (BLIND P3).
+ALTER TABLE users ADD CONSTRAINT chk_users_access_epoch CHECK (access_epoch >= 0) NOT VALID;
+ALTER TABLE users VALIDATE CONSTRAINT chk_users_access_epoch;
 
 -- The host launch permission's reasons, widened by `access-ended`: prisma/host-launch-consent-invariants.sql, verbatim.
 -- amalit-server#8996 (S5 of #1880): a person's standing permission for one host of one App to start the workers they
