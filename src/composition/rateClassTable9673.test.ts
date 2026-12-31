@@ -1,0 +1,187 @@
+/**
+ * amalit-server#9673 (follow-ups from #9618, which closed #9611): the rate class table's own checks, in memory.
+ *
+ * - F13: building a table refuses a `charged` block with no class.
+ * - F14: each borderline row has a one-line rationale, and every rationale names a row of the table.
+ * - F9: no Subscription root exists: the entrances charge Query and Mutation only, so one added fails here until it is classed.
+ * - The wrapper leaves every root field the table does not charge as it was (the same function), and wraps every one it charges.
+ * - F12: the guard that no MCP tool calls a charged field's resolver reads the source's syntax, so it sees a call through an
+ *   alias, a destructured name and a bracket access, which the #9611 regex did not.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse, Kind } from 'graphql';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+import { typeDefs } from './api/graphql/schema/typeDefs.js';
+import { resolvers } from './api/graphql/schema/resolvers.js';
+import { BORDERLINE_RATIONALE, buildRateClassTable, RATE_CLASS_TABLE } from './rateClassTable.js';
+import { withRootFieldClassCharge } from './rateClassCharge.js';
+
+/** `src/`, from this file's own place (#9673, blind F11: never the process's working directory). */
+const SRC = fileURLToPath(new URL('..', import.meta.url));
+
+describe('#9673 F13: building a table', () => {
+  it('refuses a charged block with no class', () => {
+    expect(() => buildRateClassTable([['charged', null, 'Mutation', ['probe']]])).toThrow(/charged Mutation block has no class/);
+  });
+  it('refuses a name given twice', () => {
+    expect(() => buildRateClassTable([['own-check', 'WRITES', 'Query', ['a']], ['own-check', 'WRITES', 'Query', ['a']]])).toThrow(/Query\.a is named twice/);
+  });
+  it('gives a charged row its class and count-only, and any other row neither flag', () => {
+    const t = buildRateClassTable([['charged', 'CREDENTIALS', 'MCP', ['x']], ['not-charged-yet', null, 'Query', ['y']]]);
+    expect(t.get('MCP.amalit_x')).toEqual({ status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true });
+    expect(t.get('Query.y')).toEqual({ status: 'not-charged-yet', fieldClass: null });
+  });
+});
+
+describe('#9673 F14: the borderline rows', () => {
+  const SIX = ['Mutation.mintActionTickets', 'Mutation.createResumeClaim', 'Mutation.setMemorySourceToken', 'Mutation.registerHost',
+    'Mutation.issueHostOperation', 'Query.assetDownloadUrl'];
+  it('each of the six has one line, which starts with the class its row has', () => {
+    for (const k of SIX) {
+      const line = BORDERLINE_RATIONALE[k];
+      expect(line, k).toMatch(/^[A-Z_]+: \S/);
+      expect(line, k).not.toMatch(/\n/);
+      expect(line!.split(':')[0], k).toBe(RATE_CLASS_TABLE.get(k)?.fieldClass);
+    }
+  });
+  it('every rationale names a row of the table', () => {
+    for (const k of Object.keys(BORDERLINE_RATIONALE)) expect(RATE_CLASS_TABLE.has(k), k).toBe(true);
+  });
+});
+
+describe('#9673 F9: the Subscription root', () => {
+  it('the schema has none, so no root field sits outside the two the entrances charge', () => {
+    const roots = new Set<string>();
+    for (const d of parse(typeDefs).definitions) {
+      if (d.kind === Kind.OBJECT_TYPE_DEFINITION || d.kind === Kind.OBJECT_TYPE_EXTENSION) roots.add(d.name.value);
+      if (d.kind === Kind.SCHEMA_DEFINITION || d.kind === Kind.SCHEMA_EXTENSION) for (const op of d.operationTypes ?? []) roots.add(`schema.${op.operation}`);
+    }
+    expect(roots.has('Subscription')).toBe(false);
+    expect(roots.has('schema.subscription')).toBe(false);
+    expect(Object.keys(resolvers)).not.toContain('Subscription');
+  });
+});
+
+describe('#9673 the wrapper changes only the charged fields', () => {
+  it('a root field the table does not charge is the same function; one it charges is wrapped', () => {
+    const wrapped = withRootFieldClassCharge(resolvers) as unknown as Record<string, Record<string, unknown>>;
+    let kept = 0;
+    let charged = 0;
+    for (const type of ['Query', 'Mutation'] as const) {
+      const before = (resolvers as unknown as Record<string, Record<string, unknown>>)[type]!;
+      for (const [name, field] of Object.entries(before)) {
+        if (RATE_CLASS_TABLE.get(`${type}.${name}`)?.status === 'charged') { expect(wrapped[type]![name], name).not.toBe(field); charged += 1; }
+        else { expect(wrapped[type]![name], name).toBe(field); kept += 1; }
+      }
+    }
+    // The MCP rows are charged by the tool gate, not this wrapper (#9613 added the first ones).
+    expect(charged).toBe([...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).length);
+    expect(kept).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * The charged field names an MCP source reaches through the resolver map, read from its syntax. A root map is an expression that
+ * ends in `Query` or `Mutation` (`resolvers.Mutation`, `Mutation`, `(resolvers as X).Query`), a module's own map (`nodeMutations`,
+ * `edgeQueries`), or a `const` bound to one. A name is
+ * reached when it is read from a root map: `M.createAppKey`, `M['createAppKey']`, or `const { createAppKey } = M`.
+ * A variable, a helper or a tool description that shares a field's name (`edges`, `globalSearch`) is not a read of the map.
+ *
+ * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function or held by `let`, and a call made
+ * through a helper module outside an `mcp/` folder, are not seen. None exists today; a tool reaches a field's resolver directly in its
+ * own file.
+ */
+function chargedReads(fileName: string, text: string, charged: ReadonlySet<string>): Read[] {
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const aliases = new Set<string>();
+  const strip = (e: ts.Expression): ts.Expression =>
+    ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e) ? strip(e.expression) : e;
+  const isRootMap = (e: ts.Expression): boolean => {
+    const x = strip(e);
+    // A module's own map (`nodeMutations`, `edgeQueries`) is the resolver map's source, so it counts as one (#9614).
+    if (ts.isIdentifier(x)) return x.text === 'Query' || x.text === 'Mutation' || /[a-z](Queries|Mutations)$/.test(x.text) || aliases.has(x.text);
+    if (ts.isPropertyAccessExpression(x)) return x.name.text === 'Query' || x.name.text === 'Mutation';
+    if (ts.isElementAccessExpression(x)) return ts.isStringLiteralLike(x.argumentExpression) && /^(Query|Mutation)$/.test(x.argumentExpression.text);
+    return false;
+  };
+  const reads: Read[] = [];
+  /** The registration a node sits inside: `server.tool('amalit_x', …)` or, switched off, `off('amalit_x', …)`. */
+  const registrationOf = (node: ts.Node): { tool: string; off: boolean } | null => {
+    if (!ts.isCallExpression(node)) return null;
+    const off = ts.isIdentifier(node.expression) && node.expression.text === 'off';
+    const on = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'tool';
+    const first = node.arguments[0];
+    return (off || on) && first && ts.isStringLiteralLike(first) && first.text.startsWith('amalit_') ? { tool: first.text, off } : null;
+  };
+  let inside: { tool: string; off: boolean } | null = null;
+  const hit = (name: string): void => { reads.push({ name, tool: inside?.tool ?? null, off: inside?.off ?? false }); };
+  const visit = (node: ts.Node): void => {
+    const outer = inside;
+    inside = registrationOf(node) ?? inside;
+    if (ts.isVariableDeclaration(node) && node.initializer && isRootMap(node.initializer)) {
+      if (ts.isIdentifier(node.name)) aliases.add(node.name.text);
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) {
+          const key = el.propertyName ?? el.name;
+          if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && charged.has(key.text)) hit(key.text);
+        }
+      }
+    }
+    if (ts.isPropertyAccessExpression(node) && charged.has(node.name.text) && isRootMap(node.expression)) hit(node.name.text);
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && charged.has(node.argumentExpression.text)
+      && isRootMap(node.expression)) hit(node.argumentExpression.text);
+    ts.forEachChild(node, visit);
+    inside = outer;
+  };
+  visit(source);
+  return reads;
+}
+
+/** One read of a charged field, and the tool registration it sits inside (none: a helper). */
+interface Read { name: string; tool: string | null; off: boolean }
+const chargedNamesReached = (fileName: string, text: string, charged: ReadonlySet<string>): string[] =>
+  [...new Set(chargedReads(fileName, text, charged).map((r) => r.name))].sort();
+
+describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, is charged by its own row', () => {
+  const charged = new Set([...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k.split('.')[1]!));
+  function mcpSources(dir: string, out: string[] = []): string[] {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) { if (name !== 'node_modules' && name !== 'generated') mcpSources(p, out); continue; }
+      if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name) && /(^|\/)mcp(\/|$)/.test(p)) out.push(p);
+    }
+    return out;
+  }
+
+  it('the check can fail: an alias, a destructured name, a bracket access and a direct call are each seen; a comment and a description are not', () => {
+    const seen = (src: string) => chargedNamesReached('probe.ts', src, new Set(['createAppKey']));
+    expect(seen('const M = resolvers.Mutation; await M.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
+    expect(seen('const { createAppKey } = resolvers.Mutation; await createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
+    expect(seen("await resolvers.Mutation['createAppKey'](_, a, ctx);")).toEqual(['createAppKey']);
+    expect(seen('await resolvers.Mutation.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
+    expect(seen("// createAppKey is GraphQL only\nserver.registerTool('x', { description: 'see createAppKey' }, h);")).toEqual([]);
+    expect(seen('const createAppKey = 1; const edges = { createAppKey }; await lib.createAppKey(a);')).toEqual([]);
+  });
+
+  // #9614: write tools call write resolvers, which the table charges. The raw map is never wrapped, so such a tool is charged
+  // once, by its own row, or not at all.
+  it('a tool that reads a charged field from the resolver map has a charged row of its own, or is switched off', () => {
+    const files = mcpSources(SRC);
+    expect(files.some((f) => f.endsWith(join('composition', 'mcp', 'server.ts')))).toBe(true);
+    const reads = files.flatMap((f) => chargedReads(f, readFileSync(f, 'utf8'), charged).map((r) => ({ ...r, file: f.slice(SRC.length) })));
+    expect(reads.length).toBeGreaterThan(20);
+    const uncharged = reads.filter((r) => r.tool !== null && !r.off && RATE_CLASS_TABLE.get(`MCP.${r.tool}`)?.status !== 'charged');
+    expect(uncharged.map((r) => `${r.tool}: ${r.name}`)).toEqual([]);
+    // Calls outside any registration are shared helpers. Each is behind charged tools (the node and app-memory writes) or
+    // behind switched-off ones (team chat). A new name here needs the same reading.
+    expect([...new Set(reads.filter((r) => r.tool === null).map((r) => `${r.file}: ${r.name}`))].sort()).toEqual([
+      'composition/mcp/teamChatTools.ts: advanceChannelReadState',
+      'composition/mcp/teamChatTools.ts: createChannelMessage',
+      'modules/core/mcp/nodeWriteTools.ts: createNode',
+      'modules/core/mcp/nodeWriteTools.ts: updateNode',
+    ]);
+  });
+});
