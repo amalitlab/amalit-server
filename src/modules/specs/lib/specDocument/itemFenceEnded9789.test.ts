@@ -1,7 +1,8 @@
 /**
  * amalit-server#9789 item 2 (cor:spc:030:02 (b)): a list item's fence counts as closed once its item has ended. After a `</textarea>`
  * line `escapeUnterminatedHtml` escaped such an opener although every reader kept the next part's anchor as written, and marked then lost
- * it: a later fence line, harmless before, opened a block over it.
+ * it: a later fence line, harmless before, opened a block over it. The step leaves the opener alone where the line ending the item starts HTML
+ * that runs to the end of the text; elsewhere an ended item's fence is still escaped, which other bodies need (see the last cases).
  */
 import * as commonmark from 'commonmark';
 import { parseHTML } from 'linkedom';
@@ -35,10 +36,22 @@ describe('#9789 an item fence that ended with its item is not escaped', () => {
   it.each([
     ['seed 9101', '</textarea>\n- i\n  ```\n</div>\n~~~`\n  ```'],
     ['seed 31337, two fence lines in the item', '</textarea>\n1. i\n   ```\n   ~~~~~\n</div>\n</textarea>\n  ```\n~~~'],
+    ['seed 88, a text line before the tag', '</textarea>\n- i\n  ```\n `` \n</div>\n````\n  ~~~'],
   ])('%s: byte for byte as written', (_name, body) => {
     expectAllKeep(body);
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(referencePass(body)).toBe(body);
+  });
+
+  // Where the rest is not HTML to the end, the escape is what keeps the anchor in marked.
+  it.each([
+    ['a type 1 end tag ends the item', '</textarea>\n- i\n  ```\n</textarea>\n~~~'],
+    ['a blank line closes the HTML', '</textarea>\n1. i\n   ```\n</x>\n\n~~~'],
+    ['a text line ends the item', '</textarea>\n- i\n  ```\ncode\n\n  ```'],
+  ])('%s: the anchor is still kept', (_name, body) => {
+    const out = neutraliseBodyEnd(body);
+    expectAllKeep(out);
+    expect(referencePass(body)).toBe(out);
   });
 
   // The same step rescues a body whose later fence does stay open: the walk must go on past the ended item and find it.
