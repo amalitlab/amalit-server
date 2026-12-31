@@ -78,24 +78,25 @@ describe('#9611 what the rows say', () => {
   it('818 names in all: 718 root fields and 100 tools, each once', () => {
     expect(RATE_CLASS_TABLE.size).toBe(818);
   });
-  it('33 are charged today by a check of their own, and the entrances never charge them again', () => {
-    expect(rows('own-check')).toHaveLength(33);
+  it('36 are charged today by a check of their own, and the entrances never charge them again', () => {
+    expect(rows('own-check')).toHaveLength(36);
     expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });
     expect(RATE_CLASS_TABLE.get('Mutation.beginMergeUsersConsent')).toMatchObject({ status: 'own-check', fieldClass: 'CREDENTIALS' });
   });
   it('three rows are charged elsewhere: no class charges them', () => {
     expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
   });
-  it('the four rows that wait for QAQL and the seven that wait for QAQM are not charged yet', () => {
+  it('the four rows that wait for QAQL are not charged yet; the seven mailbox rows of QAQM are WRITES (#9614)', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'not-charged-yet', fieldClass: 'CREDENTIALS' });
-    for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)?.status).toBe('not-charged-yet');
+    for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toMatchObject({ status: 'charged', fieldClass: 'WRITES' });
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, and no other class is charged', () => {
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9614 418 WRITES rows, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     expect(byClass('CREDENTIALS')).toHaveLength(9);
     expect(byClass('OUTBOUND')).toHaveLength(15);
     expect(byClass('FAN_OUT_READS')).toHaveLength(86);
-    expect(rows('charged')).toHaveLength(9 + 15 + 86);
+    expect(byClass('WRITES')).toHaveLength(418);
+    expect(rows('charged')).toHaveLength(9 + 15 + 86 + 418);
   });
 });
 
@@ -109,21 +110,33 @@ describe('#9611 a tool is charged by its own row, never through a field it calls
     }
     return out;
   }
-  it('no tool calls the resolver of a field the table charges', () => {
-    const charged = [...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k.split('.')[1]!);
+  it('a tool that calls a field the table charges has a charged row of its own, or is switched off', () => {
+    const charged = new Set([...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'charged' && !k.startsWith('MCP.')).map(([k]) => k));
     const files = toolSources(join(process.cwd(), 'src'));
     expect(files.length).toBeGreaterThan(20);
-    const hits: string[] = [];
+    const uncharged: string[] = [];
+    /** Calls above a file's first registration: shared helpers, which no registration in the text can be read off. */
+    const helpers = new Set<string>();
     for (const f of files) {
       const text = readFileSync(f, 'utf8');
-      for (const n of charged) if (new RegExp(`resolvers\\.(Mutation|Query)\\.${n}\\b`).test(text)) hits.push(`${f}: ${n}`);
+      // `resolvers.Query.x`, `resolvers.Mutation.x`, and a module's own map, such as `nodeMutations.x` or `edgeQueries.x`.
+      for (const m of text.matchAll(/\b(?:resolvers\.(Query|Mutation)|\w+(Mutations|Queries))\.(\w+)\b/g)) {
+        const type = m[1] ?? (m[2] === 'Queries' ? 'Query' : 'Mutation');
+        if (!charged.has(`${type}.${m[3]}`)) continue;
+        const registration = [...text.slice(0, m.index).matchAll(/\b(server\.tool|off)\(\s*'(amalit_\w+)'/g)].pop();
+        if (!registration) helpers.add(`${f.slice(f.indexOf('src/'))}: ${m[3]}`);
+        else if (registration[1] === 'server.tool' && RATE_CLASS_TABLE.get(rateKey('MCP', registration[2]!))?.status !== 'charged') uncharged.push(`${registration[2]}: ${m[3]}`);
+      }
     }
-    // #9613: the two team-chat search fields are called by one tool, `amalit_team_chat_search`, which is switched off (`off(`
-    // registers nothing). Turning it on needs a row of its own: the inventory test above fails for a tool with none.
-    expect(hits.map((h) => h.slice(h.indexOf('src/')))).toEqual([
-      'src/composition/mcp/teamChatTools.ts: channelMessageSearch',
-      'src/composition/mcp/teamChatTools.ts: teamChatSearch',
+    expect(uncharged).toEqual([]);
+    // Each is behind charged tools (the node and app-memory writes) or behind switched-off ones (team chat). A new name here
+    // needs the same reading: which tools reach it, and whether their rows are charged.
+    expect([...helpers].sort()).toEqual([
+      'src/composition/mcp/searchAndAppMemoryTools.ts: createAppMemory',
+      'src/composition/mcp/teamChatTools.ts: advanceChannelReadState',
+      'src/composition/mcp/teamChatTools.ts: createChannelMessage',
+      'src/modules/core/mcp/nodeWriteTools.ts: createNode',
+      'src/modules/core/mcp/nodeWriteTools.ts: updateNode',
     ]);
-    expect(readFileSync(join(process.cwd(), 'src/composition/mcp/teamChatTools.ts'), 'utf8')).toMatch(/off\(\s*'amalit_team_chat_search'/);
   });
 });

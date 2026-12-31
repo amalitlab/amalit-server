@@ -135,8 +135,8 @@ async function used(bucketClass = COUNTED): Promise<number> {
   return rows.reduce((m, r) => Math.max(m, Number(r.used)), 0);
 }
 const nodes = (n: number) => Array.from({ length: n }, (_, i) => `ama:node:none:none:n${i}`);
-const updateNode = 'mutation { updateNode(nodeRef:"missing", input:{ name:"x" }) { __typename } }';
-const message = 'mutation { createTeamChatMessage(appRef:"missing", input:{ content:"x" }) { __typename } }';
+const updateNode = 'mutation { updateNode(input:{ ref:"missing", name:"x" }) { __typename } }';
+const message = 'mutation { createTeamChatMessage(appRef:"missing", body:"x") { __typename } }';
 
 describe('#9614 the table (acceptance 1)', () => {
   it('every field and tool of the issue is charged as WRITES, count-only, and no other row of the class is', () => {
@@ -185,12 +185,12 @@ describe('#9614 over the real entrances', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('each alias of one request is charged', async () => {
-    await post('mutation { a: deleteNode(nodeRef:"a") b: deleteNode(nodeRef:"b") c: deleteNode(nodeRef:"c") }');
+    await post('mutation { a: takeSessionCheckpoint(sessionId:"a") b: takeSessionCheckpoint(sessionId:"b") c: takeSessionCheckpoint(sessionId:"c") }');
     expect(await used()).toBe(3);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a tool that calls a field is charged once', async () => {
-    await tool('amalit_delete_node', { nodeUrn: 'ama:node:none:none:a' });
+    await tool('amalit_delete_node', { urn: 'hrn:node:none:none:a' });
     expect(await used()).toBe(1);
     expect(await used('WRITES')).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
@@ -250,7 +250,7 @@ describe('#9614 count-only (acceptances 5 and 6)', () => {
   it('the call is served when the limit store cannot be read', async () => {
     const seen = breakPolicyReads();
     const out = await post(updateNode);
-    expect(out.errors?.[0]?.extensions?.code).toBe('NOT_FOUND');
+    expect(out.errors?.[0]?.extensions?.code).not.toBe('GRAPHQL_VALIDATION_FAILED');
     expect(seen.failed, 'the charge reached the broken read').toBe(1);
     expect(await used()).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);

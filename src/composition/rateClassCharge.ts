@@ -8,8 +8,9 @@
  * - MCP: {@link chargeToolClass} is called by the tool gate in `createMcpServerInstance` before a handler runs. A tool reaches the raw
  *   resolver map, not this wrapper, so a tool is charged by its own table row, once, never through the field it calls.
  *
- * A call that names many items counts once per item (#9613, QAQO = A): `nodeBatch` and `amalit_get_nodes` count each ref as sent,
- * also ones that do not exist. A call by memory and location counts once, and so does a call refused for naming too many.
+ * A call that names many items counts once per item (#9613 and #9614, QAQO = A): `nodeBatch`, `amalit_get_nodes`, `updateNodes`,
+ * `amalit_update_nodes` and `applyMemoryConfigTemplateToMemories` count each ref as sent, also ones that do not exist. A call by
+ * memory and location counts once, and so does a call refused for naming too many.
  *
  * LOG_ONLY: a call over the limit is admitted as before (the one exception follows). A class that cannot read its policy store refuses even in LOG_ONLY (the
  * standing rule for CREDENTIALS, #1793, cor:api:260:02): `admitRate` throws `RATE_LIMITED` for it. A row that is not `charged` does
@@ -20,6 +21,8 @@ import { admitOperationRate } from '../modules/auth/lib/rateLimit/index.js';
 import { isRateMemoryClass } from '../modules/auth/lib/rateLimit/memoryCounts.js';
 import { transportRateIdentity, type RateIdentity } from '../modules/auth/lib/rateLimit/identity.js';
 import { BATCH_READ_MAX_NODES } from '../modules/core/lib/batchRead.js';
+import { BATCH_UPDATE_MAX_NODES } from '../modules/core/lib/batchUpdate.js';
+import { BULK_APPLY_MAX_TARGETS } from '../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
 import { RATE_CLASS_TABLE, rateKey, type RateRow, type RateWhere } from './rateClassTable.js';
 
 type FieldResolver = (...args: unknown[]) => unknown;
@@ -30,14 +33,24 @@ export function setToolRateTableForTests(table: RateTable | null): void { toolTa
 /** What a charge reads from a call: the connection, the identity the limiter counts, and the object one request's admissions queue on. */
 interface ChargeContext { db: PrismaClient; limiterIdentity?: Readonly<RateIdentity> }
 
-/** The calls that count once per item, and the argument that names the items. */
-const ITEMS_ARGUMENT: ReadonlyMap<string, string> = new Map([[rateKey('Query', 'nodeBatch'), 'refs'], [rateKey('MCP', 'amalit_get_nodes'), 'refs']]);
+/** Where a call names many items, and the most it may name. */
+interface Items { readonly path: readonly string[]; readonly max: number }
+const NODE_REFS: Items = { path: ['refs'], max: BATCH_READ_MAX_NODES };
+/** The calls that count once per item. */
+const ITEMS: ReadonlyMap<string, Items> = new Map([
+  [rateKey('Query', 'nodeBatch'), NODE_REFS],
+  [rateKey('MCP', 'amalit_get_nodes'), NODE_REFS],
+  [rateKey('Mutation', 'updateNodes'), { path: ['input', 'nodes'], max: BATCH_UPDATE_MAX_NODES }],
+  [rateKey('MCP', 'amalit_update_nodes'), { path: ['urns'], max: BATCH_UPDATE_MAX_NODES }],
+  [rateKey('Mutation', 'applyMemoryConfigTemplateToMemories'), { path: ['memoryRefs'], max: BULK_APPLY_MAX_TARGETS }],
+]);
 
 /** The units one call spends: the number of items it names, or one. Over the cap the call is refused, so it counts once. */
 function unitsOf(key: string, args: unknown): number {
-  const name = ITEMS_ARGUMENT.get(key);
-  const items = name ? (args as Record<string, unknown> | null | undefined)?.[name] : undefined;
-  return Array.isArray(items) && items.length > 0 && items.length <= BATCH_READ_MAX_NODES ? items.length : 1;
+  const items = ITEMS.get(key);
+  if (!items) return 1;
+  const named = items.path.reduce<unknown>((value, step) => (value as Record<string, unknown> | null | undefined)?.[step], args);
+  return Array.isArray(named) && named.length > 0 && named.length <= items.max ? named.length : 1;
 }
 
 /** Charges one admission of the class the table gives `where`/`name`, when that row is `charged`; otherwise nothing. */
