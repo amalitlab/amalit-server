@@ -111,11 +111,13 @@ describe('#9635 cloneAgentTask in the WRITES class', () => {
   // properties are normalized by applyTaskCreate, inside the transaction, after it.
   it.each([
     ['a reserved key in the properties override', () => clone(root.id, { properties: JSON.parse('{"a":{"__proto__":1}}') }), 'JSON_KEY_RESERVED'],
-    ['an assignee who is not a member of the App', () => clone(root.id, { assignee: { user: outsiderId } }), null],
-    ['a startBy after its finishBy', () => clone(root.id, { startBy: '2027-02-01T00:00:00Z', finishBy: '2027-01-01T00:00:00Z' }), null],
+    ['an assignee who is not a member of the App', () => clone(root.id, { assignee: { user: outsiderId } }), 'TASK_ASSIGNEE_INVALID'],
+    // #9685: an owner who is no member is refused as the assignee is, with the owner's own code (resolveParty).
+    ['an owner who is not a member of the App', () => clone(root.id, { owner: { user: outsiderId } }), 'TASK_OWNER_INVALID'],
+    ['a startBy after its finishBy', () => clone(root.id, { startBy: '2027-02-01T00:00:00Z', finishBy: '2027-01-01T00:00:00Z' }), 'BAD_USER_INPUT'],
   ])('a clone refused inside the write transaction (%s) has been charged one unit, as createAgentTask', async (_name, run, code) => {
     const rejected = expect((run as () => Promise<unknown>)()).rejects;
-    await (code ? rejected.toMatchObject({ extensions: { code } }) : rejected.toBeTruthy());
+    await rejected.toMatchObject({ extensions: { code } });
     expect(await total()).toBe(1);
     expect(await db.agentTask.count({ where: { appId, handle: { not: 'AT0' } } })).toBe(2); // the clone was not written
   });

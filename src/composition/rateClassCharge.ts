@@ -20,6 +20,9 @@
  * rule for CREDENTIALS, #1793, cor:api:260:02): `admitRate` throws `RATE_LIMITED` for it; a count-only row of a busy class is served, and
  * with no one to count by it is not counted (#9613). A row that is not `charged` does nothing here, no database work.
  *
+ * A busy-class row that CAN refuse (not count-only; none exists in today's table) is not served uncounted either: when the policy store is
+ * unreachable, or when the call has no request context, the charge throws and the resolver or tool handler does not run (#9744).
+ *
  * The table is an option of each entrance (#9673: a test passes its own table, so no production code is a test hook): `withRootFieldClassCharge(resolvers, table)` and the MCP server
  * instance's `rateTable` option. Production passes neither and reads {@link RATE_CLASS_TABLE}; nothing here is a test hook.
  */

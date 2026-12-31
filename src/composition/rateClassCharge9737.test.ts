@@ -18,9 +18,11 @@ const table = (row: RateRow) => new Map<string, RateRow>([['Query.probe', row]])
 const charge = (row: RateRow) => chargeClass(OPERATION, { db, workerCredential: null, limiterIdentity: NO_IDENTITY }, 'Query', 'probe', { table: table(row) });
 const bucketCount = () => db.rateLimitBucket.count();
 
-describe('#9737 every charged row of today\'s table is count-only (the premise of the skip and of the no-context path)', () => {
-  it('has no charged row that refuses, so a refusing row is a change to be reviewed', () => {
-    const refusing = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.countOnly !== true).map(([k]) => k);
+describe('#9737 every charged row of today\'s table is count-only (one premise of the skip and of the no-context path; the other is that its class is busy)', () => {
+  it('has at least one charged row, and none that refuses, so a refusing row is a change to be reviewed', () => {
+    const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged');
+    expect(charged.length).toBeGreaterThan(0); // an empty table would pass the check below for nothing
+    const refusing = charged.filter(([, r]) => r.countOnly !== true).map(([k]) => k);
     expect(refusing).toEqual([]);
   });
 });
@@ -59,7 +61,7 @@ describe('#9737 (p2-2) a charged field called without a request context', () => 
     expect(await bucketCount()).toBe(0);
   });
 
-  it('a row that refuses, and a closed class even count-only, still throws, and its resolver does not run', async () => {
+  it('a row that refuses, and a closed class even count-only, throws without a request context, and its resolver does not run (new with #9744: before it, a count-only row went on uncounted whatever its class)', async () => {
     const rows: RateRow[] = [
       { status: 'charged', fieldClass: 'CREDENTIALS' }, { status: 'charged', fieldClass: 'FAN_OUT_READS' },
       { status: 'charged', fieldClass: 'CREDENTIALS', countOnly: true }, { status: 'charged', fieldClass: 'OUTBOUND', countOnly: true },
