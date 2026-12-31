@@ -3823,9 +3823,9 @@ function trailingItemFenceRun(text: string): string | null {
  * (the body above the last two lines, with and without a line end of its own), each on the text above those two lines. That function is a fixed number of linear scans
  * (at most five {@link fenceHides} walks and one {@link markedTopFenceOpenAtEnd} walk) with no loop over candidates beyond its two closers and no call back into
  * {@link closeOnce}, so the check adds a constant number of scans to a call and does not multiply {@link MAX_CLOSE_CANDIDATES}.
- * The check relies on {@link closeMarkedOnlyFenceAtEnd} staying deterministic: a function of its text alone, with no stored state of its own (the one flag the walks
- * read, {@link itemContinuationFences}, is unset wherever {@link closeOnce} runs). If a change made it depend on anything else, the writing pass and this check
- * could disagree, and a second pass would append again (#9542).
+ * The check relies on {@link closeMarkedOnlyFenceAtEnd} staying deterministic: a function of its text alone, with no stored state of its own (the two flags the walks
+ * read, {@link itemContinuationFences} and {@link itemEndsOnCut}, are unset wherever {@link closeOnce} runs; the second is read only under the first). If a change
+ * made it depend on anything else, the writing pass and this check could disagree, and a second pass would append again (#9542).
  */
 function closedItemFenceAndMarkedRun(text: string): boolean {
   const last = text.lastIndexOf('\n');
