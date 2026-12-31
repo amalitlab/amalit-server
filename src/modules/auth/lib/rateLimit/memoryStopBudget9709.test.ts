@@ -170,12 +170,31 @@ describe('#9709 the stop write has a time budget', () => {
     expect(counter.size).toBe(6);
   });
 
-  it('a write that had already finished when the budget ran out is not reported as still running (BLIND P3)', async () => {
+  it('a batch that never started (budget 0) is dropped, not reported as still running (BLIND P3)', async () => {
     const done: PendingCount[][] = [];
     const counter = await holding(5, slowStore(0, done)); // one batch, zero ms
     const result = await stopAfter(counter, 0, 10);
     expect(result.dropped).toBe(5); // budget 0: not started, nothing written
     expect(stopLines()[0]![1]).toMatchObject({ inFlight: false });
+  });
+
+  it('a write that finished just as the budget ran out is written, not dropped: the stop calls within with the write the way it is (#9750 item 3)', async () => {
+    const done: PendingCount[][] = [];
+    // The write ends at once but the clock is past the budget when the stop looks: no time is left, yet the write is done.
+    const store: RateMemoryStore = { readPolicies: async () => ({ policies, clockOffsetMs: 0 }), write: async batch => { vi.setSystemTime(Date.now() + 500); done.push([...batch]); } };
+    const counter = await holding(5, store);
+    const result = await stopAfter(counter, 100, 10);
+    expect(result).toEqual({ written: 5, dropped: 0, droppedUnits: 0n });
+    expect(stopLines()).toEqual([]);
+  });
+
+  it('a write that failed just as the budget ran out is a failure, not a drop (#9750 item 3)', async () => {
+    const store: RateMemoryStore = { readPolicies: async () => ({ policies, clockOffsetMs: 0 }), write: async () => { vi.setSystemTime(Date.now() + 500); throw Object.assign(new Error('x'), { code: 'P1001' }); } };
+    const counter = await holding(5, store);
+    const failure = expect(stopAfter(counter, 100, 10)).rejects.toMatchObject({ code: 'P1001' });
+    await failure;
+    expect(counter.size).toBe(5);
+    expect(stopLines()[0]![1]).toMatchObject({ failed: true, inFlight: false });
   });
 
   it('each write is given the time left as its own timeout, so it cannot outlive the budget', async () => {
