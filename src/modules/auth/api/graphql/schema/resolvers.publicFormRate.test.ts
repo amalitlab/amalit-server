@@ -18,7 +18,7 @@ import { orgQueries } from './resolvers.query.org.js';
 import express from 'express';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { admitWaitingListRate, parseSharedFormAddresses, publicFormLimits, SharedAddressesError, STORE_UNREADABLE_RETRY_SECONDS } from '../../../lib/rateLimit/index.js';
+import { admitConstantWindow, admitWaitingListRate, CONTACT_FORM_CLASS, parseSharedFormAddresses, publicFormLimits, SharedAddressesError, STORE_UNREADABLE_RETRY_SECONDS } from '../../../lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 import { applyTrustProxy } from '../../../auth/trustedProxies.js';
 
@@ -190,6 +190,22 @@ describe('an unreadable limit store (#9648)', () => {
       expect(r).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: STORE_UNREADABLE_RETRY_SECONDS });
     }
     expect(STORE_UNREADABLE_RETRY_SECONDS).toBeLessThanOrEqual(10);
+  });
+
+  it('a window shorter than the outage hint is named as it is: the hint is the smaller of the two (#9753)', async () => {
+    // No form has a window under the hint (they are 900 s and up), so the clamp is reached through the shared admission itself.
+    const identity = { ip: '203.0.113.72', internal: false };
+    const refused = async (windowSeconds: number, failClosed = true) => {
+      try { await admitConstantWindow(unreadableStore() as never, CONTACT_FORM_CLASS, 5, windowSeconds, identity, failClosed); return 'served'; }
+      catch (e) { return (e as { extensions?: { code?: string; retryAfterSeconds?: number } }).extensions; }
+    };
+    for (const windowSeconds of [1, 2, STORE_UNREADABLE_RETRY_SECONDS - 1]) {
+      expect(await refused(windowSeconds)).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: windowSeconds });
+    }
+    for (const windowSeconds of [STORE_UNREADABLE_RETRY_SECONDS, STORE_UNREADABLE_RETRY_SECONDS + 1, 3600]) {
+      expect(await refused(windowSeconds)).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: STORE_UNREADABLE_RETRY_SECONDS });
+    }
+    expect(await refused(2, false)).toBe('served'); // a window that is not fail-closed serves on an unreadable store, as before
   });
 });
 

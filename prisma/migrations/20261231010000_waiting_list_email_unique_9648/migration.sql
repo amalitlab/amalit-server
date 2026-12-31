@@ -8,8 +8,13 @@
 -- and run the read-only production count first:
 --   SELECT count(*) AS rows, count(*) - count(DISTINCT email) AS rows_to_delete FROM waiting_list;
 
--- Hold the table against writes (reads go on) from the delete to the index build: an instance still running the old code during
--- a rolling deploy could otherwise commit a repeat between the two, and the index build would fail the migration and the boot.
+-- Run inside one transaction: LOCK TABLE needs one. `prisma migrate deploy` wraps the file in one already; a hand run
+-- (psql -f) needs BEGIN before and COMMIT after, else the LOCK errors.
+--
+-- Hold the table against writes from the delete to the index build: an instance still running the old code during a rolling
+-- deploy could otherwise commit a repeat between the two, and the index build would fail the migration and the boot. Reads go
+-- on only until the DROP INDEX below: it takes ACCESS EXCLUSIVE on the table until the transaction ends, so a read waits
+-- through the index build. The table is small, so that wait is short.
 LOCK TABLE "waiting_list" IN SHARE ROW EXCLUSIVE MODE;
 
 DELETE FROM "waiting_list" w

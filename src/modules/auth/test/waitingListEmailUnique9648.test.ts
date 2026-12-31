@@ -1,6 +1,7 @@
 /**
  * #9648: the migration that makes `waiting_list.email` unique first reduces exact repeats to the earliest row (created_at, then
- * id). Runs the migration's own DELETE against a temporary copy of the table (no indexes), so the real table is not touched.
+ * id). Runs the migration's own DELETE against a temporary copy of the table (no indexes), so the real table is not touched; then all its
+ * statements in order against a scratch table, so the lock order is pinned by what a second connection can do (#9753).
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -16,9 +17,6 @@ describe('the waiting_list email unique migration', () => {
     expect(dedupe.startsWith('DELETE FROM "waiting_list"')).toBe(true);
     expect(unique).toContain('"waiting_list_email_key"');
     expect(probeIndex).toContain('ON pg_temp."waiting_list"'); // else the probe index would land on the real table
-    // the table is held against writes before the delete, so a repeat cannot land between it and the index build (#9648 review)
-    expect(sql.indexOf('LOCK TABLE "waiting_list" IN SHARE ROW EXCLUSIVE MODE')).toBeGreaterThan(-1);
-    expect(sql.indexOf('LOCK TABLE "waiting_list"')).toBeLessThan(sql.indexOf('DELETE FROM'));
     const left = await db.$transaction(async tx => {
       await tx.$executeRawUnsafe('CREATE TEMP TABLE waiting_list (LIKE public.waiting_list) ON COMMIT DROP');
       await tx.$executeRawUnsafe(`INSERT INTO pg_temp.waiting_list (id, email, requested_features, created_at) VALUES
@@ -34,18 +32,51 @@ describe('the waiting_list email unique migration', () => {
     expect(left).toEqual(['a', 'l', 's', 't1', 'u']);
   });
 
-  it('the migration\'s lock keeps another connection\'s insert out until the migration ends, and lets reads through', async () => {
-    const lockStatement = sql.slice(sql.indexOf('LOCK TABLE'), sql.indexOf(';', sql.indexOf('LOCK TABLE')) + 1);
-    await db.waitingListItem.deleteMany({});
-    await db.$transaction(async tx => {
-      await tx.$executeRawUnsafe(lockStatement);
-      // another connection: a read is served, an insert waits and gives up at its lock timeout
-      expect(await db.waitingListItem.count()).toBe(0);
-      await expect(db.$transaction(async other => {
-        await other.$executeRawUnsafe("SET LOCAL lock_timeout = '300ms'");
-        await other.waitingListItem.create({ data: { email: 'locked@example.test' } });
-      })).rejects.toBeTruthy();
-    });
-    expect(await db.waitingListItem.count()).toBe(0);
+  it('run in order on a scratch table, the lock keeps another connection\'s insert out from the delete to the commit; reads wait from the DROP INDEX on (#9753)', async () => {
+    // The migration's own statements, in the file's order, against a real scratch table (a second connection must see it), with
+    // names swapped. After each statement another connection tries an insert of a repeat and a read, each giving up at 300 ms:
+    // the order is pinned by what the second connection can do, not by where the words stand in the file.
+    const scratch = '"waiting_list_scratch_9753"';
+    const statements = sql.split('\n').filter(l => !l.startsWith('--')).join('\n').split(';').map(x => x.trim()).filter(Boolean)
+      .map(x => x.replaceAll('"waiting_list"', scratch).replaceAll('"waiting_list_email_idx"', '"waiting_list_scratch_9753_idx"').replaceAll('"waiting_list_email_key"', '"waiting_list_scratch_9753_key"'));
+    expect(statements.map(x => x.split(/\s+/).slice(0, 2).join(' '))).toEqual(['LOCK TABLE', 'DELETE FROM', 'DROP INDEX', 'CREATE UNIQUE']);
+    class Probed extends Error {}
+    const probe = async (statement: string): Promise<'served' | 'refused'> => {
+      try {
+        await db.$transaction(async other => {
+          await other.$executeRawUnsafe("SET LOCAL lock_timeout = '300ms'");
+          await other.$executeRawUnsafe(statement);
+          throw new Probed(); // served: undo it, the probe leaves nothing behind
+        });
+      } catch (e) { if (e instanceof Probed) return 'served'; }
+      return 'refused';
+    };
+    const write = () => probe(`INSERT INTO ${scratch} (id, email, created_at) VALUES ('probe', 'a@x.test', now())`);
+    const read = () => probe(`SELECT count(*) FROM ${scratch}`);
+    await db.$executeRawUnsafe(`DROP TABLE IF EXISTS ${scratch}`);
+    await db.$executeRawUnsafe(`CREATE TABLE ${scratch} (LIKE public.waiting_list)`);
+    await db.$executeRawUnsafe(`CREATE INDEX "waiting_list_scratch_9753_idx" ON ${scratch}("email")`);
+    try {
+      await db.$executeRawUnsafe(`INSERT INTO ${scratch} (id, email, created_at) VALUES ('a1', 'a@x.test', '2026-01-01'), ('a2', 'a@x.test', '2026-01-02'), ('b1', 'b@x.test', '2026-01-03')`);
+      const seen: string[] = [];
+      await db.$transaction(async tx => {
+        seen.push(`start: ${await write()}, ${await read()}`);
+        for (const statement of statements) {
+          await tx.$executeRawUnsafe(statement);
+          seen.push(`${statement.split(/\s+/).slice(0, 2).join(' ')}: ${await write()}, ${await read()}`);
+        }
+      });
+      expect(seen).toEqual([
+        'start: served, served',            // a control: before the lock, a repeat is accepted and reads go on
+        'LOCK TABLE: refused, served',      // writes are held from the lock on, reads go on
+        'DELETE FROM: refused, served',     // the delete runs under the lock
+        'DROP INDEX: refused, refused',     // ACCESS EXCLUSIVE until commit: a read waits through the index build
+        'CREATE UNIQUE: refused, refused',
+      ]);
+      expect(await db.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM ${scratch} ORDER BY id`)).toEqual([{ id: 'a1' }, { id: 'b1' }]);
+      await expect(db.$executeRawUnsafe(`INSERT INTO ${scratch} (id, email, created_at) VALUES ('late', 'a@x.test', now())`)).rejects.toBeTruthy(); // the unique index holds
+    } finally {
+      await db.$executeRawUnsafe(`DROP TABLE IF EXISTS ${scratch}`);
+    }
   });
 });
