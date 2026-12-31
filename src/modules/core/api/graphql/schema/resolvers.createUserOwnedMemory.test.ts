@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
   return { db, workerCredential: null, ...overrides };

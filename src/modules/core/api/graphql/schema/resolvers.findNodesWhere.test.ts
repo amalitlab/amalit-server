@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-where' });

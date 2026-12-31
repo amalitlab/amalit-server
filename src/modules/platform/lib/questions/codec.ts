@@ -168,7 +168,7 @@ export const questionLogDataSchema = z.strictObject({
   })),
   /** The operation that wrote this revision of the log, so its history is its audit trail (Q6). */
   lastAction: z.strictObject({
-    op: z.enum(['create', 'set-deciders', 'purge']),
+    op: z.enum(['create', 'set-deciders', 'rename', 'purge']),
     by: actorSchema,
     at: z.string(),
     reason: text(SHORT_TEXT_MAX).nullable(),

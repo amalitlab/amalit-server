@@ -15,6 +15,7 @@ import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { authNeeds } from '../needs.js';
 import { carriesNoPlatformRole } from '../lib/auth/platformRole.js';
+import { AccountSuspended, isSuspendedHere, suspensionBlocks } from '../lib/registry/credentialSuspension.js';
 
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
@@ -254,6 +255,15 @@ export async function resolveCredentialContextWithStatus(req: Request, db: Prism
 const incompleteChecks = new WeakSet<AuthContext>();
 
 /**
+ * amalit-server#9623: contexts of a VALID credential whose person the registry suspended, on a server that blocks
+ * (`lib/registry/credentialSuspension.ts`). Each resolver marks its own after every check of the credential has passed,
+ * so a wrong, ended or revoked credential never gets here; the token step then refuses the request with
+ * {@link AccountSuspended}. A WeakSet, as above, so the AuthContext carries no new key.
+ */
+const suspendedPrincipals = new WeakSet<AuthContext>();
+const suspended = (ctx: AuthContext): AuthContext => { suspendedPrincipals.add(ctx); return ctx; };
+
+/**
  * #4471: the API-key paths' hash lookup can be refused by a busy store (P2024, or P2028's
  * "Unable to start" arm) — and #4504: by an unreachable one (P1001, a new connection that
  * cannot establish) — an operational fault, not a verdict on the key. Converted to the typed
@@ -303,6 +313,10 @@ async function resolveAuthContextInner(
     return { auth: { workerCredential: null }, credentialStatus: 'refused' };
   }
 
+  // amalit-server#9623 (QAQS = a): a valid credential of a person the registry suspended is refused, never served as
+  // anonymous: every surface answers 403 ACCOUNT_SUSPENDED (Apollo's context, the MCP doors, the fault tail).
+  if (suspendedPrincipals.has(ctx)) throw new AccountSuspended();
+
   // Ruling 0194: the status describes the credential, so it is fixed BEFORE the worker-session binding is tried.
   const credentialStatus: CredentialStatus = ctx.userId || ctx.appId
     ? 'authenticated'
@@ -323,8 +337,8 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
     return { workerCredential: null };
   }
-  const { id, sessionId, workerId, appId, organizationId, holderUserId } = check.credential;
-  return {
+  const { id, sessionId, workerId, appId, organizationId, holderUserId, holderRegistrySuspendedAt } = check.credential;
+  const ctx: AuthContext = {
     userId: holderUserId,
     appId,
     organizationId: organizationId ?? undefined,
@@ -332,6 +346,8 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     roles: [],
     workerCredential: Object.freeze({ id, sessionId, workerId }),
   };
+  // #9623: the holder's suspension, read with the holder's row the liveness check already reads.
+  return isSuspendedHere({ registrySuspendedAt: holderRegistrySuspendedAt }) ? suspended(ctx) : ctx;
 }
 
 async function resolveAppKey(
@@ -348,6 +364,13 @@ async function resolveAppKey(
     include: { app: true },
   });
   if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return { workerCredential: null };
+  // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused. The
+  // one query this adds is made only for a person-owned App, and only where a suspension blocks.
+  const ownerSuspended = appKey.app.ownerUserId !== null && suspensionBlocks()
+    && isSuspendedHere(await db.user.findUnique({ where: { id: appKey.app.ownerUserId }, select: { registrySuspendedAt: true } }));
+  if (ownerSuspended) {
+    return suspended({ workerCredential: null, appId: appKey.app.id, appKeyId: appKey.id, roles: [] });
+  }
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, so a test
   // boundary (cleanDb, the db-ops budget's `ask`) can wait for it; the response still never does.
@@ -399,17 +422,29 @@ export async function getCurrentUserRoles(
   db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
 ): Promise<NonNullable<AuthContext['roles']> | null> {
-  if (!auth.userId || auth.impersonation) return [];
+  return (await getCurrentPrincipal(db, auth))?.roles ?? null;
+}
+
+/**
+ * {@link getCurrentUserRoles}, with the person's registry suspension flag read from the same row (amalit-server#9623), for
+ * a route that reads the sign-in itself and judges it with `isSuspendedHere`. `null` for a deleted or unknown user; an
+ * impersonation, or no user, is `{ roles: [], registrySuspendedAt: null }` (it is not the person's own act).
+ */
+export async function getCurrentPrincipal(
+  db: DbClient,
+  auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
+): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null } | null> {
+  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null };
   const user = await db.user.findFirst({
     where: { id: auth.userId, deletedAt: null },
-    select: { roles: true },
+    select: { roles: true, registrySuspendedAt: true },
   });
   // `null` is deliberately distinct from an ordinary user with no platform
   // roles. Long-lived MCP transports retain the authenticated identity fields,
   // so collapsing a deleted user to [] would leave that identity usable by
   // every non-role-based tool after account deletion.
   if (!user) return null;
-  return carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles);
+  return { roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt };
 }
 
 export async function hasCurrentPlatformAdminRole(
@@ -443,6 +478,8 @@ async function resolveUserApiKey(
     // unknown keys — no information leakage per spec Edge Cases.
     return { workerCredential: null };
   }
+  // #9623: the key's person suspended. Refused before the use is stamped: a refused request did not use the key.
+  if (isSuspendedHere(userApiKey.user)) return suspended({ workerCredential: null, userId: userApiKey.user.id, apiKeyId: userApiKey.id });
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, as the App
   // key's stamp above.
@@ -626,9 +663,11 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
     // ADMIN/OWNER authorized until the signed claim expired.
     const user = await db.user.findFirst({
       where: { id: payload.sub, deletedAt: null },
-      select: { id: true, roles: true },
+      select: { id: true, roles: true, registrySuspendedAt: true },
     });
     if (!user) return { workerCredential: null };
+    // #9623: the sign-in's person suspended (the same row, so no query is added).
+    if (isSuspendedHere(user)) return suspended({ workerCredential: null, userId: user.id, signInCredential: true });
     const clientId = payload.githubUsername
       ? `github:${payload.githubUsername}`
       : `email:${payload.email}`;
@@ -735,7 +774,7 @@ async function resolveImpersonationJwt(
     db.user.findFirst({ where: { id: session.targetUserId, deletedAt: null }, select: { id: true } }),
     db.user.findFirst({
       where: { id: session.adminUserId, deletedAt: null },
-      select: { id: true, roles: true },
+      select: { id: true, roles: true, registrySuspendedAt: true },
     }),
   ]);
   if (!target || !admin) {
@@ -771,7 +810,7 @@ async function resolveImpersonationJwt(
     return { workerCredential: null };
   }
 
-  return {
+  const impersonated: AuthContext = {
     workerCredential: null,
     clientId: `impersonation:${session.adminUserId}`,
     userId: session.targetUserId,
@@ -786,4 +825,7 @@ async function resolveImpersonationJwt(
       expiresAt: session.expiresAt,
     },
   };
+  // #9623: an admin acting as someone else is refused on the ADMIN's suspension, never the target's: support can still
+  // help a suspended person. Judged after every check of the session, so only a live impersonation learns of it.
+  return isSuspendedHere(admin) ? suspended(impersonated) : impersonated;
 }

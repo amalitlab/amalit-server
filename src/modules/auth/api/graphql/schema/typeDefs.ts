@@ -127,7 +127,9 @@ export const authTypeDefs = `#graphql
   """
   The server that holds a name's registry receipt when it is not this one (amalit-server#8926): the only server that may rename the
   name. \`state\` is the server's state in the directory this server last stored; \`UNKNOWN\` when it does not list it, and
-  \`REVOKED\` means the name cannot be renamed until it has been re-homed.
+  \`REVOKED\` means the name cannot be renamed until it has been re-homed. The refusal \`RENAME_ON_HOME_SERVER\` carries the same server
+  as \`extensions.homeServer\`, \`homeServerUrl\` and \`homeServerState\`; that \`homeServerState\` is lowercase on purpose (\`joined\`,
+  \`suspended\`, \`revoked\`, \`unknown\`), a deployed wire value that is not remapped to this enum's words.
   """
   type RenameServer {
     id: String!
@@ -915,8 +917,12 @@ export const authTypeDefs = `#graphql
     alarm, whose sealed chain cannot follow a merge yet. Acknowledge
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging. A source
-    account with a registry identity that is connected to another server, or
-    was ever asked to connect to one, refuses MERGE_SOURCE_LINKED.
+    account with a registry identity refuses MERGE_SOURCE_LINKED when it is
+    connected to another server or was ever asked to connect to one, and also
+    when this server cannot confirm that it never was: the server holds no
+    receipt for the account, or holds one from another server, or its registry
+    settings are gone. The code and the moment it is returned are the same in
+    every case.
 
     The chatbot's saved values about the merged account move to the
     survivor (hrn:node:hadronmemory.com:specs:cor:cht:010:02, #9545). The

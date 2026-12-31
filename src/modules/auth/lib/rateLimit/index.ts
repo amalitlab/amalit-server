@@ -4,10 +4,14 @@ import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '.
 import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
 import { normalizeRateAddress, type RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
+import { RATE_MEMORY_CLASSES, RateMemoryCounter, rateAlias, readRateMemorySettings, type MemoryPolicy, type PendingCount, type RateMemorySettings, type RateMemoryStore, type RatePolicyView } from './memoryCounts.js';
 
 export { RateConfigurationError } from './config.js';
 export type { FieldClass } from './config.js';
 export type RateTx = Prisma.TransactionClient;
+/** The bucket class a count-only call counts in: the class name and this suffix (#9611). */
+export const COUNT_ONLY_SUFFIX = ':count';
 // PostgreSQL two-int lock space is disjoint from the one-bigint subject lock space.
 const RETENTION_MS = 86400_000;
 const MAX_COUNT = 9223372036854775807n;
@@ -227,7 +231,7 @@ function validateWeight(weight: number): bigint {
  * admitted call spends from each budget. Whether to admit is judged as for one unit: a budget with room admits, and the
  * weight is then spent in full, so a weighted call may take a budget past its limit (the next call is refused).
  */
-export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity: RateIdentity, weight = 1): Promise<RateDecision> {
+export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity: RateIdentity, weight = 1, countOnly = false): Promise<RateDecision> {
   readRateKeys(); // Configuration/readiness failures are never a store-outage fail-open path.
   validateIdentity(identity);
   const units = validateWeight(weight);
@@ -237,33 +241,36 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
   const closed = fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND';
   if (!identity.ip && !identity.internal) {
     observe(fieldClass, 'ip', p.enforcementMode);
-    if (closed && p.enforcementMode === 'ENFORCING') throw new RateLimited(fieldClass, p.windowSeconds);
+    if (closed && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, p.windowSeconds);
   }
+  // #9611 second amendment: a count-only call counts in a bucket class of its own, which no refusing call reads, so it never uses up the
+  // limit that sign-in, token refresh and the older calls share. The class's policy and limits still decide `over` (for the log).
+  const bucketClass = countOnly ? `${fieldClass}${COUNT_ONLY_SUFFIX}` : fieldClass;
   const dimensions: Array<{ dim: 'principal'|'key'|'ip'; subject: string; limit: number }> = [];
   if (identity.principal) dimensions.push({ dim: 'principal', subject: identity.principal, limit: p.principalLimit });
   if (identity.key) dimensions.push({ dim: 'key', subject: identity.key, limit: p.keyLimit });
   if (identity.ip) dimensions.push({ dim: 'ip', subject: identity.ip, limit: p.ipLimit });
-  const aliases = dimensions.map(d => ({ ...d, aliases: manifest.keyIds.map(id => `${id}:${createHmac('sha256', keys.get(id)!).update(JSON.stringify(['v1',fieldClass,d.dim,d.subject])).digest('hex')}`) }));
+  const aliases = dimensions.map(d => ({ ...d, aliases: manifest.keyIds.map(id => rateAlias(id, keys.get(id)!, bucketClass, d.dim, d.subject)) }));
   // A savepoint contains an aborted SQL statement before a fail-open decision; no partial counter writes survive.
   await tx.$executeRawUnsafe('SAVEPOINT rate_limit_admission');
   try {
-    await subjectLocks(tx, aliases.flatMap(d => d.aliases.map(s => `${fieldClass}:${d.dim}:${s}`)));
+    await subjectLocks(tx, aliases.flatMap(d => d.aliases.map(s => `${bucketClass}:${d.dim}:${s}`)));
     const [{ now }] = await tx.$queryRaw<Array<{now: Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
     const windowStart = new Date(Math.floor(now.getTime() / (p.windowSeconds * 1000)) * p.windowSeconds * 1000);
     const retry = Math.max(1, Math.ceil((windowStart.getTime() + p.windowSeconds*1000 - now.getTime()) / 1000));
     const counts: Array<{ dim: typeof aliases[number]; used: bigint }> = [];
     let over = false;
     for (const d of aliases) {
-      const rows = await tx.rateLimitBucket.findMany({ where: { fieldClass, dimension: d.dim, subject: { in: d.aliases }, windowStart }, select: { used: true } });
+      const rows = await tx.rateLimitBucket.findMany({ where: { fieldClass: bucketClass, dimension: d.dim, subject: { in: d.aliases }, windowStart }, select: { used: true } });
       const used = rows.reduce((m,r) => r.used > m ? r.used : m, 0n);
       counts.push({ dim: d, used });
       if (used >= BigInt(d.limit)) { over = true; observe(fieldClass, d.dim, p.enforcementMode); }
     }
-    if (over && p.enforcementMode === 'ENFORCING') throw new RateLimited(fieldClass, retry);
+    if (over && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, retry);
     for (const { dim: d, used } of counts) for (const subject of d.aliases) {
       if (used > MAX_COUNT - units) throw new RateConfigurationError();
-      await tx.rateLimitBucket.upsert({ where: { fieldClass_dimension_subject_windowStart: { fieldClass, dimension: d.dim, subject, windowStart } },
-        create: { id: generateId(), fieldClass, dimension: d.dim, subject, windowStart, used: used+units, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+units } });
+      await tx.rateLimitBucket.upsert({ where: { fieldClass_dimension_subject_windowStart: { fieldClass: bucketClass, dimension: d.dim, subject, windowStart } },
+        create: { id: generateId(), fieldClass: bucketClass, dimension: d.dim, subject, windowStart, used: used+units, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+units } });
     }
     await tx.$executeRawUnsafe('RELEASE SAVEPOINT rate_limit_admission');
     return { admitted: true, retryAfterSeconds: over ? retry : 0, fieldClass };
@@ -275,12 +282,26 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     return { admitted: true, retryAfterSeconds: 0, fieldClass };
   }
 }
-export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1) {
-  readRateKeys();
+/**
+ * `countOnly` (#9611, Xabat's amendment): the call is counted as in LOG_ONLY and never refused for being over a limit or for having
+ * no address, whatever mode the class has on this server. An unreadable policy or counter store still refuses a closed class.
+ */
+export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1, countOnly = false) {
+  const ring = readRateKeys();
   validateIdentity(identity);
-  validateWeight(weight);
+  const units = validateWeight(weight);
   if (!RATE_CLASSES.includes(fieldClass)) throw new RateConfigurationError();
-  try { return await db.$transaction(tx => admitRateInTx(tx, fieldClass, identity, weight)); }
+  // #9622: a busy class this process last read as LOG_ONLY is counted in memory, with no database statement.
+  const memory = rateMemoryCounters.get(db);
+  if (memory) {
+    if (memory.count(fieldClass, identity, units, countOnly, ring.keys)) {
+      if (!identity.ip && !identity.internal) observe(fieldClass, 'ip', 'LOG_ONLY');
+      return { admitted: true, retryAfterSeconds: 0, fieldClass } satisfies RateDecision;
+    }
+    // Counted exactly; if the class has just turned ENFORCING, what memory held for it is written first.
+    await memory.settled(fieldClass);
+  }
+  try { return await db.$transaction(tx => admitRateInTx(tx, fieldClass, identity, weight, countOnly)); }
   catch (error) {
     if (!storeUnavailable(error)) throw error;
     return unknownMode(fieldClass);
@@ -290,13 +311,13 @@ export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identi
 // opening admission transactions, so one wide operation cannot occupy the pool
 // with connections all waiting on its own principal. Every alias still charges.
 const operationAdmissions=new WeakMap<object,Promise<void>>();
-export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1) {
+export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1, countOnly = false) {
   const previous=operationAdmissions.get(operation) ?? Promise.resolve();
   let release!:()=>void;
   const done=new Promise<void>(r=>release=r);
   operationAdmissions.set(operation,done);
   await previous;
-  try {return await admitRate(db,fieldClass,identity,weight);}
+  try {return await admitRate(db,fieldClass,identity,weight,countOnly);}
   finally {release();if(operationAdmissions.get(operation)===done)operationAdmissions.delete(operation);}
 }
 /** Cleanup uses the same config→subject order and checks expiry after waits; never refreshes a refusal. */
@@ -312,6 +333,143 @@ export async function cleanupRateBuckets(db: PrismaClient, take = 200) {
     const [{now}] = await tx.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
     return tx.rateLimitBucket.deleteMany({ where: { id: { in: candidates.map(r => r.id) }, expiresAt: { lt: now } } });
   });
+}
+
+/** #9622: the counter of each database client whose server started memory counting; none (exact counting) otherwise. */
+const rateMemoryCounters = new WeakMap<object, RateMemoryCounter>();
+/** #9622: the name of the memory write's `job.pass` line (jobLine.ts). */
+export const RATE_MEMORY_FLUSH_JOB = 'rate-memory-flush';
+
+/** #9622: the database side of the memory counter, in the exact path's lock order. */
+export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
+  return {
+    async readPolicies(): Promise<RatePolicyView | null> {
+      try {
+        return await db.$transaction(async tx => {
+          await configFence(tx);
+          validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
+          const rows = await tx.rateLimitPolicy.findMany({ where: { fieldClass: { in: [...RATE_MEMORY_CLASSES] } } });
+          if (rows.length !== RATE_MEMORY_CLASSES.length) throw new RateConfigurationError();
+          const policies = new Map<FieldClass, MemoryPolicy>();
+          for (const row of rows) {
+            const p = validatePolicy(row);
+            policies.set(p.fieldClass as FieldClass, { mode: p.enforcementMode as EnforcementMode, principalLimit: p.principalLimit, keyLimit: p.keyLimit, ipLimit: p.ipLimit });
+          }
+          const before = Date.now();
+          const [{ now }] = await tx.$queryRaw<Array<{now: Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+          const after = Date.now();
+          return { policies, clockOffsetMs: now.getTime() - Math.round((before + after) / 2) };
+        });
+      } catch (error) {
+        if (storeUnavailable(error)) return null;
+        throw error;
+      }
+    },
+    async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null): Promise<void> {
+      if (batch.length === 0) return;
+      await db.$transaction(async tx => {
+        // Today's order (admitRateInTx, cleanupRateBuckets): the shared config fence, then the subject locks in one numeric order.
+        await configFence(tx);
+        const { manifest } = validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
+        // The manifest read under the fence decides the aliases: a rotation since the call loses no count and counts none twice.
+        const counts = batch.map(c => ({ c, aliases: manifest.keyIds.map(id => {
+          const alias = c.aliases.get(id);
+          if (!alias) throw new RateConfigurationError();
+          return alias;
+        }) }));
+        await subjectLocks(tx, counts.flatMap(({ c, aliases }) => aliases.map(a => `${c.bucketClass}:${c.dim}:${a}`)));
+        const windows = [...new Set(batch.map(c => c.windowStartMs))].map(ms => new Date(ms));
+        const rows = await tx.rateLimitBucket.findMany({
+          where: { subject: { in: counts.flatMap(x => x.aliases) }, windowStart: { in: windows } },
+          select: { fieldClass: true, dimension: true, subject: true, windowStart: true, used: true },
+        });
+        const usedOf = new Map(rows.map(r => [`${r.fieldClass}\u0000${r.dimension}\u0000${r.subject}\u0000${r.windowStart.getTime()}`, r.used]));
+        const out: Array<{ fieldClass: string; dim: string; subject: string; windowStart: string; used: string; expiresAt: string }> = [];
+        for (const { c, aliases } of counts) {
+          // As the exact path: the highest count among the aliases, plus these units, on every alias.
+          const used = aliases.reduce((m, a) => {
+            const u = usedOf.get(`${c.bucketClass}\u0000${c.dim}\u0000${a}\u0000${c.windowStartMs}`) ?? 0n;
+            return u > m ? u : m;
+          }, 0n);
+          if (used > MAX_COUNT - c.units) throw new RateConfigurationError();
+          const next = used + c.units;
+          const policy = policies?.get(c.fieldClass);
+          const limit = policy ? { principal: policy.principalLimit, key: policy.keyLimit, ip: policy.ipLimit }[c.dim] : undefined;
+          if (limit !== undefined && next > BigInt(limit)) observe(c.fieldClass, c.dim, policy!.mode);
+          const windowSeconds = DEFAULTS[c.fieldClass].windowSeconds;
+          for (const subject of aliases) out.push({
+            fieldClass: c.bucketClass, dim: c.dim, subject, windowStart: new Date(c.windowStartMs).toISOString(), used: next.toString(),
+            expiresAt: new Date(c.windowStartMs + windowSeconds * 1000 + RETENTION_MS).toISOString(),
+          });
+        }
+        // One statement for the batch. Rows are unique per (class, dimension, alias, window), so no row is named twice.
+        await tx.$executeRaw`
+          INSERT INTO rate_limit_buckets (id, field_class, dimension, subject, window_start, used, expires_at)
+          SELECT * FROM unnest(${out.map(() => generateId())}::text[], ${out.map(o => o.fieldClass)}::text[], ${out.map(o => o.dim)}::text[],
+            ${out.map(o => o.subject)}::text[], ${out.map(o => o.windowStart)}::timestamp(3)[], ${out.map(o => o.used)}::bigint[],
+            ${out.map(o => o.expiresAt)}::timestamp(3)[])
+          ON CONFLICT (field_class, dimension, subject, window_start) DO UPDATE SET used = EXCLUDED.used`;
+      });
+    },
+  };
+}
+
+export interface RateMemoryHandle {
+  /** The counter (tests read its counts and its dropped total). */
+  readonly counter: RateMemoryCounter;
+  /** Runs one interval now: the policy read, then the write. */
+  flushNow(): Promise<number>;
+  /** Stops the timer and counting, then writes what memory holds: the shutdown step. */
+  stop(): Promise<void>;
+}
+
+function errorCode(error: unknown): string {
+  const raw = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  if (typeof raw === 'string' && /^(P\d{4}|[0-9A-Z]{5})$/.test(raw)) return raw;
+  return error instanceof RateConfigurationError ? 'RATE_CONFIGURATION' : 'UNKNOWN';
+}
+
+/**
+ * #9622: start counting the busy classes in memory for `db`: one policy read now, then one interval every `intervalMs`. A bad
+ * setting refuses (RateConfigurationError) before anything starts. A failed interval is reported and the next one runs.
+ */
+export async function startRateMemoryCounting(db: PrismaClient, options: { settings?: RateMemorySettings; store?: RateMemoryStore; clock?: () => number } = {}): Promise<RateMemoryHandle> {
+  const settings = options.settings ?? readRateMemorySettings();
+  if (rateMemoryCounters.has(db)) throw new Error('rate memory counting is already started for this database client');
+  const counter = new RateMemoryCounter(options.store ?? rateMemoryStore(db), settings, options.clock);
+  const pass = () => runJobPass(RATE_MEMORY_FLUSH_JOB, () => counter.tick(), { didWork: written => written > 0 });
+  const report = (error: unknown) => console.error('rate-limit memory write failed', { code: errorCode(error) });
+  rateMemoryCounters.set(db, counter);
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => { void pass().catch(report).finally(schedule); }, settings.intervalMs);
+    timer.unref();
+  };
+  await pass().catch(report);
+  schedule();
+  return {
+    counter,
+    flushNow: () => counter.tick(),
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      try { await counter.stop(); }
+      finally { if (rateMemoryCounters.get(db) === counter) rateMemoryCounters.delete(db); }
+    },
+  };
+}
+
+/**
+ * #9622: what a server calls after `assertRateReadiness`: starts memory counting (not under NODE_ENV=test, where a test starts its
+ * own) and returns the shutdown step that writes what memory holds, after the requests have drained. A bad setting refuses the start.
+ */
+export async function startServerRateMemoryCounting(db: PrismaClient): Promise<() => Promise<string>> {
+  if (process.env.NODE_ENV === 'test') return async () => 'ok';
+  const handle = await startRateMemoryCounting(db);
+  return () => handle.stop().then(() => 'ok', error => `rejected:${errorCode(error)}`);
 }
 
 /**

@@ -20,6 +20,7 @@ import { publishActor, publishAmbiguousActor } from '../../shared/lib/requestAct
 import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import type { Request, Response } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
+import { respondAccountSuspended } from '../../modules/auth/lib/registry/credentialSuspension.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, getCurrentUserRoles, resolveCredentialContextWithStatus, type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { bindPresentedSession, otherSessionRefusal, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { bindNamedSession } from '../../modules/platform/lib/requestSessionBinding.js';
@@ -595,7 +596,9 @@ export async function authenticateBoundMcpSession(
   let presented: AuthContext;
   try {
     presented = (await resolveCredentialContextWithStatus(req, db)).auth;
-  } catch {
+  } catch (error) {
+    // amalit-server#9623: a suspension is a refusal of an open connection, never a fault to retry.
+    if (respondAccountSuspended(res, error)) return null;
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return null;
   }
@@ -988,6 +991,7 @@ async function openOrRejectMcpSession(
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;
   } catch (error) {
+    if (respondAccountSuspended(res, error)) return; // amalit-server#9623
     mcpLog('error', 'mcp_open_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return;

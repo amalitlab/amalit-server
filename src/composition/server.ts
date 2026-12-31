@@ -1,5 +1,5 @@
 import { isSessionSupersededError, respondSessionRefused } from '../modules/platform/lib/sessionSuperseded.js';
-import { assertRateReadiness, checkRateConfiguration } from '../modules/auth/lib/rateLimit/index.js';
+import { assertRateReadiness, checkRateConfiguration, startServerRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
@@ -22,6 +22,7 @@ import {
   hasCurrentPlatformAdminRole,
   resolveCredentialContextWithStatus,
 } from '../modules/auth/middleware/auth.js';
+import { respondAccountSuspended } from '../modules/auth/lib/registry/credentialSuspension.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
@@ -183,6 +184,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Preserve trust-proxy boot validation before the first DB-writing readiness check (rate metadata seeding).
   // Both prerequisites still complete before this app can listen.
   await assertRateReadiness(db);
+  // #9622: the busy classes are counted in memory while LOG_ONLY; the stop writes what memory holds after the requests drain.
+  const stopRateMemory = await startServerRateMemoryCounting(db);
 
   // #557: a production deploy with no webhook secret refuses deliveries (the
   // route answers 503), so say so at BOOT rather than letting the operator
@@ -352,6 +355,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // A database fault is a 500, never "Session not found": reporting a connection-pool blip as a missing session
       // would send the caller chasing a session id that is perfectly fine.
       if (respondSessionRefused(res, err)) return;
+      if (respondAccountSuspended(res, err)) return; // amalit-server#9623
       Sentry.captureException(err);
       respondInternalFault(res, 'sessions/outcome', err);
     }
@@ -457,6 +461,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       res.json({ ok: true });
     } catch (err) {
       if (respondSessionRefused(res, err)) return;
+      if (respondAccountSuspended(res, err)) return; // amalit-server#9623
       Sentry.captureException(err);
       respondInternalFault(res, 'reload', err);
     }
@@ -961,6 +966,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountFaultTail(app, { responders: FULL_SERVER_FAULT_RESPONDERS });
 
   // #3845: per-part outcomes (not one folded boolean), so the stop in src/index.ts can name a failing step.
+  app.locals.stopRateMemory = stopRateMemory;
   app.locals.stopEmbeddingWorker = (): Promise<EmbeddingStopOutcomes> => Promise.all([
     settleStep(stopEmbeddingWorkerOutcome(db)), settleStep(stopEmbeddingPublisherOutcome()),
   ]).then(([worker, publisher]) => ({ worker, publisher }));

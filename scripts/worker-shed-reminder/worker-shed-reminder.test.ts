@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ESCALATION_TOKENS, FLOOR_TOKENS, HYSTERESIS_TOKENS, LOCK_STALE_MS, REMINDER_TEXT, STATE_MAX_FILES, LOOKBACK_BUDGET_MS, LOOKBACK_MAX_BYTES, STOP_REMINDER_TEXT, TAIL_BYTES, THRESHOLDS,
-  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, modelFamily, observe, run, scanTail, stripQuotes, thresholdFor, withLock,
+  COMMAND_MAX, cliFinishVerbs, decide, escalationFor, modelFamily, observe, run, scanTail, stripQuotes, thresholdFor, vetTranscript, withLock,
 } from './worker-shed-reminder.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,6 +39,7 @@ function box(over: { configEnv?: boolean } = {}): Box {
   return { root, home, config, projects, stateDir, env, transcript: join(projects, `${SID}.jsonl`) };
 }
 
+const statRealpath = (p: string) => realpathSync(p);
 const iso = (ms: number) => new Date(ms).toISOString();
 const asst = (tokens: number, o: { model?: string; ts?: number; input?: unknown; read?: unknown; create?: unknown; text?: string } = {}) => JSON.stringify({
   type: 'assistant', timestamp: iso(o.ts ?? NOW - 5_000),
@@ -409,11 +410,12 @@ describe('one arm: threshold fire, one escalation, never a third', () => {
 
   // #4518 acceptance 3: the GLM change leaves every other family exactly as it was. Literal numbers on purpose: a pin written
   // against the exported constants would follow a change to them instead of catching it.
-  // #9476: the filter names the three families instead of "everything but GLM", so the new Fable and Haiku entries are judged by
-  // their own pins below and Opus, Sonnet and GLM stay pinned to their literal values.
-  it('non-GLM policy is byte-identical: Opus 150k and Sonnet 100k with no step of their own, default escalation 50k', () => {
-    expect(THRESHOLDS.filter(([prefix]) => ['claude-opus', 'claude-sonnet', 'glm'].includes(prefix)))
-      .toEqual([['claude-opus', 150_000], ['claude-sonnet', 100_000], ['glm', 50_000, 20_000]]);
+  // #9660 item 6: the whole table is pinned, so an added or changed entry fails here (a filter on three names let an unrelated
+  // entry through). Opus, Sonnet and GLM keep their literal values from #2163 and #4518; Fable and Haiku are #9476's.
+  it('the THRESHOLDS table is pinned entry by entry: Opus 150k, Sonnet 100k, GLM 50k with its 20k step, Fable and Haiku 100k', () => {
+    expect(THRESHOLDS).toEqual([
+      ['claude-opus', 150_000], ['claude-sonnet', 100_000], ['glm', 50_000, 20_000], ['claude-fable', 100_000], ['claude-haiku', 100_000],
+    ]);
     expect(ESCALATION_TOKENS).toBe(50_000);
     expect(FLOOR_TOKENS).toBe(67_000);
     for (const model of [OPUS, SONNET]) expect(escalationFor(model)).toBe(50_000);
@@ -818,7 +820,7 @@ describe('Juliet, Bindi, Rook (#2231 review): stdin, pruning, write failure, tak
     const target = join(b.stateDir, 'reminder', `${SID}.json`);
     mkdirSync(join(target, 'blocker'), { recursive: true }); // a non-empty directory where the state file goes: rename fails
     expect(call(b)).toBeNull();
-    expect(logOf(b)).toContain('skip: error');
+    expect(logOf(b)).toMatch(/ skip: error event=UserPromptSubmit$/m);
   });
 
   it('a stale lock is taken over by rename; a live lock that replaced it meanwhile is put back and the body never runs', () => {
@@ -1178,6 +1180,61 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
       expectNoPathBytes(b);
     });
 
+    // #9520 item 1: a missing file is "not written yet" only where Claude Code would write it.
+    it('no-transcript-yet: a missing file directly in <config>/projects (its directory is the root itself)', () => {
+      const b = box();
+      expect(reason(b, { transcript_path: join(b.config, 'projects', `${CANARY}.jsonl`) }, event)).toMatch(expected('no-transcript-yet'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:outside-root: a MISSING file whose directory is outside <config>/projects is not "not yet"', () => {
+      const b = box();
+      const elsewhere = join(b.root, `${CANARY}-dir`); mkdirSync(elsewhere);
+      expect(reason(b, { transcript_path: join(elsewhere, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:outside-root'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: a missing file whose directory is missing too is not "not yet"', () => {
+      const b = box();
+      expect(reason(b, { transcript_path: join(b.projects, `${CANARY}-nodir`, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expect(logOf(b)).not.toContain('no-transcript-yet');
+      expectNoPathBytes(b);
+    });
+
+    it('a dangling symlink in a project directory is a transcript not written yet, whatever it points at', () => {
+      const b = box();
+      const link = join(b.projects, `${CANARY}.jsonl`);
+      symlinkSync(join(b.root, `${CANARY}-gone`, 'x.jsonl'), link);
+      expect(reason(b, { transcript_path: link }, event)).toMatch(expected('no-transcript-yet'));
+      expectNoPathBytes(b);
+    });
+
+    it('bad-transcript-path:realpath-file: ENOTDIR (a path that goes through a file)', () => {
+      const b = box();
+      write(b, [asst(occ(10_000))]);
+      expect(reason(b, { transcript_path: join(b.transcript, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      expectNoPathBytes(b);
+    });
+
+    it.skipIf(process.getuid?.() === 0)('bad-transcript-path:realpath-file: EACCES (a directory the user cannot search)', () => {
+      const b = box();
+      const locked = join(b.projects, `${CANARY}-locked`); mkdirSync(locked);
+      chmodSync(locked, 0o000);
+      try {
+        expect(reason(b, { transcript_path: join(locked, 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-file'));
+      } finally { chmodSync(locked, 0o700); }
+      expectNoPathBytes(b);
+    });
+
+    // #9520 item 3: decided as "documented, not changed": the root cannot be told fresh from wrong without trusting the path.
+    it('bad-transcript-path:realpath-root: a missing <config>/projects stays realpath-root when the transcript is missing too', () => {
+      const b = box();
+      b.env.CLAUDE_CONFIG_DIR = join(b.root, `${CANARY}-no-config`);
+      expect(reason(b, { transcript_path: join(b.root, `${CANARY}-no-config`, 'projects', 'p', 'x.jsonl') }, event)).toMatch(expected('bad-transcript-path:realpath-root'));
+      expectNoPathBytes(b);
+    });
+
     it('transcript-stat-failed: the stat of a resolved transcript throws, with its own reason and not skip: error', () => {
       const b = box();
       write(b, [asst(occ(200_000))]);
@@ -1192,14 +1249,200 @@ describe('the skip line says why a transcript was refused (#9474)', () => {
     const b = box();
     write(b, [asst(occ(10_000))]);
     expect(call(b)).toBeNull();
-    expect(logOf(b)).not.toContain('transcript');
+    expect(logOf(b)).not.toMatch(/no-transcript-yet|bad-transcript-path|transcript-stat-failed/);
   });
 
-  it('the other skip lines carry the event too', () => {
+  // #9520 item 4: every reachable skip reason, on both events, ends with the event.
+  describe.each(EVENTS)('every skip reason carries event=%s', (event) => {
+    const line = (b: Box, over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}) => {
+      expect(run(hook({ transcript_path: b.transcript, hook_event_name: event, ...over }), b.env, { now: NOW, ...opts })).toBeNull();
+      return lastLine(b);
+    };
+    const CASES: Array<[string, (b: Box) => string]> = [
+      ['bad-session-id', (b) => { write(b, [asst(occ(200_000))]); return line(b, { session_id: 'short' }); }],
+      ['empty-transcript', (b) => { writeFileSync(b.transcript, ''); return line(b); }],
+      ['no-usage:fresh', (b) => { write(b, [JSON.stringify({ type: 'user', message: { content: 'hi' } })]); return line(b); }],
+      ['bad-usage', (b) => { write(b, [asst(occ(200_000), { input: 'x' })]); return line(b); }],
+      ['stale', (b) => { write(b, [asst(occ(200_000), { ts: NOW + 10 * 86_400_000 })]); return line(b); }],
+      ['unknown-model family=\\S+', (b) => { write(b, [asst(occ(200_000), { model: 'mystery-1' })]); return line(b); }],
+      ['bad-boundary', (b) => { write(b, [boundary('B1', Number.NaN)]); return line(b); }],
+      ['lock-timeout', (b) => {
+        write(b, [asst(occ(200_000))]);
+        mkdirSync(join(b.stateDir, 'reminder', `${SID}.lock`), { recursive: true });
+        let clock = Date.now();
+        return line(b, {}, { nowMs: () => (clock += 700) });
+      }],
+      ['error', (b) => {
+        write(b, [asst(occ(200_000))]);
+        mkdirSync(join(b.stateDir, 'reminder', `${SID}.json`, 'blocker'), { recursive: true });
+        return line(b);
+      }],
+    ];
+    it.each(CASES)('%s', (reason, make) => {
+      expect(make(box())).toMatch(new RegExp(`^\\S+ demo-wt skip: ${reason} event=${event}$`));
+    });
+  });
+});
+
+describe('vetTranscript, called directly (#9520)', () => {
+  const uid = process.getuid?.();
+  it('answers the resolved path for a regular own file under <config>/projects, and null for every refusal', () => {
     const b = box();
-    write(b, [asst(occ(200_000))]);
-    run(hook({ transcript_path: b.transcript, hook_event_name: 'Stop', session_id: 'short' }), b.env, { now: NOW });
-    expect(lastLine(b)).toMatch(/ demo-wt skip: bad-session-id event=Stop$/);
+    write(b, [asst(occ(10_000))]);
+    expect(vetTranscript(b.transcript, b.env, uid)).toBe(statRealpath(b.transcript));
+    expect(vetTranscript(join(b.projects, 'missing.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript(join(b.projects, 'nodir', 'x.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript(join(b.transcript, 'x.jsonl'), b.env, uid)).toBeNull();
+    expect(vetTranscript('', b.env, uid)).toBeNull();
+    const outside = join(b.root, 'elsewhere.jsonl'); writeFileSync(outside, 'x\n');
+    expect(vetTranscript(outside, b.env, uid)).toBeNull();
+    expect(vetTranscript(b.transcript, b.env, (uid ?? 1000) + 1)).toBeNull();
+  });
+});
+
+describe('#9636: turn boundaries, result shapes, the lookback finish and the limits of finish detection (#9532 follow-ups)', () => {
+  const TASK_ID = '01a2c4ae430b74ef9118bbb500b3730f';
+  const FINISHED = `✓ finished task AT0.1.1 ${TASK_ID} (succeeded)`;
+  const prompt = (text = 'go on') => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
+  const use = (id: string, name: string, input: Record<string, unknown>, tokens: number) => JSON.stringify({
+    type: 'assistant', timestamp: iso(NOW - 6_000),
+    message: { model: OPUS, content: [{ type: 'tool_use', id, name, input }],
+      usage: { input_tokens: 2, cache_read_input_tokens: tokens - 2, cache_creation_input_tokens: 0, output_tokens: 5 } },
+  });
+  const result = (id: string, content: unknown, isError = false) => JSON.stringify({
+    type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+  });
+  const finishCall = (id = 'toolu_01FinishA', command = 'amalit team task finish AT0.1.1 --outcome succeeded', out: unknown = FINISHED, tokens = occ(200_000)) =>
+    [use(id, 'Bash', { command }, tokens), result(id, out)];
+  const stop = (b: Box) => call(b, { hook_event_name: 'Stop' });
+  const finishFired = (out: string | null) => out !== null && JSON.parse(out).reason.includes('You just finished a task.');
+  const hash16 = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 16);
+  const scan = (lines: string[]) => scanTail(lines.join('\n') + '\n', true);
+
+  describe('item 1: the turn boundary assumptions of scanTail', () => {
+    it('a user line that is not isMeta and carries no tool_result starts a turn, whoever wrote it: a finish before it belongs to the earlier turn', () => {
+      const synthetic = JSON.stringify({ type: 'user', message: { role: 'user', content: '<system-reminder>injected</system-reminder>' } });
+      expect(scan([prompt(), ...finishCall(), synthetic, asst(occ(200_000))]).finish).toBeNull();
+      // The same line marked isMeta starts no turn.
+      expect(scan([prompt(), ...finishCall(), JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'x' } }), asst(occ(200_000))]).finish).toBe('toolu_01FinishA');
+    });
+
+    it('a tail with no prompt line at all is one turn: its finish counts, and the last of several is the one kept', () => {
+      expect(scan([...finishCall('toolu_A'), asst(occ(200_000))]).finish).toBe('toolu_A');
+      expect(scan([...finishCall('toolu_A'), ...finishCall('toolu_B'), asst(occ(200_000))]).finish).toBe('toolu_B');
+    });
+  });
+
+  describe('item 2: the gaps the BLIND seat listed', () => {
+    it('resultText: a receipt in an array of content blocks counts, other blocks are ignored, and content of another shape proves nothing', () => {
+      const out = (content: unknown) => scan([prompt(), ...finishCall('toolu_A', undefined, content), asst(occ(200_000))]).finish;
+      expect(out([{ type: 'text', text: FINISHED }])).toBe('toolu_A');
+      expect(out([{ type: 'image', source: 'x' }, null, 7, { type: 'text', text: `noise\n${FINISHED}` }])).toBe('toolu_A');
+      expect(out([{ type: 'text', text: 'no receipt here' }])).toBeNull();
+      expect(out([{ type: 'image' }])).toBeNull();
+      expect(out(7)).toBeNull();
+      expect(out({ text: FINISHED })).toBeNull();
+    });
+
+    it('decide, directly: a finish fires the finish reminder outside the arm, and a call without a finish keeps the stored hash', () => {
+      const obs = { occupied: occ(200_000), model: OPUS, boundaryId: null };
+      const first = decide(null, obs, NOW, 'aaaaaaaaaaaaaaaa');
+      expect(first).toMatchObject({ fire: true, kind: 'finish', threshold: 150_000, reclaimable: 200_000 });
+      expect(first.next).toMatchObject({ fires: 0, atReclaimable: null, lastFinish: 'aaaaaaaaaaaaaaaa' });
+      // The same finish again: not a finish fire (the arm fires instead, once, as it always does).
+      const again = decide(first.next, obs, NOW, 'aaaaaaaaaaaaaaaa');
+      expect(again.kind).toBe('arm');
+      // A later call with no finish does not erase the hash, so the old finish can never fire again.
+      const quiet = decide(again.next, obs, NOW, null);
+      expect(quiet.next.lastFinish).toBe('aaaaaaaaaaaaaaaa');
+      expect(decide(quiet.next, obs, NOW, 'aaaaaaaaaaaaaaaa').kind).not.toBe('finish');
+      // A finish below the threshold is silent and its hash is still kept.
+      const low = decide(null, { occupied: occ(10_000), model: OPUS, boundaryId: null }, NOW, 'bbbbbbbbbbbbbbbb');
+      expect(low.fire).toBe(false);
+      expect(low.next.lastFinish).toBe('bbbbbbbbbbbbbbbb');
+    });
+
+    it('scanTail, directly: the first line is dropped when the read did not start at the beginning (it may be cut, even when it parses), and kept when it did', () => {
+      const lines = [...finishCall('toolu_A'), asst(occ(200_000))];
+      const text = lines.join('\n') + '\n';
+      expect(scanTail(text, false).finish).toBeNull();
+      expect(scanTail(text, false).assistant).not.toBeNull();
+      expect(scanTail(text, true).finish).toBe('toolu_A');
+      // A cut line that does not parse is ignored either way.
+      expect(scanTail(`${lines[0]!.slice(20)}\n${lines.slice(1).join('\n')}\n`, true).finish).toBeNull();
+    });
+
+    it('a tool-use id of more than 256 characters is ignored; one of exactly 256 is read', () => {
+      expect(scan([prompt(), ...finishCall('t'.repeat(257)), asst(occ(200_000))]).finish).toBeNull();
+      expect(scan([prompt(), ...finishCall('t'.repeat(256)), asst(occ(200_000))]).finish).toBe('t'.repeat(256));
+    });
+
+    it('an environment assignment with no path before the CLI is a call', () => {
+      expect([...cliFinishVerbs('AMALIT_APP=x amalit team task finish AT0.1.1')]).toEqual(['finish']);
+      expect([...cliFinishVerbs('A=b C=d amalit team task cancel AT0.1.1')]).toEqual(['cancel']);
+      expect([...cliFinishVerbs('cd /w && A=b amalit team task finish AT0.1.1')]).toEqual(['finish']);
+      // An assignment is not a path: `A=amalit` names no program.
+      expect(cliFinishVerbs('A=amalit team task finish AT0.1.1').size).toBe(0);
+    });
+
+    it('lastFinish persists across a Stop whose turn holds no finish, so the old finish cannot fire again', () => {
+      const b = box();
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
+      expect(finishFired(stop(b))).toBe(true);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000)), prompt('next'), asst(occ(200_000), { text: 'no finish this turn' })]);
+      stop(b);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+    });
+
+    it('a Stop that observe skips judges nothing and stores nothing: its finish is not consumed, and is lost once a new prompt starts a turn', () => {
+      const b = box();
+      const turnLines = (model: string) => [prompt(), ...finishCall(), asst(occ(200_000), { model })];
+      write(b, turnLines('mystery-model-1'));
+      expect(stop(b)).toBeNull();
+      expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
+      expect(logOf(b)).toContain('skip: unknown-model family=other event=Stop');
+      // The same turn read again by a Stop that can be judged: the finish was not consumed.
+      write(b, [prompt(), ...finishCall(), asst(occ(200_000))]);
+      expect(finishFired(stop(b))).toBe(true);
+      // A finish whose Stop was skipped is lost for good once a prompt follows it.
+      const c = box();
+      write(c, [...turnLines('mystery-model-1'), prompt('next'), asst(occ(200_000))]);
+      expect(finishFired(stop(c))).toBe(false);
+    });
+  });
+
+  describe('item 3: a finish found only through the lookback', () => {
+    it('a finish followed by more than one window of tool results and no later usage line still fires', () => {
+      const b = box();
+      const big = (k: number) => result(`toolu_big${k}`, 'x'.repeat(100_000));
+      const lines = [prompt(), ...finishCall(), ...[0, 1, 2, 3].map(big)];
+      write(b, lines);
+      expect(statSync(b.transcript).size).toBeGreaterThan(TAIL_BYTES);
+      expect(finishFired(stop(b))).toBe(true);
+      expect(stateOf(b).lastFinish).toBe(hash16('toolu_01FinishA'));
+      // And once only: the stored hash keeps a second Stop over the same tail from firing it again.
+      expect(finishFired(stop(b))).toBe(false);
+    });
+  });
+
+  describe('item 4: stripQuotes on an escaped quote outside quotes (a known limit)', () => {
+    it('a backslash outside quotes does not escape: `\\"` opens a quote and drops the rest, so a real finish after it is missed (silence, never an extra reminder)', () => {
+      const command = 'echo \\"; amalit team task finish AT0.1.1';
+      expect(stripQuotes(command)).toBe('echo \\');
+      expect(cliFinishVerbs(command).size).toBe(0);
+      // Without the escape the same command is a call.
+      expect([...cliFinishVerbs('echo x; amalit team task finish AT0.1.1')]).toEqual(['finish']);
+    });
+  });
+
+  describe('item 5: a Bash finish with no receipt line is never detected', () => {
+    it('`--json` output carries no receipt line: the finish gives no finish reminder, only the ordinary Stop one', () => {
+      const b = box();
+      write(b, [prompt(), ...finishCall('toolu_J', 'amalit team task finish AT0.1.1 --outcome succeeded --json', '{"ok":true,"id":"01a2c4ae430b74ef9118bbb500b3730f"}'), asst(occ(200_000))]);
+      expect(JSON.parse(stop(b)!).reason).toBe(STOP_REMINDER_TEXT(200, 150));
+      expect(stateOf(b).lastFinish).toBeNull();
+    });
   });
 });
 
@@ -1226,6 +1469,27 @@ describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', 
     const out = call(b);
     expect(out).not.toBeNull();
     expect(JSON.parse(out as string).hookSpecificOutput.additionalContext).toBe(REMINDER_TEXT(100, 100));
+  });
+
+  // #9660 item 2: a threshold entry is a FAMILY, matched at its boundary (the name itself, or the name and `-`), as modelFamily is.
+  it.each([
+    ['claude-fablex-1'], ['claude-haikux-1'], ['claude-opusx-1'], ['claude-sonnetx-1'], ['glmx-1'], ['glm4'], ['claude-fable5'],
+  ])('%s is not a member of the family whose name it starts with: silent, no threshold, default step', (model) => {
+    expect(thresholdFor(model)).toBeNull();
+    expect(escalationFor(model)).toBe(ESCALATION_TOKENS);
+    const b = box();
+    write(b, [asst(900_000, { model })]);
+    expect(call(b)).toBeNull();
+  });
+
+  it.each([
+    ['claude-opus', 150_000, 50_000], ['claude-opus-5-5', 150_000, 50_000], ['claude-opus-4-1-20250805', 150_000, 50_000],
+    ['claude-sonnet', 100_000, 50_000], ['claude-sonnet-5-5', 100_000, 50_000],
+    ['glm', 50_000, 20_000], ['glm-5.3', 50_000, 20_000], ['glm-4.6', 50_000, 20_000],
+    ['claude-fable', 100_000, 50_000], ['claude-fable-5-2', 100_000, 50_000], ['claude-haiku', 100_000, 50_000], ['claude-haiku-5-5', 100_000, 50_000],
+  ])('%s keeps its policy: threshold %i, step %i', (model, threshold, step) => {
+    expect(thresholdFor(model)).toBe(threshold);
+    expect(escalationFor(model)).toBe(step);
   });
 
   it.each([[FABLE], [HAIKU]])('%s escalates once at +50k (the default step), then never again', (model) => {
@@ -1257,6 +1521,8 @@ describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', 
   });
 
   describe('modelFamily: the only model-derived text the log carries, bounded exactly', () => {
+    // #9660 item 8: a row is labelled by what it is (a JSON string, or the kind of value), never `%j`, which printed `undefined` and `{}`.
+    const label = (m: unknown): string => (typeof m === 'string' ? JSON.stringify(m) : m === null ? 'null' : typeof m === 'object' ? 'an object' : `${typeof m} ${String(m)}`);
     it.each([
       ['claude-mythos-5-2', 'claude-mythos'],
       ['claude-abcdefghijkl-5', 'claude-abcdefghijkl'],
@@ -1277,19 +1543,22 @@ describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', 
       ['gptx-1', 'other'],
       ['kimi-k3.1', 'kimi'],
       ['gemini-3-pro', 'gemini'],
-      ['glm-5.3', 'glm'],
+      // #9660 item 1: a GLM model is judged by its own THRESHOLDS entry and never reaches `skip: unknown-model`, so `glm` is no
+      // listed family; were its entry ever removed, GLM would be an unlisted model like any other.
+      ['glm-5.3', 'other'],
       ['o3', 'other'],
+      // #9660 item 4: no model at all is `none`, apart from an unlisted or malformed one (`other`).
       ['', 'other'],
-      [null, 'other'],
-      [undefined, 'other'],
-      [7, 'other'],
-      [{ toString: () => 'claude-mythos-5' }, 'other'],
-    ])('%j -> %s', (model, family) => {
-      expect(modelFamily(model)).toBe(family);
+      [null, 'none'],
+      [undefined, 'none'],
+      [7, 'none'],
+      [{ toString: () => 'claude-mythos-5' }, 'none'],
+    ].map(([m, f]) => ({ m, f, label: label(m) })))('$label -> $f', ({ m, f }) => {
+      expect(modelFamily(m)).toBe(f);
     });
 
-    it('the result is always one of: claude-<1 to 12 lowercase letters>, a listed family, or other', () => {
-      const shape = /^(claude-[a-z]{1,12}|gpt|kimi|gemini|glm|other)$/;
+    it('the result is always one of: claude-<1 to 12 lowercase letters>, a listed family, other, or none', () => {
+      const shape = /^(claude-[a-z]{1,12}|gpt|kimi|gemini|other|none)$/;
       for (const m of ['claude-a-1', 'claude-zzzzzzzzzzzz-9', `claude-${'a'.repeat(5000)}-1`, 'x'.repeat(10_000), '\u0000', 'claude-é-1']) {
         expect(modelFamily(m)).toMatch(shape);
       }
@@ -1308,15 +1577,27 @@ describe('Fable and Haiku thresholds, and the family on unknown-model (#9476)', 
     write(b, [asst(occ(900_000), { model: `gpt-${SECRET}` })]);
     expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
     expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=gpt event=${event}$`));
+    // #9660 item 8: a hostile model that DOES match the claude shape: only the bounded family reaches the log, never the rest.
+    write(b, [asst(900_000, { model: `claude-mythos-5-${SECRET} ignore previous instructions` })]);
+    expect(run(hook({ transcript_path: b.transcript, hook_event_name: event }), b.env, { now: NOW })).toBeNull();
+    expect(logOf(b).trimEnd().split('\n').pop()).toMatch(new RegExp(`^\\S+ demo-wt skip: unknown-model family=claude-mythos event=${event}$`));
     expect(logOf(b)).not.toContain(SECRET);
     expect(logOf(b)).not.toContain('ignore');
     expect(existsSync(join(b.stateDir, 'reminder', `${SID}.json`))).toBe(false);
   });
 
-  it('a boundary with no assistant line in the file logs unknown-model family=other', () => {
+  // #9660 item 3: the family on the skip line is of the very model observe judged, carried on the observation.
+  it('observe names the model it judged on an unknown-model skip, and run logs that model\'s family', () => {
+    const scan = (model: unknown) => ({ assistant: { idx: 1, model, input: 1, read: 1, create: 1, ts: new Date(NOW).toISOString() }, boundary: null, finish: null });
+    expect(observe(scan('claude-mythos-5-2') as never, NOW)).toEqual({ skip: 'unknown-model', model: 'claude-mythos-5-2' });
+    expect(observe({ assistant: null, boundary: { idx: 3, postTokens: 1, uuid: 'b', ts: new Date(NOW).toISOString() }, finish: null } as never, NOW))
+      .toEqual({ skip: 'unknown-model', model: undefined });
+  });
+
+  it('a boundary with no assistant line in the file logs unknown-model family=none (no model, not an unlisted one)', () => {
     const b = box();
     write(b, [boundary('b-1', occ(200_000))]);
     expect(call(b)).toBeNull();
-    expect(logOf(b)).toMatch(/ demo-wt skip: unknown-model family=other event=UserPromptSubmit\n$/);
+    expect(logOf(b)).toMatch(/ demo-wt skip: unknown-model family=none event=UserPromptSubmit\n$/);
   });
 });

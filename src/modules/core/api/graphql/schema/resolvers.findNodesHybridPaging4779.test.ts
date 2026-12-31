@@ -19,7 +19,7 @@ import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import type { VectorSearchOpts } from '../../../lib/retrieval/provider.js';
 import { reciprocalRankFusionScored } from '../../../lib/rrf.js';
 import { certifiedHybridRanking } from '../../../lib/retrieval/hybrid.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const DIM = 768;
 const q = () => { const v = new Array(DIM).fill(0); v[1] = 1; return v; };

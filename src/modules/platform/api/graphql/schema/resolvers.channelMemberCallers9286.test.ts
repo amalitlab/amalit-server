@@ -24,10 +24,10 @@ let owner: Row, reader: Row, writer: Row;
 let app: Row, pc: Row;
 
 const base = (userId: string) => ({ db, userId, roles: ['READER'], workerCredential: null }) as Context;
-/** An impersonation of `target` by an admin: userId is the TARGET, roles are [] and the impersonation context is set. */
-const impersonating = (target: string) => ({ ...base(target), roles: [], impersonation: { sessionId: generateId(), readOnly: true }, clientId: `impersonation:${generateId()}` }) as unknown as Context;
-/** A run principal acting for `userId` on behalf of its App: the run client id, the App, the person, no session. */
-const asRun = (userId: string) => ({ ...base(userId), appId: app.id, clientId: `run:${generateId()}` }) as unknown as Context;
+/** An impersonation of `target` by an admin: userId is the TARGET, roles are [] and the impersonation context is set, with the admin behind it as `actorUserId` as the real context carries (`ImpersonationContext`). */
+const impersonating = (target: string) => ({ ...base(target), roles: [], impersonation: { sessionId: generateId(), actorUserId: generateId(), readOnly: true }, clientId: `impersonation:${generateId()}` }) as unknown as Context;
+/** A run principal acting for `userId` on behalf of its App: the run client id, the App, the person, no session and no roles, as `runAuthContext` builds it. */
+const asRun = (userId: string) => ({ ...base(userId), roles: [], appId: app.id, clientId: `run:${generateId()}` }) as unknown as Context;
 const field = async (name: 'notify' | 'lastSeenSeq', row: Record<string, unknown>, c: Context) => (MemberF[name] ? MemberF[name](row, {}, c) : row[name]);
 const view = async (row: Record<string, unknown>, c: Context) => ({ notify: await field('notify', row, c), lastSeenSeq: await field('lastSeenSeq', row, c) });
 const rowOf = async (userId: string) => (await db.channelMember.findFirstOrThrow({ where: { channelId: pc.id, userId } })) as Record<string, unknown>;
@@ -92,7 +92,7 @@ describe('#9286 a run principal is judged as the person it acts for', () => {
     expect((await rowOf(owner.id)).notify).toBe('NONE');
   });
 
-  it('cannot change another member\'s row: the run has no write gate on the host memory, so it is refused FORBIDDEN and the row is unchanged', async () => {
+  it('cannot change another member\'s row: it is refused FORBIDDEN and the row is unchanged', async () => {
     const theirs = await rowOf(reader.id);
     await expect(M.updateChannelMember({}, { memberId: theirs.id, notify: 'NONE' }, asRun(owner.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect((await rowOf(reader.id)).notify).toBe('MENTIONS');
