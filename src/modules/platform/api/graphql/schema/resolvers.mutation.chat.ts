@@ -93,7 +93,9 @@ import { type Context,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { buildRespondToolSchema, resolveTurnFields } from './resolvers.helpers.chat.js';
-import { saveTurnValuesOfChat, turnToolContext, writerHandles, type TurnFields, type UnsavedValue } from '../../../lib/chatTurnValues.js';
+import {
+  saveTurnValuesOfChat, startValueWords, turnToolContext, turnValueWords, turnWhoOf, writerHandles, type ChatStarter, type TurnFields, type UnsavedValue,
+} from '../../../lib/chatTurnValues.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../lib/chatAiConfig.js';
@@ -501,6 +503,8 @@ export const chatMutations = {
         }
       }
       const effectiveUserId = actingUserId ?? ctx.userId ?? 'anonymous';
+      // #6332 A3: who starts the chat and for whom, once, for its entry conditions and its first prompt alike.
+      const starter: ChatStarter = { starterId: ctx.userId ?? null, memberId: effectiveUserId !== 'anonymous' ? effectiveUserId : null };
 
       // hadron-internal#101 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a user-owned App has no anonymous visitors.
       // A start with no acting user is refused before anything is written.
@@ -963,6 +967,12 @@ export const chatMutations = {
                   edge: { id: conv.loc, sourceNodeUrn: conv.loc },
                   memoryLayers: layers,
                   agent: agentBag,
+                  // #6332 A3: `app.` and `user.` read the App's values and the starter's own; no home, no values.
+                  // A home the start has yet to make reads as the prompt will read it once made (`startValueWords`); a located
+                  // home that is the Agent's own refuses the start, so it reads nothing.
+                  valueWords: homeMemoryId || (locatedMemoryId === null && target.ensureTarget)
+                    ? startValueWords(txCtx.db as Prisma.TransactionClient, { ...starter, appId: target.appId, memoryId: homeMemoryId, shared: target.sharedAppId !== null })
+                    : undefined,
                 });
                 if (!result.ok) {
                   throw entryFailed(result.error.code, { conversation, field: result.error.detail.field, operator: result.error.detail.operator });
@@ -1074,7 +1084,11 @@ export const chatMutations = {
               // #910: the first prompt reads the starter's own extracted values only.
               // #40: a served resolved read, so it counts toward the request's aggregate like any other.
               // Authorization/render reads use txCtx; the served-byte aggregate belongs to the original request.
-              systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, targetMemoryId, txCtx.db, access, txCtx.userId ?? null));
+              // #6332 A3: the four words read the App's values and the starter's own (the chat has no Channel yet).
+              const valueWords = startValueWords(txCtx.db as Prisma.TransactionClient, {
+                ...starter, appId: target.appId, memoryId: targetMemoryId, shared: sharedAppId !== null,
+              });
+              systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, targetMemoryId, txCtx.db, access, txCtx.userId ?? null, { valueWords }));
             }
 
             // Build tool schema from hierarchical extraction spec
@@ -1292,6 +1306,8 @@ export const chatMutations = {
       // refusal is the one CHAT_NOT_FOUND. The mark rides on every message this turn writes.
       // From here on `sentByApp` is the one answer to "is this a key turn" (it is set exactly when `keyTurn` was).
       const sentByApp: SentByApp | null = keyTurn ? await admitAppKeyChatTurn(ctx, chatNode) : null;
+      // #6332 A3: the turn's person, once, for every read and write of its values (`turnWhoOf`).
+      const turnWho = turnWhoOf(ctx.userId, sentByApp);
       // #7051: the chat's AI config choice is a person's (cor:dmo:050:10); a key may not set it. Refused before anything is
       // written; the chat's stored choice still applies.
       if (sentByApp && aiConfigChoice != null) {
@@ -1487,7 +1503,9 @@ export const chatMutations = {
             // #910: the sender's own extracted values, never another participant's
             // (the same identity the user message is attributed to, #914).
             // #40: a served resolved read, so it counts toward the request's aggregate like any other.
-            systemMessage = await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId);
+            // #6332 A3: the four words read this turn's values (`chatTurnValues.ts`), by the save's count of who is here.
+            const valueWords = turnValueWords(ctx.db as Prisma.TransactionClient, chatRef, turnWho);
+            systemMessage = await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId, { valueWords });
             // A rebuild that compiles the same text serves it once, so it is charged once.
             if (!charged.has(systemMessage)) charged.add(chargeRequestServed(ctx, promptContent, systemMessage));
           } else {
@@ -1503,7 +1521,7 @@ export const chatMutations = {
           // #6332 A2: what this chat shows the model for its fields (whom it may name, a list's item keys); with more
           // than one person in the chat, the prompt lists the members by handle and marks each message with its writer.
           const turnFields = await resolveTurnFields(script!, activeConvName, stageData);
-          const shown = await turnToolContext(ctx.db as Prisma.TransactionClient, chatRef, { speakerId: senderUserId, admittedForUserId: sentByApp?.forUserId ?? null }, turnFields);
+          const shown = await turnToolContext(ctx.db as Prisma.TransactionClient, chatRef, turnWho, turnFields);
           tools = await buildRespondToolSchema(script!, activeConvName, stageData, shown.fieldContext, turnFields);
           memberHandleList = shown.memberHandleList;
           if (memberHandleList) systemMessage += `\n\nPeople in this chat, by handle: ${memberHandleList.map(h => `@${h}`).join(', ')}. Each of their messages starts with its writer's handle.`;
@@ -1855,6 +1873,8 @@ export const chatMutations = {
       // refusal is the one CHAT_NOT_FOUND. The mark rides on every message this turn writes.
       // From here on `sentByApp` is the one answer to "is this a key turn" (it is set exactly when `keyTurn` was).
       const sentByApp: SentByApp | null = keyTurn ? await admitAppKeyChatTurn(ctx, chatNode) : null;
+      // #6332 A3: the turn's person, once, for every read and write of its values (`turnWhoOf`).
+      const turnWho = turnWhoOf(ctx.userId, sentByApp);
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
@@ -1952,7 +1972,7 @@ export const chatMutations = {
           if (data && turnValueFields) {
             const values = await saveTurnValuesOfChat(tx, {
               chat: chatRef,
-              who: { speakerId: sentByApp ? null : ctx.userId ?? null, admittedForUserId: sentByApp?.forUserId ?? null },
+              who: turnWho,
               keyTurn: !!sentByApp,
               agentId: turnValueFields.agentId,
               fields: turnValueFields.fields,
@@ -2028,6 +2048,8 @@ export const chatMutations = {
           ));
         }
       }
+      // #6332 A3: the rules read this turn's values, the ones it has just saved included (they committed with the message).
+      const routingValueWords = turnValueWords(ctx.db as Prisma.TransactionClient, chatRef, turnWho);
       let fallback: { name: string; stageOrder: string[] } | null = null;
       if (script && toolResponse.goal_reached === true) {
         const picked = pickFallbackConversation(await script.nodesByPrefix('conversations:'));
@@ -2043,7 +2065,7 @@ export const chatMutations = {
             condition: edge.condition,
             edge: { id: edge.id, sourceNodeUrn: formatUrn('node', `${sysMemUrn}:${currentStageLoc}`) },
             memoryLayers, chat: { message_count: messageCount, conversation_name: origin.conversationName, stage: origin.stageName },
-            agent: agentBag, messageData: data ?? undefined,
+            agent: agentBag, messageData: data ?? undefined, valueWords: routingValueWords,
           });
           if (!evaluated.ok) {
             console.error('[edge-conditions] evaluation failed', { edgeId: edge.id, code: evaluated.error.code, message: evaluated.error.message, detail: evaluated.error.detail });

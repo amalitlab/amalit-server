@@ -9,7 +9,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolveEdgeRef } from './entityRef/edgeRef.js';
 import { EdgeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../composition/memoryOnly/resolvers.js';
 
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({ mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined) }));
 

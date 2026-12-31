@@ -154,7 +154,8 @@ export async function mountGraphqlEndpoint(
     status400ForVariableCoercionErrors: false,
     typeDefs,
     // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
-    // #9611: the root fields the rate class table marks `charged` charge their class first (log-only: the answer is unchanged).
+    // #9611: the root fields the rate class table marks `charged` charge their class first. Count-only: over the limit the answer is
+    // the one it was; an unreadable policy store refuses the call RATE_LIMITED (#9673, blind F4).
     resolvers: withRootFieldOrdinals(withRootFieldClassCharge(deploymentResolvers)),
     plugins: [...plugins()],
     // #918 — typed client errors carry their stable `extensions.code`.

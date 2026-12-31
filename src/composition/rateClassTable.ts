@@ -6,7 +6,8 @@
  *
  * `status`:
  * - `charged`: this table's entrance charges it, one admission per call (per alias in GraphQL), counted by person or App, key and
- *   address. LOG_ONLY: a call over the limit gets the answer it got before; an unreadable policy store refuses (a closed class).
+ *   address. Count-only (#9611's amendment): a call over the limit gets the answer it had before, whatever the class's mode on a
+ *   server; an unreadable policy store refuses (a closed class).
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
  * - `not-charged-yet`: classed for a later issue of #1793 (#9614, the seven mailbox rows among them, and #9615). A lookup is
@@ -22,7 +23,7 @@ export type RateWhere = 'Query' | 'Mutation' | 'MCP';
 /** `countOnly`: the row is counted as in LOG_ONLY and never refuses over a limit, whatever its class's mode on a server (#9611). */
 export interface RateRow { readonly status: RateStatus; readonly fieldClass: FieldClass | null; readonly countOnly?: boolean }
 
-type Block = readonly [RateStatus, FieldClass | null, RateWhere, readonly string[]];
+export type Block = readonly [RateStatus, FieldClass | null, RateWhere, readonly string[]];
 
 const BLOCKS: readonly Block[] = [
   ['charged', 'CREDENTIALS', 'Mutation', [
@@ -236,9 +237,14 @@ const BLOCKS: readonly Block[] = [
 /** The table key of a root field (`Query.x`, `Mutation.x`) or a tool (`MCP.amalit_x`). */
 export const rateKey = (where: RateWhere, name: string): string => (where === 'MCP' ? `MCP.${name}` : `${where}.${name}`);
 
-function build(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
+/**
+ * Builds a table from blocks. Refuses a name given twice, and a `charged` block with no class (an entrance could not say what
+ * it charges: #9673, blind F13). Every `charged` row is count-only (#9611's amendment).
+ */
+export function buildRateClassTable(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
   const table = new Map<string, RateRow>();
   for (const [status, fieldClass, where, names] of blocks) {
+    if (status === 'charged' && fieldClass === null) throw new Error(`rate class table: a charged ${where} block has no class`);
     for (const name of names) {
       const key = rateKey(where, where === 'MCP' ? `amalit_${name}` : name);
       if (table.has(key)) throw new Error(`rate class table: ${key} is named twice`);
@@ -249,9 +255,17 @@ function build(blocks: readonly Block[]): ReadonlyMap<string, RateRow> {
 }
 
 /** The table, built once. */
-export const RATE_CLASS_TABLE: ReadonlyMap<string, RateRow> = build(BLOCKS);
+export const RATE_CLASS_TABLE: ReadonlyMap<string, RateRow> = buildRateClassTable(BLOCKS);
 
-/** What a table says about one name, or undefined when it is not in it. In memory only. */
-export function rateRowOf(where: RateWhere, name: string): RateRow | undefined {
-  return RATE_CLASS_TABLE.get(rateKey(where, name));
-}
+/**
+ * #9673 (blind F14): why each row that could read as another class has the class it has, one line each. A test holds every key
+ * to a row of the table, so a rename or a move cannot leave a line behind.
+ */
+export const BORDERLINE_RATIONALE: Readonly<Record<string, string>> = {
+  'Mutation.mintActionTickets': 'WRITES: adds comm.outbound or secret.use tickets to an org ledger (an allowance an org admin sets); no one presents a ticket as a credential.',
+  'Mutation.createResumeClaim': 'WRITES: a 60-second claim on the caller\'s own session, redeemed only by the caller\'s own token; the redemption (resumeSession) is the CREDENTIALS row.',
+  'Mutation.setMemorySourceToken': 'WRITES: stores a Git token the caller already holds, encrypted, for a mirror; it issues no credential.',
+  'Mutation.registerHost': 'WRITES: a host key refreshes its own registration; it authenticates with a key it has and mints none.',
+  'Mutation.issueHostOperation': 'WRITES: queues an operation for a host; a launch or relaunch grant is minted later, when the host collects it (collectHostOperations), and redeemed by the CREDENTIALS rows redeemLaunchGrant and redeemRelaunchGrant.',
+  'Query.assetDownloadUrl': 'OTHER_READS: a presigned link (at most an hour) to one asset the caller can already read; it gives no access the caller lacks.',
+};
