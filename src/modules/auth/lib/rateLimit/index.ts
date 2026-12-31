@@ -340,6 +340,9 @@ const rateMemoryCounters = new WeakMap<object, RateMemoryCounter>();
 /** #9622: the name of the memory write's `job.pass` line (jobLine.ts). */
 export const RATE_MEMORY_FLUSH_JOB = 'rate-memory-flush';
 
+/** #9709: how long after the stop's budget the database cancels a write that is still waiting (the budget's own timer fires first). */
+const STOP_WRITE_GRACE_MS = 250;
+
 /** #9622: the database side of the memory counter, in the exact path's lock order. */
 export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
   return {
@@ -365,9 +368,16 @@ export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
         throw error;
       }
     },
-    async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null): Promise<void> {
+    async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null, options?: { timeoutMs?: number }): Promise<void> {
       if (batch.length === 0) return;
       await db.$transaction(async tx => {
+        // #9709: a write the shutdown gave a budget is ended by the database itself shortly after it: a statement that waits (the fence, a
+        // lock, a slow table) is cancelled, which a Prisma transaction timeout does not do (it only fails the transaction after the
+        // statement returns), so the disconnect that follows the stop does not wait for it. The grace lets the caller's own timer win.
+        if (options?.timeoutMs) {
+          const ms = String(Math.max(1, Math.ceil(options.timeoutMs)) + STOP_WRITE_GRACE_MS);
+          await tx.$executeRaw`SELECT set_config('statement_timeout', ${ms}, true), set_config('lock_timeout', ${ms}, true)`;
+        }
         // Today's order (admitRateInTx, cleanupRateBuckets): the shared config fence, then the subject locks in one numeric order.
         await configFence(tx);
         const { manifest } = validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));

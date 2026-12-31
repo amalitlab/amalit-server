@@ -48,8 +48,8 @@ export interface PendingCount {
 /** The database side. `readPolicies` answers null when the store cannot be reached and throws on a configuration error. */
 export interface RateMemoryStore {
   readPolicies(): Promise<RatePolicyView | null>;
-  /** Adds one batch to the shared rows, in one transaction, or throws and writes nothing. */
-  write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null): Promise<void>;
+  /** Adds one batch to the shared rows, in one transaction, or throws and writes nothing. `timeoutMs` (the stop's budget, #9709) ends the transaction itself, so an abandoned write does not outlive the budget and hold the disconnect. */
+  write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null, options?: { timeoutMs?: number }): Promise<void>;
 }
 export interface RateMemorySettings { intervalMs: number; maxEntries: number; batchSize: number }
 
@@ -235,8 +235,8 @@ export class RateMemoryCounter {
     for (let i = 0; i < all.length; i += this.settings.batchSize) {
       const batch = all.slice(i, i + this.settings.batchSize);
       if (left() <= 0) return { written, cut: all.slice(i), unfinished: false };
-      const write = this.store.write(batch, this.view?.policies ?? null);
       try {
+        const write = this.store.write(batch, this.view?.policies ?? null, { timeoutMs: Math.max(1, left()) });
         if (!(await within(write.then(() => true), left()))) return { written, cut: all.slice(i), unfinished: true };
         written += batch.length;
       } catch (error) {
@@ -249,9 +249,10 @@ export class RateMemoryCounter {
 }
 
 /** True when `p` settled within `ms`; false when the time ran out first (`p` goes on, and a later rejection of it is not unhandled). */
-function within(p: Promise<boolean>, ms: number): Promise<boolean> {
+export function within(p: Promise<boolean>, ms: number): Promise<boolean> {
   p.catch(() => undefined);
-  if (ms <= 0) return Promise.resolve(false);
+  // No time left: still say true for a `p` that had already settled (its handler runs before this microtask), so a finished write is not reported as running.
+  if (ms <= 0) { let settled = false; p.then(() => { settled = true; }, () => undefined); return Promise.resolve().then(() => settled); }
   return new Promise<boolean>((resolve, reject) => {
     const timer = setTimeout(() => resolve(false), ms);
     p.then(v => { clearTimeout(timer); resolve(v); }, e => { clearTimeout(timer); reject(e); });

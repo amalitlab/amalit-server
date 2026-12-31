@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { FieldClass } from './config.js';
-import { RateMemoryCounter, rateAlias, type PendingCount, type RateMemorySettings, type RateMemoryStore } from './memoryCounts.js';
+import { RateMemoryCounter, rateAlias, within, type PendingCount, type RateMemorySettings, type RateMemoryStore } from './memoryCounts.js';
 
 const KEY = Buffer.from('1'.repeat(64), 'hex');
 const keys = new Map([['k1', KEY]]);
@@ -134,5 +134,38 @@ describe('#9709 the stop write has a time budget', () => {
     expect(stopLines()).toHaveLength(1); // but the stop says it did not see the write finish
     expect(stopLines()[0]![1]).toMatchObject({ inFlight: true });
     release();
+  });
+
+  it('a synchronous throw from the store is a failed batch like any other: its counts go back to memory (BLIND P3)', async () => {
+    const store: RateMemoryStore = { readPolicies: async () => ({ policies, clockOffsetMs: 0 }), write: () => { throw new Error('sync'); } };
+    const counter = await holding(6, store);
+    await expect(counter.stop({ budgetMs: 10_000 })).rejects.toThrow('sync');
+    expect(counter.size).toBe(6);
+  });
+
+  it('a write that had already finished when the budget ran out is not reported as still running (BLIND P3)', async () => {
+    const done: PendingCount[][] = [];
+    const counter = await holding(5, slowStore(0, done)); // one batch, zero ms
+    const result = await stopAfter(counter, 0, 10);
+    expect(result.dropped).toBe(5); // budget 0: not started, nothing written
+    expect(stopLines()[0]![1]).toMatchObject({ inFlight: false });
+  });
+
+  it('each write is given the time left as its own timeout, so it cannot outlive the budget', async () => {
+    const seen: Array<number | undefined> = [];
+    const store: RateMemoryStore = { readPolicies: async () => ({ policies, clockOffsetMs: 0 }), write: async (_b, _p, o) => { seen.push(o?.timeoutMs); await new Promise(r => setTimeout(r, 40)); } };
+    const counter = await holding(15, store); // three batches
+    await stopAfter(counter, 1000, 200);
+    expect(seen).toHaveLength(3);
+    expect(seen[0]!).toBeLessThanOrEqual(1000);
+    expect(seen[0]!).toBeGreaterThan(900);
+    expect(seen[2]!).toBeLessThan(seen[0]!);
+  });
+
+  it('within: a promise that had already settled is true even with no time left; one that has not is false (BLIND P3)', async () => {
+    expect(await within(Promise.resolve(true), 0)).toBe(true);
+    expect(await within(Promise.resolve(true), -5)).toBe(true);
+    expect(await within(new Promise<boolean>(() => undefined), 0)).toBe(false);
+    await expect(within(Promise.reject(new Error('x')), 0)).resolves.toBe(false); // a rejection is not 'settled true': the caller's own catch handles it
   });
 });
