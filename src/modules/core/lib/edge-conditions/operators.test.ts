@@ -30,8 +30,8 @@ describe('edge-conditions / operators allowlist', () => {
     }
   });
 
-  it('exposes the four valid scope prefixes', () => {
-    expect(VALID_SCOPE_PREFIXES).toEqual(['memory.', 'chat.', 'agent.', 'message.data.']);
+  it('exposes the valid scope prefixes: the four of v1 and (#6332 A3) the chatbot\'s saved-value words', () => {
+    expect(VALID_SCOPE_PREFIXES).toEqual(['memory.', 'chat.', 'agent.', 'message.data.', 'app.', 'task.', 'channel.', 'user.']);
   });
 
   it('exposes the two time builtins', () => {

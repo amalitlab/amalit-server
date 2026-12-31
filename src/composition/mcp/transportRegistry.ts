@@ -45,6 +45,7 @@ import { selectionClientKey, loadMcpSessionState, rejudgeAppFocus, appFocusHolds
 import type { McpServer } from '@modelcontextprotocol/server';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { runJobPass } from '../../shared/lib/telemetry/jobLine.js';
+import type { RateTable } from '../rateClassCharge.js';
 
 /** The options `createMcpServerInstance` takes, named so the factory handed to this module can be typed without `server.ts`. */
 export type McpServerInstanceOptions = {
@@ -67,6 +68,8 @@ export type McpServerInstanceOptions = {
    * (`runInFlightCall`). Absent on the sessionful path, which neither bound counts.
    */
   inFlight?: InFlightSlot;
+  /** #9673 (blind F10): the rate class table the tool gate reads; left out, the real one (`RATE_CLASS_TABLE`). */
+  rateTable?: RateTable;
 };
 
 /** The shape of `createMcpServerInstance` in `server.ts`: one MCP server (the whole tool surface) for one principal. */
