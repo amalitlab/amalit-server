@@ -81,7 +81,8 @@ export async function preResolveVariables(
   const valueRefs = pathValueWordRefs(refs);
   if (valueRefs.length > 0) {
     // A value that cannot be read (locked, malformed, a seal that does not open) is absent, as a value never saved is:
-    // the reader leaves it out and logs it. A failure of the read itself (the database) is not a condition's answer and
+    // the reader leaves it out and logs it. So a negation (`!user.x`, `missing`) is taken on such a value as on a missing
+    // one: the chatbot cannot tell them apart, and the operators find the row by its log. A failure of the read itself (the database) is not a condition's answer and
     // is thrown on purpose: the turn fails loudly rather than routing as though nothing were saved.
     const words = await readValueWords(ctx.valueWords, valueRefs);
     for (const word of VALUE_WORDS) bag[word] = words[word as keyof typeof words];

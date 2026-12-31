@@ -504,7 +504,7 @@ describe('#6332 A3 the seats\' findings at cc144bfc', () => {
     const theirs = await promptFor(ana.id, out.chatId);
     expect([read(theirs, 'plan'), read(theirs, 'age'), read(theirs, 'topic'), read(theirs, 'nick')]).toEqual(['silver', '50', 'Porto', '']);
     const ours = await promptFor(ana.id, first.chatId);
-    expect([read(ours, 'plan'), read(ours, 'age'), read(ours, 'topic')]).toEqual(['gold', '30', 'Lisbon']);
+    expect([read(ours, 'plan'), read(ours, 'age'), read(ours, 'topic'), read(ours, 'nick')]).toEqual(['gold', '30', 'Lisbon', 'Annie']);
   });
 
   it('BLIND delta P3: a key turn has no person whatever user the request carries (turnWhoOf)', () => {
@@ -549,15 +549,16 @@ describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
       id: itemKey, appId: 'a', scope: 'CHANNEL', taskId: null, channelId: 'c', memoryId: null, userId: null, key: 'items', itemKey,
       shape: 'LIST_ITEM', shared: false, value: itemKey.toUpperCase(), isEncrypted: false, logNextSeq: null, updatedAt: new Date(0),
     });
-    // The rows in an order no sort would give: the reader's own sort, not the query's, decides.
-    const rows = ['tram', 'Fado', '2', '10'].map(item);
+    // The rows in an order no sort would give: the reader's own sort, not the query's, decides. `Tram` and `fado` are where
+    // code units and a collation (`localeCompare`, en_US) disagree.
+    const rows = ['fado', 'Tram', '2', '10'].map(item);
     const stub = { chatbotValue: { findMany: async () => rows } } as unknown as Prisma.TransactionClient;
     const view = await readTurnValueWords(stub, turnOf, [{ word: 'channel', key: 'items' }], () => 'locked');
-    expect((view.channel?.items as Array<{ key: string }>).map(i => i.key)).toEqual(['10', '2', 'Fado', 'tram']);
+    expect((view.channel?.items as Array<{ key: string }>).map(i => i.key)).toEqual(['10', '2', 'Tram', 'fado']);
     const keys = await chatbotValueListKeys(stub, { ...turnOf, channelId: 'c' } as never, [
       { name: 'channel.items', key: 'items', place: { appId: 'a', scope: 'CHANNEL', taskId: null, channelId: 'c', memoryId: null, userId: null, shared: null } as never },
     ]);
-    expect(keys.get('channel.items')).toEqual(['10', '2', 'Fado', 'tram']);
+    expect(keys.get('channel.items')).toEqual(['10', '2', 'Tram', 'fado']);
   });
 
   it('F1 (real rows): an upper-case item key reads before a lower-case one, as code units order them', async () => {
@@ -629,6 +630,19 @@ describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
       expect(await condition({ '!': { var: 'user.age' } }, words)).toEqual({ ok: true, fired: true });
     });
 
+    it('a value whose memory key is not open reads as absent, and reads again once the key is open', async () => {
+      const chat = await start(ana.id, 'private');
+      await db.memory.update({ where: { id: chat.memoryId }, data: { isEncrypted: true } });
+      const key = parseDataKey(Buffer.alloc(32, 7).toString('base64'));
+      sessionKeyCache.set('chat-6332r-f3l', chat.memoryId, key, { memoryClass: 'private' });
+      await turn(ana.id, chat.chatId, { 'user.age': 44 });
+      sessionKeyCache.clear();
+      const words = () => turnValueWords(tx(), chat, { speakerId: ana.id, admittedForUserId: null });
+      expect(await condition({ '==': [{ var: 'user.age' }, 44] }, words())).toEqual({ ok: true, fired: false });
+      sessionKeyCache.set('chat-6332r-f3l', chat.memoryId, key, { memoryClass: 'private' });
+      expect(await condition({ '==': [{ var: 'user.age' }, 44] }, words())).toEqual({ ok: true, fired: true });
+    });
+
     it('a reader that fails (the database) fails the condition and the prompt, never reads as empty', async () => {
       const failing = async () => { throw new Error('db-down-6332r'); };
       await expect(condition({ '!': { var: 'user.age' } }, failing)).rejects.toThrow('db-down-6332r');
@@ -649,6 +663,11 @@ describe('#6332 A3 the BLIND delta at 6c90fa9a (Gemma)', () => {
     });
 
     it('a list item no longer stored is not read, and the others still are', async () => {
+      // Slice A has no product path that removes one item (A2 never removes; the turn tool has no remove): the only way a
+      // row goes is a DELETE (A4's erasure and removals), and the table has no column that could leave a tombstone behind.
+      const columns = await db.$queryRaw<Array<{ column_name: string }>>`SELECT column_name FROM information_schema.columns WHERE table_name = 'chatbot_values'`;
+      expect(columns.length).toBeGreaterThan(0);
+      expect(columns.map(c => c.column_name).filter(c => /delet|remov|tomb|archiv/i.test(c))).toEqual([]);
       const chat = await anaSavesEverything();
       expect((await db.chatbotValue.deleteMany({ where: { key: 'items', itemKey: 'tram' } })).count).toBe(1);
       expect(read(await promptFor(ana.id, chat.chatId), 'items')).toBe('fado:Fado,');
