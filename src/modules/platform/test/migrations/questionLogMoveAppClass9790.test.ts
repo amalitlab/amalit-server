@@ -10,6 +10,8 @@
  * - M4: the migration pair, run in order on a database with a personal-memory log, leaves that log's list where it was.
  * - M5: the read-only preflight (scripts/db/preflight/9790-question-log-move-app-class.sql) counts an App the pre-#9790 rule filled from a
  *   personal log, and not an App it filled from App-class logs.
+ * - M6 (SECURITY F1): an App-class memory that names the App but sits under another organization, or under none (a user-owned memory), is not the App's
+ *   (core/lib/auth/appIdTenant.ts, isAppTenantRow): its log is not moved, and the same-organization control is.
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -48,13 +50,13 @@ beforeEach(async () => {
 type Kind = 'app' | 'personal' | 'private' | 'knowledge';
 
 /** An App; for each entry a memory of that class carrying the App's id, holding one question log with that default deciders list. */
-async function appWithLogs(name: string, logs: Array<[Kind, string[]]>) {
+async function appWithLogs(name: string, logs: Array<[Kind, string[], (string | null)?]>) {
   const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name, urn: `m9790.example:${name}` } });
-  for (const [i, [kind, list]] of logs.entries()) {
+  for (const [i, [kind, list, memoryOrg]] of logs.entries()) {
     const scoped = kind === 'personal' || kind === 'private';
     const memory = await db.memory.create({
       data: {
-        id: generateId(), organizationId: orgId, name: `${name}-${kind}-${i}`, urn: `m9790.example:${name}-m${i}`, class: kind, appId: app.id,
+        id: generateId(), organizationId: memoryOrg === undefined ? orgId : memoryOrg, ...(memoryOrg === null ? { ownerUserId: owner } : {}), name: `${name}-${kind}-${i}`, urn: `m9790.example:${name}-m${i}`, class: kind, appId: app.id,
         createdBy: owner, ...(scoped ? { userId: owner, userMemoryOfAgentId: agentId } : {}),
       },
     });
@@ -89,12 +91,24 @@ describe('#9790 the move reads App-class logs only', () => {
     expect(await move()).toBe(0);
     expect(await listOf(differ)).toEqual([]);
   });
+  it('M6: an App-class memory naming the App under another organization, or under none, is not the App\'s', async () => {
+    const otherOrg = (await db.organization.create({ data: { id: generateId(), name: 'Other9790', urn: 'o9790.example' } })).id;
+    const foreign = await appWithLogs('foreign', [['app', [u1], otherOrg]]);
+    const orphan = await appWithLogs('orphan', [['app', [u1], null]]);
+    // A foreign log that differs no longer blocks the App's own list either.
+    const own = await appWithLogs('own', [['app', [u2]], ['app', [u1], otherOrg]]);
+    expect(await move()).toBe(1);
+    expect(await listOf(foreign)).toEqual([]);
+    expect(await listOf(orphan)).toEqual([]);
+    expect(await listOf(own)).toEqual([u2]);
+  });
 });
 
 describe('#9790 the carriers of the function', () => {
   it('M3: the invariants file and both migrations hold the same function, restricted to App-class memories, and each migration calls it', () => {
     const source = fnOf(read('question-app-deciders-invariants.sql'));
     expect(source).toMatch(/AND m\.class = 'app'/);
+    expect(source).toMatch(/JOIN apps t ON t\.id = m\.app_id AND t\.organization_id IS NOT DISTINCT FROM m\.organization_id/);
     expect(fnOf(migration(OLD))).toBe(source);
     expect(fnOf(migration(NEW))).toBe(source);
     for (const name of [OLD, NEW]) {

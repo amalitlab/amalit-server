@@ -49,6 +49,9 @@ BEGIN
              (SELECT array_agg(d ORDER BY d) FROM jsonb_array_elements_text(n.data -> 'defaultDeciders') AS d) AS deciders
         FROM nodes n
         JOIN memories m ON m.id = n.memory_id
+        -- #9790 (SECURITY F1): the App's own tenant only (core/lib/auth/appIdTenant.ts, isAppTenantRow): a memory that names the App
+        -- but sits under another organization (or under one where the App is user-owned) is not the App's.
+        JOIN apps t ON t.id = m.app_id AND t.organization_id IS NOT DISTINCT FROM m.organization_id
        WHERE n.data ->> 'kind' IN ('question.log', 'decision.log')
          AND n.deleted_at IS NULL
          AND m.app_id IS NOT NULL
