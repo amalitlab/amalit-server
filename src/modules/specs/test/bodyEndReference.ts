@@ -2431,6 +2431,9 @@ function firstUnterminatedInItemReading(text: string): number[] {
  * inside a fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
  * stays as it is. Only a `<` opener, as in the item reading.
  *
+ * NOT claimed (LOCAL P3, Anita): a quote run is the consecutive lines that start with `>`; a lazy continuation line (no marker) ends the run here
+ * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
+ *
  * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
  * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before it gives up (each probe reads the text above its run), and the nesting is read to
  * {@link MAX_QUOTE_DEPTH} levels.
