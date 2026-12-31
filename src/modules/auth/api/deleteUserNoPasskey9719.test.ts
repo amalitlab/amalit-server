@@ -134,20 +134,30 @@ describe('#9719 (3) "no live passkey" is judged inside the deletion transaction'
     // organization's anchor parks the deletion AFTER staging passed her as having no passkey, and after its own
     // SERIALIZABLE snapshot was taken, so the passkey committed here is one that snapshot cannot see.
     let release!: () => void; const released = new Promise<void>((r) => { release = r; });
-    let held!: () => void; const holding = new Promise<void>((r) => { held = r; });
+    let held!: (pid: number) => void; const holding = new Promise<number>((r) => { held = r; });
     const holder = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: orgId }], 'exclusive');
-      held();
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      held(pid);
       await released;
       await insertSoftPasskey(tx as unknown as typeof db, mia, softPasskey(), { rpId: RP });
     }, { timeout: 30_000 });
-    await holding;
+    const holderPid = await holding;
     const deletion = refusal(orgMutations.deleteUser(undefined, {}, person()));
-    for (let i = 0; i < 200; i++) {
-      const [{ waiting }] = await db.$queryRaw<Array<{ waiting: bigint }>>`SELECT count(*) AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
-      if (Number(waiting) > 0) break;
-      await new Promise((r) => setTimeout(r, 25));
+    // #9748 (B-F5): wait until another backend waits on the very advisory lock the holder holds (the organization's anchor),
+    // not on any advisory lock, and fail if it never does: otherwise the release below could come before the deletion
+    // parked, and the test would pass on staging alone, without reaching the deletion's own judgment.
+    let parked = false;
+    for (let i = 0; i < 200 && !parked; i++) {
+      const [{ waiting }] = await db.$queryRaw<Array<{ waiting: bigint }>>`SELECT count(*) AS waiting
+        FROM pg_locks w JOIN pg_locks h ON h.locktype = 'advisory' AND h.granted AND h.pid = ${holderPid}
+          AND w.classid IS NOT DISTINCT FROM h.classid AND w.objid IS NOT DISTINCT FROM h.objid AND w.objsubid IS NOT DISTINCT FROM h.objsubid
+          AND w.database IS NOT DISTINCT FROM h.database
+        WHERE w.locktype = 'advisory' AND NOT w.granted AND w.pid <> ${holderPid}`;
+      parked = Number(waiting) > 0;
+      if (!parked) await new Promise((r) => setTimeout(r, 25));
     }
+    expect(parked).toBe(true);
     // Staging is done by now (the deletion waits on the organization's anchor), and it staged nothing.
     expect(await requests()).toEqual([]);
     release();
