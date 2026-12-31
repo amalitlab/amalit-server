@@ -420,7 +420,10 @@ describe('a confirm that lands at the registry after the 3-second local timeout 
     const reserved: string[] = [];
     let confirmedAtRegistry = false;
     let aborted = false;
+    let releaseTried = false;
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      // The worst case: the registry is as unreachable for the give-back as it was for the answer, so only its window frees the name.
+      if (urlOf(input).includes('/v1/names/release')) { releaseTried = true; throw new Error('registry unreachable'); }
       if (urlOf(input).includes('/v1/names/reserve')) {
         const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.clone().text() : '{}')));
         if (typeof body.name === 'string') reserved.push(body.name);
@@ -449,6 +452,7 @@ describe('a confirm that lands at the registry after the 3-second local timeout 
     expect(await db.user.findUnique({ where: { email: 'slow8927@example.test' } })).toBeNull();
     expect(await db.registryClaim.count()).toBe(0);
     expect(await db.principal.count()).toBe(0);
+    expect(releaseTried).toBe(true); // the give-back was tried, and lost
     // Registry side: confirmed but never committed. The name is held as `pending` for the 900-second commit window, and `free` after it.
     expect(fake.nameState(confirmedName)).toBe('pending');
     fake.advance(899);
