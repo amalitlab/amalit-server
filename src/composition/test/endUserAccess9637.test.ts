@@ -41,6 +41,7 @@ const { openConsent } = await import('../../modules/auth/test/oauthConsentFixtur
 const { lockAuthorityAnchors, authorityAnchorDomain } = await import('../../modules/auth/lib/auth/authorityAnchors.js');
 const { closeServerIfStarted, createServerOnCleanDb } = await import('./startServerFixture.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
+const { UrnNotQualifiedError } = await import('../../shared/lib/urn.js');
 
 let server: Server;
 let base: string;
@@ -138,6 +139,7 @@ async function waitingOnAnchor(kind: 'user', id: string): Promise<boolean> {
   const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
     SELECT count(*) AS n FROM pg_locks
     WHERE locktype = 'advisory' AND NOT granted
+      AND objsubid = 2
       AND classid::text::bigint = (hashtext(${authorityAnchorDomain(kind)})::bigint & 4294967295)
       AND objid::text::bigint = (hashtext(${id})::bigint & 4294967295)`;
   return n > 0n;
@@ -552,12 +554,16 @@ describe('#9637: every sign site carries `ae`', () => {
   });
 
   /** The number of calls of a function in a source, its own declaration left out. */
-  const callsOf = (text: string, call: RegExp): number => (text.replace(/(?:async )?function (?:verify(?:Authenticated)?Jwt|signInTokenEnded)\(/g, '').match(call) ?? []).length;
+  const callsOf = (text: string, call: RegExp): number => (text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').replace(/(?:async )?function (?:verify(?:Authenticated)?Jwt|signInTokenEnded)\(/g, '').match(call) ?? []).length;
   it('the counter counts calls and leaves a declaration out (it can fail)', () => {
     const one = 'export async function verifyJwt(t) {}\nconst a = await verifyJwt(x); if (await signInTokenEnded(a)) return;';
     expect(callsOf(one, /\bverifyJwt\(/g)).toBe(1);
     expect(callsOf(one, /\bsignInTokenEnded\(/g)).toBe(1);
     expect(callsOf(one + '\nconst b = await verifyJwt(y);', /\bverifyJwt\(/g)).toBe(2);
+    // A call named in a comment is not a call; and a file with two reads and one check is the failure the per-call count exists for.
+    expect(callsOf('// verifyJwt(x)\n/* verifyJwt(y) */ const a = 1;', /\bverifyJwt\(/g)).toBe(0);
+    const twoReadsOneCheck = 'await verifyJwt(a); await verifyJwt(b); if (await signInTokenEnded(a)) return;';
+    expect(callsOf(twoReadsOneCheck, /\bverifyJwt\(/g)).toBeGreaterThan(callsOf(twoReadsOneCheck, /\bsignInTokenEnded\(/g));
   });
 
   // The verify side. Each file that verifies a person's sign-in token also asks `signInTokenEnded`, so a
@@ -573,12 +579,6 @@ describe('#9637: every sign site carries `ae`', () => {
       }
       if (/\bjwtVerify\(/.test(text)) raw.push(rel);
     }
-    // #9839 (2): per call, not per file: a second reader of the token in a file that checks once would pass the line above.
-    for (const rel of Object.keys(verifiers)) {
-      if (rel === 'modules/auth/auth/signIn.ts') continue;
-      const text = readFileSync(join(SRC, rel), 'utf8');
-      expect(callsOf(text, /\b(?:verifyAuthenticatedJwt|verifyJwt)\(/g), `${rel}: reads of the token`).toBeLessThanOrEqual(callsOf(text, /\bsignInTokenEnded\(/g));
-    }
     expect(verifiers).toEqual({
       // verifyAuthenticatedJwt itself (verifyJwt plus the sign-in row): its callers below check the number.
       'modules/auth/auth/signIn.ts': false,
@@ -588,6 +588,11 @@ describe('#9637: every sign site carries `ae`', () => {
       'modules/auth/auth/authRate.ts': true, // rate attribution
       'modules/platform/integrations/mailboxConnect.ts': true, // POST /auth/<provider>/start
     });
+    // #9839 (2): per call, not per file: a second reader of the token in a file that checks once would pass the line above.
+    for (const rel of Object.keys(verifiers).filter((r) => verifiers[r])) {
+      const text = readFileSync(join(SRC, rel), 'utf8');
+      expect(callsOf(text, /\b(?:verifyAuthenticatedJwt|verifyJwt)\(/g), `${rel}: reads of the token`).toBeLessThanOrEqual(callsOf(text, /\bsignInTokenEnded\(/g));
+    }
     // jwt.ts verifies our own tokens for verifyJwt; Apple's and Google's ID tokens and the webhook's own token are not
     // a person's sign-in.
     expect(raw.sort()).toEqual(['modules/auth/auth/apple.ts', 'modules/auth/auth/google.ts', 'modules/auth/auth/jwt.ts', 'modules/platform/api/webhooks.ts']);
@@ -597,7 +602,7 @@ describe('#9637: every sign site carries `ae`', () => {
 describe('#9839 (2): pins the first review of End access left open', () => {
   it('/oauth/token has no refresh-token grant: it is refused, issues no key, and discovery does not offer it (BLIND P2-2)', async () => {
     await db.oAuthClient.create({ data: { clientId: 'client-9839', clientName: 'C', redirectUris: ['https://c.example/cb'] } });
-    const keys = () => db.userApiKey.count({ where: { userId: w.sue.id } });
+    const keys = () => db.userApiKey.count();
     const before = await keys();
     for (const refresh of [w.oauthKey, 'a-refresh-token', '']) {
       const res = await fetch(`${base}/oauth/token`, {
@@ -624,8 +629,9 @@ describe('#9839 (2): pins the first review of End access left open', () => {
     // Only "no such person" falls back to the text as an id (a bare name that names nobody finds none); a ref of no valid shape (a URN of
     // the wrong kind, a NUL) is refused, never read as an id and answered with an empty list.
     expect(await reasons('nobody-by-this-name')).toEqual([]);
+    // The shape refusal itself (`UrnNotQualifiedError`), not any error: a driver fault would also raise, and proves nothing about the ref.
     for (const invalid of ['hrn:user:', 'hrn:node:a:b:c', 'not\u0000a-ref']) {
-      expect(await codeOf(Q.userAccessEndRecords({}, { userRef: invalid }, admin)), JSON.stringify(invalid)).not.toBe('NO_ERROR');
+      await expect(Q.userAccessEndRecords({}, { userRef: invalid }, admin), JSON.stringify(invalid)).rejects.toBeInstanceOf(UrnNotQualifiedError);
     }
     // A deleted account's id finds only its own records, among the others; an id nobody has finds none.
     await db.user.update({ where: { id: w.olga.id }, data: { deletedAt: new Date() } });
@@ -643,20 +649,23 @@ describe('#9839 (2): pins the first review of End access left open', () => {
         : Reflect.get(target, prop, receiver),
     });
     vi.stubEnv('RESEND_API_KEY', '');
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+    let status = 'PENDING';
     try {
       startUserDeletionNoticeLoop(broken as unknown as typeof db, { intervalMs: 60_000, initialDelayMs: 10 });
       await vi.advanceTimersByTimeAsync(20);
       vi.clearAllTimers();
     } finally { vi.useRealTimers(); }
-    let status = 'PENDING';
-    for (let i = 0; i < 100 && status === 'PENDING'; i++) {
-      status = (await db.userAccessEndNotice.findFirstOrThrow()).status;
-      if (status === 'PENDING') await new Promise((r) => setTimeout(r, 50));
-    }
-    // Not configured to send, so the pass settles it as UNAVAILABLE: it ran, which is the point.
-    expect(status).toBe('UNAVAILABLE');
-    expect(console.error).toHaveBeenCalledWith('[user-deletion-notice] pass failed:', expect.any(Error));
-  });
+    try {
+      for (let i = 0; i < 100 && status === 'PENDING'; i++) {
+        status = (await db.userAccessEndNotice.findFirstOrThrow()).status;
+        if (status === 'PENDING') await new Promise((r) => setTimeout(r, 50));
+      }
+      // Not configured to send, so the pass settles it as UNAVAILABLE: it ran, which is the point.
+      expect(status).toBe('UNAVAILABLE');
+      // The deletion pass failed for the reason the fake gives, and said so.
+      expect(logged).toHaveBeenCalledWith('[user-deletion-notice] pass failed:', expect.objectContaining({ message: expect.stringContaining('deletion table unreadable') }));
+    } finally { logged.mockRestore(); vi.unstubAllEnvs(); }
+  }, 20_000);
 });
