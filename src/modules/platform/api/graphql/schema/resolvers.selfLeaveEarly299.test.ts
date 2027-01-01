@@ -1,14 +1,14 @@
 /**
- * hadron-internal#299 and #300: a person leaving an App they are not a member of.
+ * hadron-internal#299 and #300: a person leaving an App they hold no membership in.
  *
- * `removeAppMember` naming oneself (#299) and `leaveApp` (#300), for a person acting directly with no instruction, who holds
- * no membership row and (for `removeAppMember`) does not manage the App, answer as today with no authority anchor and no
- * row lock: nothing would be removed. The membership is read once on the primary; a member keeps the locked path. For
- * `removeAppMember` every refusal of today stays (the anchors' liveness and the caller's live credential are judged again,
- * without locks); `leaveApp` never refused such a caller and still does not.
+ * `removeAppMember` naming oneself (#299) and `leaveApp` (#300), for a person acting directly with no instruction, who
+ * holds no membership row and (for `removeAppMember`) does not manage the App, are answered at once with today's answer,
+ * while another transaction holds the App. The membership is read once on the primary; a member takes the door's
+ * member-removal transaction. For `removeAppMember` every refusal of today stays; `leaveApp` refuses such a caller
+ * nothing, as today.
  *
- * The race: a join that commits before the membership read is seen and removed under the anchors; one that commits after
- * it stays, and the leave answers as today.
+ * The race: a join that commits before the membership read is seen and removed; one that commits after it stays, and the
+ * leave answers as today.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -35,6 +35,8 @@ const answer = (p: Promise<unknown>) => p.then(
   (v) => ({ code: 'OK', value: v as unknown }),
   (e: any) => ({ code: String(codeOf(e)), message: String(e?.message ?? e) }),
 );
+/** What `leaveApp` answers an App id that names no App (`resolveAppRef`, before any membership read), as today. */
+const UNKNOWN_APP_REF = { code: 'APP_NOT_FOUND', message: 'APP_NOT_FOUND: nothing found for the given ref.' };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 let seq = 0;
@@ -182,6 +184,25 @@ describe('hadron-internal#299: removeAppMember on oneself, not a member', () => 
   });
 
   describe('the race', () => {
+    it('an owner change between the first checks and the snapshot refuses as the transaction does', async () => {
+      let moved = false;
+      const racing = new Proxy(db, {
+        get(target, key) {
+          const v = (target as any)[key];
+          if (key === '$transaction' && !moved) {
+            return async (...a: any[]) => {
+              moved = true;
+              await db.app.update({ where: { id: app.id }, data: { organizationId: other.id } });
+              return v.apply(target, a);
+            };
+          }
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      }) as typeof db;
+      const got = await answer(M.removeAppMember(null, { appRef: app.id, userRef: reader }, as(reader, { db: racing } as Partial<Context>)));
+      expect(got).toEqual({ code: 'undefined', message: 'App ownership changed; retry member management' });
+    });
+
     it('a join that commits before the membership read is seen, and removed under the anchors', async () => {
       const ctx = as(reader, { db: joiningDb(reader, app.id, 'before', 'transaction') } as Partial<Context>);
       expect(await M.removeAppMember(null, { appRef: app.id, userRef: reader }, ctx)).toBe(true);
@@ -201,6 +222,13 @@ describe('hadron-internal#300: leaveApp, not a member', () => {
     const got = await whileHeld('anchor', app.id, () => M.leaveApp({}, { appRef: app.id }, as(reader)));
     expect(got).toEqual({ code: 'OK', value: { appId: app.id, userId: reader } });
   }, 20_000);
+
+  it('an App id that names no App: the same refusal as today, nothing written', async () => {
+    const before = await written();
+    const got = await answer(M.leaveApp({}, { appRef: generateId() }, as(reader)));
+    expect(got).toEqual(UNKNOWN_APP_REF);
+    expect(await written()).toEqual(before);
+  });
 
   it("answers today's payload and writes nothing, an App of another organization included", async () => {
     const elsewhere = await db.app.create({ data: { id: generateId(), organizationId: other.id, name: 'x', urn: `${other.urn}:x` } as never });
@@ -267,6 +295,11 @@ describe('a worker session or an instruction keeps the locked path (waits for th
 
   it('leaveApp from a worker session with a grant', async () => {
     expect(await whileHeld('anchor', app.id, () => M.leaveApp({}, { appRef: app.id }, bound()))).toBe('waited');
+  }, 20_000);
+
+  it('leaveApp by a person who passes an instruction', async () => {
+    const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-300' };
+    expect(await whileHeld('anchor', app.id, () => M.leaveApp({}, { appRef: app.id, instruction }, as(reader)))).toBe('waited');
   }, 20_000);
 
   it('removeAppMember on oneself by a person who passes an instruction', async () => {

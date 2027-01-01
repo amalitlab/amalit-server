@@ -21,10 +21,10 @@
  * same transaction, under the exclusive anchors `removeAppMember` takes.
  * They are advisory locks only: no liveness is judged through them.
  *
- * **A non-member (hadron-internal#300).** Only a person acting directly reaches this function (a worker's leave goes
- * through `removeAppMember`'s locked gate). A person with no membership row answers today's payload at once, with no
- * anchor taken: nothing would be removed and no credential rests on it. The membership is the one read, on the primary;
- * a member keeps the locked path below, a deleted or uninstalled App included.
+ * **No membership row (hadron-internal#300).** Only a person acting directly reaches this function (a worker's leave
+ * goes through `removeAppMember`'s gate). A person who passes no instruction and holds no membership row is answered the
+ * payload from that one read, on the primary: there is nothing to remove and no credential rests on it. A member, or a
+ * person who passes an instruction, takes the transaction below, a deleted or uninstalled App included.
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
@@ -35,8 +35,11 @@ import { holdsAppMembership } from '../../lib/auth/appMembershipBeforeAnchors.js
 export async function leaveApp(
   db: PrismaClient,
   args: { appId: string; userId: string },
+  options: { instructed?: boolean } = {},
 ): Promise<{ appId: string; userId: string }> {
-  if (!(await holdsAppMembership(db, args.appId, args.userId))) return { appId: args.appId, userId: args.userId };
+  if (!options.instructed && !(await holdsAppMembership(db, args.appId, args.userId))) {
+    return { appId: args.appId, userId: args.userId };
+  }
   // An App's owner never changes hands except in an account merge, so it is read before the anchors it decides.
   const app = await db.app.findUnique({ where: { id: args.appId }, select: { organizationId: true, ownerUserId: true } });
   await db.$transaction(async (tx) => {

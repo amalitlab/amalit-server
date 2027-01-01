@@ -367,11 +367,9 @@ async function removeAppMemberWithAdmission(
   ];
 
   // hadron-internal#299: a person removing themselves directly, with no instruction, from an App they do not manage and
-  // hold no membership in answers `true`, as today, with no anchor and no row lock: nothing would be removed (#2766), and
-  // nothing is written for it (no grant to spend, no instruction to claim). Today's refusals stay: the locked path's own
-  // checks (anchor liveness, the live credential, the gate below) are judged again in one read-only snapshot on the
-  // primary, without locks; whether the caller manages the App is decided there too. A member, a manager, a worker session
-  // and an instruction keep the locked path.
+  // hold no membership in is answered `true` from a read-only snapshot: there is nothing to remove (#2766) and nothing to
+  // record. The snapshot judges what the transaction below judges (anchor liveness, the live credential, the gate), so
+  // the answers are the same. A member, a manager, a worker session and an instruction take the transaction below.
   if (initial.kind === 'person' && !instruction && resolvedUserId === ctx.userId
     && await selfLeaveRemovesNothing(ctx, app, resolvedAppId, anchors, instruction, forbidRemove, initial)) {
     return true;
@@ -422,10 +420,10 @@ async function removeAppMemberWithAdmission(
 }
 
 /**
- * hadron-internal#299: whether a person's direct self-leave would remove nothing, judged as the locked path judges it but
- * in one READ ONLY / REPEATABLE READ snapshot with no anchor and no row lock (`previewAppDeleteAuthority`'s protocol). It
- * throws what the locked path throws for such a caller (a retired anchor, an ended credential, a refused principal, a lost
- * admission), answers false for a manager or a member (they keep the locked path), and true for neither.
+ * hadron-internal#299: whether a person's direct self-leave would remove nothing, judged in one READ ONLY / REPEATABLE
+ * READ snapshot as the member-removal transaction judges it (`previewAppDeleteAuthority`'s protocol). It throws what that
+ * transaction throws for such a caller (a retired anchor, an ended credential, a refused principal, a lost admission, a
+ * changed owner), answers false for a manager or a member (they take the transaction), and true for neither.
  */
 async function selfLeaveRemovesNothing(
   ctx: Context,
@@ -438,7 +436,7 @@ async function selfLeaveRemovesNothing(
 ): Promise<boolean> {
   return ctx.db.$transaction(async (tx) => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    await assertAuthorityAnchorsLive(tx, ctx.userId ? [...anchors, { kind: 'user', id: ctx.userId }] : anchors);
+    await assertAuthorityAnchorsLive(tx, anchors); // `anchors` names the caller: they are the target on this path
     const snapCtx = await liveReadSnapshotContext(ctx, tx);
     const current = await tx.app.findUniqueOrThrow({ where: { id: appId } });
     if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
@@ -1752,7 +1750,7 @@ export const appMutations = {
         { name: 'app.members' });
       if (admission.kind === 'person') {
         // Keep legacy person cleanup, including idempotency and the existing App reference resolution.
-        await leaveApp(ctx.db, { appId: resolvedAppId, userId: ctx.userId });
+        await leaveApp(ctx.db, { appId: resolvedAppId, userId: ctx.userId }, { instructed: instruction != null });
       } else {
         // Reuse the locked member gate and canonical removal/no-op records for a worker's self-leave.
         await removeAppMemberWithAdmission(_, { appRef: resolvedAppId, userRef: ctx.userId, instruction }, ctx, admission, () => forbiddenError(LEAVE_APP_REFUSAL));
