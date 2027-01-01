@@ -204,7 +204,9 @@ describe('#2971 the accessible-memory sets are keyed by principal (cross-princip
     await db.worker.updateMany({ where: { id: { in: [ada.id, bea.id] } }, data: { heldByUserId: admin.id } });
     const got = await expectParity(ctxOf(admin2.id));
     for (const k of ['Ada', 'Bea']) {
-      expect(got[k]?.text ?? '').toContain('secret');
+      // The viewer cannot read the host memory, so the row names the Channel by its id alone: no name, no loc, no host URN (#201).
+      expect(got[k]?.text ?? '').toContain('host memory hidden from this viewer');
+      expect(got[k]?.text ?? '').not.toMatch(/secret/);
       expect(got[k]?.text ?? '').not.toContain(priv.urn);
     }
   });
