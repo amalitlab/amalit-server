@@ -62,6 +62,28 @@ export async function subscribedAgentMemoryAdmitted(
       subscriptions: { where: { organizationId: agentOrgId }, select: { role: true } },
     },
   });
-  const subscription = memory?.subscriptions[0];
-  return subscription != null && (role === 'read' || orgRoleAtLeast(subscription.role, 'CONTRIBUTOR'));
+  return subscriptionAdmits(memory?.subscriptions[0], role);
+}
+
+/** The one rule of the level: a live subscription counts as read, and read-write only from CONTRIBUTOR up. */
+const subscriptionAdmits = (subscription: { role: Parameters<typeof orgRoleAtLeast>[0] } | undefined, role: 'read' | 'read-write'): boolean =>
+  subscription != null && (role === 'read' || orgRoleAtLeast(subscription.role, 'CONTRIBUTOR'));
+
+/**
+ * #10018: {@link subscribedAgentMemoryAdmitted}'s judgment for several memories in one read, without the row lock (a READ that
+ * shows whether a link could be changed takes no lock): the ids of `memoryIds` the Agent's org holds a live subscription to,
+ * admitted at `role`. The same `where` and the same rule of the level as the locked single read.
+ */
+export async function subscribedAgentMemoriesAdmitted(
+  db: Pick<Prisma.TransactionClient, 'memory'>,
+  agentOrgId: string | null,
+  memoryIds: readonly string[],
+  role: 'read' | 'read-write',
+): Promise<Set<string>> {
+  if (agentOrgId == null || memoryIds.length === 0) return new Set();
+  const rows = await db.memory.findMany({
+    where: { id: { in: [...memoryIds] }, deletedAt: null, ...subscribedMemoryWhere([agentOrgId]) },
+    select: { id: true, subscriptions: { where: { organizationId: agentOrgId }, select: { role: true } } },
+  });
+  return new Set(rows.filter((r) => subscriptionAdmits(r.subscriptions[0], role)).map((r) => r.id));
 }

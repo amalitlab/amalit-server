@@ -147,6 +147,11 @@ export const authTypeDefs = `#graphql
   }
 
   type User {
+    """
+    Is this identity suspended in the network (amalit-server#8935, hrn:node:hadronmemory.com:specs:cor:acl:070:00)? From the registry's feed; it does not
+    say which server or operator suspended it. Answers the person themselves and a platform admin; null for everyone else.
+    """
+    registrySuspended: Boolean
     "Live organization memberships, visible only to the person and platform admins. Empty for anyone else, and under impersonation, App keys, runs and worker sessions; \`organizationMembershipsWithheld\` tells such an empty list from a person with no organizations. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
     """
@@ -688,6 +693,39 @@ export const authTypeDefs = `#graphql
     GITHUB
   }
 
+  enum SignInRemovalState {
+    OPEN
+    STOPPED
+    APPLIED
+    DROPPED
+  }
+
+  """
+  A request to remove a provider sign-in from an account, as the administrator who made it sees it (amalit-server#9907).
+  Never given to the account's person: it carries the reason and the administrator.
+  """
+  type SignInRemoval {
+    id: ID!
+    userId: ID!
+    provider: SignInProvider!
+    "What support wrote for the record."
+    reason: String!
+    requestedBy: ID!
+    requestedAt: DateTime!
+    "When the sign-in would be removed, by the server's clock, unless the request is stopped first."
+    effectiveAt: DateTime!
+    state: SignInRemovalState!
+  }
+
+  "A request to remove one of the caller's own sign-ins, as its person sees it: no reason and no administrator."
+  type MySignInRemoval {
+    id: ID!
+    provider: SignInProvider!
+    requestedAt: DateTime!
+    effectiveAt: DateTime!
+    state: SignInRemovalState!
+  }
+
   "One provider sign-in connected to the caller's account."
   type MySignIn {
     provider: SignInProvider!
@@ -816,6 +854,11 @@ export const authTypeDefs = `#graphql
     """
     mySignIns: MySignIns!
     """
+    The caller's own open requests to remove one of their sign-ins (amalit-server#9907): provider and dates only. Only the
+    person signed in as themselves: an App key, a user API key, a worker session, a run and an impersonation are refused.
+    """
+    mySignInRemovals: [MySignInRemoval!]!
+    """
     #1631 PR3: the caller's own passkey records, revoked ones included, newest first. Only the
     owner sees them: an App key or an impersonation session is refused. Registering and revoking are interactive
     ceremonies on the server-hosted pages, never GraphQL. Present only while passkey registration is enabled.
@@ -839,6 +882,22 @@ export const authTypeDefs = `#graphql
   }
 
   extend type Mutation {
+    """
+    A platform administrator asks to remove a sign-in (apple, google or github) that an account's person lost
+    (amalit-server#9907, slice A). It takes effect after seven days unless stopped; slice A records the request and mails the
+    account's address, and removes nothing. Only a platform administrator on a fresh portal sign-in (no key, App, session,
+    worker, run or impersonation), judged before the account is read: FORBIDDEN otherwise. Refused: the caller's own account,
+    an account with no email address or a server that cannot send the notice (SIGN_IN_REMOVAL_NOT_AVAILABLE_YET), a merged or
+    suspended account, a sign-in the account does not have, a second open request for it, and more than three requests for one
+    account in 24 hours. The reason is kept for good: write no personal data into it beyond what support needs.
+    """
+    requestSignInRemoval(userRef: ID!, provider: SignInProvider!, reason: String!): SignInRemoval!
+    """
+    Stops an open request (amalit-server#9907). The account's person, or a platform administrator, each as themselves: no key,
+    App, session, worker, run or impersonation; no fresh sign-in is needed, a stop only keeps access. Anyone else, and an id that
+    names nothing, get the same SIGN_IN_REMOVAL_NOT_FOUND. The answer is the account's own view.
+    """
+    stopSignInRemoval(requestId: ID!): MySignInRemoval!
     "Platform ADMIN/OWNER human only. Version-checked limits/mode edit, audit recorded; no counter reset (#1793)."
     setRateLimitPolicy(input: SetRateLimitPolicyInput!): RateLimitPolicy!
     """

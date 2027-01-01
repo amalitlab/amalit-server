@@ -1,6 +1,6 @@
 # One-page reference boot prompt (#4228, S7 of epic #4229)
 
-A role's boot prompt is 2,250 to 8,541 words today, mostly general policy, and every fresh run pays for it. This is a reference prompt of at most 1,200 words: a role page plus one shared core. It names procedures by their trigger and pastes none.
+A role's boot prompt is 2,250 to 8,541 words today, mostly general policy, and every fresh run pays for it. This is a reference prompt of about 1,200 words (#9410 settled three rules and the core grew by 54 words, so the coordinator's is now 1,243): a role page plus one shared core. It names procedures by their trigger and pastes none.
 
 It is a draft. Nothing here is served, and this PR changes no server code. A boot prompt is an Amalit node. When this was written a worker session could not edit, compile or approve one, so putting it in service was a manager's step, listed below, and the drafts are plain nodes for that reason. Since #5453 (Ask 5) a worker session edits a source and a rule and compiles where its holder may write the memory; it still approves nothing (`src/lib/bootPromptApproval.ts`), so the approval below is still a manager's.
 
@@ -31,11 +31,11 @@ Tokens are counted with the `o200k_base` encoding (`gpt-tokenizer`), run locally
 
 | Pilot role | Words before | Words after | Tokens before | Tokens after | Tokens after / before |
 |---|---|---|---|---|---|
-| server-engineer | 5,674 | 1,113 | 7,934 | 1,733 | 22% |
-| qa-engineer | 4,793 | 1,179 | 6,484 | 1,752 | 27% |
-| coordinator | 8,541 | 1,189 | 11,910 | 1,815 | 15% |
+| server-engineer | 5,674 | 1,167 | 7,934 | 1,835 | 23% |
+| qa-engineer | 4,793 | 1,233 | 6,484 | 1,854 | 29% |
+| coordinator | 8,541 | 1,243 | 11,910 | 1,917 | 16% |
 
-The core alone is 859 words (1,312 tokens); the role pages are 254, 320 and 330 words.
+The core alone is 913 words (1,415 tokens); the role pages are 254, 320 and 330 words. The "after" columns were recounted for #9410 with the same `o200k_base` method and a page-plus-core join, so they can differ by a token from the first count.
 
 Baseline for every role with a served prompt (the `saas-pm` Agent did not resolve by that name and is not measured):
 
@@ -80,6 +80,14 @@ for (const f of process.argv.slice(2)) {
   console.log(f, t.split(/\s+/).filter(Boolean).length, encode(t).length);
 }
 ```
+
+## Settled in #9410
+
+Three findings of the pilot runs (Louis and Cloe, hadron-internal#227), written into the core (step 1 and directions 7 and 9):
+
+- **`--as`.** After a worker ends its own session on purpose, a bare `session start` only lists other live sessions, so the first start may add `--as <own name> --app <own App>`. Holger, QASI (2026-12-31): "yes, narrowly: after the worker's own deliberate session end, own name and own App only". Every other lost binding (a recover, a reset) keeps the ban.
+- **The signature URL.** `{{worker.url}}`, as before; where it arrives unfilled, `https://amalit.baragaun.com/app/u/<worker URN>`.
+- **Scratch.** The harness scratchpad when it gives one, else `/home/orca/scratch/<your name>/`, which exists on Orca hosts only.
 
 ## Fresh-run trial
 
