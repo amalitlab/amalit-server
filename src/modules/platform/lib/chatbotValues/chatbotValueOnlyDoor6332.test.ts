@@ -7,7 +7,7 @@
  * scripts under `scripts/` (the copied-database tools, which list every table) are not served code. A new reader or writer
  * joins `store.ts`, and its access is `access.ts`'s; it never queries the table itself.
  *
- * One named exception, {@link AUDIT_INVENTORIES}: the account merge's audit-actor registry names the table to rewrite who
+ * Named exceptions: the member split's table fence ({@link SPLIT_EXECUTOR}, #6332 A6), and {@link AUDIT_INVENTORIES}: the account merge's audit-actor registry names the table to rewrite who
  * saved a value (`created_by`, `updated_by`) to the surviving account. It never reads or writes a value. Likewise the Agent
  * purge's cascade-key inventory (#6616) names the table's two cascade keys; its count of what a purge removes goes through
  * `store.ts`.
@@ -24,18 +24,27 @@ const production = tracked.filter((f) => /\.(ts|mts|js|mjs)$/.test(f) && !/\.tes
 const DOORS = new Set(['src/modules/platform/lib/chatbotValues/access.ts', 'src/modules/platform/lib/chatbotValues/store.ts']);
 /** Files that name the table in an inventory of columns, never to read or write a value. */
 const AUDIT_INVENTORIES = new Set(['src/modules/auth/controller/operations/mergeUsers.ts', 'src/modules/platform/lib/agentPurge/purge.ts']);
+/** #6332 A6: the offline App-member split names the table only in its list of tables to fence; it reads and moves values through store.ts. */
+const SPLIT_EXECUTOR = 'src/modules/platform/admin/appMemberSplitExecutor.ts';
 const NAMES = /\bchatbotValues?\b(?!\/)|\bchatbot_values\b|\bChatbotValue\b/;
 
 describe('#6332 A1 the only door', () => {
   it('no production file but access.ts and store.ts names the table or its delegate', () => {
     const offenders = production
-      .filter((f) => !DOORS.has(f) && !AUDIT_INVENTORIES.has(f))
+      .filter((f) => !DOORS.has(f) && !AUDIT_INVENTORIES.has(f) && f !== SPLIT_EXECUTOR)
       .filter((f) => {
         const text = readFileSync(new URL(f, root), 'utf8');
         // An import path into the folder (`chatbotValues/store.js`) is a use of the door, not of the table.
         return text.split('\n').some((line) => NAMES.test(line.replace(/['"][^'"]*chatbotValues\/[^'"]*['"]/g, '')));
       });
     expect(offenders).toEqual([]);
+  });
+
+  it('the member split names the table only in its table fence (#6332 A6)', () => {
+    const text = readFileSync(new URL(SPLIT_EXECUTOR, root), 'utf8');
+    const lines = text.split('\n').filter((line) => NAMES.test(line.replace(/['"][^'"]*chatbotValues\/[^'"]*['"]/g, '')));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^export const SPLIT_LOCKED_TABLES:readonly string\[\]=\[/);
   });
 
   it('the merge names only the audit-actor columns of the table and the ids and write times its freshness check compares', () => {

@@ -66,6 +66,7 @@ const CHARGED_CALLS: Record<string, string> = {
   createUserApiKey: 'mutation { createUserApiKey(label:"x") { __typename } }',
   regenerateAppKey: 'mutation { regenerateAppKey(appRef:"x") { __typename } }',
   rotateAgentWebhook: 'mutation { rotateAgentWebhook(id:"x") { __typename } }',
+  requestSignInRemoval: 'mutation { requestSignInRemoval(userRef:"x",provider:APPLE,reason:"x") { __typename } }',
   acceptInvitation: 'mutation { acceptInvitation(slug:"x") }',
   approveMergeUsersConsent: 'mutation { approveMergeUsersConsent(proof:"x",source:"x",target:"x") }',
   startConnection: 'mutation { startConnection(orgRef:"x",provider:GMAIL) { __typename } }',
@@ -73,7 +74,7 @@ const CHARGED_CALLS: Record<string, string> = {
 };
 
 describe('#9611 every charged GraphQL field adds one to the CREDENTIALS count (acceptance 2)', () => {
-  it('the table charges exactly these nine here, and issueSecretReadClient by its own check', () => {
+  it('the table charges exactly these ten here (#9907 added requestSignInRemoval), and issueSecretReadClient by its own check', () => {
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'CREDENTIALS').map(([k]) => k).sort();
     expect(charged).toEqual(Object.keys(CHARGED_CALLS).map((n) => `Mutation.${n}`).sort());
     expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });

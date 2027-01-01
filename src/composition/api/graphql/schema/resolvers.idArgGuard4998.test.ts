@@ -35,6 +35,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.agentTasks.externalIds': 'an external-system label, not an Amalit entity',
   'Query.agentTasksPage.externalId': 'an external-system label, not an Amalit entity',
   'Query.agentTasksPage.externalIds': 'an external-system label, not an Amalit entity',
+  'Mutation.stopSignInRemoval.requestId': 'a sign-in removal request event (#9907); no URN or resolver, and the door is the person-only stop',
   'Query.signingRequest.id': 'a signing request; no URN or resolver',
   'Query.grantSigningRequest.id': 'a grant signing request; no URN or resolver',
   'Query.grantSigningSelection.id': 'a grant signing selection; no URN or resolver',
