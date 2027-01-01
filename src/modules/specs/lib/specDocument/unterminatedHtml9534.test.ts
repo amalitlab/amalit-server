@@ -96,16 +96,32 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   it.each<[string, string, string[]]>([
     ['a spaced break that ends an item, then the fence under it', '- a\n- - -\n  ```\n```', []],
     ['a closing-hash heading that ends an item, then the fence under it', '- a\n# h #\n  ```\n```', []],
-    ['a spaced break inside an item fence', '- i\n  ```\n- - -\n```', all],
-    ['a closing-hash heading inside an item fence', '- i\n  ```\n# h #\n```', all],
-    ['a spaced break nested in an item', '- a\n  - - -\n  ```\n```', all],
-    ['a closing-hash heading in a numbered item', '1. a\n   # h #\n   ```\n```', all],
-    ['a closing-hash heading after a fence opened in an item and a blank line', '- i\n  ```\n\n# h #\n  ```', all],
-    ['a heading text beyond the modelled characters (`!`)', '# h! #\n- i\n  ```\n```', all],
-    ['a heading text beyond the modelled characters (`/`)', '# a/b #\n- i\n  ```\n```', all],
+    ['a spaced break inside an item fence (all three readers lose it as written, as on main)', '- i\n  ```\n- - -\n```', all],
+    ['a closing-hash heading inside an item fence (all three readers lose it as written, as on main)', '- i\n  ```\n# h #\n```', all],
+    ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
+    ['a spaced break nested in an item (all three readers lose it as written, as on main)', '- a\n  - - -\n  ```\n```', all],
+    ['a closing-hash heading in a numbered item (all three readers lose it as written, as on main)', '1. a\n   # h #\n   ```\n```', all],
+    ['a closing-hash heading after a fence opened in an item and a blank line (all three readers lose it as written, as on main)', '- i\n  ```\n\n# h #\n  ```', all],
+    ['a heading text beyond the modelled characters (`!`) (all three readers lose it as written, as on main)', '# h! #\n- i\n  ```\n```', all],
+    ['a heading text beyond the modelled characters (`/`) (all three readers lose it as written, as on main)', '# a/b #\n- i\n  ```\n```', all],
   ])('#9683 left as main returns it: %s', (_name, body, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(body);
     expect(losers(body)).toEqual(lost);
+  });
+
+  // #9683 (BLIND at db28dc9c, P2 2): the lines where a tilde fence stands in the item under them, a quote-list exit, and a closer of the other kind: main already writes the
+  // closer there (its own item walk), and the modelled lines change nothing. Each comes back exactly as main returns it, and the readers keep the anchor.
+  it.each<[string, string, string]>([
+    ['a closing-hash heading ends the item, the item fence is a tilde fence, the last run is backticks', '- a\n# h #\n  ~~~\n`````', '- a\n# h #\n  ~~~\n`````\n~~~~~'],
+    ['its spaced-break twin', '- a\n- - -\n  ~~~\n`````', '- a\n- - -\n  ~~~\n`````\n~~~~~'],
+    ['a closing-hash heading after a blank line, a tilde item fence, a backtick run', '- a\n\n# h #\n  ~~~\n`````', '- a\n\n# h #\n  ~~~\n`````\n~~~~~'],
+    ['a spaced break ends the item, a backtick fence, a last line of marked-only closer shape', '- a\n- - -\n  ```\n````~', '- a\n- - -\n  ```\n````~\n````~\n````'],
+    ['a quote around the item, a spaced break exits the quote (the readers keep the anchor as written)', '> - a\n- - -\n  ```\n```', '> - a\n- - -\n  ```\n```'],
+    ['a quote around the item, a closing-hash heading exits the quote (the readers keep the anchor as written)', '> - a\n# h #\n  ```\n```', '> - a\n# h #\n  ```\n```'],
+  ])('#9683 main\'s output, kept: %s', (_name, body, out) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
   });
 
   it('names the open run past the lines it now models', () => {
