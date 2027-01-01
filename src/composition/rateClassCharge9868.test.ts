@@ -17,17 +17,19 @@ import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test
 import { assertRateReadiness, startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
 import type { RateMemoryStore } from '../modules/auth/lib/rateLimit/memoryCounts.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
-import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
+import { RATE_CLASS_TABLE, TIMER_CALLED, rateKey } from './rateClassTable.js';
 import { chargeClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
-const TIMER_CALLED = ['acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
-  'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals'] as const;
+// The list is the table's own (`TIMER_CALLED`, one export): a tenth timer-called mutation is added there and every row below sees it.
 const COUNTED = 'WRITES:count';
+type ChargeCtx = Parameters<typeof chargeClass>[1];
+/** A context as the GraphQL entrance builds it, with the fields a case sets; the rest is what every caller of these calls lacks. */
+const ctxOf = (fields: Record<string, unknown>): ChargeCtx => ({ roles: [], workerCredential: null, db, ...fields }) as unknown as ChargeCtx;
 
 let userId = '';
 /** One call as the GraphQL entrance makes it: its own request context, the object its admissions queue on. */
 const call = (name: string) => {
-  const ctx = { userId, roles: ['ADMIN'], workerCredential: null, db } as never;
+  const ctx = ctxOf({ userId, roles: ['ADMIN'] });
   return chargeClass(ctx, ctx, 'Mutation', name);
 };
 /** What the limiter counted for the person: the largest `used` of the count-only rows. */
@@ -52,7 +54,7 @@ describe('#9868 the nine calls made on a timer are charged', () => {
 
   it.each(TIMER_CALLED)('%s, called by a host with its App key and no person, is counted on the App and the key, and served', async (name) => {
     // The host poller's real caller: an App key (`hostKeyEntry` refuses anything else), so no userId, a principal APP:<id> and a key APP_KEY:<id>.
-    const ctx = { appId: 'app-9868', appKeyId: 'key-9868', roles: [], workerCredential: null, db } as never;
+    const ctx = ctxOf({ appId: 'app-9868', appKeyId: 'key-9868' });
     await expect(chargeClass(ctx, ctx, 'Mutation', name)).resolves.toBeUndefined();
     const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: COUNTED } });
     expect(rows.map((r) => [r.dimension, Number(r.used)]).sort()).toEqual([['key', 1], ['principal', 1]]);
@@ -70,16 +72,28 @@ describe('#9868 the nine calls made on a timer are charged', () => {
 });
 
 describe('#9868 what counting them costs, with memory counting on and the class LOG_ONLY', () => {
-  it('41 callers of one person making every one of the nine, three times, run no transaction and no statement, and the flush writes one row with every unit', async () => {
+  /** Every way the client reaches the database: the three statements, their Unsafe variants and every method of every model delegate. */
+  function spyOnDatabaseWork(): Array<[string, ReturnType<typeof vi.spyOn>]> {
+    const client = db as unknown as Record<string, Record<string, unknown> & ((...a: unknown[]) => unknown)>;
+    const spies: Array<[string, ReturnType<typeof vi.spyOn>]> = [];
+    for (const name of ['$transaction', '$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']) spies.push([name, vi.spyOn(client, name as never)]);
+    for (const [model, delegate] of Object.entries(client)) {
+      if (model.startsWith('$') || model.startsWith('_') || delegate === null || typeof delegate !== 'object') continue;
+      for (const [method, fn] of Object.entries(delegate)) if (typeof fn === 'function') spies.push([`${model}.${method}`, vi.spyOn(delegate, method as never)]);
+    }
+    return spies;
+  }
+
+  it('41 callers of one person making every one of the nine, three times, run no transaction, no statement and no model call, and the flush writes one row with every unit', async () => {
     const memory = await startRateMemoryCounting(db);
     try {
-      const transaction = vi.spyOn(db, '$transaction');
-      const raw = vi.spyOn(db, '$queryRaw');
-      const exec = vi.spyOn(db, '$executeRaw');
+      const spies = spyOnDatabaseWork();
+      expect(spies.length, 'the spies cover the delegates too, not only the three statements').toBeGreaterThan(5);
+      // Each caller makes its nine calls at once in a round, as a poller's timers fire together; the 41 callers run together too.
       await Promise.all(Array.from({ length: 41 }, async () => {
-        for (let round = 0; round < 3; round++) for (const name of TIMER_CALLED) await call(name);
+        for (let round = 0; round < 3; round++) await Promise.all(TIMER_CALLED.map((name) => call(name)));
       }));
-      expect([transaction.mock.calls.length, raw.mock.calls.length, exec.mock.calls.length], 'database work done by 1 107 counted calls').toEqual([0, 0, 0]);
+      expect(spies.filter(([, spy]) => spy.mock.calls.length > 0).map(([name]) => name), 'database work done by 1 107 counted calls').toEqual([]);
       vi.restoreAllMocks();
       expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'WRITES' } } }), 'nothing is written before the flush').toBe(0);
       await memory.flushNow();
@@ -92,14 +106,55 @@ describe('#9868 what counting them costs, with memory counting on and the class 
 });
 
 describe('#9868 the calls stay served', () => {
-  it('with the class ENFORCING and the limit at one, 41 callers making every one of the nine are all served and all counted', async () => {
+  /** Puts WRITES at ENFORCING with the limit at one for `body`, and puts the row back as it was (the next case reads the seeded one). */
+  async function withWritesEnforcing(body: () => Promise<void>): Promise<void> {
+    const before = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' } });
     await db.rateLimitPolicy.update({ where: { fieldClass: 'WRITES' }, data: { principalLimit: 1, keyLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
-    const served = await Promise.all(Array.from({ length: 41 }, async () => {
-      for (const name of TIMER_CALLED) await expect(call(name), name).resolves.toBeUndefined();
-      return true;
-    }));
-    expect(served).toHaveLength(41);
-    expect(await used()).toBe(41 * TIMER_CALLED.length);
+    try {
+      await body();
+    } finally {
+      await db.rateLimitPolicy.update({
+        where: { fieldClass: 'WRITES' },
+        data: { principalLimit: before.principalLimit, keyLimit: before.keyLimit, ipLimit: before.ipLimit, enforcementMode: before.enforcementMode },
+      });
+      expect(await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' } }), 'the WRITES policy row is back as it was').toMatchObject({ enforcementMode: before.enforcementMode, principalLimit: before.principalLimit });
+    }
+  }
+
+  it('with the class ENFORCING and the limit at one, 41 callers making every one of the nine are all served and all counted', async () => {
+    await withWritesEnforcing(async () => {
+      const served = await Promise.all(Array.from({ length: 41 }, async () => {
+        let count = 0;
+        for (const name of TIMER_CALLED) { await expect(call(name), name).resolves.toBeUndefined(); count += 1; }
+        return count;
+      }));
+      expect(served, 'every caller was served each of its nine').toEqual(Array.from({ length: 41 }, () => TIMER_CALLED.length));
+      expect(await used()).toBe(41 * TIMER_CALLED.length);
+    });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('with the class ENFORCING and memory counting on, the calls are counted exactly in the database (not in memory), served, and at the limit of one still served', async () => {
+    await withWritesEnforcing(async () => {
+      const memory = await startRateMemoryCounting(db); // reads ENFORCING: no call is added in memory
+      try {
+        const transaction = vi.spyOn(db, '$transaction');
+        for (const name of TIMER_CALLED) await expect(call(name), name).resolves.toBeUndefined();
+        expect(transaction.mock.calls.length, 'each call took the exact path').toBeGreaterThanOrEqual(TIMER_CALLED.length);
+        vi.restoreAllMocks();
+        expect(await used(), 'counted in the database before any flush').toBe(TIMER_CALLED.length);
+      } finally {
+        await memory.stop();
+      }
+    });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a list a batch call names is one unit however long it is (the three calls that take one)', async () => {
+    const list = Array.from({ length: 50 }, (_, i) => `item-${i}`);
+    const ctx = ctxOf({ userId, roles: ['ADMIN'] });
+    await chargeClass(ctx, ctx, 'Mutation', 'acknowledgeWakes', { args: { proofs: list } });
+    await chargeClass(ctx, ctx, 'Mutation', 'acknowledgeDeliveryBatches', { args: { batchIds: list } });
+    await chargeClass(ctx, ctx, 'Mutation', 'setHostWorkerTerminals', { args: { input: { reports: list } } });
+    expect(await used(), 'three calls of 50 items each').toBe(3);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
@@ -112,7 +167,7 @@ describe('#9868 the WRITES class fails open with memory counting on (#9614 accep
     try {
       const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
       const seen = { failed: 0 };
-      vi.spyOn(db, '$transaction').mockImplementation(((first: unknown, ...rest: unknown[]) => {
+      vi.spyOn(db, '$transaction').mockImplementation((async (first: unknown, ...rest: unknown[]) => {
         if (typeof first !== 'function') return real(first, ...rest);
         return real((tx: object) => first(new Proxy(tx, {
           get(target, prop) {
@@ -121,16 +176,18 @@ describe('#9868 the WRITES class fails open with memory counting on (#9614 accep
             return typeof value === 'function' ? value.bind(target) : value;
           },
         })), ...rest);
-      }) as never);
+      }) as unknown as typeof db.$transaction);
       for (const name of TIMER_CALLED) await expect(call(name), name).resolves.toBeUndefined();
       expect(seen.failed, 'each call took the exact path and met the unreadable store').toBe(TIMER_CALLED.length);
       vi.restoreAllMocks();
       expect(await db.rateLimitBucket.count({ where: { fieldClass: { startsWith: 'WRITES' } } })).toBe(0);
     } finally {
-      await memory.stop().catch(() => undefined);
+      await memory.stop();
     }
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
+  // Mutant: `flushPending` (memoryCounts.ts) drops the counts of a failed batch instead of putting them back (`for (const c of all.slice(i)) this.add(c)`
+  // removed): the second flush has nothing to write, `writes` stays at 1 and the row is red.
   it('a flush that fails keeps the counts, serves the calls, and the next flush writes them', async () => {
     let writes = 0;
     const units: bigint[] = [];
@@ -146,15 +203,15 @@ describe('#9868 the WRITES class fails open with memory counting on (#9614 accep
     const memory = await startRateMemoryCounting(db, { store });
     try {
       for (const name of TIMER_CALLED) await expect(call(name), name).resolves.toBeUndefined();
-      await memory.flushNow().catch(() => undefined);
-      expect(writes, 'the first flush failed').toBe(1);
+      await expect(memory.flushNow(), 'the first flush fails, and says so').rejects.toThrow('write failed');
+      expect(writes, 'the first flush was tried').toBe(1);
       await memory.flushNow();
       expect(writes, 'the second flush wrote what the first kept').toBe(2);
       // The principal dimension alone carries the nine units; the batch of the failed write and the next one hold the same.
       expect(units[1], 'the units the second flush wrote').toBe(units[0]);
       expect(units[1]! >= BigInt(TIMER_CALLED.length), 'at least the nine units of the nine calls').toBe(true);
     } finally {
-      await memory.stop().catch(() => undefined);
+      await memory.stop();
     }
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });

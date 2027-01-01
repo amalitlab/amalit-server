@@ -17,11 +17,26 @@
  * lock, no wait (measured with 41 callers of one person, in runs of 369, 1 107 and 11 070 calls (the test pins 1 107): 0 transactions, 0 lock waiters, 0.6 ms median; counted exactly it
  * is 1.1 to 1.3 transactions a call, 3 waiters and 210 to 255 ms median). If WRITES turns ENFORCING the same rows are counted exactly, call by
  * call, and take the slower figure: that is for whoever decides the switch (#9868 leaves it).
+ * The switch site is `count` in `modules/auth/lib/rateLimit/memoryCounts.ts` (a class this process last read as LOG_ONLY is added in
+ * memory; any other is exact), called from `admitOperationRate`; `rateClassCharge9868.test.ts` pins the win (no transaction, no statement)
+ * and the ENFORCING figure (exact). A process that has not read the policy yet (a cold start) and a policy store that cannot be read count
+ * exactly too, and the call is served: the count-only row of a busy class never refuses (#9614 acceptance 6).
+ * If a row that refuses is ever added to WRITES, decide whether the timer calls share the person's budget with it: they would, being
+ * counted on the same person and class.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
  * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
  */
 import type { FieldClass } from '../modules/auth/lib/rateLimit/config.js';
+
+/**
+ * The nine WRITES calls a host's poller makes on a timer (#9868): the one list the table, `rateClassCharge9614.test.ts` and
+ * `rateClassCharge9868.test.ts` read, so a tenth timer-called mutation is added here once and every place sees it.
+ */
+export const TIMER_CALLED = [
+  'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
+  'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
+] as const;
 
 export type RateStatus = 'charged' | 'own-check' | 'elsewhere' | 'not-charged-yet';
 export type RateWhere = 'Query' | 'Mutation' | 'MCP';
@@ -153,10 +168,7 @@ const BLOCKS: readonly Block[] = [
     'start_session', 'unlock_memory', 'update_edge', 'update_node', 'update_node_data', 'update_nodes', 'update_object',
     'update_review', 'update_scope', 'update_task', 'web_poll_cancel', 'withdraw_question', 'withdraw_signing_request',
   ]],
-  ['charged', 'WRITES', 'Mutation', [
-    'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
-    'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
-  ]],
+  ['charged', 'WRITES', 'Mutation', TIMER_CALLED],
   ['charged', 'WRITES', 'Mutation', [
     'acknowledgeAlarm', 'acquireEditorLock', 'addAgentTaskBlocker', 'addAgentTickerSubscription', 'addAgentToApp',
     'addAgentToAppWithGrantReport', 'addChannelMember', 'addMemoryMember', 'addMemoryToAgent', 'addOrgMember',
