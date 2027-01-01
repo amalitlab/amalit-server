@@ -1081,6 +1081,13 @@ let verifyingStable = false;
 // synchronous. Keep every function between a set and its reset synchronous (no `await`), or another call would read this one's flag; or pass
 // the flag to the walk as a parameter instead.
 
+/** #9873 / #9916: the lines that make a text no plain one for a `--` or `-` underline (`plainForUnderline` in {@link firstUnterminated}). Global, for {@link Lookups.match}. */
+const PLAIN_QUOTE_LINE = /^ {0,3}>/gm;
+const PLAIN_BULLET_LINE = /^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/gm;
+const PLAIN_DASH_LINE = /^ {0,3}-+[ \t]*$/gm;
+const PLAIN_DEFINITION_LINE = /^ {0,3}\[[^\]]*\]:/gm;
+const PLAIN_BARE_CR = /\r(?!\n)/g;
+
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark', meter?: LookupMeter, itemEndCloses = false): number {
   scansRun += 1;
@@ -1101,12 +1108,19 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   const hiddenCtx = (): HiddenContext => (blocks ??= hiddenContext(text, look));
   const n = text.length;
   // #9873: a `--` line (spaces only after it) is read as a setext underline, as every reader reads it, only in a plain text: no block quote line, bullet line, link definition or bare carriage
-  // return, at most one `-` line (this one), nothing above it that starts a tag (`firstLtAt`) and no paragraph line indented four or more above it (marked refuses the heading there, #9701).
-  // Elsewhere the walk's reading of what follows the underline is not the readers', and the old reading's closer is what kept marked's fence closed. A bare `-` keeps the old reading
-  // (it writes a closer no reader needs: #9916). Each condition has a row in unterminatedHtml9873.test.ts that fails without it.
-  let plainText: boolean | undefined; // read once, and only where a `--` line is reached
-  const plainForUnderline = (): boolean => (plainText ??= !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
-    (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1 && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text));
+  // return, at most one `-` line (this one), nothing above it that starts a tag (`firstLtAt`) and no paragraph line indented four or more right above it (marked refuses the heading there, #9701).
+  // Elsewhere the walk's reading of what follows the underline is not the readers', and the old reading's closer is what kept marked's fence closed. #9916: a bare `-` (nothing after it) is
+  // read so too, over an indented line as well (marked takes it for an empty item, and the tag after it starts a block), and a `--` under a paragraph line that is not indented is an
+  // underline although a line above that one is (marked's heading starts after the indented line). Each condition has a row in unterminatedHtml9873.test.ts or unterminatedHtml9916.test.ts that fails without it.
+  // #9916: read once, and only where an underline line is reached; through the lookups (so the meter counts it), from `from` on.
+  let plainText: boolean | undefined;
+  const plainForUnderline = (): boolean => {
+    if (plainText !== undefined) return plainText;
+    const none = (key: string, re: RegExp): boolean => look.match(key, re, from).at === -1;
+    const dash = look.match('plainDash', PLAIN_DASH_LINE, from);
+    return (plainText = none('plainQuote', PLAIN_QUOTE_LINE) && none('plainBullet', PLAIN_BULLET_LINE) && (dash.at === -1 || look.match('plainDash2', PLAIN_DASH_LINE, dash.end).at === -1) &&
+      none('plainDefinition', PLAIN_DEFINITION_LINE) && none('plainBareCr', PLAIN_BARE_CR));
+  };
   let firstLtAt: number | undefined;
   let fence: OpenFence | null = null;
   let fenceContainers: Container[] = [];
@@ -1125,6 +1139,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let prev: LineKind = 'blank';
   // #9873: the paragraph the walk is in holds a line indented four or more (marked's setext heading refuses it: #9701), read per line.
   let paraIndented = false;
+  // #9916: the paragraph line just read is indented four or more. A `--` under a line that is not is an underline to marked too (its heading starts after the indented line).
+  let paraLastIndented = false;
   // The kind of the line before the one being read (`prev` is already the current line's kind once its head is handled).
   let prevBefore: LineKind = 'blank';
   // A link reference definition may spread over lines: its destination (and then its title) can sit on the next line. 1: the line before was a
@@ -1630,12 +1646,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           // The item is open here (nothing between the paragraph line and this one can close it), so `listCol` is the item's content column and needs no `> 0` test.
           return depth === listDepth && lineCols >= listCol;
         };
-        const prevKindBefore: LineKind = prev;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || (/^ {0,3}--+ *$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && !paraIndented && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= look.index('<', from, 'plain')) === -1 || firstLtAt >= i) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
-        paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
+        paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevBefore === 'other' && paraIndented));
+        paraLastIndented = prev === 'other' && inner.trim() !== '' && indent >= 4;
       }
     }
     const c = text[i];
@@ -4319,6 +4335,10 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         // #9701: a heading or a break ends the paragraph; any other line is a line of it.
         // A `=` or `-` line over a paragraph with no indented line is a real setext underline: the heading ends the paragraph (a later indented line is code, a tag line a block of its own).
         if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
+        // #9916: marked ends a paragraph that holds a line indented four or more at a `-` line (spaces only after it): the `-` line starts a block of its own
+        // (a setext heading where an underline follows, as in the #9810 F4 body), or it underlines the line above it as a heading of its own. Either way what
+        // follows is read as after a paragraph with no indented line.
+        else if (paragraphIndented && /^ {0,3}-+ *$/.test(line)) paragraphIndented = false;
         else {
           if (paragraphOpen && indent >= 4) paragraphIndented = true;
           paragraphOpen = true;
