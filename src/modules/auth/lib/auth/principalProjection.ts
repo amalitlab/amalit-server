@@ -8,7 +8,7 @@ const AUTH_CONTEXT_KEYS = [
   'limiterIdentity', 'login', 'clientId', 'userId', 'appId', 'appKeyId',
   'sessionId', 'sessionBindingRefused', 'requestSession', 'roles', 'organizationId',
   'signInId', 'apiKeyId', 'signInCredential', 'signInAccessEpoch', 'portalHumanUserId', 'oauthScopes',
-  'oauthClientId', 'impersonation', 'workerCredential', 'sessionAppId',
+  'oauthClientId', 'impersonation', 'workerCredential', 'sessionAppId', 'readOnlyKey',
 ] as const satisfies readonly (keyof AuthContext)[];
 type MissingAuthContextKey = Exclude<keyof AuthContext, (typeof AUTH_CONTEXT_KEYS)[number]>;
 const allAuthContextKeysAreConsidered: MissingAuthContextKey extends never ? true : never = true;
@@ -26,6 +26,8 @@ export function projectAuthContext(auth: AuthContext): AuthContext {
     portalHumanUserId: auth.portalHumanUserId, oauthScopes: auth.oauthScopes,
     oauthClientId: auth.oauthClientId, impersonation: auth.impersonation,
     workerCredential: auth.workerCredential, sessionAppId: callerSessionAppId(auth),
+    // #9906: a projected copy of a read-only key's context stays read-only.
+    readOnlyKey: auth.readOnlyKey,
   } satisfies AuthContext & Record<keyof AuthContext, unknown>;
   return projected;
 }

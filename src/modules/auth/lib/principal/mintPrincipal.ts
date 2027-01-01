@@ -24,7 +24,7 @@ import { authNeeds } from '../../needs.js';
  * condition on #9653). Only `forRootMove` may mint it, and the move script, its one caller, has no move to make since
  * #9653. The seeds and the bootstrap never create an organization through these doors.
  */
-const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
+const READ_AS_ROOTS: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -226,7 +226,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (isLocallyReservedRoot(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower) || READ_AS_ROOTS.has(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -258,7 +258,7 @@ async function mintUnder(
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
   if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
   // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
-  if (CURRENT_ROOTS_OF_MOVES.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
+  if (READ_AS_ROOTS.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
   if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);

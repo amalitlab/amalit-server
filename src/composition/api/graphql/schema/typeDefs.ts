@@ -9318,8 +9318,10 @@ const restTypeDefs = `#graphql
     channels(filter: ChannelFilter, orgRef: ID, limit: Int, offset: Int): ChannelsPage!
 
     """
-    #8888 (#6382 C4): your own member row in a Channel, or null when you are not a member. A Worker session answers
-    with its Worker's row. A Channel you cannot read answers as a missing one.
+    #8888 (#6382 C4): your own member row in a Channel. Null only for a Channel you can read and are not a member of.
+    A Channel that does not exist and one you cannot read both fail with CHANNEL_NOT_FOUND, identically, so the answer
+    never tells which it was. A readable Channel whose encrypted host memory is closed fails with SESSION_EXPIRED.
+    A Worker session answers with its Worker's row.
     """
     myChannelMembership(channelRef: ID!): ChannelMember
 
@@ -12610,9 +12612,10 @@ const restTypeDefs = `#graphql
 
     #7051: an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
     App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
-    { appId, forUserId }. In a turn taken with the key, values about a person (user., task.user., channel.user.) are
-    not saved and are listed KEY_TURN_PERSONAL (amalit-server#6332, until the key turn's own rule is built); app.,
-    task. and channel. values are saved as in a person's turn. The key still cannot create, edit or delete a node in the App's
+    { appId, forUserId }. A turn taken with the key is the turn of the person it was admitted for (amalit-server#6332):
+    a value about that person is saved for them, a value that is not shared is saved for
+    nobody else (NOT_OWN_WORDS), and the turn's prompt reads what that person's own turn reads. The mark is the one this turn
+    was admitted with, never one read from a stored message. The key still cannot create, edit or delete a node in the App's
     shared space.
 """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
@@ -14396,8 +14399,8 @@ const restTypeDefs = `#graphql
     NO_PERSON
     "The chat has no App or no channel to save for."
     NO_PLACE
-    "About a person, in a turn an App key takes: not saved until that is built."
-    KEY_TURN_PERSONAL
+    "No longer given: a turn an App key takes saves for the person it was admitted for (amalit-server#6332)."
+    KEY_TURN_PERSONAL @deprecated(reason: "No longer given (amalit-server#6332): a key turn saves the admitted person's own values.")
     "The chat's memory is encrypted and its key is not open."
     MEMORY_LOCKED
     "The store could not keep it: a stored log that fails its shape check, or the database refused the row. The turn went on."
