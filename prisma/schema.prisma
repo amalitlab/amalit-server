@@ -4567,7 +4567,7 @@ model AppKey {
   createdBy  String?   @map("created_by")
   lastUsedAt DateTime? @map("last_used_at")
   revokedAt  DateTime? @map("revoked_at")
-  /// amalit-server#9906 (cor:dmo:060:20): a key that reads its owner's PRIVATE memory and writes nothing, apart from the App's
+  /// amalit-server#9906 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20): a key that reads its owner's PRIVATE memory and writes nothing, apart from the App's
   /// ordinary keys. Fixed when the key is made and never changed (nothing in `src` writes it; a test pins that). The key is shown
   /// as `hdr_appr_<...>`, a prefix an older server does not recognise, so after a rollback below this column it is refused
   /// instead of served as an ordinary key that can write. It reads only while its creator is still the App's owner and the owner
