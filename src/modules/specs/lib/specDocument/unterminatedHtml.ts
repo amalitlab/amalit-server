@@ -971,6 +971,8 @@ function markedLazyInItem(text: string, at: number, line: string, f: number): bo
 }
 /** #9512 — a list marker alone on its line (an item that starts with a blank line), at the top level. */
 const BARE_ITEM_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/;
+/** #9721 — a bare list marker at any indent (the caller measures the indent against the open items). */
+const BARE_MARKER_ANY_INDENT = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*$/;
 /** #9512 — marked 17's `fencesBeginRegex`, `headingBeginRegex`, `htmlBeginRegex`, `blockquoteBeginRegex`, `nextBulletRegex` and `hrRegex`, by indent 0 to 3. */
 const MARKED_ITEM_BREAK = [0, 1, 2, 3].map((k) => new RegExp(`^ {0,${k}}(?:\`\`\`|~~~|#|>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$)|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`, 'i'));
 /** #9512 — the lines after which marked 17 takes no lazy line into the item: a fence start, a heading, a thematic break. */
@@ -1575,6 +1577,16 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // #9805: a marker at an indent an open item's content column does not reach is a sibling or a parent of it, and ends it; one inside is nested in it.
         itemCols = listCol > 0 && depth === listDepth ? itemCols.filter((c) => c <= lineCols) : [];
         listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth;
+        itemCols.push(listCol);
+      }
+      // #9721 (item reading only): a bare marker (no content on its line, which containersOf does not take for a container) indented to an open
+      // item's content is an empty item nested in it, or a sibling of a deeper one: its content column is one past the marker, as the readers have it.
+      else if (itemContinuationFences && depth === 0 && listDepth === 0 && listCol > 0 && BARE_MARKER_ANY_INDENT.test(innerNoCr)
+        && lineCols - (itemCols.filter((c) => c <= lineCols).pop() ?? 0) <= 3 && (itemCols[0] ?? listCol) <= lineCols
+        // Inside the innermost item's content after a paragraph line, `-` is a setext underline and an empty item cannot interrupt a paragraph.
+        && (lineCols < listCol || (prev !== 'other' && prev !== 'marker'))) {
+        itemCols = itemCols.filter((c) => c <= lineCols);
+        listCol = lineCols + (/\S+/.exec(inner) as RegExpExecArray)[0].length + 1;
         itemCols.push(listCol);
       }
       // A quote that opens inside the item continues it when its marker sits at the item's content; leaving the item's own quote ends it.
