@@ -111,8 +111,9 @@ describe('#9721 item 3: a closeOnce that finds no closer', { timeout: 120_000 },
   // The conditions of #9704 return a body that is live in the item reading as it is; they never turn such a warning off for a body that loses the anchor, and
   // no body the readers keep as written reaches the warning (measured: 600,000 bodies of this table, 316 with no closer, none live as written).
   it.each([
-    ['an item fence, a less indented tilde, a longer run', '- b\n  ~~~\n ~~~\n~~~~~\n   ```'],
-    ['four backticks in the item, tildes after it', '- b\n  ````\n ~~~\n~~~\n  ~~~'],
+    // #9682: the two bodies this test used (an item fence, a less indented tilde, a longer run; four backticks in the item, tildes after it) are closed now: the fence only
+    // CommonMark and markdown-it hold open gets `Gx`, `G` (unterminatedHtml9534.test.ts pins them). The body is #9683's (both open): no closer works for it yet.
+    ['a tag-free item fence, then two backtick fences at the top: both readers hold one open (#9683)', '- i\n```~\n```~\n   ~~~'],
   ])('%s: returned as written, one warning, and it loses the anchor', (_name, body) => {
     let warned = 0;
     const out = neutraliseBodyEnd(body, () => { warned += 1; });

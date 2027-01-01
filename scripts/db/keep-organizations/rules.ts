@@ -81,6 +81,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   node_content_validation_reports: NODE,
   node_edge_marks: NODE,
   node_edge_mark_pending: NODE,
+  private_question_holders: NODE, // #9739 part 3: kept with its question; holder_user_id is a person column the engine already stubs by name
   node_edge_removals: need({ source_id: 'nodes', target_memory_id: 'memories' }),
   compiled_prompt_revisions: need({ compiled_node_id: 'nodes', target_agent_id: 'agents', 'target_app_id?': 'apps' }),
   include_references: need({ includer_id: 'nodes' }),
@@ -378,6 +379,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_deletion_notices: 'none',
   user_access_end_audits: 'none',
   user_access_end_notices: 'none',
+  user_suspension_notices: 'none',
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
   rate_limit_policy_audits: 'none',
