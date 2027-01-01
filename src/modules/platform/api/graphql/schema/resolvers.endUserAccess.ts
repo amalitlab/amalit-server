@@ -3,12 +3,14 @@
  * `controller/operations/endUserAccess.ts`; this file holds the doors.
  */
 import { GraphQLError } from 'graphql';
+import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalSignIn.js';
 import { isPlatformAdmin } from '../../../../auth/lib/auth/platformRole.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { processUserAccessEndNotices } from '../../../../auth/jobs/sendUserDeletionNotices.js';
 import { endUserAccess, type AccessEndCounts } from '../../../controller/operations/endUserAccess.js';
 
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
@@ -23,7 +25,11 @@ function auditReason(reason: string | null | undefined): string {
   return trimmed;
 }
 
-export const endUserAccessMutations = {
+/**
+ * The door, with its post-commit delivery of the notice injected (amalit-server#9839, BLIND F7). The server's own is
+ * {@link endUserAccessMutations}; a test builds one with a stub sender or none.
+ */
+export const createEndUserAccessMutations = (deliverNotices: (db: PrismaClient) => Promise<unknown>) => ({
   /**
    * The doors, in order: a user (UNAUTHENTICATED for an App key), a person on a fresh portal sign-in
    * (`requireFreshPortalPerson`, as `deleteUser`: no API key, App, session, worker, run or impersonation, a sign-in at most
@@ -37,9 +43,13 @@ export const endUserAccessMutations = {
     if (!isPlatformAdmin(ctx)) throw forbidden();
     const trimmed = auditReason(reason);
     const { id: targetUserId } = await resolveUserRef(ctx.db, userRef);
-    return endUserAccess(ctx.db, { actorUserId, targetUserId, reason: trimmed });
+    return endUserAccess(ctx.db, { actorUserId, targetUserId, reason: trimmed, deliverNotices });
   },
-};
+});
+
+/** The server's door: the real pass of the notice sender runs after the commit. */
+export const endUserAccessMutations = createEndUserAccessMutations((db) => processUserAccessEndNotices(db));
+
 
 const MAX_RECORDS = 200;
 

@@ -271,7 +271,7 @@ describe('redemption with no personal token on the host', () => {
 describe('amalit-server#9637: End access ends the holder\'s host launch permissions', () => {
   async function endHolderAccess() {
     const admin = (await db.user.create({ data: { handle: `adm-${generateId().slice(-8).toLowerCase()}`, roles: ['ADMIN'] } })).id;
-    return endUserAccess(db, { actorUserId: admin, targetUserId: holder, reason: 'lost laptop' });
+    return endUserAccess(db, { actorUserId: admin, targetUserId: holder, reason: 'lost laptop', deliverNotices: async () => {} });
   }
   async function otherHolder() {
     const bea = (await db.user.create({ data: { handle: `bea-${generateId().slice(-8).toLowerCase()}`, roles: ['READER'] } })).id;

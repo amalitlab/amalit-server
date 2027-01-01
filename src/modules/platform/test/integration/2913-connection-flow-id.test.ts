@@ -406,7 +406,7 @@ describe('#2913 connectionFlow', () => {
   it('a REST/portal-started flow has no flow id and no flow row', async () => {
     const { issueConnectStart, getConnectProvider } = await import('../../integrations/mailboxConnect.js');
     const cfg = getConnectProvider('gmail')!;
-    await issueConnectStart(cfg, { userId: adminId, roles: ['READER'], orgId, redirect: '/', origin: 'portal' });
+    await issueConnectStart(cfg, { userId: adminId, roles: ['READER'], orgId, redirect: '/', origin: 'portal', judgeCaller: async () => {} });
     expect(await db.$queryRaw`SELECT id FROM connection_flows`).toEqual([]);
   });
 });

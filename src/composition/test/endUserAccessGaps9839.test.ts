@@ -24,7 +24,9 @@ const { endUserAccess } = await import('../../modules/platform/controller/operat
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
 const { APP_KEY_PREFIX, hashAppKey } = await import('../../modules/auth/middleware/auth.js');
 
-const M = resolvers.Mutation as any;
+// The door with no post-commit delivery: the states of the notice are set by hand below (amalit-server#9839 item 3 injected the delivery).
+const { createEndUserAccessMutations } = await import('../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js');
+const M = { ...(resolvers.Mutation as any), ...createEndUserAccessMutations(async () => {}) };
 const codeOf = async (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
 
 const fieldResolver = (p: unknown, a: any, c: any, i: any) =>
@@ -76,8 +78,8 @@ describe('#9839 item 4 (1): noticeStatus is an enum', () => {
 
 describe('#9839 item 4 (2): the paths no test reached', () => {
   it('USER_NOT_FOUND: an administrator ending an account that does not exist; nothing is written', async () => {
-    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: 'no-such-user', reason: 'x' }))).toBe('USER_NOT_FOUND');
-    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: (await mkUser('gone', { deletedAt: new Date() })).id, reason: 'x' }))).toBe('USER_NOT_FOUND');
+    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: 'no-such-user', reason: 'x', deliverNotices: async () => {} }))).toBe('USER_NOT_FOUND');
+    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: (await mkUser('gone', { deletedAt: new Date() })).id, reason: 'x', deliverNotices: async () => {} }))).toBe('USER_NOT_FOUND');
     expect(await db.userAccessEndAudit.count()).toBe(0);
     expect(await db.userAccessEndNotice.count()).toBe(0);
   });
@@ -111,7 +113,7 @@ describe('#9839 item 4 (2): the paths no test reached', () => {
     // The act reads the person's Apps (none yet), then waits for the anchor. It must be seen waiting, or nothing was raced.
     let attempts = 0;
     const counted = new Proxy(db, { get: (t, k, r) => (k === '$transaction' ? (...a: unknown[]) => { attempts++; return (t.$transaction as (...x: unknown[]) => unknown)(...a); } : Reflect.get(t, k, r)) });
-    const act = endUserAccess(counted, { actorUserId: admin.id, targetUserId: sue.id, reason: 'x' });
+    const act = endUserAccess(counted, { actorUserId: admin.id, targetUserId: sue.id, reason: 'x', deliverNotices: async () => {} });
     let waited = false;
     for (let i = 0; i < 200 && !waited; i++) {
       const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
