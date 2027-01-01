@@ -56,22 +56,38 @@ beforeEach(async () => {
   appId = (await db.app.create({ data: { id: generateId(), ownerUserId: ownerId, name: 'Limited', urn: 'wl9605owner:team' } })).id;
   await db.appMember.create({ data: { appId, userId: memberId, role: 'member' } });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); view = db; });
+
+// #9773, #9823: a test that reads `spent()` or spends the budget and then expects a refusal needs its calls in ONE WRITES window.
+// 'controlled boundary' starts the sequence 1.5 s before a window boundary and pauses between the calls, so a test that does not
+// hold its window straddles the boundary and splits its count over two bucket rows.
+const phases = [['ordinary', false], ['controlled boundary', true]] as const;
+async function startWindow(boundary: boolean) {
+  view = boundary ? (await atRateBoundary(db, DEFAULTS.WRITES.windowSeconds)).db : db;
+  // HOLD (#9823): the window is waited into here.
+}
+const pause = (boundary: boolean) => (boundary ? new Promise(r => setTimeout(r, RATE_BOUNDARY_CROSS_MS)) : undefined);
 
 describe('#9605 recordAppAction in the WRITES class', () => {
-  it('counts one unit per call, per principal', async () => {
+  it.each(phases)('counts one unit per call, per principal (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await record();
+    await pause(boundary);
     await record();
     await record(ctx(memberId));
     expect(await spent()).toEqual([1, 2]);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('LOG_ONLY never refuses: calls past the limit are served and still counted', async () => {
+  it.each(phases)('LOG_ONLY never refuses: calls past the limit are served and still counted (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await db.rateLimitPolicy.update({ where: { fieldClass: 'WRITES' }, data: { principalLimit: 1, enforcementMode: 'LOG_ONLY' } });
-    for (let n = 0; n < 4; n++) await expect(record()).resolves.toMatchObject({ eventId: expect.any(String) });
+    for (let n = 0; n < 4; n++) {
+      await expect(record()).resolves.toMatchObject({ eventId: expect.any(String) });
+      await pause(boundary && n === 1);
+    }
     expect(await spent()).toEqual([4]);
     expect(await db.agentTeamEvent.count({ where: { appId, type: 'app.team.design.approved' } })).toBe(4);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call refused at the App gate is not charged', async () => {
     await expect(record(ctx(outsiderId))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
@@ -98,12 +114,14 @@ describe('#9605 recordAppAction in the WRITES class', () => {
 });
 
 describe('#9605 root tasks in the WRITES class', () => {
-  it('createAgentTask charges one unit for a root task, per principal', async () => {
+  it.each(phases)('createAgentTask charges one unit for a root task, per principal (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await single();
+    await pause(boundary);
     await single({}, ctx(memberId));
     await single({ title: 'Again' });
     expect(await spent()).toEqual([1, 2]);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('createAgentTask charges nothing for a sub-task of an existing parent', async () => {
     const parent = await single({ title: 'Parent', assignee: { user: ownerId } });
@@ -113,13 +131,15 @@ describe('#9605 root tasks in the WRITES class', () => {
     expect(await total()).toBe(1);
   });
 
-  it('a batch of N root tasks counts as N single calls', async () => {
+  it.each(phases)('a batch of N root tasks counts as N single calls (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await batch([item(), item(), item()]);
     await single({}, ctx(memberId));
+    await pause(boundary);
     await single({}, ctx(memberId));
     await single({}, ctx(memberId));
     expect(await spent()).toEqual([3, 3]);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a batch charges its root tasks only: sub-tasks of an existing parent are free', async () => {
     const parent = await single({ title: 'Parent', assignee: { user: ownerId } });
@@ -135,12 +155,14 @@ describe('#9605 root tasks in the WRITES class', () => {
     expect(await total()).toBe(before);
   });
 
-  it('LOG_ONLY never refuses a batch past the limit', async () => {
+  it.each(phases)('LOG_ONLY never refuses a batch past the limit (%s)', async (_n, boundary) => {
+    await startWindow(boundary);
     await db.rateLimitPolicy.update({ where: { fieldClass: 'WRITES' }, data: { principalLimit: 1, enforcementMode: 'LOG_ONLY' } });
     const made = await batch([item(), item(), item(), item()]);
+    await pause(boundary);
     expect(made).toHaveLength(4);
     expect(await spent()).toEqual([4]);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call refused before its write is not charged', async () => {
     await expect(single({}, ctx(outsiderId))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
@@ -164,14 +186,6 @@ describe('#9605 root tasks in the WRITES class', () => {
 });
 
 describe('#9605 ENFORCING (not set by this change; a policy row change alone turns it on)', () => {
-  // #9773: a test that spends the budget and then expects a refusal needs both calls in ONE window. 'controlled boundary'
-  // starts the sequence 1.5 s before a WRITES window boundary and pauses between the calls, so an unguarded test straddles it.
-  const phases = [['ordinary', false], ['controlled boundary', true]] as const;
-  async function startWindow(boundary: boolean) {
-    view = boundary ? (await atRateBoundary(db, DEFAULTS.WRITES.windowSeconds)).db : db;
-    await withinOneRateWindow(view, 'WRITES');
-  }
-  const pause = (boundary: boolean) => (boundary ? new Promise(r => setTimeout(r, RATE_BOUNDARY_CROSS_MS)) : undefined);
   afterEach(() => { view = db; });
 
   it.each(phases)('recordAppAction past the budget is refused RATE_LIMITED and writes no event (%s)', async (_n, boundary) => {
