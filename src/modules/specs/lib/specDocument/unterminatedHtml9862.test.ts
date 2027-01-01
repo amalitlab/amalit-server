@@ -128,10 +128,17 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
     expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
   });
 
-  it('a tab after the marker is counted as the readers count it (the item\'s content column)', () => {
-    const body = '> -\tx\n>     > q\n>     ```\n> <!--';
-    expect(neutraliseBodyEnd(body, quiet)).toBe(referencePass(body, quiet));
-    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  // LOCAL delta P2 (Andi): a tab is a stop of the whole line, quote marker included, which the run's body no longer has: a body with a tab in an indent or after a marker is not judged (main's reading stands).
+  it.each<[string, string, string]>([
+    ['Andi\'s body 1', '   > \t```\n   > 1. b\n   >   > ```\n   >    ```\n   > <!--', '   > \t```\n   > 1. b\n   >   > ```\n   >    ```\n   > &lt;!--'],
+    ['Andi\'s body 2', '> * x\n>   > ```\n  > > q\n> \t```\n>   ```\n> <!--', '> * x\n>   > ```\n  > > q\n> \t```\n>   ```\n> &lt;!--'],
+    ['Andi\'s body 3', '>\t```\n>```\n>-\ttab\n>    ```\n>> <!--\n><!--', '>\t```\n>```\n>-\ttab\n>    ```\n>> &lt;!--\n>&lt;!--'],
+    ['a tab after the marker', '> -\tx\n>     > q\n>     ```\n> <!--', '> -\tx\n>     > q\n>     ```\n> &lt;!--'],
+  ])('a tab is not judged, main\'s reading stands: %s', (_name, body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
   });
 
   // LOCAL delta P2 (Andi): the item the fence belongs to is not the nearest marker above the hit; a later marker (a nested item) between the fence and the hit must not stand for it.

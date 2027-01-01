@@ -2612,19 +2612,15 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
 function itemEndedBeforeFence(body: string, hit: number): boolean {
   const lines = body.slice(0, hit).split('\n');
   lines.pop(); // the hit's own line: its prefix is the hit's, not a line between an item and its fence
-  const columns = lines.map((line) => {
-    let indent = 0;
-    for (const c of /^[ \t]*/.exec(line)![0]) indent += c === '\t' ? 4 - (indent % 4) : 1;
-    return indent;
-  });
+  // A tab in a line's indent or after a marker is a tab stop of the whole line, quote marker included, which this body no longer has: such a body is not judged (main's reading stands).
+  if (lines.some((line) => /^[ \t]*\t|^ {0,3}(?:[-+*]|\d{1,9}[.)])[ ]*\t/.test(line))) return false;
+  const columns = lines.map((line) => /^ */.exec(line)![0].length);
   let judged = false;
   for (let j = 0; j < lines.length; j += 1) {
     const m = BARE_ITEM_START.exec(lines[j]!);
     if (m === null) continue;
-    const start = m[1]!.length + m[2]!.length;
-    let col = start;
-    for (const c of m[3] ?? '') col += c === '\t' ? 4 - (col % 4) : 1;
-    const width = start + (col - start >= 1 && col - start <= 4 ? col - start : 1); // the item's content column
+    const gap = (m[3] ?? '').length;
+    const width = m[1]!.length + m[2]!.length + (gap >= 1 && gap <= 4 ? gap : 1); // the item's content column
     // This item's fence is the first line after its marker indented to its content column; a quote line outside that column before it ended the item.
     for (let i = j + 1; i < lines.length; i += 1) {
       if (columns[i]! >= width) { if (INDENTED_FENCE.test(lines[i]!)) return false; continue; } // the item's own quote does not end it
