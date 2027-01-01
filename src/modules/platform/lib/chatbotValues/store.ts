@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { log } from '../../../../shared/lib/log/index.js';
+import { encryptString, type EncryptionKey } from '../../../../shared/lib/crypto.js';
+import { isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
 import type { ValueWord, ValueWordRef, ValueWordsView } from '../../../core/lib/valueWords.js';
 import {
   chatbotValueReadFilter, type ChatbotValuePlace, type ChatbotValueReader, type ChatbotValueReadTurn, type ChatbotValueTurn,
@@ -578,4 +580,125 @@ export async function mergeChatbotValuesOfUsers(
   // the account merge's transaction: a later step of that merge that aborts it (or a 40001 the merge retries) can still leave
   // a line for a merge that did not commit, so it reports what was settled in an attempt, not what committed.
   if (settled > 0) log.info({ event: 'merge.chatbot_values_shape_settled', deleted: settled }, 'chatbot values settled by shape on an account merge');
+}
+
+/**
+ * #6332 A4 (item 12, acceptance 14; D-2026-12-13-009 "outright, never soft"): a chat is deleted, so its own `channel.`
+ * values go for good, in the delete's transaction. What it saved for the App, a task or a person has no channel id (the
+ * place rules of `chatbot-values-invariants.sql`) and stays. A soft delete fires no foreign key, so this is the delete; the
+ * cascade on `channel_id` is a backstop for a hard delete only. Answers a count, never a row.
+ */
+export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, channelId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { channelId } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
+ * with it go, whoever they are about, and so do the values of every chat of it: the Channels the same delete tombstones
+ * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. A row kept with another memory
+ * in a chat a memory merge moved here goes too (security P3 2 on #9777): what a merge does with such rows is item 13
+ * (QAOG, held out). Answers a count only.
+ */
+export async function deleteChatbotValuesOfMemory(tx: Prisma.TransactionClient, memoryId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [{ memoryId }, { channel: { memoryId } }] } });
+  return { removed: count };
+}
+
+/** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
+export async function deleteChatbotValuesOfApp(tx: Prisma.TransactionClient, appId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { appId } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4 (item 12, acceptance 14; cor:aut:020:03): an account deletion is about to hard-delete the person's Apps
+ * (`appIds`) and memories (`memoryIds`, the same set the erasure's memory pass removes, the Apps' memories included). Their
+ * values go first and explicitly, whoever they are about: the rows of those Apps, the rows kept with those memories and the
+ * rows of the chats in them. The values about the person elsewhere go by {@link eraseChatbotValuesAboutPerson}. With the
+ * rows deleted here no cascade is left to fire. A count only.
+ */
+export async function eraseChatbotValuesWithAccount(
+  tx: Prisma.TransactionClient,
+  { appIds, memoryIds }: { appIds: readonly string[]; memoryIds: readonly string[] },
+): Promise<{ removed: number }> {
+  if (appIds.length === 0 && memoryIds.length === 0) return { removed: 0 };
+  const memories = [...memoryIds];
+  const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [
+    ...(appIds.length > 0 ? [{ appId: { in: [...appIds] } }] : []),
+    ...(memories.length > 0 ? [{ memoryId: { in: memories } }, { channel: { memoryId: { in: memories } } }] : []),
+  ] } });
+  return { removed: count };
+}
+
+/**
+ * A value sealed under a memory's key: always the node-style envelope (`{ __enc }`, which `jsonSealing.open` opens), a JSON
+ * null, a string and a plaintext that only looks like an envelope included (BLIND F4 on #9777). The node sealing leaves a
+ * null as it is, so a row marked sealed would hold no envelope and every later pass would hold it back.
+ */
+export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.InputJsonValue {
+  return { __enc: encryptString(JSON.stringify(value ?? null), key) };
+}
+
+/**
+ * #6332 A4, `core`'s slot member `memoryRowsEncrypted` (acceptance 24; the slot decision of issue comments 8188195945 and
+ * 8188217037): a memory is being encrypted, or promoted as an encrypted one, so every value kept with it is sealed under
+ * `key`. Asked once by each door, after the flag flipped and under the memory row `FOR SHARE` (the promotion: `FOR
+ * UPDATE`), so a turn that read the flag unset has committed before it and is sealed here, and a turn after it seals its
+ * own write (`chatbotValueSealingOf`). The rows are locked `FOR UPDATE` in id order before they are judged.
+ *
+ * Which rows (BLIND F1 on #9777): those kept with the memory (`memory_id`), whose key it is (`chk_chatbot_value_encrypted`).
+ * A chat's row with no memory is one a turn wrote while the memory was App-class (a scratch memory: `keptMemoryId` is null
+ * there, chatTurnValues.ts); the memory is no longer App-class once it is encrypted, so the row becomes kept with it, as a
+ * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (a Channel a memory merge
+ * moved: item 13, QAOG, held out) is that memory's to seal, under its key, and is left as it is here.
+ *
+ * A plaintext row is sealed. A row already marked sealed is left as it is when its envelope authenticates under `key`;
+ * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were
+ * held back, so `core` answers its existing `ENCRYPTION_INCOMPLETE`: never a key, a value or a row id. The count and the
+ * memory id are logged here for the operator (BLIND F5), nothing else.
+ *
+ * A row of one of its chats kept with another memory goes with this memory's delete (`deleteChatbotValuesOfMemory`
+ * follows the chat), though it is left unsealed here; both are what a memory merge decides (item 13, QAOG, held out).
+ */
+export async function sealChatbotValuesOfMemory(
+  tx: Prisma.TransactionClient,
+  { memoryId, key }: { memoryId: string; key: EncryptionKey },
+): Promise<number> {
+  const locked = await tx.$queryRaw<Array<{ id: string; value: Prisma.JsonValue; is_encrypted: boolean; memory_id: string | null; place: string; updated_at: Date }>>`
+    SELECT v.id, v.value, v.is_encrypted, v.memory_id, v.updated_at,
+      json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place
+    FROM chatbot_values v
+    WHERE v.memory_id = ${memoryId}
+       OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ${memoryId}))
+    ORDER BY v.id FOR UPDATE OF v`;
+  // A row to adopt whose place is already kept with the memory cannot arise (only the promotion takes a memory out of the
+  // App class, and it seals in the same transaction), but adopting it would break the place index with the place in the
+  // error, on every retry. The store's own rule settles the pair instead (D-2026-12-13-001: the later write wins; a tie keeps
+  // the row already kept with the memory). Security P3 1 on #9777.
+  const keptAt = new Map(locked.filter((r) => r.memory_id !== null).map((r) => [r.place, r]));
+  const gone = new Set<string>();
+  for (const row of locked) {
+    const twin = row.memory_id === null ? keptAt.get(row.place) : undefined;
+    if (!twin) continue;
+    gone.add(row.updated_at > twin.updated_at ? twin.id : row.id);
+  }
+  if (gone.size > 0) {
+    await tx.chatbotValue.deleteMany({ where: { id: { in: [...gone] } } });
+    log.warn({ event: 'chatbot_values.seal_twins_settled', memoryId, settled: gone.size }, 'chatbot values of one place with and without the memory settled by the later write');
+  }
+  const rows = locked.filter((r) => !gone.has(r.id));
+  let heldBack = 0;
+  for (const row of rows) {
+    if (row.is_encrypted) {
+      if (!isAuthenticatedDataEnvelope(row.value, key)) heldBack += 1;
+      continue;
+    }
+    // Raw, so `updated_at` is not restamped: sealing is not a write, and the account merge's later-write rule compares
+    // real write times.
+    await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(sealChatbotValue(row.value, key))}::jsonb,
+      is_encrypted = true, memory_id = ${memoryId} WHERE id = ${row.id}`;
+  }
+  if (heldBack > 0) log.warn({ event: 'chatbot_values.seal_held_back', memoryId, heldBack }, 'chatbot values marked sealed do not open under the memory key');
+  return heldBack;
 }

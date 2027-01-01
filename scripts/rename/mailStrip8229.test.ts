@@ -5,6 +5,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { rewriteNode, withoutMailAddresses } from './moveOrgRoot.js';
+import { FORMER_ORG_ROOTS } from '../../src/shared/lib/urnScheme.js';
+
+/** The matcher follows the read rule (#9653: the script that calls it refuses to run), so the roots come from its map. */
+const OLD = [...FORMER_ORG_ROOTS.keys()][0]!;
+const NEW = FORMER_ORG_ROOTS.get(OLD)!;
 
 describe('#8229 withoutMailAddresses', () => {
   it.each([
@@ -28,17 +33,17 @@ describe('#8229 withoutMailAddresses', () => {
 describe('#8229 rewriteNode with NULL tags (#8274 QA F3)', () => {
   const row = (tags: string[] | null) => ({
     id: 'n1', memory_id: 'm1', loc: 'notes:x', node_type: 'note', rev_seq: 1, approved_rev_no: null, name: 'X', abstract: null,
-    content: 'See hadronmemory.com:dev here.', description: null, tags, properties: null, data: null, abstract_origin_hash: null,
+    content: `See ${OLD}:dev here.`, description: null, tags, properties: null, data: null, abstract_origin_hash: null,
   });
 
   it('reads NULL tags as NULL: the content is rewritten, the tags stay NULL, and nothing throws', () => {
     const r = rewriteNode(row(null) as never, new Set(['dev']), new Set());
     expect(r?.set.tags).toBeNull();
-    expect(r?.set.content).toBe('See us.amalit.ai:dev here.');
+    expect(r?.set.content).toBe(`See ${NEW}:dev here.`);
     expect(r?.residue).toBe(false);
   });
 
   it('still rewrites tags that are present', () => {
-    expect(rewriteNode(row(['hadronmemory.com:dev']) as never, new Set(['dev']), new Set())?.set.tags).toEqual(['us.amalit.ai:dev']);
+    expect(rewriteNode(row([`${OLD}:dev`]) as never, new Set(['dev']), new Set())?.set.tags).toEqual([`${NEW}:dev`]);
   });
 });

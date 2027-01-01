@@ -45,6 +45,7 @@ import {
   memoryOnlyEncryptedOnPromotion,
   memoryOnlyEncryptionHeldBack,
   memoryOnlyNodeEncrypted,
+  memoryOnlyRowsEncrypted,
   memoryOnlyVisibilityChanged,
   memoryOnlyChannelsOfMemory,
 } from '../memoryOnlyMemoryChanges.js';
@@ -134,6 +135,7 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   coreNeeds.provide('memoryGitFields', p, memoryOnlyGitFields);
   coreNeeds.provide('memoryEncryptedOnPromotion', p, memoryOnlyEncryptedOnPromotion);
   coreNeeds.provide('memoryNodeEncrypted', p, memoryOnlyNodeEncrypted);
+  coreNeeds.provide('memoryRowsEncrypted', p, memoryOnlyRowsEncrypted);
   coreNeeds.provide('memoryEncryptionHeldBack', p, memoryOnlyEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', p, memoryOnlyBeforeVisibilityChange);
   coreNeeds.provide('memoryVisibilityChanged', p, memoryOnlyVisibilityChanged);

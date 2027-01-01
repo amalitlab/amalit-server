@@ -7,32 +7,33 @@
  *  3. The email sign-in links of the person's address are spent whatever their case, and no other person's link is.
  *  4. The raw `UPDATE users` that raises the access number moves `updated_at`.
  *
- * The resolver map and the executed schema, with a real portal sign-in context; no HTTP.
+ * The resolver map and the executed schema (the served one, `servedSchema.ts`), with a real portal sign-in context; no HTTP.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 
 const { db } = await import('../../shared/integrations/db/client.js');
 const { generateId } = await import('../../shared/lib/id.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
-const { typeDefs } = await import('../api/graphql/schema/typeDefs.js');
+const { startServedSchema } = await import('./servedSchema.js');
 const { portalPersonCtx } = await import('../../modules/auth/test/portalPerson.js');
 const { lockAuthorityAnchors } = await import('../../modules/auth/lib/auth/authorityAnchors.js');
 const { endUserAccess } = await import('../../modules/platform/controller/operations/endUserAccess.js');
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
 const { APP_KEY_PREFIX, hashAppKey } = await import('../../modules/auth/middleware/auth.js');
 
-const M = resolvers.Mutation as any;
+// The door with no post-commit delivery: the states of the notice are set by hand below (amalit-server#9839 item 3 injected the delivery).
+const { createEndUserAccessMutations } = await import('../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js');
+const M = { ...(resolvers.Mutation as any), ...createEndUserAccessMutations(async () => {}) };
 const codeOf = async (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
 
-const fieldResolver = (p: unknown, a: any, c: any, i: any) =>
-  typeof (resolvers as any)[i.parentType.name]?.[i.fieldName] === 'function'
-    ? (resolvers as any)[i.parentType.name][i.fieldName](p, a, c, i)
-    : defaultFieldResolver(p, a, c, i);
-const run = (source: string, contextValue: unknown) =>
-  graphql({ schema: buildSchema(typeDefs as unknown as string), source, contextValue, fieldResolver });
+// #9872: the executed schema is the one the server serves (the production schema factory under Apollo), not `buildSchema(typeDefs)` with a
+// hand-written field resolver: enum value mappings and object resolvers of the served map are in it.
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served.stop(); });
+const run = (source: string, contextValue: unknown) => served.run(source, contextValue);
 
 let admin: { id: string };
 let sue: { id: string; email: string | null };
@@ -76,8 +77,8 @@ describe('#9839 item 4 (1): noticeStatus is an enum', () => {
 
 describe('#9839 item 4 (2): the paths no test reached', () => {
   it('USER_NOT_FOUND: an administrator ending an account that does not exist; nothing is written', async () => {
-    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: 'no-such-user', reason: 'x' }))).toBe('USER_NOT_FOUND');
-    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: (await mkUser('gone', { deletedAt: new Date() })).id, reason: 'x' }))).toBe('USER_NOT_FOUND');
+    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: 'no-such-user', reason: 'x', deliverNotices: async () => {} }))).toBe('USER_NOT_FOUND');
+    expect(await codeOf(endUserAccess(db, { actorUserId: admin.id, targetUserId: (await mkUser('gone', { deletedAt: new Date() })).id, reason: 'x', deliverNotices: async () => {} }))).toBe('USER_NOT_FOUND');
     expect(await db.userAccessEndAudit.count()).toBe(0);
     expect(await db.userAccessEndNotice.count()).toBe(0);
   });
@@ -111,7 +112,7 @@ describe('#9839 item 4 (2): the paths no test reached', () => {
     // The act reads the person's Apps (none yet), then waits for the anchor. It must be seen waiting, or nothing was raced.
     let attempts = 0;
     const counted = new Proxy(db, { get: (t, k, r) => (k === '$transaction' ? (...a: unknown[]) => { attempts++; return (t.$transaction as (...x: unknown[]) => unknown)(...a); } : Reflect.get(t, k, r)) });
-    const act = endUserAccess(counted, { actorUserId: admin.id, targetUserId: sue.id, reason: 'x' });
+    const act = endUserAccess(counted, { actorUserId: admin.id, targetUserId: sue.id, reason: 'x', deliverNotices: async () => {} });
     let waited = false;
     for (let i = 0; i < 200 && !waited; i++) {
       const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
