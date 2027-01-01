@@ -247,31 +247,37 @@ describe('#9738: the record and the notice', () => {
 
   it('the suspension time, and End access\'s revocation time, are stored as the instant they were, whatever zone the database session runs in', async () => {
     // A raw write of a JS Date into a `timestamp` column is converted through the session's zone; on a server that is not
-    // UTC that stored it an hour off (train 464). Run the act in a session whose zone is Europe/Berlin (UTC+1 in winter).
-    const [{ name }] = await db.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`;
-    await db.$executeRawUnsafe(`ALTER DATABASE "${name}" SET timezone = 'Europe/Berlin'`);
-    const berlin = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    // UTC that stored it an hour off (train 464). This client's sessions alone run in Europe/Berlin (UTC+1 in winter).
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', '-c TimeZone=Europe/Berlin');
+    const berlin = new PrismaClient({ datasourceUrl: url.toString() });
     try {
       const [{ zone }] = await berlin.$queryRaw<Array<{ zone: string }>>`SELECT current_setting('TimeZone') AS zone`;
       expect(zone).toBe('Europe/Berlin');
-      const before = Date.now();
-      const first = await setUserSuspendedHere(berlin, { actorUserId: w.admin.id, targetUserId: w.sue.id, reason: 'x', suspend: true });
-      const again = await setUserSuspendedHere(berlin, { actorUserId: w.admin.id, targetUserId: w.sue.id, reason: 'x', suspend: true });
-      expect(again.suspendedAt).toEqual(first.suspendedAt);
-      const row = await db.user.findUniqueOrThrow({ where: { id: w.sue.id }, select: { localSuspendedAt: true, updatedAt: true } });
-      expect(row.localSuspendedAt).toEqual(first.suspendedAt);
-      expect(Math.abs(row.updatedAt.getTime() - before)).toBeLessThan(60_000);
-      // End access writes the same way (amalit-server#9637): its revocation of the account's keys, and the account's row.
-      const olgaKey = await userKey(w.olga.id);
+      const act = (suspend: boolean) => setUserSuspendedHere(berlin, { actorUserId: w.admin.id, targetUserId: w.sue.id, reason: 'x', suspend });
+      const sue = () => db.user.findUniqueOrThrow({ where: { id: w.sue.id }, select: { localSuspendedAt: true, updatedAt: true } });
+      const suspended = Date.now();
+      const first = await act(true);
+      expect((await act(true)).suspendedAt).toEqual(first.suspendedAt);
+      expect((await sue()).localSuspendedAt).toEqual(first.suspendedAt);
+      expect(Math.abs((await sue()).updatedAt.getTime() - suspended)).toBeLessThan(60_000);
+      // The lift binds no time for the mark (NULL) and the current one for updated_at.
+      const lifted = Date.now();
+      expect((await act(false)).suspendedAt).toBeNull();
+      expect((await sue()).localSuspendedAt).toBeNull();
+      expect(Math.abs((await sue()).updatedAt.getTime() - lifted)).toBeLessThan(60_000);
+
+      // End access writes the same way (amalit-server#9637): the revocation of the account's keys, and the account's row.
+      await userKey(w.olga.id);
       const ended = Date.now();
       await endUserAccess(berlin, { actorUserId: w.admin.id, targetUserId: w.olga.id, reason: 'x', deliverNotices: async () => {} });
-      const key = await db.userApiKey.findFirstOrThrow({ where: { userId: w.olga.id }, select: { revokedAt: true } });
-      expect(olgaKey).toBeTruthy();
-      expect(Math.abs(key.revokedAt!.getTime() - ended)).toBeLessThan(60_000);
+      const keys = await db.userApiKey.findMany({ where: { userId: w.olga.id }, select: { revokedAt: true } });
+      expect(keys).toHaveLength(1);
+      expect(keys[0]!.revokedAt).not.toBeNull();
+      expect(Math.abs(keys[0]!.revokedAt!.getTime() - ended)).toBeLessThan(60_000);
       const olga = await db.user.findUniqueOrThrow({ where: { id: w.olga.id }, select: { updatedAt: true } });
       expect(Math.abs(olga.updatedAt.getTime() - ended)).toBeLessThan(60_000);
     } finally {
-      await db.$executeRawUnsafe(`ALTER DATABASE "${name}" RESET timezone`);
       await berlin.$disconnect();
     }
   });

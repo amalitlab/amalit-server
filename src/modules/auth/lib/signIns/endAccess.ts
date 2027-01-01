@@ -151,9 +151,9 @@ export async function recordAccessEnd(tx: Prisma.TransactionClient, args: {
   const { recordId, actorUserId, targetUserId, reason, accessEpoch, email, counts, now, act = 'end-access', notify = true } = args;
   await tx.userAccessEndAudit.create({ data: { id: recordId, act, actorUserId, targetUserId, reason, accessEpoch, ...counts, createdAt: now } });
   if (!notify) return;
-  // #9738: a suspension's or a lift's notice has its own table, which an image from before it never reads.
-  const notices = act === 'end-access' ? tx.userAccessEndNotice : tx.userSuspensionNotice;
-  await (notices as typeof tx.userAccessEndNotice).create({
-    data: { auditId: recordId, status: email ? 'PENDING' : 'UNAVAILABLE', recipientCiphertext: email ? encryptToken(email) : null },
-  });
+  // #9738: a suspension's or a lift's notice has its own table, which an image from before it never reads. Each table is
+  // written through its own delegate, so a column that changes in one stops compiling here.
+  const data = { auditId: recordId, status: email ? 'PENDING' : 'UNAVAILABLE', recipientCiphertext: email ? encryptToken(email) : null } as const;
+  if (act === 'end-access') await tx.userAccessEndNotice.create({ data });
+  else await tx.userSuspensionNotice.create({ data });
 }
