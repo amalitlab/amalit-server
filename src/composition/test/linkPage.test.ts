@@ -31,6 +31,11 @@ describe('#8932 GET /auth/link', () => {
     expect(one.headers.get('cache-control')).toBe('no-store');
     expect(one.headers.get('referrer-policy')).toBe('no-referrer');
     expect(one.headers.get('content-security-policy')).toContain("script-src 'self'");
+    // Requests go only to this origin, and the start and cancel posts send no cookie (SECURITY P3 6).
+    for (const part of ["default-src 'none'", "connect-src 'self'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"]) {
+      expect(one.headers.get('content-security-policy')).toContain(part);
+    }
+    expect(LINK_PAGE_SCRIPT).toContain("credentials:'omit'");
     expect(one.headers.get('set-cookie')).toBeNull();
   });
 
@@ -61,6 +66,7 @@ describe('#8932 POST /auth/link/start', () => {
 
   it('is limited per client address', async () => {
     await joinFake();
+    expect(LINK_START_LIMIT).toBe(10); // the number the PR states (SECURITY P3 6)
     for (let i = 0; i < LINK_START_LIMIT; i++) expect((await start({ link: 'junk' }, '198.51.100.7')).status).toBe(400);
     const over = await start({ link: 'junk' }, '198.51.100.7');
     expect(over.status).toBe(429);

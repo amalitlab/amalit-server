@@ -274,6 +274,15 @@ describe('#8932 this server\'s own pool of names (step 8)', () => {
     expect(await db.registryPendingLink.count()).toBe(0);
   });
 
+  it('a name held by a live account of another person is refused; held by this person\'s own account, it goes on (SECURITY P3 5)', async () => {
+    const pat = await personAtA();
+    const owned = await principal({ name: 'pat' });
+    const other = await db.user.create({ data: { email: 'other@example.test', handle: 'pat', identityId: 'f'.repeat(32), principalId: owned.id } });
+    expect(await refusal(acceptLinkStart(db, await linkFor(pat)))).toBe('LINK_HANDLE_TAKEN_HERE');
+    await db.user.update({ where: { id: other.id }, data: { identityId: pat.sub } });
+    expect((await acceptLinkStart(db, await linkFor(pat))).handle).toBe('pat');
+  });
+
   it('a name released by a deletion is let through, for the person whose receipt names it', async () => {
     const pat = await personAtA();
     await principal({ name: 'pat', status: 'released', releaseReason: 'deletion' });
@@ -342,6 +351,11 @@ describe('#8932 logs, the island and the cancel', () => {
     const token = await linkFor(await personAtA());
     const { ceremony } = await acceptLinkStart(db, token);
     await cancelLinkStart(db, token, 'x'.repeat(43));
+    expect(await db.registryPendingLink.count()).toBe(1);
+    // The right ceremony with another token of the same id (its signature changed) is not enough either (SECURITY P3 6).
+    const [head, body, signature] = token.split('.') as [string, string, string];
+    const altered = `${head}.${body}.${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`;
+    await cancelLinkStart(db, altered, ceremony);
     expect(await db.registryPendingLink.count()).toBe(1);
     await cancelLinkStart(db, token, ceremony);
     expect(await db.registryPendingLink.count()).toBe(0);
