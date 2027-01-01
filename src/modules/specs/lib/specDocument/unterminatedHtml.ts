@@ -2558,7 +2558,7 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
  * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run, so the reading costs at most that many times the text's length), and the nesting is read to
  * {@link MAX_QUOTE_DEPTH} levels.
  */
-function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter | undefined, depth = 0): number[] {
+function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter | undefined, depth = 0, probes: ProbeState = newProbeState(text)): number[] {
   if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?>/m.test(text)) return [];
   const lines = text.split('\n');
   const offsets: number[] = []; // where each line starts in the text
@@ -2579,12 +2579,21 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
     const hits = [
       // An item that opens with a quote (#9862 F3) is its own container: only the quote inside it is read, not the item's own fences (those are the walk's).
       ...(run.itemQuote || !MAY_HAVE_ITEM_FENCE(body) ? [] : firstUnterminatedInItemReading(body, meter).filter((hit) => !itemEndedBeforeFence(body, hit))),
-      ...firstUnterminatedInQuotedItemReading(body, meter, depth + 1),
+      ...firstUnterminatedInQuotedItemReading(body, meter, depth + 1, probes),
     ];
     if (hits.length === 0) return [];
     if (offsets[from]! > 0) {
-      const above = text.slice(0, offsets[from]! - 1);
-      if (hidesAt(above, 'commonmark', meter) || hidesAt(above, 'marked', meter)) {
+      // #9862 (3, F6): what the walk above the run says about it is asked once per text: the answer stays for the next pass of the escape loop while nothing above the run has changed
+      // ({@link ProbeState}), and the characters the probes read are bounded for the whole call, past which a run is read as not refused (fail closed, as {@link MAX_RESTARTS} does).
+      const key = offsets[from]!;
+      let hidden = depth === 0 ? probes.answers.get(key) : undefined;
+      if (hidden === undefined && key - 1 <= probes.left) {
+        probes.left -= key - 1;
+        const above = text.slice(0, key - 1);
+        hidden = hidesAt(above, 'commonmark', meter) && hidesAt(above, 'marked', meter);
+        if (depth === 0) probes.answers.set(key, hidden);
+      }
+      if (hidden === true) {
         refused += 1;
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below very many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4). #9862 (3, F6): the cap is 64, not 8.
@@ -2677,6 +2686,11 @@ const QUOTE_LINE = /^ {0,3}>/;
 const QUOTE_PREFIX = /^ {0,3}> ?/;
 /** #9816, #9862 — how many runs the walk above may refuse, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
 const MAX_QUOTE_PROBES = 64;
+/** #9862 (3, F6) — the probes' answers by the run's start in the text (kept while nothing above the run changes) and the characters they may still read in all, for one escape. */
+interface ProbeState { readonly answers: Map<number, boolean>; left: number }
+/** The characters the probes of one escape may read above their runs, as a multiple of the text's length (a walk costs what it reads). */
+const PROBE_BUDGET = 64;
+const newProbeState = (text: string): ProbeState => ({ answers: new Map(), left: PROBE_BUDGET * text.length });
 const MAX_QUOTE_DEPTH = 6;
 /** #9816 — {@link fenceHides} with the pin's meter: whether `model`'s walk finds markup written after `text` and a blank line hidden. */
 const hidesAt = (text: string, model: ReaderModel, meter?: LookupMeter): boolean => {
@@ -2687,11 +2701,12 @@ const hidesAt = (text: string, model: ReaderModel, meter?: LookupMeter): boolean
 
 function escapeLoop(text: string, meter?: LookupMeter): string {
   let cur = text;
+  const probes = newProbeState(text);
   for (let k = 0; ; k += 1) {
     const ats = [
       firstUnterminated(cur, 0, 'commonmark', meter, true), firstUnterminated(cur, 0, 'marked', meter, true),
       ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur, meter) : []),
-      ...firstUnterminatedInQuotedItemReading(cur, meter),
+      ...firstUnterminatedInQuotedItemReading(cur, meter, 0, probes),
     ].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
@@ -2702,6 +2717,7 @@ function escapeLoop(text: string, meter?: LookupMeter): string {
     let end = at + 1;
     if (c !== '<') while (cur[end] === c) end += 1;
     cur = `${cur.slice(0, at)}${(ESCAPES[c] ?? '&lt;').repeat(end - at)}${cur.slice(end)}`;
+    for (const key of probes.answers.keys()) if (key > at) probes.answers.delete(key); // a run below the change has a different text above it
   }
 }
 

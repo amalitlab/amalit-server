@@ -207,4 +207,27 @@ describe('#9862 (3, F6) many quoted examples in one code block are left as they 
     expect(referencePass(body, quiet)).toBe(out);
     expect(losers(out)).toEqual([]);
   });
+
+  // BLIND F1 (Arden, cost): the escape loop reads the runs again after each escape, so what the probes say about a run above the change is kept for the next pass; without that the
+  // probes of one call run out of their budget and the hidden examples are escaped by the restarts of the openers below them.
+  it('many openers below many hidden examples leave the examples alone (the probes are asked once per text)', () => {
+    const opener = '> - i\n>   ```\n> <!--';
+    const fence = examples(40).split('\n\nprose')[0]!;
+    const body = `${fence}\n\n${Array.from({ length: 30 }, () => opener).join('\n\n')}`;
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out.startsWith(fence)).toBe(true);
+    expect(out.match(/&lt;!--/g)?.length).toBe(30);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  // LOCAL F1 (Brooks): the two reader models can disagree on the text above a run (commonmark ends the item's fence at `</pre>`, marked reads it on); a run is refused only where BOTH say
+  // it is hidden, so a model that sees the run still gets its anchor (main escapes this body; the probe read as "either hides" left it).
+  it('a run that one reader model sees is not refused by the other\'s reading of the text above', () => {
+    const body = '1. i\n   ```\n</pre>\n````\n\n- > - i\n  >   ```\n  > <!--~~~';
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe('1. i\n   ```\n</pre>\n````\n\n- > - i\n  >   ```\n  > &lt;!--~~~');
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual(['marked']); // as on main: only marked loses it, and it did before
+  });
 });
