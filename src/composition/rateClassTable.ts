@@ -10,8 +10,13 @@
  *   server; an unreadable policy store refuses a closed class (CREDENTIALS, OUTBOUND) and serves a count-only row of a busy one.
  * - `own-check`: charged today by a check of its own, in the resolver; the entrances never charge it a second time.
  * - `elsewhere`: charged by a limit of its own that another issue builds; a class never charges it, so none counts it twice.
- * - `not-charged-yet`: classed for a later issue of #1793 (#9615), or a WRITES call made on a timer, held until its counting
- *   cost is measured (#9614). A lookup is in memory: such a call does no database work.
+ * - `not-charged-yet`: classed for a later issue of #1793 (#9615). A lookup is in memory: such a call does no database work.
+ *
+ * The nine WRITES calls a host's poller makes on a timer are `charged`, count-only (#9868; they were held until their counting cost
+ * was measured, #9614). While the class is LOG_ONLY and memory counting runs, a counted call is an addition in memory: no statement, no
+ * lock, no wait (measured with 41 callers of one person, in runs of 369, 1 107 and 11 070 calls (the test pins 1 107): 0 transactions, 0 lock waiters, 0.6 ms median; counted exactly it
+ * is 1.1 to 1.3 transactions a call, 3 waiters and 210 to 255 ms median). If WRITES turns ENFORCING the same rows are counted exactly, call by
+ * call, and take the slower figure: that is for whoever decides the switch (#9868 leaves it).
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
  * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
@@ -148,7 +153,7 @@ const BLOCKS: readonly Block[] = [
     'start_session', 'unlock_memory', 'update_edge', 'update_node', 'update_node_data', 'update_nodes', 'update_object',
     'update_review', 'update_scope', 'update_task', 'web_poll_cancel', 'withdraw_question', 'withdraw_signing_request',
   ]],
-  ['not-charged-yet', 'WRITES', 'Mutation', [
+  ['charged', 'WRITES', 'Mutation', [
     'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
     'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
   ]],

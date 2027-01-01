@@ -22,6 +22,8 @@ import type { AuthRequest } from '../lib/auth/authRequest.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 
 const RP = 'localhost', ORIGIN = 'http://localhost:4000';
+/** #9854: one text for both paths (the account's own passkeys revoked, or the switches turned off): it fits each. The code is what clients branch on. */
+const PASSKEY_STATE_MESSAGE = 'The passkey state changed while this was being done; nothing was changed. Send the same request again.';
 type Refusal = Error & { extensions: Record<string, unknown> };
 const refusal = async (p: Promise<unknown>) => p.then(() => { throw new Error('expected a refusal'); }, (e) => e as Refusal);
 
@@ -132,6 +134,7 @@ describe('deleteUser of one\'s own account: the passkey the deletion gave way to
     // The fresh read ran and saw the passkey (the deletion gave way), and the re-stage then found none.
     expect(ran()).toBe(true);
     expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
+    expect(e.message).toBe(PASSKEY_STATE_MESSAGE);
     expect(await isLive(mia)).toBe(true);
     expect(await requests()).toEqual([]);
     expect(await db.passkeyCredential.count({ where: { ownerId: mia, revokedAt: null } })).toBe(0);
@@ -145,6 +148,7 @@ describe('deleteUser of one\'s own account: the passkey the deletion gave way to
     const { e, ran } = await parkedOwnDeletion(switchesOffRightAfterFreshRead());
     expect(ran()).toBe(true);
     expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
+    expect(e.message).toBe(PASSKEY_STATE_MESSAGE);
     expect(await isLive(mia)).toBe(true);
     expect(await requests()).toEqual([]);
     // The passkey is still live; with the switches off it is not asked for: the same call deletes.
@@ -165,14 +169,14 @@ describe('deleteUser naming another account: the gate answers null during the ca
   beforeEach(switchesOn);
 
   /** The door's database, whose first `$transaction` (the door's staging) turns the switches off as it opens and runs `after` once it has ended. */
-  function switchesOffDuringStaging(after: () => void = () => {}): { client: typeof db; flipped: () => boolean } {
+  function switchesOffDuringStaging(after: () => void = () => {}, off = 'PASSKEY_REGISTRATION_ENABLED'): { client: typeof db; flipped: () => boolean } {
     let flipped = false;
     const client = new Proxy(db, {
       get(target, prop) {
         if (prop === '$transaction' && !flipped) {
           flipped = true;
           return (...args: unknown[]) => {
-            vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
+            vi.stubEnv(off, 'false');
             return (target.$transaction as (...a: unknown[]) => Promise<unknown>)(...args).finally(after);
           };
         }
@@ -193,8 +197,27 @@ describe('deleteUser naming another account: the gate answers null during the ca
     const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client })));
     expect(flipped()).toBe(true);
     expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
+    // #9854: the administrator's own passkeys did not change, the switches did: the text says neither "your passkeys" nor more than
+    // that the passkey state changed; the code is what clients branch on, and it stays.
+    expect(e.message).toBe(PASSKEY_STATE_MESSAGE);
+    expect(e.message).not.toMatch(/your passkeys/i);
     await nothingDone();
     // Retryable: judged afresh with the switches off, the administrator deletes the account.
+    expect(await orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'] }))).toBe(true);
+    expect(await isLive(ben)).toBe(false);
+    expect(await db.userDeletionAudit.count()).toBe(1);
+  });
+
+  it('only the signing switch is off when the door reads them again: PASSKEY_STATE_CHANGED too, nothing deleted, staged or audited; sent again, the call deletes', async () => {
+    // #9854: registration counts only with signing (`signingSurfacePolicy`), so signing off alone turns the door's third read off.
+    // A third read of the registration variable alone would still see it on and fail closed: INTERNAL_SERVER_ERROR.
+    const { client, flipped } = switchesOffDuringStaging(undefined, 'PASSKEY_SIGNING_ENABLED');
+    const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client })));
+    expect(flipped()).toBe(true);
+    expect(process.env.PASSKEY_REGISTRATION_ENABLED).toBe('true');
+    expect(e.extensions).toEqual({ code: 'PASSKEY_STATE_CHANGED' });
+    expect(e.message).toBe(PASSKEY_STATE_MESSAGE);
+    await nothingDone();
     expect(await orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'] }))).toBe(true);
     expect(await isLive(ben)).toBe(false);
     expect(await db.userDeletionAudit.count()).toBe(1);
@@ -205,6 +228,8 @@ describe('deleteUser naming another account: the gate answers null during the ca
     const e = await refusal(orgMutations.deleteUser(undefined, { userRef: ben, reason: 'spam account' }, person(admin, { roles: ['ADMIN'], db: client })));
     expect(flipped()).toBe(true);
     expect(e.extensions).toEqual({ code: 'INTERNAL_SERVER_ERROR' });
+    // #9854: the failure the branch names, not any other fault that carries the same code.
+    expect(e.message).toBe('The deletion could not be staged for confirmation.');
     await nothingDone();
   });
 });
